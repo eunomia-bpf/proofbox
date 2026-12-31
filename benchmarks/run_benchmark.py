@@ -69,12 +69,12 @@ def summarize(rows, expected, live):
     return counts, reasons
 
 
-def replay_batch(cli, checker, live, policy, path, size, dest):
+def replay_batch(cli, checker, live, policy, path, size, dest, *, cwd=ROOT):
     args = [cli, "replay", "--policy", policy, "--checker", checker]
     if live:
         args.append("--strict")
     start = time.perf_counter_ns()
-    result = subprocess.run([*args, path], cwd=ROOT, env=ENV, capture_output=True,
+    result = subprocess.run([*args, path], cwd=cwd, env=ENV, capture_output=True,
                             stdin=subprocess.DEVNULL, timeout=300)
     elapsed = time.perf_counter_ns() - start
     dest.write_bytes(result.stdout)
