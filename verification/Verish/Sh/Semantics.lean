@@ -111,23 +111,35 @@ def evalSh (env : List (String × String)) (cwd : NormPath) :
     ShAst → Option (List OsEvent)
   | .opaque _ => none
   | .simple cmd args redirs envs emb =>
-    match evalWord env cmd, args.mapM (evalWord env),
-      redirs.mapM (fun r => match evalWord env r.target with
-        | some t => some (r.kind, t) | none => none),
-      envs.mapM (fun kv => match evalWord env kv.2 with
-        | some v => some (kv.1, v) | none => none), emb with
-    | some c, some as, some rs, some newEnv, _ =>
-      match embeddedEvents cwd (.simple cmd args redirs envs emb) with
-      | some pe => some (simpleEvents cwd c as rs ++ pe)
-      | none => none
-    | _, _, _, _, _ => none
+    match envs.mapM (fun kv => match evalWord env kv.2 with
+      | some v => some (kv.1, v) | none => none) with
+    | none => none
+    | some newEnv =>
+      let env' := newEnv ++ env
+      match evalWord env' cmd, args.mapM (evalWord env'),
+        redirs.mapM (fun r => match evalWord env' r.target with
+          | some t => some (r.kind, t) | none => none), emb with
+      | some c, some as, some rs, _ =>
+        match embeddedEvents cwd (.simple cmd args redirs envs emb) with
+        | some pe => some (simpleEvents cwd c as rs ++ pe)
+        | none => none
+      | _, _, _, _ => none
   | .pipe l r | .seq l r | .and l r | .or l r =>
     match evalSh env cwd l, evalSh env cwd r with
     | some t1, some t2 => some (t1 ++ t2)
     | _, _ => none
-  | .forIn _ items body =>
-    items.mapM (evalWord env) |>.bind fun _ =>
-      evalSh env cwd body
+  | .forIn v items body =>
+    let rec go (is : List Word) (acc : List OsEvent) : Option (List OsEvent) :=
+      match is with
+      | [] => some acc
+      | w :: ws =>
+        match evalWord env w with
+        | none => none
+        | some val =>
+          match evalSh ((v, val) :: env.filter (fun kv => kv.1 != v)) cwd body with
+          | some t => go ws (acc ++ t)
+          | none => none
+    go items []
   | .ifElse _ t e =>
     match evalSh env cwd t, evalSh env cwd e with
     | some tt, some te => some (tt ++ te)
