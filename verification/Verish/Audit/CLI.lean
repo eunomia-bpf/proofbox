@@ -54,12 +54,14 @@ def parsePathSet (cwd : NormPath) (l : List String) (under : Bool := false) : Pa
 
 /-- Parse a policy object. -/
 def parsePolicy (cwd : NormPath) (j : Json) : Policy :=
+  let envSecret := (J.strs j "secret_env").foldl (fun (acc : PathSet) k =>
+    .union acc (.single ["__env__", k])) .empty
   { reads := parsePathSet cwd (J.strs j "read_allow") true
     writes := parsePathSet cwd (J.strs j "write_allow") true
     deletes := parsePathSet cwd (J.strs j "delete_allow") true
     net := J.strs j "net_allow"
     execs := []
-    secretReads := parsePathSet cwd (J.strs j "secret_paths") true
+    secretReads := PathSet.union (parsePathSet cwd (J.strs j "secret_paths") true) envSecret
     allowSecretToStdout := J.bool? j "allow_secret_to_stdout" false
     allowSecretToNet := J.bool? j "allow_secret_to_net" false }
 
@@ -174,8 +176,20 @@ partial def parseShAst (j : Json) : Option Sh.ShAst :=
           | some t => some { kind := parseRedirKind (J.str? r "kind" |>.getD "out"), target := t }
           | none => none
         | _ => []
+      let envs := match J.field? j "env_assigns" with
+        | some (.arr es) => es.toList.filterMap fun e =>
+          match e with
+          | .arr a =>
+            match a.toList with
+            | [nameJ, wordJ] =>
+              match nameJ.getStr?.toOption, parseWord wordJ with
+              | some nm, some w => some (nm, w)
+              | _, _ => none
+            | _ => none
+          | _ => none
+        | _ => []
       let emb := J.field? j "embedded_py" >>= parsePyAst
-      some (.simple cmd args redirs [] emb)
+      some (.simple cmd args redirs envs emb)
   | some "pipe" => bin j (fun l r => .pipe l r)
   | some "seq" => bin j (fun l r => .seq l r)
   | some "and" => bin j (fun l r => .and l r)
