@@ -44,9 +44,11 @@ to supply a file or `replay records.jsonl` to check a batch without running it.
 ## Measurements
 
 The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
-The [initial results](docs/results.md) include frontend refusal reasons and
-host timings. Proof coverage and successful checked execution latency
-remain unmeasured until a compatible checker is available.
+With Git history queries and awk reports included, the frontend now parses
+347 inputs per policy, up from 280. It rejects the other 191. The
+[latest run](docs/results.md) had no checker installed, so all inputs
+returned `OPAQUE`. Proof coverage and successful checked execution
+latency remain unmeasured.
 
 ## References
 

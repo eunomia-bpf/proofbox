@@ -24,9 +24,9 @@ assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
 word splitting or pathname expansion.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
-a single supported print, delete, or substitution script. `awk` accepts
-specific print programs, `find` accepts a small set of predicates and
-`git` accepts selected queries. These forms still require checker support.
+a single supported print, delete, or substitution script. `find` accepts a
+small set of predicates. Git and awk accept the queries described below.
+These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
@@ -35,6 +35,29 @@ names and literals, addition, printing, file operations, environment reads,
 and a few pure calls. It rejects general attribute access, reflection,
 dynamic code, unknown calls and unsupported control flow. Source inputs
 are limited to 64 KiB each. The parsers also bound tokens and nesting.
+
+### Git and awk reports
+
+Both parsers require literal arguments and preserve their order in the
+shell IR. The frontend never consults repository history or reads the
+awk input files to parse a query. Neither utility has a native execution
+path, even when a checker approves the request.
+
+- [Git](../src/frontend/specs/git.rs) accepts selected status, file list,
+  revision and history queries. For example, `git log -1 --format=%cs -- docs`
+  requests the last commit date for a path. Log formats support space-separated
+  fields drawn from `%h`, `%H`, `%cs` and `%s`. Diff summaries accept two
+  revision names or a three-dot range, with optional path filters after
+  `--`. The staged form is limited to `git diff --cached --name-only` and
+  optional path filters. The parser checks syntax only. It does not resolve
+  revisions, inspect Git configuration or authorize a host Git process.
+- [awk](../src/frontend/specs/awk.rs) accepts a record or numbered field
+  print, a count, a field sum or a maximum line length. An aggregate needs
+  a matching final print, as in `awk 'NF {n++} END {print n}' data`.
+  Counts, sums and prints may select nonempty records with `NF` or skip
+  initial records with a numeric `NR > 1` style condition. The first
+  argument is always the program. Options, assignment operands and extra
+  actions are opaque.
 
 ## Native operations
 

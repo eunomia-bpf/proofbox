@@ -34,10 +34,22 @@ lockfile with the measurement. The runner writes Markdown to stdout and
 the evidence directory. Only `--write-results` also replaces
 [the results page](results.md).
 
-The [2026-12-31 sample](../benchmarks/measurements/2026-12-31.json)
-was recorded at bfb7fc3 with the Rust 1.98.1 release build and no
-installed checker. It includes every timing sample in nanoseconds,
-warmups first. Tool versions and the CLI digest appear in the report.
+### Frontend comparison
+
+The two runs on 2026-12-31 used Rust 1.98.1 release builds, the same
+dependency lockfile, identical corpus and policy digests, and no installed
+checker. Both files include every timing sample in nanoseconds, warmups
+first. Tool versions and the CLI digest appear in the report.
+
+| Revision and measurements | Git refusals | awk refusals | All frontend refusals | Requests needing a checker |
+| --- | ---: | ---: | ---: | ---: |
+| [bfb7fc3](../benchmarks/measurements/2026-12-31.json) | 57 | 30 | 258 | 280 |
+| [3b41007](../benchmarks/measurements/2026-12-31-queries.json) | 15 | 5 | 191 | 347 |
+
+Counts are per policy across all 538 inputs. The 67 changes were confined
+to shell queries, including repeated reports for different files. Python
+and mixed inputs produced identical reports across revisions. Every
+request that needed a checker still returned OPAQUE.
 
 ## Counting decisions
 
