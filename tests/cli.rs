@@ -120,6 +120,83 @@ done"#,
 }
 
 #[test]
+fn json_tool_preserves_the_file_read_and_shell_output() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = "data/team's report.json";
+    let tree = f.ast("sh", &format!(r#"python3 -m json.tool "{file}" > out/log"#))?;
+    assert_eq!(
+        tree,
+        json!({
+            "op":"simple", "cmd":{"lit":"python3"},
+            "args":[{"lit":"-m"},{"lit":"json.tool"},{"lit":file}],
+            "redirects":[{"kind":"out","target":{"lit":"out/log"}}],
+            "env_assigns":[],
+            "embedded_py":{"stmts":[
+                {"op":"import","module":"json.tool","names":[]},
+                {"op":"expr","expr":{"e":"stdout","val":{"e":"call_pure","args":[
+                    {"e":"open","mode":"r","path":{"e":"lit_str","v":file}}
+                ]}}}
+            ]}
+        })
+    );
+    let pipe = f.ast("sh", "python3 -m json.tool .env | wc -l >> out/log")?;
+    assert_eq!(pipe["op"], "pipe");
+    let read = &pipe["left"]["embedded_py"]["stmts"][1]["expr"]["val"]["args"][0];
+    assert_eq!(read["path"]["v"], ".env");
+    assert_eq!(pipe["right"]["redirects"][0]["kind"], "append");
+    assert!(!f.0.path().join("out/log").exists());
+    Ok(())
+}
+
+#[test]
+fn json_tool_requires_one_literal_input_and_no_options() -> Result<()> {
+    let f = Fixture::new()?;
+    for args in [
+        "json.tool",
+        "json.tool -",
+        "json.tool ''",
+        "json.tool --help",
+        "json.tool --compact data",
+        "json.tool data --indent 2",
+        "json.tool data report",
+        "json.tool $file",
+        "json.tool \"dir/$file\"",
+        "json.tool /data",
+        "json.tool dir/../data",
+        "json.tool dir/",
+        "json.tool 'two\nlines'",
+        "json data",
+        "other.tool data",
+    ] {
+        let source = format!("python3 -m {args} | wc -l");
+        assert_eq!(f.ast("sh", &source)?["op"], "opaque", "{source}");
+    }
+    assert_eq!(f.ast("py", "import json.tool")?["stmts"][0]["op"], "opaque");
+    Ok(())
+}
+
+#[test]
+fn json_tool_stops_before_native_output_even_after_approval() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "{}")?;
+    for code in [
+        "python3 -m json.tool data > out/log",
+        "python3 -m json.tool data | wc -l > out/log",
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr)?.trim(),
+            "Error: unsupported native Python statement"
+        );
+        assert!(out.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn unsupported_constructs_are_opaque() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
