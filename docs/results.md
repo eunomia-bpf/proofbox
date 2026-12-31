@@ -54,7 +54,24 @@ The positive process control used direct echo.
 Only unsupported syntax was measured. Cases requiring a successful
 checked run were skipped. The separate protocol fixture is excluded.
 
-## Wall-clock latency
+## CSV and TSV replay
+
+The [release measurement at 48e7f86](../benchmarks/measurements/2026-12-31-csv.json)
+uses the same lockfile, traces and policies as the reference build above.
+The frontend parsed **384 of 538 inputs per policy**, up from 380. It
+accepted 72 of 119 Python scripts, 30 of 47 mixed commands and 282 of
+372 shell commands. The only changes were Python rows 88–90 and mixed
+row 39. These reports collect rows, sum a field, select a maximum or
+display the first record.
+
+All 1,614 decisions were OPAQUE. The frontend refused 462 pairs and
+1,152 reached the missing checker. The 34 benign refusals passed with
+two updated cases covering an aliased import and a multi-character
+delimiter. No proof coverage or checked execution time was available.
+Median launch times were 1.822 ms for direct echo, 5.134 ms with
+bubblewrap and 7.260 ms with strace.
+
+## Wall-clock latency of the reference build
 
 5 warmups and 50 measured launches per available command.
 Successful executions printed the same line. Times include process startup.

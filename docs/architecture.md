@@ -99,3 +99,26 @@ stage's exit code. Analysis covers more operations than native lowering,
 including control flow, variables, and environment assignments. There is
 no general shell invocation. The executor never evaluates the source text
 as a Python program.
+
+## CSV and TSV reports
+
+Consider a script that computes a total from a table.
+
+```python
+import csv
+rows = csv.DictReader(open("out/metrics.tsv"), delimiter="\t")
+print(sum(int(row["bytes"]) for row in rows))
+```
+
+The frontend records the file read, the tab delimiter and the assignment.
+The sum depends on `rows`. The same rule applies to
+`max(rows, key=lambda row: int(row["bytes"]))`. Both selectors require a
+literal string key on their own row. A filter, another iterator, a default
+parameter or a reference to another variable makes the program opaque.
+
+`csv.reader` and `csv.DictReader` take a direct `open` in default mode or
+`"r"` with an optional single-character literal `delimiter` on the reader.
+The result can also be collected with `list` directly around the reader.
+Analysis builds the [request](ir-schema.md#python) without opening the
+input or importing Python modules. It does not check the table layout,
+field names or numeric conversions. These reports have no native lowering.

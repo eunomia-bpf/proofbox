@@ -47,6 +47,14 @@ of `in`, `out` or `append` and a `target` word.
 
 A tree is an object with a `stmts` array. Each statement has an `op` tag.
 
+For a [CSV report](architecture.md#csv-and-tsv-reports), `import csv`
+produces an import with an empty names list. Both readers produce
+`call_pure` with the read-only `open` first and the optional `lit_str`
+delimiter second. Collecting the reader adds an outer `call_pure`.
+A numeric field sum or maximum over a named iterable has one `var`
+argument to `call_pure`. The local row is bound inside the selector.
+Only the iterable can contribute effects or taint to that reduction.
+
 | Statement | Other fields |
 | --- | --- |
 | `assign` | `var` name and `expr` expression |

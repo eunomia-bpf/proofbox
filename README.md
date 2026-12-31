@@ -41,6 +41,18 @@ target/debug/verish run --policy "$sample/policy.yaml" \
 plan. `VIOLATION` and `OPAQUE` stop execution. Use `--file script.py --lang py`
 to supply a file or `replay records.jsonl` to check a batch without running it.
 
+### Inspect CSV and TSV reports
+
+```sh
+target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
+  --lang py -c 'import csv; print(list(csv.reader(open("data.csv")))[0])'
+```
+
+The [CSV frontend](docs/architecture.md#csv-and-tsv-reports) retains the
+file read for analysis. Native execution remains disabled for these reports.
+The [CSV replay](docs/results.md#csv-and-tsv-replay) parsed 384 of 538
+inputs per policy, four more than the reference build measured below.
+
 ## Measurements
 
 The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
