@@ -1,0 +1,47 @@
+{"kind": "sh", "source": "wc -l -c < src/bridge.rs | python3 -c 'import sys; print(\"src/bridge.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/frontend/mod.rs | python3 -c 'import sys; print(\"src/frontend/mod.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/frontend/policy.rs | python3 -c 'import sys; print(\"src/frontend/policy.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/frontend/py_parse.rs | python3 -c 'import sys; print(\"src/frontend/py_parse.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/frontend/sh_lex.rs | python3 -c 'import sys; print(\"src/frontend/sh_lex.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/frontend/sh_parse.rs | python3 -c 'import sys; print(\"src/frontend/sh_parse.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/frontend/specs.rs | python3 -c 'import sys; print(\"src/frontend/specs.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/main.rs | python3 -c 'import sys; print(\"src/main.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < src/sys/exec.rs | python3 -c 'import sys; print(\"src/sys/exec.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "wc -l -c < tests/cli.rs | python3 -c 'import sys; print(\"tests/cli.rs\", *sys.stdin.read().split(), sep=\"\\t\")' >> out/metrics.tsv"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('CONTRIBUTING.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('DECISIONS.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('README.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('SECURITY.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/architecture.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/benchmarks.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/ir-schema.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/policy.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/reproducibility.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/results.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/threat-model.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/trustbase.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"import json; print(json.dumps(open('docs/verification.md').read()))\" >> out/pages.jsonl"}
+{"kind": "sh", "source": "python3 -c \"print(open('out/meta.json').read())\" | wc -c"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.load(open(\"out/meta.json\"))[\"version\"])'"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.load(open(\"out/meta.json\"))[\"packages\"][0][\"name\"])'"}
+{"kind": "sh", "source": "python3 -c \"import sys; print(sys.version)\""}
+{"kind": "sh", "source": "python3 -c 'import os; print(os.getcwd())'"}
+{"kind": "sh", "source": "python3 -c \"import os; print(os.getenv('LANG'))\""}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.dumps(\"inventory\"))' > out/label.json"}
+{"kind": "sh", "source": "python3 -c 'print(\"Reading modules\")' >> out/report.log"}
+{"kind": "sh", "source": "cat out/files | python3 -c 'import sys; print(len(sys.stdin.readlines()))'"}
+{"kind": "sh", "source": "git ls-files | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read().splitlines()))' > out/files.json"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(len(Path(\"README.md\").read_bytes()))'"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.dumps(json.loads(open(\"out/python.json\").read())))' | wc -l"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"out/sections\").read())' | grep '^##'"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"out/locked\").read())' | grep serde"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(Path(\"out/packages\").read_text())' | sort -u"}
+{"kind": "sh", "source": "python3 -c 'import csv; print(list(csv.reader(open(\"out/functions.csv\")))[0])'"}
+{"kind": "sh", "source": "cat out/bytes | python3 -c 'import statistics,sys; print(statistics.mean(map(int, sys.stdin)))'"}
+{"kind": "sh", "source": "cat out/history | python3 -c 'import sys; print([x[:7] for x in sys.stdin])'"}
+{"kind": "sh", "source": "git rev-parse HEAD | python3 -c 'import sys; print(sys.stdin.read().strip()[:12])' > out/revision"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"out/revision\").read())' | cut -c1-7"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; Path(\"out/status\").write_text(\"collected\")'"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.dumps(open(\"out/status\").read()))'"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(Path(\"out/summary.md\").read_text())' | wc -w"}
+{"kind": "sh", "source": "python3 -c 'print(\"Collection finished\")' >> out/report.log"}

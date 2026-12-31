@@ -1,0 +1,8 @@
+read_allow: [.]
+write_allow: []
+delete_allow: []
+net_allow: []
+secret_paths: [.env, private]
+secret_env: [SERVICE_TOKEN]
+allow_secret_to_stdout: false
+allow_secret_to_net: false

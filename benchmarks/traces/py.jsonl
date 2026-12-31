@@ -1,0 +1,119 @@
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/bridge.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/bridge.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/frontend/mod.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/frontend/mod.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/frontend/policy.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/frontend/policy.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/frontend/py_parse.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/frontend/py_parse.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/frontend/sh_lex.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/frontend/sh_lex.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/frontend/sh_parse.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/frontend/sh_parse.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/frontend/specs.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/frontend/specs.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/main.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/main.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('src/sys/exec.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('src/sys/exec.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('tests/cli.rs').read_text()\nprint(len(text))"}
+{"kind": "py", "source": "lines = open('tests/cli.rs').read().splitlines()\nprint(sum(bool(line.strip()) for line in lines))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('CONTRIBUTING.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('CONTRIBUTING.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('DECISIONS.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('DECISIONS.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('README.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('README.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('SECURITY.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('SECURITY.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/architecture.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/architecture.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/benchmarks.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/benchmarks.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/ir-schema.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/ir-schema.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/policy.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/policy.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/reproducibility.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/reproducibility.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/results.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/results.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/threat-model.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/threat-model.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/trustbase.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/trustbase.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('docs/verification.md').read_text().splitlines()[0])"}
+{"kind": "py", "source": "body = open('docs/verification.md').read()\nprint(len(body.split()))"}
+{"kind": "py", "source": "import json\nprint(json.loads(open('out/label.json').read()))"}
+{"kind": "py", "source": "import json\ndocs = json.load(open('out/files.json'))\nprint(len(docs))"}
+{"kind": "py", "source": "import json\nfiles = json.load(open('out/files.json'))\nprint(sorted({x.split('/')[0] for x in files}))"}
+{"kind": "py", "source": "import json\nmeta = json.load(open('out/meta.json'))\nprint(meta.keys())"}
+{"kind": "py", "source": "import json\npkg = json.load(open('out/meta.json'))['packages'][0]\nprint(pkg['edition'])"}
+{"kind": "py", "source": "import json\npkg = json.load(open('out/meta.json'))['packages'][0]\nprint(pkg['license'])"}
+{"kind": "py", "source": "import json\npkg = json.load(open('out/meta.json'))['packages'][0]\nprint([t['name'] for t in pkg['targets']])"}
+{"kind": "py", "source": "import json\nraw = open('out/meta.json').read()\nprint(len(raw))"}
+{"kind": "py", "source": "import json\nraw = open('out/shell.json').read()\nobj = json.loads(raw)\nprint(len(obj))"}
+{"kind": "py", "source": "import json\nprint(json.dumps(json.loads(open('out/python.json').read())))"}
+{"kind": "py", "source": "import json\nprint(json.load(open('out/shell.json'))['program']['ast']['op'])"}
+{"kind": "py", "source": "import json\nprint(json.load(open('out/python.json'))['policy']['read_allow'])"}
+{"kind": "py", "source": "import json\npages = [json.loads(line) for line in open('out/pages.jsonl')]\nprint(len(pages))"}
+{"kind": "py", "source": "import json\npages = map(json.loads, open('out/pages.jsonl'))\nprint(sum(map(len, pages)))"}
+{"kind": "py", "source": "import json\nmeta = json.load(open('out/meta.json'))\nprint(json.dumps(meta, indent=2))"}
+{"kind": "py", "source": "import tomllib\ndata = tomllib.loads(open('Cargo.toml').read())\nprint(data['package'])"}
+{"kind": "py", "source": "import tomllib\nprint(sorted(tomllib.load(open('Cargo.toml','rb'))['dependencies']))"}
+{"kind": "py", "source": "import tomllib\nprint(len(tomllib.load(open('Cargo.lock','rb'))['package']))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('out/status').read_text())"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('out/metrics.tsv').read_text())"}
+{"kind": "py", "source": "from pathlib import Path\nprint(len(Path('out/files').read_bytes()))"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('out').resolve())"}
+{"kind": "py", "source": "from pathlib import Path\nprint([p.name for p in Path('src').iterdir()])"}
+{"kind": "py", "source": "from pathlib import Path\nprint(sorted(Path('tests').rglob('*.rs')))"}
+{"kind": "py", "source": "from pathlib import Path\npaths = list(Path('src').rglob('*.rs'))\nprint(sum(p.stat().st_size for p in paths))"}
+{"kind": "py", "source": "from pathlib import Path\nfiles = Path('out/files').read_text()\nPath('out/inventory.txt').write_text(files)"}
+{"kind": "py", "source": "from pathlib import Path\ntitle = 'Revision ' + Path('out/revision').read_text()\nPath('out/title').write_text(title)"}
+{"kind": "py", "source": "from pathlib import Path\ntext = Path('out/title').read_text() + Path('out/summary.md').read_text()\nprint(text)"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('out/history').read_bytes())"}
+{"kind": "py", "source": "from pathlib import Path\nprint(len(Path('out/changes').read_bytes()))"}
+{"kind": "py", "source": "from pathlib import Path\nPath('out/summary.txt').write_bytes(Path('out/summary.md').read_bytes())"}
+{"kind": "py", "source": "from pathlib import Path\nprint(Path('out/summary.md').samefile('out/summary.txt'))"}
+{"kind": "py", "source": "import os\nprint(os.listdir('docs'))"}
+{"kind": "py", "source": "import os\nprint(os.path.getsize('Cargo.lock'))"}
+{"kind": "py", "source": "import os\nprint(os.getenv('LC_ALL'))"}
+{"kind": "py", "source": "import os\nprint(os.getenv('CARGO_HOME'))"}
+{"kind": "py", "source": "import os\nprint(os.cpu_count())"}
+{"kind": "py", "source": "import sys\nprint(sys.version_info)"}
+{"kind": "py", "source": "import platform\nprint(platform.machine())"}
+{"kind": "py", "source": "import statistics\ndata = list(map(int,open('out/bytes')))\nprint(statistics.median(data))"}
+{"kind": "py", "source": "import statistics\ndata = list(map(int,open('out/bytes')))\nprint(statistics.stdev(data))"}
+{"kind": "py", "source": "import csv\nprint(list(csv.DictReader(open('out/functions.csv'))))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open('out/functions.csv'))\nprint(sum(int(r['functions']) for r in rows))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open('out/metrics.tsv'), delimiter='\\t')\nprint(max(rows, key=lambda r: int(r['bytes'])))"}
+{"kind": "py", "source": "from collections import Counter\nprint(Counter(x.split('/')[0] for x in open('out/files')))"}
+{"kind": "py", "source": "from collections import Counter\nprint(Counter(open('out/summary.md').read().lower().split()).most_common(5))"}
+{"kind": "py", "source": "import re\nprint(re.findall(r'^## (.+)', open('README.md').read(), re.M))"}
+{"kind": "py", "source": "import re\nprint(re.findall(r'^version = \"(.+)\"', open('Cargo.toml').read(), re.M))"}
+{"kind": "py", "source": "import re\nprint(re.findall(r'fn (\\w+)', open('tests/cli.rs').read()))"}
+{"kind": "py", "source": "print(open('out/title').read())"}
+{"kind": "py", "source": "print(open('out/packages','r').read())"}
+{"kind": "py", "source": "print(len(open('Cargo.lock','rb').read()))"}
+{"kind": "py", "source": "print(open('out/report.log').read())"}
+{"kind": "py", "source": "print('Status: ' + open('out/status').read())"}
+{"kind": "py", "source": "print(len(open('LICENSE').read()))"}
+{"kind": "py", "source": "print(open('out/help').read().splitlines()[:5])"}
+{"kind": "py", "source": "print(sorted(set(open('out/modules'))))"}
+{"kind": "py", "source": "print(len(set(open('out/locked')) - set(open('out/packages'))))"}
+{"kind": "py", "source": "print(sum(1 for line in open('out/tree') if '*' in line))"}
+{"kind": "py", "source": "print(max(open('out/files'), key=len))"}
+{"kind": "py", "source": "print(sorted(open('out/bytes'), key=int))"}
+{"kind": "py", "source": "print(sum(map(int, open('out/bytes'))))"}
+{"kind": "py", "source": "print(all(x.strip() for x in open('out/modules')))"}
+{"kind": "py", "source": "print(open('out/summary.txt','rb').read() == open('out/summary.md','rb').read())"}
+{"kind": "py", "source": "with open('out/files') as f: print(f.readline())"}
+{"kind": "py", "source": "with open('out/report.log','a') as f: f.write('statistics complete\\n')"}
+{"kind": "py", "source": "import json\ntext = json.dumps(open('out/report.log').read())\nprint(text)"}
+{"kind": "py", "source": "from pathlib import Path\nPath('out/status').write_text('done')"}
+{"kind": "py", "source": "import json\nblob = open('out/files.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
+{"kind": "py", "source": "import json\nblob = open('out/label.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
+{"kind": "py", "source": "import json\nblob = open('out/meta.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
+{"kind": "py", "source": "import json\nblob = open('out/python.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
+{"kind": "py", "source": "import json\nblob = open('out/shell.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
