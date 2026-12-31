@@ -46,7 +46,7 @@ first. Tool versions and the CLI digest appear in the report.
 | [bfb7fc3](../benchmarks/measurements/2026-12-31.json) | 157 | 81 | 20 | 258 | 280 |
 | [3b41007](../benchmarks/measurements/2026-12-31-queries.json) | 90 | 81 | 20 | 191 | 347 |
 | [eac50be](../benchmarks/measurements/2026-12-31-python.json) | 90 | 50 | 18 | 158 | 380 |
-| [fa5f367](../benchmarks/measurements/2026-12-31-lines.json) | 90 | 38 | 18 | 146 | 392 |
+| [5c1e579](../benchmarks/measurements/2026-12-31-lines.json) | 90 | 38 | 18 | 146 | 392 |
 
 Counts are per policy across all 538 inputs. The first change added
 42 Git and 25 awk queries. The next added 26 text reports over 13 files
