@@ -2,6 +2,26 @@
 
 2026-12-31 UTC on Linux 6.8.0-124-generic x86_64, Python 3.13.5,
 bubblewrap 0.12.0, strace 6.13.
+
+## JSON formatter replay
+
+The [release at 9230e09](../benchmarks/measurements/2026-12-31-json-tool.json)
+used the same lockfile, inputs and policies as the
+[text and JSON baseline](../benchmarks/measurements/2026-12-31-python.json).
+Adding `python3 -m json.tool FILE` raised the number of shell inputs
+parsed per policy from 282 to **288 of 372**. All six new requests retained
+the input file, stdout dependency and output redirect. Three other Python
+invocations stayed opaque with a more general argument diagnostic.
+Every other report matched the baseline.
+
+In this isolated run, 386 of 538 inputs per policy reached the checker
+boundary. The checker was absent, so all 1,614 verdicts were OPAQUE.
+All 34 benign refusal observations passed. Median echo launch times were
+1.744 ms native, 4.842 ms under bubblewrap and 6.623 ms under strace.
+Proof coverage and successful checked execution latency remain unmeasured.
+
+## Baseline build
+
 See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).
 
 CLI SHA-256 `d2de16ac560bc6989136af9b277fb9768367246ab20c33a5a4ecd2847129031c`

@@ -47,8 +47,14 @@ The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
 With Python text and JSON reports included, the frontend now parses
 380 inputs per policy, up from 347. It rejects the other 158. The
 [latest run](docs/results.md) had no checker installed, so all inputs
-returned `OPAQUE`. Proof coverage and successful checked execution
-latency remain unmeasured.
+returned `OPAQUE` in that reference build.
+
+### JSON formatter
+
+An [isolated replay](docs/results.md#json-formatter-replay) with support
+for `python3 -m json.tool FILE` parsed 386 of 538 inputs per policy,
+including six additional shell reports. This form supports analysis only.
+Proof coverage and successful checked execution latency remain unmeasured.
 
 ## References
 

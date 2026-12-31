@@ -43,6 +43,14 @@ of `in`, `out` or `append` and a `target` word.
 | `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
 | `opaque` | `reason` text |
 
+For `python3 -m json.tool FILE`, the shell node retains the three literal
+arguments and any redirects. Its `embedded_py` tree contains an import of
+`json.tool` with empty `names`, followed by an expression statement for
+`stdout(call_pure([open(FILE, "r")]))`. The path is a `lit_str` copied
+from the third argument. The checker must account for the file read and
+carry its taint through formatting to the shell's output destination,
+or return OPAQUE.
+
 ## Python
 
 A tree is an object with a `stmts` array. Each statement has an `op` tag.
