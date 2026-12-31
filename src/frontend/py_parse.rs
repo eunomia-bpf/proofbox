@@ -129,7 +129,7 @@ pub fn parse(source: &str) -> Python {
     Python { stmts }
 }
 
-const MODULES: &[&str] = &["csv", "json", "os", "re", "statistics", "tomllib"];
+const MODULES: &[&str] = &["ast", "csv", "json", "os", "re", "statistics", "tomllib"];
 
 fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr {
@@ -151,8 +151,23 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     // Keep fixed calls unambiguous in every binding context, including
     // comprehension targets and selector parameters.
     const RESERVED: &[&str] = &[
-        "Path", "all", "any", "bool", "float", "int", "len", "list", "map", "max", "open", "print",
-        "set", "sorted", "str", "sum",
+        "Path",
+        "all",
+        "any",
+        "bool",
+        "float",
+        "int",
+        "isinstance",
+        "len",
+        "list",
+        "map",
+        "max",
+        "open",
+        "print",
+        "set",
+        "sorted",
+        "str",
+        "sum",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -470,7 +485,7 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         ("tomllib", "load", [input]) => Ok(Value::CallPure {
             args: vec![read_open(input, &["rb"])?],
         }),
-        ("tomllib", "loads", [text]) => Ok(Value::CallPure {
+        ("ast", "parse", [text]) | ("tomllib", "loads", [text]) => Ok(Value::CallPure {
             args: vec![report_text(text)?],
         }),
         ("re", "findall", [pattern, text, flags @ ..]) => findall(pattern, text, flags),

@@ -107,7 +107,10 @@ class Controls(unittest.TestCase):
                 pairs = 'print(open("data").read().count("~~~") // 2)'
                 distinct = ('import json\nrows = map(json.loads, open("data"))\n'
                             'print(len(set(row["source"] for row in rows)))')
-                for source in (QUERY, columns, offset, pairs, distinct):
+                functions = ('import ast\ntree = ast.parse(open("data").read())\n'
+                             'print([node.name for node in ast.walk(tree) '
+                             'if isinstance(node, ast.FunctionDef)])')
+                for source in (QUERY, columns, offset, pairs, distinct, functions):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
@@ -135,7 +138,7 @@ class Controls(unittest.TestCase):
                 self.assertEqual(results["write-only"][name], "VIOLATION")
         self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
         self.assertNotIn("csv", CASES)
-        for name in ("columns", "offset", "pairs", "distinct"):
+        for name in ("columns", "offset", "pairs", "distinct", "functions"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

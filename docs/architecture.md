@@ -117,7 +117,7 @@ and separate redirects. Neither utility runs through `verish run`.
 
 Standalone Python and literal `python3 -c` scripts share a parser. It
 recognizes simple assignments, expressions, file operations, environment
-reads and printing. Use one unaliased import per statement from `csv`,
+reads and printing. Use one unaliased import per statement from `ast`, `csv`,
 `json`, `os`, `re`, `statistics` or `tomllib`, or use
 `from pathlib import Path`. Assignments, loop variables and selector
 parameters cannot shadow these names or the builtins used by the grammar.
@@ -147,6 +147,23 @@ The frontend keeps every column in a single [stdout expression](ir-schema.md#pur
 A computed label, argument unpacking, a variable separator or a `file`
 keyword makes a multi-value print opaque. Even a report containing
 only literal columns has no native lowering.
+
+### Python function names
+
+This report lists synchronous function definitions, including nested ones.
+
+```python
+import ast
+tree = ast.parse(open("benchmarks/report.py").read())
+print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])
+```
+
+`ast.parse` takes one text input. The traversal takes one named tree.
+The list comprehension must have one synchronous clause and exactly the
+type test shown above. The projection and test must refer to the same
+local item. Other filters, independent attribute lookups and standalone
+`ast.walk` or `isinstance` calls remain opaque. The frontend records the
+input dependency without reading the source file or executing Python.
 
 ### Python TOML and text search reports
 

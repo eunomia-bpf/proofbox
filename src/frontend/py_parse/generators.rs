@@ -109,11 +109,11 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
     let [clause] = list.generators.as_slice() else {
         bail!("expected one projection clause")
     };
-    ensure!(
-        !clause.is_async && clause.ifs.is_empty(),
-        "unsupported projection clause"
-    );
+    ensure!(!clause.is_async, "unsupported projection clause");
     let item = name(&clause.target)?;
+    if !clause.ifs.is_empty() {
+        return function_names(item, &list.elt, clause);
+    }
     let subject = match list.elt.as_ref() {
         Expr::Call(call)
             if let Expr::Attribute(attr) = call.func.as_ref()
@@ -134,4 +134,40 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
         "unsupported projection input"
     );
     Ok(Value::CallPure { args: vec![input] })
+}
+
+fn attribute(expr: &Expr, owner: &str, field: &str) -> bool {
+    matches!(expr, Expr::Attribute(attr)
+        if attr.attr.as_str() == field && name(&attr.value).ok() == Some(owner))
+}
+
+// Only this closed projection may discard its filter. Both uses of the
+// node must refer to the comprehension target, leaving one tree dependency.
+fn function_names(item: &str, body: &Expr, clause: &ast::Comprehension) -> Result<Value> {
+    let [Expr::Call(test)] = clause.ifs.as_slice() else {
+        bail!("unsupported projection clause")
+    };
+    ensure!(
+        attribute(body, item, "name")
+            && name(&test.func)? == "isinstance"
+            && test.keywords.is_empty()
+            && matches!(test.args.as_slice(), [node, class]
+                if name(node)? == item && attribute(class, "ast", "FunctionDef")),
+        "expected a local function name and type test"
+    );
+    let Expr::Call(walk) = &clause.iter else {
+        bail!("expected a syntax tree traversal")
+    };
+    let [tree] = walk.args.as_slice() else {
+        bail!("expected one syntax tree")
+    };
+    ensure!(
+        attribute(&walk.func, "ast", "walk") && walk.keywords.is_empty(),
+        "unsupported syntax tree traversal"
+    );
+    Ok(Value::CallPure {
+        args: vec![Value::Var {
+            name: name(tree)?.to_owned(),
+        }],
+    })
 }

@@ -886,3 +886,76 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn function_name_reports_retain_source_and_tree_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for (input, dependency) in [
+        (
+            r#"open("data").read()"#,
+            json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}),
+        ),
+        ("source", json!({"e":"var","name":"source"})),
+    ] {
+        let code = format!(
+            "import ast\nmodule = ast.parse({input})\nprint([n.name for n in ast.walk(module) if isinstance(n, ast.FunctionDef)])"
+        );
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree,
+            json!({"stmts":[
+                {"op":"import","module":"ast","names":[]},
+                {"op":"assign","var":"module","expr":{"e":"call_pure","args":[dependency]}},
+                {"op":"expr","expr":{"e":"stdout","val":{
+                    "e":"call_pure","args":[{"e":"var","name":"module"}]
+                }}}
+            ]})
+        );
+        let shell = f.ast("sh", &format!("python3 -c '{code}' > out/names"))?;
+        assert_eq!(shell["embedded_py"], tree);
+        assert_eq!(
+            shell["redirects"],
+            json!([{"kind":"out","target":{"lit":"out/names"}}])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "ast = other",
+        "isinstance = other",
+        "ast.parse(text, mode=mode)",
+        "ast.parse(text, filename)",
+        r#"ast.parse(open("data", "rb").read())"#,
+        "ast.walk(tree)",
+        "node.name",
+        "isinstance(node, ast.FunctionDef)",
+        "[n.name for n in ast.walk(t)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) if flag]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) for x in other]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef, extra)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef, x=arg)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, other.FunctionDef)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.ClassDef)]",
+        "[n.name for n in ast.walk(t) if isinstance(other, ast.FunctionDef)]",
+        "[other.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef)]",
+        "[n.body for n in ast.walk(t) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in other.walk(t) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in ast.walk(t, extra) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in ast.walk(t, x=arg) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in ast.walk(load()) if isinstance(n, ast.FunctionDef)]",
+        "[ast.name for ast in ast.walk(t) if isinstance(ast, ast.FunctionDef)]",
+    ] {
+        let source = format!("import ast\n{expr}");
+        let py = f.ast("py", &source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2, "{expr}");
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
+        assert_eq!(shell["op"], "opaque", "{expr}");
+    }
+    Ok(())
+}

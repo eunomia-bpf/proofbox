@@ -46,7 +46,7 @@ and additional reports. Four records compare standalone Python with
 the same source inside `python3 -c`. The CSV report reads `data`, selects
 the count column, sorts it numerically and prints JSON.
 
-Four more Python reports use the same four comparisons each. The
+Five more Python reports use the same four comparisons each. The
 first places the read in the third print argument.
 
 ```python
@@ -79,6 +79,15 @@ depends on the file even though the output contains only a number.
 import json
 rows = map(json.loads, open("data"))
 print(len(set(row["source"] for row in rows)))
+```
+
+The function list depends on the source text through the assigned syntax
+tree. Even the names alone can disclose information about the source.
+
+```python
+import ast
+tree = ast.parse(open("data").read())
+print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])
 ```
 
 Each form must report the read when proved and reject the flow to stdout

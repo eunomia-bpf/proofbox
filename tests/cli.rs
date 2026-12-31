@@ -592,6 +592,7 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"print(sum("x" in r["source"] for r in rows))"#,
         r#"print(open("data").readline())"#,
         r#"print(open("data").read().count("~~~") // 2)"#,
+        r#"import ast; tree = ast.parse(open("data").read()); print([n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)])"#,
         r#"import statistics; print(statistics.median(samples[settings["warmups"]:]))"#,
         r#"import statistics; print(statistics.median(float(r[0]) for r in rows))"#,
         r#"print("rows", len(open("data").read()), sep=",")"#,

@@ -113,6 +113,8 @@ The table lists arguments in evaluation order for the
 | `json.load`, `tomllib.load` | The direct `open` expression, retaining the read mode |
 | `json.loads`, `tomllib.loads`, `json.dumps` | Input expression, then `lit_other` for an explicit JSON indent |
 | `re.findall` | Literal pattern, text expression, then `lit_other` for an explicit multiline flag |
+| `ast.parse` | Text expression, including any file read |
+| [Function names](architecture.md#python-function-names) | One `var` for the tree passed to `ast.walk` |
 | Substring count | Text expression, then the nonempty literal substring |
 | Floor division of a count | The nested count expression, then `lit_other` for the positive integer divisor |
 | `csv.reader`, `csv.DictReader` | Text `open`, then a `lit_str` for an explicit delimiter |
