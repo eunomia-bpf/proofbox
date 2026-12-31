@@ -19,6 +19,28 @@ open Verish.Py (PyAst runPy)
 def filesOf (args : List String) : List String :=
   args.filter (fun a => !a.startsWith "-")
 
+/-- Option value operands for grep/rg: skip the argument of `-e`/`-f`/`-m`/`-A`/`-B`/`-C`. -/
+def grepFiles (args : List String) : List String :=
+  let rec go : List String → List String
+    | [] => []
+    | a :: rest =>
+      if a == "-e" || a == "-f" || a == "-m" || a == "-A" || a == "-B" || a == "-C" then
+        match rest with | [] => [] | _ :: t => go t
+      else if a.startsWith "-" then go rest
+      else a :: go rest
+  go args
+
+/-- File operands for `head`/`tail`: skip the separate argument of `-n`/`-c`. -/
+def headTailFiles (args : List String) : List String :=
+  let rec go : List String → List String
+    | [] => []
+    | a :: rest =>
+      if a == "-n" || a == "-c" then
+        match rest with | [] => [] | _ :: t => go t
+      else if a.startsWith "-" then go rest
+      else a :: go rest
+  go args
+
 /-- Sed operands after option script flags. -/
 def sedFiles (args : List String) : List String :=
   (args.dropWhile (fun a => a == "-n" || a == "-e")).drop 1
@@ -35,10 +57,12 @@ def hostOf (u : String) : String :=
 def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "cat" | "head" | "tail" | "wc" | "cut" | "sort" | "uniq" =>
+  | "cat" | "wc" | "cut" | "sort" | "uniq" | "ls" =>
     files.map (fun a => .read (joinPath cwd a))
+  | "head" | "tail" =>
+    (headTailFiles args).map (fun a => .read (joinPath cwd a))
   | "grep" | "rg" =>
-    (files.drop 1).map (fun a => .read (joinPath cwd a))
+    (grepFiles args |>.drop 1).map (fun a => .read (joinPath cwd a))
   | "sed" =>
     let hasI := args.contains "-i"
     let rest := sedFiles args
