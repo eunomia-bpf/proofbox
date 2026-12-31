@@ -50,9 +50,28 @@ def sortOut (args : List String) : Option String :=
       else go rest
   go args
 
-/-- Sed operands after option script flags. -/
+/-- Sed file operands.  With `-e`/`-f` every remaining operand is a file;
+otherwise the first non-flag is the script. -/
 def sedFiles (args : List String) : List String :=
-  (args.dropWhile (fun a => a == "-n" || a == "-e")).drop 1
+  let rec go : List String → List String
+    | [] => []
+    | a :: rest =>
+      if a == "-e" || a == "-f" then
+        match rest with | [] => [] | _ :: t => go t
+      else if a.startsWith "-" then go rest
+      else rest.drop 1
+  let rest := operandsSkipping ["-e", "-f"] args
+  if args.contains "-e" || args.contains "-f" then
+    (let rec skip (l : List String) : List String :=
+      match l with
+      | [] => []
+      | a :: r =>
+        if a == "-e" || a == "-f" then
+          match r with | [] => [] | _ :: t => skip t
+        else if a.startsWith "-" then skip r
+        else a :: skip r
+    skip args)
+  else rest.drop 1
 
 /-- Awk file operands (after program). -/
 def awkFiles (args : List String) : List String :=
