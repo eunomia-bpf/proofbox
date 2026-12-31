@@ -56,6 +56,31 @@ literal string separator. Indexing requires a string or nonnegative
 integer literal. Slices and computed keys remain opaque. `json.load`
 requires a direct `open` with default mode, `"r"` or `"rb"`.
 
+### Python data reductions
+
+The frontend can track a file read through a sequence of operations
+on its lines, including a later use of an assigned value.
+
+```python
+import json
+import statistics
+
+pages = map(json.loads, open("pages.jsonl"))
+print(sum(map(len, pages)))
+data = list(map(int, open("counts")))
+print(statistics.median(data))
+print(statistics.stdev(data))
+print(max(open("names"), key=len))
+print(sorted(open("counts"), key=int))
+```
+
+The input can be a name, a direct text `open` in default or `"r"` mode,
+or a nested `map` or `list`. A map takes one iterable and a fixed
+function chosen from `int`, `len` and `json.loads`. The keyed forms of
+`max` and `sorted` accept only `key=int` or `key=len`. The other operations
+shown take a single data argument. Aliases, arbitrary callbacks, extra
+arguments and rebinding these functions or modules are opaque.
+
 These operations use [`call_pure`](ir-schema.md#python) to keep input
 effects visible to the checker. The frontend neither opens the named
 files nor evaluates the report. Native Python remains limited to a

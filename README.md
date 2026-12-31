@@ -25,6 +25,18 @@ target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
 `--emit-ir` prints the request without invoking the checker. Treat it as
 sensitive if the source contains private data.
 
+To inspect a Python sum without reading the input file, run
+
+```sh
+target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
+  --lang py -c 'print(sum(map(int, open("counts"))))'
+```
+
+This is one of the [data reductions](docs/architecture.md#python-data-reductions)
+supported for analysis only. In a [separate replay](docs/results.md#python-data-reductions),
+these operations raised the number of Python inputs parsed per policy
+from 69 to 75 of 119. The checker was unavailable for that run.
+
 ## Check and execute
 
 Install the trusted checker beside `verish`, or supply its absolute path with
