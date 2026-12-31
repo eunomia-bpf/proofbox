@@ -46,7 +46,7 @@ and additional reports. Four records compare standalone Python with
 the same source inside `python3 -c`. The CSV report reads `data`, selects
 the count column, sorts it numerically and prints JSON.
 
-Three more Python reports use the same four comparisons each. The
+Four more Python reports use the same four comparisons each. The
 first places the read in the third print argument.
 
 ```python
@@ -65,11 +65,20 @@ settings = json.load(open("data"))
 print("median", statistics.median(samples[settings["warmups"]:]))
 ```
 
-The last Python report prints the number of marker pairs. Its output still
+The marker report prints the number of pairs. Its output still
 depends on the file after counting and floor division.
 
 ```python
 print(open("data").read().count("~~~") // 2)
+```
+
+The distinct count reads JSON Lines through a lazy map. Its result
+depends on the file even though the output contains only a number.
+
+```python
+import json
+rows = map(json.loads, open("data"))
+print(len(set(row["source"] for row in rows)))
 ```
 
 Each form must report the read when proved and reject the flow to stdout

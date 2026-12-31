@@ -105,7 +105,9 @@ class Controls(unittest.TestCase):
                           'settings = json.load(open("data"))\n'
                           'print("median", statistics.median(samples[settings["warmups"]:]))')
                 pairs = 'print(open("data").read().count("~~~") // 2)'
-                for source in (QUERY, columns, offset, pairs):
+                distinct = ('import json\nrows = map(json.loads, open("data"))\n'
+                            'print(len(set(row["source"] for row in rows)))')
+                for source in (QUERY, columns, offset, pairs, distinct):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
@@ -133,7 +135,7 @@ class Controls(unittest.TestCase):
                 self.assertEqual(results["write-only"][name], "VIOLATION")
         self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
         self.assertNotIn("csv", CASES)
-        for name in ("columns", "offset", "pairs"):
+        for name in ("columns", "offset", "pairs", "distinct"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

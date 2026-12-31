@@ -212,6 +212,24 @@ integer literal. Computed keys remain opaque. Only the statistics calls
 below accept a slice. `json.load` requires a direct `open` with default
 mode, `"r"` or `"rb"`.
 
+For JSON Lines input, a report can inspect the first record or summarize
+a field across the file.
+
+```python
+import json
+
+print(json.loads(open("pages.jsonl").readline())["source"])
+pages = list(map(json.loads, open("pages.jsonl")))
+print(len(set(p["source"] for p in pages)))
+print(sum("\n" in p["source"] for p in pages))
+```
+
+`readline()` takes no arguments and requires a direct text `open` in
+default or `"r"` mode. Both field reductions require a named iterable,
+one synchronous generator clause and a literal string key on its local
+row. The membership test also requires a literal string on the left.
+Filters, computed keys and rebinding `set` make the program opaque.
+
 ### Python data reductions
 
 The frontend can track a file read through a sequence of operations

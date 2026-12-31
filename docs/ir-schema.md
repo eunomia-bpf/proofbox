@@ -159,6 +159,13 @@ If a later statement consumes a `var`, the checker must carry the
 dependencies through the assignment. This includes the taint of the
 whole table when a reduction selects a single field.
 
+Both `set(r["source"] for r in rows)` and
+`sum("x" in r["source"] for r in rows)` lower to
+`call_pure([var("rows")])`. Even the number of distinct values depends
+on the contents of the input. Reading just the first line with
+`open("data").readline()` retains the same `open` node and read mode
+as reading the whole text file.
+
 ## Report
 
 The verdict is `PROVED`, `VIOLATION` or `OPAQUE`. All fields below are
