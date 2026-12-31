@@ -370,3 +370,285 @@
 {"kind": "sh", "source": "rg -n 'enum (Word|Sh)' src"}
 {"kind": "sh", "source": "rg -l 'json' tests src | sort"}
 {"kind": "sh", "source": "cargo build --release --offline"}
+{"kind": "sh", "source": "git log --first-parent --format='%h %cs %s' > out/release.log"}
+{"kind": "sh", "source": "git log --merges --oneline"}
+{"kind": "sh", "source": "git log --no-merges --format=%s | sort"}
+{"kind": "sh", "source": "git diff --name-status d02beb2 HEAD > out/paths.tsv"}
+{"kind": "sh", "source": "git diff --numstat d02beb2 HEAD > out/churn.tsv"}
+{"kind": "sh", "source": "git diff --check d02beb2 HEAD"}
+{"kind": "sh", "source": "git diff --dirstat=files,0 d02beb2 HEAD"}
+{"kind": "sh", "source": "git diff --stat d02beb2 HEAD -- src tests"}
+{"kind": "sh", "source": "git diff --shortstat d02beb2 HEAD -- docs"}
+{"kind": "sh", "source": "git log --oneline --follow -- benchmarks/run_benchmark.py"}
+{"kind": "sh", "source": "git show HEAD:Cargo.toml | diff - Cargo.toml"}
+{"kind": "sh", "source": "git ls-tree -r -l HEAD | sort -k4,4nr | head -10"}
+{"kind": "sh", "source": "git ls-files -z | xargs -0 du -b | sort -rn > out/sizes.tsv"}
+{"kind": "sh", "source": "git rev-list --count d02beb2..HEAD"}
+{"kind": "sh", "source": "git rev-parse --short HEAD > out/head"}
+{"kind": "sh", "source": "git log --format=%cs | sort | uniq -c"}
+{"kind": "sh", "source": "cut -f1 out/paths.tsv | sort | uniq -c"}
+{"kind": "sh", "source": "sort -k1,1nr out/churn.tsv | head -5"}
+{"kind": "sh", "source": "awk '{new += $1; old += $2} END {print new,old}' out/churn.tsv"}
+{"kind": "sh", "source": "awk '$1 == \"A\" {print $2}' out/paths.tsv > out/added"}
+{"kind": "sh", "source": "wc -l out/added out/churn.tsv"}
+{"kind": "sh", "source": "sed -n '1,5p' out/release.log"}
+{"kind": "sh", "source": "grep -F 'feat:' out/release.log | wc -l"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/frontend"}
+{"kind": "sh", "source": "git log --format='%h %s' -- src/frontend > out/frontend.log"}
+{"kind": "sh", "source": "git diff --numstat d02beb2 HEAD -- src/frontend | wc -l"}
+{"kind": "sh", "source": "git ls-files src/frontend | sort > out/frontend.list"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/sys"}
+{"kind": "sh", "source": "git log --format='%h %s' -- src/sys > out/sys.log"}
+{"kind": "sh", "source": "git diff --numstat d02beb2 HEAD -- src/sys | wc -l"}
+{"kind": "sh", "source": "git ls-files src/sys | sort > out/sys.list"}
+{"kind": "sh", "source": "git log -1 --format=%h -- benchmarks"}
+{"kind": "sh", "source": "git log --format='%h %s' -- benchmarks > out/benchmarks.log"}
+{"kind": "sh", "source": "git diff --numstat d02beb2 HEAD -- benchmarks | wc -l"}
+{"kind": "sh", "source": "git ls-files benchmarks | sort > out/benchmarks.list"}
+{"kind": "sh", "source": "git log -1 --format=%h -- tests/cli"}
+{"kind": "sh", "source": "git log --format='%h %s' -- tests/cli > out/cli.log"}
+{"kind": "sh", "source": "git diff --numstat d02beb2 HEAD -- tests/cli | wc -l"}
+{"kind": "sh", "source": "git ls-files tests/cli | sort > out/cli.list"}
+{"kind": "sh", "source": "git log -1 --format=%h -- docs"}
+{"kind": "sh", "source": "git log --format='%h %s' -- docs > out/docs.log"}
+{"kind": "sh", "source": "git diff --numstat d02beb2 HEAD -- docs | wc -l"}
+{"kind": "sh", "source": "git ls-files docs | sort > out/docs.list"}
+{"kind": "sh", "source": "git log -1 --format=%h -- .github"}
+{"kind": "sh", "source": "git log --format='%h %s' -- .github > out/github.log"}
+{"kind": "sh", "source": "git diff --numstat d02beb2 HEAD -- .github | wc -l"}
+{"kind": "sh", "source": "git ls-files .github | sort > out/github.list"}
+{"kind": "sh", "source": "sort -k2,2nr out/tracked"}
+{"kind": "sh", "source": "grep -n 'fn ' src/bridge.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/bridge.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/mod.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/mod.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/policy.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/policy.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/py_parse/csv.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/py_parse/csv.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/py_parse/generators.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/py_parse/generators.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/py_parse/reductions.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/py_parse/reductions.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/py_parse.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/py_parse.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/sh_lex.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/sh_lex.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/sh_parse.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/sh_parse.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/specs/awk.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/specs/awk.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/specs/git.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/specs/git.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/specs/lines.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/specs/lines.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/specs.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/frontend/specs.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/main.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/main.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' src/sys/exec.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' src/sys/exec.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' tests/cli/python.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' tests/cli/python.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' tests/cli/shell.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' tests/cli/shell.rs >> out/fields"}
+{"kind": "sh", "source": "grep -n 'fn ' tests/cli.rs >> out/functions.log"}
+{"kind": "sh", "source": "awk 'NF {print NF}' tests/cli.rs >> out/fields"}
+{"kind": "sh", "source": "git grep -n -F 'derive(' -- src > out/derives"}
+{"kind": "sh", "source": "git grep -n 'pub enum' -- src > out/enums"}
+{"kind": "sh", "source": "git grep -l 'serde' -- src | sort"}
+{"kind": "sh", "source": "git grep -n 'use .*::' -- src | cut -d: -f1 | sort | uniq -c"}
+{"kind": "sh", "source": "git grep -n 'fn ' -- tests/cli | wc -l"}
+{"kind": "sh", "source": "git grep -h '^fn ' -- tests | cut -d'(' -f1 | sort > out/test-names"}
+{"kind": "sh", "source": "sed -n '/enum Action/,/^}/p' src/main.rs"}
+{"kind": "sh", "source": "sed -n '/struct Report/,/^}/p' src/bridge.rs"}
+{"kind": "sh", "source": "awk '/^pub struct/,/^}/' src/frontend/policy.rs"}
+{"kind": "sh", "source": "grep -c 'Result<' src/main.rs src/bridge.rs src/sys/exec.rs"}
+{"kind": "sh", "source": "grep -n 'Opaque' src/frontend/mod.rs"}
+{"kind": "sh", "source": "grep -n 'opaque' src/frontend/sh_parse.rs src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "sort -k2,2nr out/module-bytes | head"}
+{"kind": "sh", "source": "sort -n out/fields | uniq -c | tail"}
+{"kind": "sh", "source": "wc -l out/derives out/enums out/functions.log out/test-names"}
+{"kind": "sh", "source": "head -n 10 out/test-names"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' benchmarks/check_reports.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' benchmarks/controls.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' benchmarks/report.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' benchmarks/run_benchmark.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' benchmarks/test_benchmark.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' benchmarks/test_controls.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' tests/checks/check_lines.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' tests/checks/check_proofs.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' tests/redteam/refusals.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' .github/scripts/check_pr_template.py >> out/imports.log"}
+{"kind": "sh", "source": "grep -nE '^(from|import) ' .github/scripts/check_rust_style.py >> out/imports.log"}
+{"kind": "sh", "source": "sort -k2,2nr out/scripts"}
+{"kind": "sh", "source": "cut -d: -f2- out/imports.log | sort -u"}
+{"kind": "sh", "source": "grep -h 'def test_' benchmarks/test_benchmark.py benchmarks/test_controls.py"}
+{"kind": "sh", "source": "python3 -m unittest discover -s benchmarks -v 2> out/unittest.log"}
+{"kind": "sh", "source": "grep -c 'ok$' out/unittest.log"}
+{"kind": "sh", "source": "tail -n 4 out/unittest.log"}
+{"kind": "sh", "source": "python3 tests/checks/check_lines.py > out/source-counts"}
+{"kind": "sh", "source": "cat out/source-counts"}
+{"kind": "sh", "source": "python3 benchmarks/check_reports.py --help > out/check-help"}
+{"kind": "sh", "source": "python3 benchmarks/run_benchmark.py --help > out/bench-help"}
+{"kind": "sh", "source": "grep -h -- '--checker' out/check-help out/bench-help"}
+{"kind": "sh", "source": "diff -u out/check-help out/bench-help > out/help.diff || test $? -eq 1"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/architecture.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/architecture.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/benchmarks.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/benchmarks.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/ir-schema.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/ir-schema.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/policy.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/policy.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/reproducibility.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/reproducibility.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/results.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/results.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/threat-model.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/threat-model.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/trustbase.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/trustbase.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' docs/verification.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' docs/verification.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' CONTRIBUTING.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' CONTRIBUTING.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' README.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' README.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' DECISIONS.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' DECISIONS.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' SECURITY.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' SECURITY.md >> out/wrap"}
+{"kind": "sh", "source": "sed -n '/^#/p' benchmarks/traces/README.md >> out/contents"}
+{"kind": "sh", "source": "awk 'length > 80 {print FNR, length}' benchmarks/traces/README.md >> out/wrap"}
+{"kind": "sh", "source": "sort out/contents | uniq -cd"}
+{"kind": "sh", "source": "grep -c '^## ' out/contents"}
+{"kind": "sh", "source": "sed -n '1,15p' out/contents"}
+{"kind": "sh", "source": "sort -k2,2nr out/wrap | head -5"}
+{"kind": "sh", "source": "grep -n '^|' docs/results.md | head"}
+{"kind": "sh", "source": "sed -n '/^## Replay/,/^## Most frequent/p' docs/results.md > out/replay.md"}
+{"kind": "sh", "source": "awk '/^## Launch timing/,/^## References/' docs/benchmarks.md"}
+{"kind": "sh", "source": "grep -F 'OPAQUE' docs/architecture.md docs/benchmarks.md docs/results.md"}
+{"kind": "sh", "source": "wc -w out/replay.md out/contents"}
+{"kind": "sh", "source": "find docs -type f -name '*.md' | sort | xargs wc -w"}
+{"kind": "sh", "source": "find benchmarks/measurements -name '*.json' | sort > out/snapshots"}
+{"kind": "sh", "source": "wc -l out/snapshots"}
+{"kind": "sh", "source": "sha256sum benchmarks/measurements/*.json > out/sha256"}
+{"kind": "sh", "source": "sha256sum -c out/sha256"}
+{"kind": "sh", "source": "echo 'revision,category,inputs,refused,parsed' > out/frontend.csv"}
+{"kind": "sh", "source": "echo 'revision,native,bwrap,strace' > out/launch.csv"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"csv\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-csv.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-csv.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"git\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-git.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-git.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"json-tool\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-json-tool.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-json-tool.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"lines\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-lines.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-lines.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"manifests\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-manifests.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-manifests.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"projections\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-projections.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-projections.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"python\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-python.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-python.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"queries\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-queries.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-queries.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"ranges\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-ranges.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-ranges.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"reductions\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-reductions.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-reductions.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"reports\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31-reports.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31-reports.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "jq -r '.replay[] | select(.policy == \"readonly\") | [\"initial\",.category,.size,.counts.OPAQUE,.counts.unavailable] | @csv' benchmarks/measurements/2026-12-31.json >> out/frontend.csv"}
+{"kind": "sh", "source": "jq -c '.replay[] | select(.policy == \"readonly\") | .reasons' benchmarks/measurements/2026-12-31.json >> out/reasons.jsonl"}
+{"kind": "sh", "source": "head -4 out/frontend.csv"}
+{"kind": "sh", "source": "tail -3 out/frontend.csv"}
+{"kind": "sh", "source": "grep -F '\"reports\"' out/frontend.csv"}
+{"kind": "sh", "source": "sort out/binaries | uniq -c"}
+{"kind": "sh", "source": "wc -l out/reasons.jsonl out/binaries"}
+{"kind": "sh", "source": "jq -s 'map(.inputs) | unique | length' benchmarks/measurements/*.json"}
+{"kind": "sh", "source": "jq -s 'map(.observations.passed) | min' benchmarks/measurements/*.json"}
+{"kind": "sh", "source": "jq -s 'map(.host) | unique' benchmarks/measurements/*.json"}
+{"kind": "sh", "source": "awk -F, 'NR>1 {sum[$1]+=$5} END {for (key in sum) print key,sum[key]}' out/frontend.csv | sort -k2nr > out/ranking"}
+{"kind": "sh", "source": "head -3 out/ranking"}
+{"kind": "sh", "source": "tail -1 out/ranking"}
+{"kind": "sh", "source": "sort -t, -k2,2n out/launch.csv | head -4"}
+{"kind": "sh", "source": "jq -r '.source | length' benchmarks/traces/sh.jsonl > out/sh.lengths"}
+{"kind": "sh", "source": "jq -r '.kind' benchmarks/traces/sh.jsonl | sort | uniq -c"}
+{"kind": "sh", "source": "jq -r '.source | split(\" \")[0]' benchmarks/traces/sh.jsonl | sort | uniq -c | sort -rn > out/sh.heads"}
+{"kind": "sh", "source": "head -5 out/sh.heads"}
+{"kind": "sh", "source": "sort -n out/sh.lengths | tail -5"}
+{"kind": "sh", "source": "wc -lc benchmarks/traces/sh.jsonl"}
+{"kind": "sh", "source": "jq -r '.source | length' benchmarks/traces/py.jsonl > out/py.lengths"}
+{"kind": "sh", "source": "jq -r '.kind' benchmarks/traces/py.jsonl | sort | uniq -c"}
+{"kind": "sh", "source": "jq -r '.source | split(\" \")[0]' benchmarks/traces/py.jsonl | sort | uniq -c | sort -rn > out/py.heads"}
+{"kind": "sh", "source": "head -5 out/py.heads"}
+{"kind": "sh", "source": "sort -n out/py.lengths | tail -5"}
+{"kind": "sh", "source": "wc -lc benchmarks/traces/py.jsonl"}
+{"kind": "sh", "source": "jq -r '.source | length' benchmarks/traces/mixed.jsonl > out/mixed.lengths"}
+{"kind": "sh", "source": "jq -r '.kind' benchmarks/traces/mixed.jsonl | sort | uniq -c"}
+{"kind": "sh", "source": "jq -r '.source | split(\" \")[0]' benchmarks/traces/mixed.jsonl | sort | uniq -c | sort -rn > out/mixed.heads"}
+{"kind": "sh", "source": "head -5 out/mixed.heads"}
+{"kind": "sh", "source": "sort -n out/mixed.lengths | tail -5"}
+{"kind": "sh", "source": "wc -lc benchmarks/traces/mixed.jsonl"}
+{"kind": "sh", "source": "cat out/means"}
+{"kind": "sh", "source": "paste out/means out/distinct"}
+{"kind": "sh", "source": "cat out/sh.example out/py.example out/mixed.example"}
+{"kind": "sh", "source": "wc -l out/sh.lengths out/py.lengths out/mixed.lengths"}
+{"kind": "sh", "source": "jq -s 'group_by(.kind) | map({kind: .[0].kind, count: length})' benchmarks/traces/*.jsonl"}
+{"kind": "sh", "source": "grep -c 'python3 -c' benchmarks/traces/mixed.jsonl"}
+{"kind": "sh", "source": "grep -c 'git ' benchmarks/traces/sh.jsonl"}
+{"kind": "sh", "source": "grep -c 'open(' benchmarks/traces/py.jsonl"}
+{"kind": "sh", "source": "sort -rn out/sh.heads out/mixed.heads | head"}
+{"kind": "sh", "source": "target/release/verish --version > out/version"}
+{"kind": "sh", "source": "target/release/verish --help > out/help.txt"}
+{"kind": "sh", "source": "target/release/verish check --help > out/check.txt"}
+{"kind": "sh", "source": "target/release/verish run --help > out/run.txt"}
+{"kind": "sh", "source": "target/release/verish replay --help > out/replay.txt"}
+{"kind": "sh", "source": "grep -h -- '--policy' out/check.txt out/replay.txt out/run.txt"}
+{"kind": "sh", "source": "grep -h '^  -' out/check.txt out/run.txt | sort | uniq -c"}
+{"kind": "sh", "source": "sed -n '/^Commands:/,/^Options:/p' out/help.txt"}
+{"kind": "sh", "source": "wc -w out/check.txt out/run.txt out/replay.txt"}
+{"kind": "sh", "source": "cat out/version"}
+{"kind": "sh", "source": "cat benchmarks/policies/readonly.yaml"}
+{"kind": "sh", "source": "grep -E '^(read|write|delete|net)_allow:' benchmarks/policies/readonly.yaml"}
+{"kind": "sh", "source": "target/release/verish check --policy benchmarks/policies/readonly.yaml --emit-ir -c 'cat README.md | wc -w > out/words' > out/readonly.json"}
+{"kind": "sh", "source": "jq '.policy | keys' out/readonly.json"}
+{"kind": "sh", "source": "jq -S '.program' out/readonly.json > out/readonly.tree"}
+{"kind": "sh", "source": "cat benchmarks/policies/workspace-write.yaml"}
+{"kind": "sh", "source": "grep -E '^(read|write|delete|net)_allow:' benchmarks/policies/workspace-write.yaml"}
+{"kind": "sh", "source": "target/release/verish check --policy benchmarks/policies/workspace-write.yaml --emit-ir -c 'cat README.md | wc -w > out/words' > out/workspace-write.json"}
+{"kind": "sh", "source": "jq '.policy | keys' out/workspace-write.json"}
+{"kind": "sh", "source": "jq -S '.program' out/workspace-write.json > out/workspace-write.tree"}
+{"kind": "sh", "source": "cat benchmarks/policies/no-net-no-secrets.yaml"}
+{"kind": "sh", "source": "grep -E '^(read|write|delete|net)_allow:' benchmarks/policies/no-net-no-secrets.yaml"}
+{"kind": "sh", "source": "target/release/verish check --policy benchmarks/policies/no-net-no-secrets.yaml --emit-ir -c 'cat README.md | wc -w > out/words' > out/no-net-no-secrets.json"}
+{"kind": "sh", "source": "jq '.policy | keys' out/no-net-no-secrets.json"}
+{"kind": "sh", "source": "jq -S '.program' out/no-net-no-secrets.json > out/no-net-no-secrets.tree"}
+{"kind": "sh", "source": "diff -u out/readonly.tree out/workspace-write.tree"}
+{"kind": "sh", "source": "cmp out/readonly.tree out/no-net-no-secrets.tree"}
+{"kind": "sh", "source": "sort out/operators | uniq -c"}
+{"kind": "sh", "source": "sha256sum out/*.tree"}
+{"kind": "sh", "source": "jq '.program.ast.right.redirects' out/readonly.json"}
+{"kind": "sh", "source": "jq '.program.ast.left.args' out/readonly.json"}
+{"kind": "sh", "source": "target/release/verish check --emit-ir --policy benchmarks/policies/readonly.yaml --lang py --file out/py.example > out/py-request.json"}
+{"kind": "sh", "source": "target/release/verish check --emit-ir --policy benchmarks/policies/readonly.yaml --file out/mixed.example > out/mixed-request.json"}
+{"kind": "sh", "source": "jq '.program.ast.stmts | length' out/py-request.json"}
+{"kind": "sh", "source": "jq '.program.ast' out/mixed-request.json"}
+{"kind": "sh", "source": "python3 -m json.tool out/py-request.json > out/py-request.txt"}
+{"kind": "sh", "source": "python3 -m json.tool out/mixed-request.json > out/mixed-request.txt"}
+{"kind": "sh", "source": "wc -l out/py-request.txt out/mixed-request.txt"}
+{"kind": "sh", "source": "echo '# Repository inventory' > out/inventory.md"}
+{"kind": "sh", "source": "cat out/version >> out/inventory.md"}
+{"kind": "sh", "source": "echo '## Source counts' >> out/inventory.md"}
+{"kind": "sh", "source": "cat out/source-counts >> out/inventory.md"}
+{"kind": "sh", "source": "echo '## Recent changes' >> out/inventory.md"}
+{"kind": "sh", "source": "head -5 out/release.log >> out/inventory.md"}
+{"kind": "sh", "source": "echo '## Frontend reports' >> out/inventory.md"}
+{"kind": "sh", "source": "cat out/ranking >> out/inventory.md"}
+{"kind": "sh", "source": "sed -n '/^## Recent changes/,/^## Frontend reports/p' out/inventory.md"}
+{"kind": "sh", "source": "wc -l -w out/inventory.md"}
+{"kind": "sh", "source": "gzip -c out/inventory.md > out/inventory.md.gz"}
+{"kind": "sh", "source": "gzip -t out/inventory.md.gz"}
+{"kind": "sh", "source": "gzip -dc out/inventory.md.gz | cmp - out/inventory.md"}
+{"kind": "sh", "source": "du -h out/inventory.md out/inventory.md.gz"}

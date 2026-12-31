@@ -45,3 +45,93 @@
 {"kind": "sh", "source": "python3 -c 'import json; print(json.dumps(open(\"out/status\").read()))'"}
 {"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(Path(\"out/summary.md\").read_text())' | wc -w"}
 {"kind": "sh", "source": "python3 -c 'print(\"Collection finished\")' >> out/report.log"}
+{"kind": "sh", "source": "python3 -c 'print(\"frontend\", len(open(\"out/frontend.list\").read().splitlines()))' >> out/tracked"}
+{"kind": "sh", "source": "python3 -c 'print(\"sys\", len(open(\"out/sys.list\").read().splitlines()))' >> out/tracked"}
+{"kind": "sh", "source": "python3 -c 'print(\"benchmarks\", len(open(\"out/benchmarks.list\").read().splitlines()))' >> out/tracked"}
+{"kind": "sh", "source": "python3 -c 'print(\"cli\", len(open(\"out/cli.list\").read().splitlines()))' >> out/tracked"}
+{"kind": "sh", "source": "python3 -c 'print(\"docs\", len(open(\"out/docs.list\").read().splitlines()))' >> out/tracked"}
+{"kind": "sh", "source": "python3 -c 'print(\"github\", len(open(\"out/github.list\").read().splitlines()))' >> out/tracked"}
+{"kind": "sh", "source": "cut -f1 out/sizes.tsv | python3 -c 'import sys; print(sum(int(n) for n in sys.stdin))' > out/size"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"bridge\", len(Path(\"src/bridge.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"mod\", len(Path(\"src/frontend/mod.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"policy\", len(Path(\"src/frontend/policy.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"csv\", len(Path(\"src/frontend/py_parse/csv.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"generators\", len(Path(\"src/frontend/py_parse/generators.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"reductions\", len(Path(\"src/frontend/py_parse/reductions.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"py_parse\", len(Path(\"src/frontend/py_parse.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"sh_lex\", len(Path(\"src/frontend/sh_lex.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"sh_parse\", len(Path(\"src/frontend/sh_parse.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"awk\", len(Path(\"src/frontend/specs/awk.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"git\", len(Path(\"src/frontend/specs/git.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"lines\", len(Path(\"src/frontend/specs/lines.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"specs\", len(Path(\"src/frontend/specs.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"main\", len(Path(\"src/main.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"exec\", len(Path(\"src/sys/exec.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"python\", len(Path(\"tests/cli/python.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"shell\", len(Path(\"tests/cli/shell.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "python3 -c 'from pathlib import Path; print(\"cli\", len(Path(\"tests/cli.rs\").read_bytes()))' >> out/module-bytes"}
+{"kind": "sh", "source": "cat out/fields | python3 -c 'import sys; print(max(map(int,sys.stdin)))' > out/widest"}
+{"kind": "sh", "source": "python3 -c 'print(\"benchmarks/check_reports.py\", len(open(\"benchmarks/check_reports.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"benchmarks/controls.py\", len(open(\"benchmarks/controls.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"benchmarks/report.py\", len(open(\"benchmarks/report.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"benchmarks/run_benchmark.py\", len(open(\"benchmarks/run_benchmark.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"benchmarks/test_benchmark.py\", len(open(\"benchmarks/test_benchmark.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"benchmarks/test_controls.py\", len(open(\"benchmarks/test_controls.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"tests/checks/check_lines.py\", len(open(\"tests/checks/check_lines.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"tests/checks/check_proofs.py\", len(open(\"tests/checks/check_proofs.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\"tests/redteam/refusals.py\", len(open(\"tests/redteam/refusals.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\".github/scripts/check_pr_template.py\", len(open(\".github/scripts/check_pr_template.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(\".github/scripts/check_rust_style.py\", len(open(\".github/scripts/check_rust_style.py\").read().splitlines()))' >> out/scripts"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/architecture.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/benchmarks.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/ir-schema.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/policy.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/reproducibility.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/results.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/threat-model.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/trustbase.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"docs/verification.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"CONTRIBUTING.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"README.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"DECISIONS.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"SECURITY.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'print(open(\"benchmarks/traces/README.md\").read().count(\"```\") // 2)' >> out/examples"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-csv.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-csv.json\"))[\"latency\"][\"milliseconds\"]; print(\"csv\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-git.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-git.json\"))[\"latency\"][\"milliseconds\"]; print(\"git\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-json-tool.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-json-tool.json\"))[\"latency\"][\"milliseconds\"]; print(\"json-tool\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-lines.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-lines.json\"))[\"latency\"][\"milliseconds\"]; print(\"lines\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-manifests.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-manifests.json\"))[\"latency\"][\"milliseconds\"]; print(\"manifests\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-projections.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-projections.json\"))[\"latency\"][\"milliseconds\"]; print(\"projections\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-python.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-python.json\"))[\"latency\"][\"milliseconds\"]; print(\"python\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-queries.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-queries.json\"))[\"latency\"][\"milliseconds\"]; print(\"queries\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-ranges.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-ranges.json\"))[\"latency\"][\"milliseconds\"]; print(\"ranges\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-reductions.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-reductions.json\"))[\"latency\"][\"milliseconds\"]; print(\"reductions\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31-reports.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31-reports.json\"))[\"latency\"][\"milliseconds\"]; print(\"reports\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; data = json.load(open(\"benchmarks/measurements/2026-12-31.json\")); print(data[\"cli\"])' >> out/binaries"}
+{"kind": "sh", "source": "python3 -c 'import json; ms = json.load(open(\"benchmarks/measurements/2026-12-31.json\"))[\"latency\"][\"milliseconds\"]; print(\"initial\", ms[\"native\"][\"50\"], ms[\"bwrap\"][\"50\"], ms[\"strace\"][\"50\"], sep=\",\")' >> out/launch.csv"}
+{"kind": "sh", "source": "python3 -c 'import json; rows=json.load(open(\"out/frontend.json\")); print(sorted(set(r[\"revision\"] for r in rows)))'"}
+{"kind": "sh", "source": "python3 -c 'import json; rows = map(json.loads, open(\"benchmarks/traces/sh.jsonl\")); print(len(set(r[\"source\"] for r in rows)))' >> out/distinct"}
+{"kind": "sh", "source": "cat out/sh.lengths | python3 -c 'import sys, statistics; print(\"sh\", statistics.mean(map(int,sys.stdin)))' >> out/means"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.loads(open(\"benchmarks/traces/sh.jsonl\").readline())[\"source\"])' > out/sh.example"}
+{"kind": "sh", "source": "python3 -c 'import json; rows = map(json.loads, open(\"benchmarks/traces/py.jsonl\")); print(len(set(r[\"source\"] for r in rows)))' >> out/distinct"}
+{"kind": "sh", "source": "cat out/py.lengths | python3 -c 'import sys, statistics; print(\"py\", statistics.mean(map(int,sys.stdin)))' >> out/means"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.loads(open(\"benchmarks/traces/py.jsonl\").readline())[\"source\"])' > out/py.example"}
+{"kind": "sh", "source": "python3 -c 'import json; rows = map(json.loads, open(\"benchmarks/traces/mixed.jsonl\")); print(len(set(r[\"source\"] for r in rows)))' >> out/distinct"}
+{"kind": "sh", "source": "cat out/mixed.lengths | python3 -c 'import sys, statistics; print(\"mixed\", statistics.mean(map(int,sys.stdin)))' >> out/means"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.loads(open(\"benchmarks/traces/mixed.jsonl\").readline())[\"source\"])' > out/mixed.example"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.load(open(\"out/readonly.json\"))[\"program\"][\"ast\"][\"op\"])' >> out/operators"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.load(open(\"out/workspace-write.json\"))[\"program\"][\"ast\"][\"op\"])' >> out/operators"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.load(open(\"out/no-net-no-secrets.json\"))[\"program\"][\"ast\"][\"op\"])' >> out/operators"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.load(open(\"out/inventory.json\"))[\"head\"])' | diff - out/head"}
+{"kind": "sh", "source": "python3 -c 'import json; print(json.load(open(\"out/inventory.json\"))[\"summary\"])' | grep -c \"^## \""}
