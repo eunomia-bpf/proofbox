@@ -6,6 +6,8 @@ use rustpython_parser::{
 };
 use serde::Serialize;
 
+mod csv;
+
 #[derive(Serialize)]
 pub struct Python {
     pub stmts: Vec<Statement>,
@@ -100,6 +102,8 @@ fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr
         && !n.id.contains("__")
         && n.id.is_ascii()
+        && (n.ctx != ast::ExprContext::Store
+            || !matches!(n.id.as_str(), "csv" | "list" | "int" | "sum" | "max"))
         && !matches!(
             n.id.as_str(),
             "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
@@ -137,7 +141,7 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
                 bail!("multiple imports")
             };
             ensure!(
-                alias.asname.is_none() && matches!(alias.name.as_str(), "json" | "os"),
+                alias.asname.is_none() && matches!(alias.name.as_str(), "csv" | "json" | "os"),
                 "unsupported module"
             );
             Ok(Statement::Import {
@@ -161,6 +165,7 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
 
 fn value(expr: &Expr) -> Result<Value> {
     match expr {
+        Expr::Call(call) if let Some(result) = csv::report(call) => result,
         Expr::Constant(c) => match &c.value {
             Constant::Str(v) => Ok(Value::LitStr { v: v.clone() }),
             Constant::Int(_) | Constant::Bool(_) | Constant::None => Ok(Value::LitOther),

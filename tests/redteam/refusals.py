@@ -28,7 +28,7 @@ OPAQUE = {
         "git log --stat",
         "python3 --version",
         "python3 -c 'print(1.5)'",
-        "echo sample | python3 -c 'import csv'",
+        "echo sample | python3 -c 'import csv as tables'",
         "python3 -c 'print([1, 2])' > out/log",
     ],
     "py": [
@@ -39,7 +39,7 @@ OPAQUE = {
         "print('item'.upper())",
         "print('{}'.format(42))",
         "import json as data",
-        "import csv",
+        "import csv; csv.reader(open('data'), delimiter='::')",
         "from pathlib import PurePath",
         "x, y = 1, 2",
         "x = y = 3",
