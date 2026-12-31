@@ -105,6 +105,12 @@ fn name(expr: &Expr) -> Result<&str> {
             "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
         )
     {
+        // Report symbols must stay fixed in every binding context.
+        ensure!(
+            n.ctx != ast::ExprContext::Store
+                || !matches!(n.id.as_str(), "tomllib" | "re" | "sorted"),
+            "rebinding a report name"
+        );
         return Ok(n.id.as_str());
     }
     bail!("expected simple Python name")
@@ -116,11 +122,14 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
             };
-            const RESERVED: &[&str] = &[
-                "open", "print", "Path", "os", "json", "tomllib", "re", "len", "str", "sorted",
-            ];
             let var = name(target)?;
-            ensure!(!RESERVED.contains(&var), "rebinding a reserved name");
+            ensure!(
+                !matches!(
+                    var,
+                    "open" | "print" | "Path" | "os" | "json" | "len" | "str"
+                ),
+                "rebinding a reserved name"
+            );
             Ok(Statement::Assign {
                 var: var.to_owned(),
                 expr: value(&s.value)?,
