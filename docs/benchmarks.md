@@ -68,7 +68,7 @@ that needed a checker still returned OPAQUE.
 | [TOML and text searches](../benchmarks/measurements/2026-12-31-manifests.json) | 0 | 6 | 0 |
 | [Data reductions](../benchmarks/measurements/2026-12-31-reductions.json) | 0 | 6 | 0 |
 | [JSON projections](../benchmarks/measurements/2026-12-31-projections.json) | 0 | 4 | 0 |
-| CSV and TSV readers | 0 | 3 | 1 |
+| [CSV and TSV readers](../benchmarks/measurements/2026-12-31-csv.json) | 0 | 3 | 1 |
 
 The JSON formatter inputs belong to the shell trace file. Categories
 follow the original corpus even when a frontend adds an embedded tree.
