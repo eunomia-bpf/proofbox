@@ -19,7 +19,7 @@ open Verish.Py (PyAst runPy)
 def filesOf (args : List String) : List String :=
   args.filter (fun a => !a.startsWith "-")
 
-/-- Arg-list scan skipping values of flags that take a separate argument. -/
+/-- Non-flag operands, skipping values of flags that take a separate argument. -/
 def operandsSkipping (valFlags : List String) (args : List String) : List String :=
   let rec go : List String → List String
     | [] => []
@@ -40,6 +40,16 @@ def grepFiles (args : List String) : List String :=
   let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] args
   if args.contains "-e" || args.contains "-f" then rest else rest.drop 1
 
+/-- Output file of `sort -o FILE` (if present). -/
+def sortOut (args : List String) : Option String :=
+  let rec go : List String → Option String
+    | [] => none
+    | a :: rest =>
+      if a == "-o" then
+        match rest with | [] => none | v :: _ => if v.startsWith "-" then none else some v
+      else go rest
+  go args
+
 /-- Sed operands after option script flags. -/
 def sedFiles (args : List String) : List String :=
   (args.dropWhile (fun a => a == "-n" || a == "-e")).drop 1
@@ -56,8 +66,20 @@ def hostOf (u : String) : String :=
 def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "cat" | "wc" | "cut" | "sort" | "uniq" =>
+  | "cat" | "wc" =>
     files.map (fun a => .read (joinPath cwd a))
+  | "cut" =>
+    (operandsSkipping ["-d", "-b", "-c", "-f", "--output-delimiter"] args).map
+      (fun a => .read (joinPath cwd a))
+  | "sort" =>
+    let ins := operandsSkipping ["-k", "-t", "-o", "-S", "-T", "--key", "--field-separator"] args
+    ins.map (fun a => .read (joinPath cwd a)) ++
+      (match sortOut args with
+       | some o =>
+         [.write (joinPath cwd o)] ++ ins.map (fun a => .flow (joinPath cwd a) (joinPath cwd o))
+       | none => [])
+  | "uniq" =>
+    (operandsSkipping ["-f", "-s", "-w"] args).map (fun a => .read (joinPath cwd a))
   | "head" | "tail" =>
     (headTailFiles args).map (fun a => .read (joinPath cwd a))
   | "grep" | "rg" =>
@@ -123,11 +145,43 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
   let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
   base ++ flows
 
+/-- Retarget embedded-Python stdout flows to the command's output redirections. -/
+def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
+    (evs : List OsEvent) : List OsEvent :=
+  let outs := redirs.filterMap fun r => match r.1 with
+    | .outRedir => some (joinPath cwd r.2)
+    | .append => some (joinPath cwd r.2)
+    | .inRedir => none
+  let flows := evs.filterMap fun ev => match ev with
+    | .flow src dst =>
+      if dst == stdoutPath then some (src, outs) else none
+    | _ => none
+  flows.flatMap fun p => p.2.map fun dst => OsEvent.flow p.1 dst
+
 /-- Run embedded Python attached to a simple command, if present. -/
-def embeddedEvents (cwd : NormPath) (ast : ShAst) : Option (List OsEvent) :=
+def embeddedEvents (cwd : NormPath) (ast : ShAst) (redirs : List (RedirKind × String)) :
+    Option (List OsEvent) :=
   match ast with
-  | .simple _ _ _ _ (some py) => Verish.Py.runPy cwd py
+  | .simple _ _ _ _ (some py) =>
+    match Verish.Py.runPy cwd py with
+    | none => none
+    | some evs => some (evs ++ retargetFlows redirs cwd evs)
   | _ => some []
+
+/-- Taint flows across a command boundary: each path read in the first trace
+becomes a flow to each path written in the second trace. -/
+def crossFlows (t1 t2 : List OsEvent) : List OsEvent :=
+  let reads := t1.filterMap fun ev => match ev with
+    | .read p => some p
+    | _ => none
+  let writes := t2.filterMap fun ev => match ev with
+    | .write p => some p
+    | _ => none
+  reads.flatMap fun src => writes.map fun dst => OsEvent.flow src dst
+
+/-- Concatenate two consecutive traces, adding cross-boundary flows. -/
+def joinTraces (t1 t2 : List OsEvent) : List OsEvent :=
+  t1 ++ t2 ++ crossFlows t1 t2
 end Verish.Sh
 
 namespace Verish.Sh
@@ -146,13 +200,13 @@ def evalSh (env : List (String × String)) (cwd : NormPath) :
         redirs.mapM (fun r => match evalWord env' r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
-        match embeddedEvents cwd (.simple cmd args redirs envs emb) with
+        match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
         | some pe => some (simpleEvents cwd c as rs ++ pe)
         | none => none
       | _, _, _, _ => none
   | .pipe l r | .seq l r | .and l r | .or l r =>
     match evalSh env cwd l, evalSh env cwd r with
-    | some t1, some t2 => some (t1 ++ t2)
+    | some t1, some t2 => some (joinTraces t1 t2)
     | _, _ => none
   | .forIn v items body =>
     let rec go (is : List Word) (acc : List OsEvent) : Option (List OsEvent) :=
