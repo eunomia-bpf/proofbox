@@ -35,7 +35,7 @@ def hostOf (u : String) : String :=
 def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "cat" | "head" | "tail" | "wc" | "cut" | "sort" | "uniq" =>
+  | "cat" | "head" | "tail" | "wc" | "cut" | "sort" | "uniq" | "ls" =>
     files.map (fun a => .read (joinPath cwd a))
   | "grep" | "rg" =>
     (files.drop 1).map (fun a => .read (joinPath cwd a))
