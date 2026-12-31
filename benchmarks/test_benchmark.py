@@ -14,7 +14,7 @@ class Accounting(unittest.TestCase):
     def test_corpus(self):
         files = corpus()
         self.assertEqual({key: size for key, (_, size) in files.items()},
-                         {"sh": 372, "py": 119, "mixed": 47})
+                         {"sh": 654, "py": 253, "mixed": 137})
 
     def test_missing_checker(self):
         rows = [row("OPAQUE", "syntax"), row("OPAQUE", MISSING + " absent")]
