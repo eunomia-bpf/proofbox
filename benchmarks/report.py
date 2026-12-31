@@ -8,7 +8,8 @@ def cell(value):
 
 
 def coverage(rows, live):
-    lines = ["## Replay", ""]
+    total = sum(row["size"] for row in rows)
+    lines = ["## Replay", "", f"Analyzed {total:,} input-policy pairs.", ""]
     if live:
         lines += [
             "Each percentage uses every record in its category under that policy.",
@@ -63,11 +64,21 @@ def markdown(data):
     if live:
         lines += [f'Checker SHA-256 `{data["checker"]}`', ""]
     lines += coverage(data["replay"], live)
-    lines += [
-        "", "## Refusal observations", "",
+    lines += ["", "## Refusal observations", ""]
+    if "unavailable" in obs:
+        lines.append(f'Process observations unavailable. {cell(obs["unavailable"])}')
+    else:
+        lines += observations(obs, live)
+    lines += timings(latency, live)
+    return "\n".join(lines) + "\n"
+
+
+def observations(obs, live):
+    lines = [
         f'**{obs["passed"]}/{obs["total"]} ({100 * obs["passed"] / obs["total"]:.2f}%)**'
-        " benign negative cases were refused with no observed workload",
-        "exec, stdout or change in the test directory snapshot.",
+        " benign inputs were refused as expected.",
+        "No workload process started, stdout was empty and the test directory",
+        "snapshot was unchanged in each case.",
         f'The positive process control used {obs["control"]}.',
     ]
     if live:
@@ -77,7 +88,11 @@ def markdown(data):
             "Only unsupported syntax was measured. Cases requiring a successful",
             "checked run were skipped. The separate protocol fixture is excluded.",
         ]
-    lines += [
+    return lines
+
+
+def timings(latency, live):
+    lines = [
         "", "## Wall-clock latency", "",
         f'{latency["warmups"]} warmups and {latency["repetitions"]} measured launches per available command.',
         "Successful executions printed the same line. Times include process startup.",
@@ -95,4 +110,4 @@ def markdown(data):
             f'refusal took {stats["50"]:.3f} ms at p50 and {stats["95"]:.3f} ms at p95.',
             "That measurement includes no workload execution.",
         ]
-    return "\n".join(lines) + "\n"
+    return lines

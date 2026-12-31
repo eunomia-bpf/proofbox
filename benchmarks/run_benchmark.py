@@ -71,7 +71,8 @@ def summarize(rows, expected, live):
 def replay(cli, checker, live, evidence):
     files = corpus()
     summaries = []
-    for policy in sorted(POLICIES.glob("*.yaml")):
+    for name in ("readonly", "workspace-write", "no-net-no-secrets"):
+        policy = POLICIES / f"{name}.yaml"
         for category, (path, size) in files.items():
             args = [cli, "replay", "--policy", policy, "--checker", checker]
             if live:
@@ -91,12 +92,16 @@ def replay(cli, checker, live, evidence):
                 raise ValueError(f"verdict and status disagree for {dest.name}")
             summaries.append(dict(policy=policy.stem, category=category, size=size,
                                   counts=counts, reasons=reasons, elapsed_ns=elapsed))
-    if not summaries:
-        raise ValueError("no policies")
     return summaries
 
 
 def refusals(cli, checker, evidence):
+    if not shutil.which("strace", path=ENV["PATH"]):
+        return {"unavailable": "strace missing"}
+    probe = subprocess.run(["strace", "-qq", "-o", "/dev/null", "--", "/usr/bin/true"],
+                           env=ENV, capture_output=True, timeout=10)
+    if probe.returncode:
+        return {"unavailable": probe.stderr.decode().strip() or "strace control failed"}
     script = ROOT / "tests" / "redteam" / "refusals.py"
     args = [sys.executable, script, "--verish", cli, "--checker", checker,
             "--evidence", evidence / "observations"]
@@ -162,7 +167,8 @@ def measure(cli, checker, live, repetitions):
 def version(tool):
     if not shutil.which(tool, path=ENV["PATH"]):
         return "unavailable"
-    return subprocess.check_output([tool, "--version"], text=True, env=ENV).splitlines()[0]
+    line = subprocess.check_output([tool, "--version"], text=True, env=ENV).splitlines()[0]
+    return line.replace(" -- version ", " ")
 
 
 def digest(path):
@@ -186,7 +192,7 @@ def main():
         parser.error("checker must be an executable file")
     if args.evidence:
         evidence = args.evidence.resolve()
-        evidence.mkdir(parents=True, exist_ok=False)
+        evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
     else:
         evidence = Path(tempfile.mkdtemp(prefix="verish-benchmark-"))
     print(f"Raw evidence in {evidence}", file=sys.stderr)
@@ -200,6 +206,8 @@ def main():
     lock = ROOT / "Cargo.lock"
     if lock.exists():
         shutil.copyfile(lock, evidence / "Cargo.lock")
+    data["inputs"] = {str(p.relative_to(HERE)): digest(p) for p in
+                      sorted([*TRACES.glob("*.jsonl"), *POLICIES.glob("*.yaml")])}
     data["observations"] = refusals(cli, checker, evidence)
     data["replay"] = replay(cli, checker, live, evidence)
     data["latency"] = measure(cli, checker, live, args.repetitions)
