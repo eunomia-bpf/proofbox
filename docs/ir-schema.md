@@ -1,0 +1,92 @@
+# JSON interface, version 1
+
+The Rust bridge sends a single UTF-8 object to `verish-check` on stdin,
+closes the pipe, then reads a single JSON report on stdout. Diagnostics
+belong on stderr. A successful protocol exchange uses exit status zero.
+The example below is a request for `echo ready`.
+
+```json
+{
+  "version": 1,
+  "cwd": "/work",
+  "policy": {
+    "read_allow": ["/work"], "write_allow": ["/work/out"],
+    "delete_allow": [], "net_allow": [],
+    "secret_paths": ["/work/.env"], "secret_env": ["SERVICE_TOKEN"],
+    "allow_secret_to_stdout": false, "allow_secret_to_net": false
+  },
+  "program": {
+    "kind": "sh",
+    "ast": {
+      "op": "simple", "cmd": {"lit": "echo"}, "args": [{"lit": "ready"}],
+      "redirects": [], "env_assigns": []
+    }
+  }
+}
+```
+
+`cwd` is absolute. The program kind selects `sh`, `py`, or the reserved
+`c_tool` form. The CLI emits the first two. The tables describe the wire
+vocabulary. Some forms are reserved for extensions.
+
+## Shell
+
+A word has one key, `lit` for literal text, `var` for a name, `concat` for
+a list of words or `opaque_word` for a reason. A redirect has a `kind`
+of `in`, `out` or `append` and a `target` word.
+
+| Node tag in `op` | Other fields |
+| --- | --- |
+| `simple` | `cmd` word, `args` words, `redirects` list, `env_assigns` list of `[name,word]` pairs, optional `embedded_py` Python tree |
+| `pipe`, `seq`, `and`, `or` | `left` and `right` shell trees |
+| `for_in` | `var` name, `items` words, `body` shell tree |
+| `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
+| `opaque` | `reason` text |
+
+## Python
+
+A tree is an object with a `stmts` array. Each statement has an `op` tag.
+
+| Statement | Other fields |
+| --- | --- |
+| `assign` | `var` name and `expr` expression |
+| `expr` | `expr` expression |
+| `if` | `then_body` and `else_body` statement arrays |
+| `loop` | `body` statement array |
+| `import` | `module` text and `names` list of strings |
+| `opaque` | `line` number and `reason` text |
+
+Expressions are objects tagged by `e`. Child values are expressions unless
+another type is given.
+
+| Expression | Other fields |
+| --- | --- |
+| `lit_str`, `lit_other`, `var` | String `v`, no fields, or string `name`, respectively |
+| `join_path`, `binop` | `parts` array, or `left` and `right` |
+| `open` | `path`, string `mode` from `r`, `w`, `a`, `rb`, `wb` |
+| `path_read`, `path_delete` | `path` |
+| `path_write` | `path`, `val` |
+| `env_read` | `key` |
+| `net_call` | `host`, numeric `port`, `payload` |
+| `subproc` | `argv` array, boolean `shell`, nullable shell tree `embedded_sh` |
+| `stdout`, `call_pure` | `val`, or `args` array |
+| `opaque` | numeric `line` and string `reason` |
+
+## Report
+
+The verdict is `PROVED`, `VIOLATION` or `OPAQUE`. All fields below are
+required. The example illustrates an opaque response.
+
+```json
+{
+  "version": 1, "verdict": "OPAQUE", "reason": "unsupported command",
+  "effects": {
+    "reads": [], "writes": [], "deletes": [], "net": [],
+    "execs": [], "tainted_flows": [], "opaque": true
+  }
+}
+```
+
+The six arrays contain strings. A proved verdict paired with an opaque
+effect, an unknown version, malformed output or a failed checker process
+causes rejection. The CLI also represents local refusals as opaque reports.
