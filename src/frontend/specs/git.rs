@@ -29,6 +29,30 @@ fn paths(args: &[&str]) -> bool {
     }
 }
 
+// A shell glob never reaches this parser. A literal extension filter
+// selects entries in the Git index and remains one word in the request.
+fn index_path(path: &str) -> bool {
+    if name(path) {
+        return true;
+    }
+    let leaf = match path.rsplit_once('/') {
+        Some((dir, leaf)) if name(dir) => leaf,
+        Some(_) => return false,
+        None => path,
+    };
+    leaf.strip_prefix("*.")
+        .is_some_and(|ext| !ext.is_empty() && ext.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+fn ls_files(args: &[&str]) -> bool {
+    let args = match args {
+        ["-s" | "--stage", rest @ ..] => rest,
+        _ => args,
+    };
+    let filters = args.strip_prefix(&["--"]).unwrap_or(args);
+    args != ["--"] && filters.iter().all(|p| index_path(p))
+}
+
 fn format_arg(arg: &str) -> bool {
     arg == "--oneline"
         || arg.strip_prefix("--format=").is_some_and(|format| {
@@ -77,10 +101,13 @@ fn diff(args: &[&str]) -> bool {
 
 pub(super) fn query(args: &[&str]) -> bool {
     match args {
-        ["status"]
+        ["--version"]
+        | ["status"]
         | ["status", "--short" | "--porcelain"]
-        | ["ls-files"]
         | ["rev-parse", "HEAD" | "--show-toplevel"] => true,
+        ["ls-files", rest @ ..] => ls_files(rest),
+        ["rev-list", "--count", rev, rest @ ..]
+        | ["ls-tree", "-r", "--name-only", rev, rest @ ..] => revision(rev) && paths(rest),
         ["log", rest @ ..] => log(rest),
         ["diff", rest @ ..] => diff(rest),
         ["show", "-s", format, "HEAD"] => format_arg(format),
