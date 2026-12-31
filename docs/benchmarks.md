@@ -46,8 +46,6 @@ first. Tool versions and the CLI digest appear in the report.
 | [bfb7fc3](../benchmarks/measurements/2026-12-31.json) | 157 | 81 | 20 | 258 | 280 |
 | [3b41007](../benchmarks/measurements/2026-12-31-queries.json) | 90 | 81 | 20 | 191 | 347 |
 | [eac50be](../benchmarks/measurements/2026-12-31-python.json) | 90 | 50 | 18 | 158 | 380 |
-| [5c1e579](../benchmarks/measurements/2026-12-31-lines.json) | 90 | 38 | 18 | 146 | 392 |
-| [1d9e13d](../benchmarks/measurements/2026-12-31-ranges.json) | 82 | 50 | 18 | 150 | 388 |
 | [2ec20f6](../benchmarks/measurements/2026-12-31-reports.json) | 71 | 19 | 17 | 107 | 431 |
 
 Counts are per policy across all 538 inputs. The first change added
@@ -55,21 +53,19 @@ Counts are per policy across all 538 inputs. The first change added
 and seven JSON reports, two of them embedded in shell commands. Another
 13 Python inputs still failed parsing with a different diagnostic.
 
-The Python line counts at `5c1e579` and shell ranges at `1d9e13d` were
-measured separately against the same text and JSON baseline (`eac50be`).
-They added 12 and eight inputs respectively. The combined run includes
-both groups. It added 51 inputs per policy over that baseline. All 51
-requests matched the corresponding individual runs. Eight other inputs
-changed only their refusal reason. Every request that needed a checker
-still returned OPAQUE.
+The last row combines the report forms below. Each group was measured
+separately against the same text and JSON baseline (`eac50be`). The 51
+additional requests in the combined run matched their individual runs.
+Eight other inputs changed only their refusal reason. Every request
+that needed a checker still returned OPAQUE.
 
 | Added reports | Shell | Python | Mixed |
 | --- | ---: | ---: | ---: |
 | Git metadata and index filters | 5 | 0 | 0 |
-| sed and awk line selections | 8 | 0 | 0 |
+| [sed and awk line selections](../benchmarks/measurements/2026-12-31-ranges.json) | 8 | 0 | 0 |
 | JSON formatter invoked with `-m` | 6 | 0 | 0 |
-| Line counts and predicates | 0 | 12 | 0 |
-| TOML and text searches | 0 | 6 | 0 |
+| [Line counts and predicates](../benchmarks/measurements/2026-12-31-lines.json) | 0 | 12 | 0 |
+| [TOML and text searches](../benchmarks/measurements/2026-12-31-manifests.json) | 0 | 6 | 0 |
 | Data reductions | 0 | 6 | 0 |
 | JSON projections | 0 | 4 | 0 |
 | CSV and TSV readers | 0 | 3 | 1 |
