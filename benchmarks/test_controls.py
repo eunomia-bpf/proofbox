@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check_reports import QUERY, REDIRECTED, check_reports
+from check_reports import QUERY, REDIRECTED, check_reports, run_example
 from controls import CASES, POLICIES
 from report import control_table
 from run_benchmark import ROOT, checker_controls
@@ -19,6 +19,45 @@ def report(verdict, reads=(), writes=()):
 
 
 class Controls(unittest.TestCase):
+    def test_run_must_match_replay_and_preserve_refused_outputs(self):
+        rejection = b"Error: run rejected: fixture\n"
+        for verdict, status, error, content, valid in (
+            ("PROVED", 0, b"", b"ready\n", True),
+            ("PROVED", 0, b"", b"original\n", False),
+            ("VIOLATION", 1, rejection, b"original\n", True),
+            ("VIOLATION", 1, rejection, b"", False),
+            ("OPAQUE", 1, rejection, b"original\n", True),
+            ("OPAQUE", 1, b"Error: checker failed\n", b"original\n", False),
+        ):
+            def invoke(args, *, cwd, **kwargs):
+                self.assertEqual(cwd, root)
+                if args[1] == "replay":
+                    self.assertIn("--strict", args)
+                    row = report(verdict, writes=["out/report"])
+                    return subprocess.CompletedProcess(
+                        args, 0 if verdict == "PROVED" else 2, json.dumps(row).encode(), b"",
+                    )
+                self.assertEqual(args[1], "run")
+                self.assertEqual(args[-1], CASES["redirect"].source)
+                (cwd / "out/report").write_bytes(content)
+                return subprocess.CompletedProcess(args, status, b"", error)
+
+            with (
+                self.subTest(verdict=verdict, content=content, error=error),
+                tempfile.TemporaryDirectory() as tmp,
+                patch("subprocess.run", invoke),
+            ):
+                root = Path(tmp) / "example"
+                policy = "writable" if verdict == "PROVED" else "readable"
+                expected = POLICIES[policy][1]["redirect"]
+                args = ("verish", "checker", root, CASES["redirect"], policy, expected, b"ready\n")
+                if valid:
+                    run_example(*args)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "run disagrees"):
+                        run_example(*args)
+                self.assertEqual((root / "run.stderr").read_bytes(), error)
+
     def test_effects_must_match_the_operand(self):
         for name in ("read", "python", "embedded"):
             case = CASES[name]
