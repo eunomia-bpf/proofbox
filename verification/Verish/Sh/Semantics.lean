@@ -97,10 +97,29 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
   let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
   base ++ flows
 
+/-- Retarget embedded-Python stdout flows to the command's output redirections. -/
+def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
+    (evs : List OsEvent) : List OsEvent :=
+  let outs := redirs.filterMap fun r => match r.1 with
+    | .outRedir => some (joinPath cwd r.2)
+    | .append => some (joinPath cwd r.2)
+    | .inRedir => none
+  let flows := evs.filterMap fun ev => match ev with
+    | .flow src dst =>
+      if dst == stdoutPath then
+        some (src, outs)
+      else none
+    | _ => none
+  flows.flatMap fun p => p.2.map fun dst => OsEvent.flow p.1 dst
+
 /-- Run embedded Python attached to a simple command, if present. -/
-def embeddedEvents (cwd : NormPath) (ast : ShAst) : Option (List OsEvent) :=
+def embeddedEvents (cwd : NormPath) (ast : ShAst) (redirs : List (RedirKind × String)) :
+    Option (List OsEvent) :=
   match ast with
-  | .simple _ _ _ _ (some py) => Verish.Py.runPy cwd py
+  | .simple _ _ _ _ (some py) =>
+    match Verish.Py.runPy cwd py with
+    | none => none
+    | some evs => some (evs ++ retargetFlows redirs cwd evs)
   | _ => some []
 end Verish.Sh
 
@@ -117,7 +136,7 @@ def evalSh (env : List (String × String)) (cwd : NormPath) :
       envs.mapM (fun kv => match evalWord env kv.2 with
         | some v => some (kv.1, v) | none => none), emb with
     | some c, some as, some rs, some newEnv, _ =>
-      match embeddedEvents cwd (.simple cmd args redirs envs emb) with
+      match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
       | some pe => some (simpleEvents cwd c as rs ++ pe)
       | none => none
     | _, _, _, _, _ => none
