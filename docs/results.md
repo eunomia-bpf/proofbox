@@ -8,7 +8,7 @@ CLI SHA-256 `c1fb8a39f4bec2966aa57a9f782fa3ecc95137d062ca5464a46aecec79c084c2`
 
 ## Replay
 
-Analyzed 1,614 input-policy pairs.
+Analyzed 3,132 input-policy pairs.
 
 **Proof coverage unavailable.** No checker was installed. The CLI returned
 OPAQUE for every input. The table separates frontend refusals from
@@ -17,33 +17,33 @@ are unavailable for all three policies.
 
 | Policy | Category | Inputs | Frontend OPAQUE | Missing checker |
 | --- | --- | ---: | ---: | ---: |
-| readonly | sh | 372 | 71 | 301 |
-| readonly | py | 119 | 19 | 100 |
-| readonly | mixed | 47 | 17 | 30 |
-| workspace-write | sh | 372 | 71 | 301 |
-| workspace-write | py | 119 | 19 | 100 |
-| workspace-write | mixed | 47 | 17 | 30 |
-| no-net-no-secrets | sh | 372 | 71 | 301 |
-| no-net-no-secrets | py | 119 | 19 | 100 |
-| no-net-no-secrets | mixed | 47 | 17 | 30 |
+| readonly | sh | 654 | 214 | 440 |
+| readonly | py | 253 | 63 | 190 |
+| readonly | mixed | 137 | 91 | 46 |
+| workspace-write | sh | 654 | 214 | 440 |
+| workspace-write | py | 253 | 63 | 190 |
+| workspace-write | mixed | 137 | 91 | 46 |
+| no-net-no-secrets | sh | 654 | 214 | 440 |
+| no-net-no-secrets | py | 253 | 63 | 190 |
+| no-net-no-secrets | mixed | 137 | 91 | 46 |
 
 ## Most frequent OPAQUE reasons
 
-Up to ten exact reasons across all policies (321 decisions).
+Up to ten exact reasons across all policies (1104 decisions).
 Each input contributes once per policy. Missing checker errors are excluded.
 
 | Reason | Count |
 | --- | ---: |
-| unsupported command | 123 |
-| embedded Python: unsupported module | 42 |
-| unsupported expansion | 30 |
-| unsupported git subcommand or flags | 27 |
-| unsupported shell metacharacter | 12 |
-| unsupported Python statement | 12 |
-| unsupported python3 arguments | 9 |
-| unsupported Python expression | 9 |
-| unsupported path method | 9 |
-| unsupported awk program or flags | 6 |
+| unsupported command | 309 |
+| embedded Python: unsupported Python call | 153 |
+| unsupported awk program or flags | 114 |
+| unsupported git subcommand or flags | 81 |
+| unsupported sed script or flags | 48 |
+| unsupported data source | 48 |
+| embedded Python: unsupported module | 48 |
+| embedded Python: unsupported Python expression | 42 |
+| unsupported module | 39 |
+| unsupported expansion | 33 |
 
 ## Refusal observations
 
@@ -61,10 +61,10 @@ Successful executions printed the same line. Times include process startup.
 
 | Execution | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: |
-| native | 1.822 | 2.123 |
-| bwrap | 4.649 | 6.200 |
-| strace | 6.863 | 8.632 |
+| native | 1.834 | 2.388 |
+| bwrap | 5.182 | 7.297 |
+| strace | 7.203 | 10.077 |
 
 Successful `verish run` latency is unavailable. A separate missing-checker
-refusal took 1.822 ms at p50 and 2.401 ms at p95.
+refusal took 1.906 ms at p50 and 2.679 ms at p95.
 That measurement includes no workload execution.

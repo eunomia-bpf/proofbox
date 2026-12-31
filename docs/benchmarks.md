@@ -1,7 +1,7 @@
 # Benchmark method
 
-The [corpus](../benchmarks/traces/README.md) contains 538 distinct inputs
-from a local repository reporting workload. The unit of analysis is one
+The [corpus](../benchmarks/traces/README.md) contains 1,044 distinct inputs
+from two local repository reporting runs. The unit of analysis is one
 input under one policy. Only `verish replay` receives the corpus. No
 recorded source is executed during measurement.
 
@@ -34,9 +34,29 @@ lockfile with the measurement. The runner writes Markdown to stdout and
 the evidence directory. Only `--write-results` also replaces
 [the results page](results.md).
 
-### Frontend comparison
+## Expanded corpus
 
-The runs on 2026-12-31 used Rust 1.98.1 release builds, the same
+The [measurement at `9fb40c4`](../benchmarks/measurements/2026-12-31-inventory.json)
+uses the same CLI binary and policies as the last run on the original
+corpus. The table counts inputs that parsed and needed a checker, per
+policy. All three policies gave the same counts.
+
+| Collection | Shell | Python | Mixed | All |
+| --- | ---: | ---: | ---: | ---: |
+| Original reports | 301/372 | 100/119 | 30/47 | 431/538 |
+| Added inventory | 139/282 | 90/134 | 16/90 | 245/506 |
+| Combined | 440/654 | 190/253 | 46/137 | 676/1,044 |
+
+All 1,614 reports for the original inputs matched the earlier run.
+The new inputs include 43 shell commands starting with `jq` that the
+frontend refused as unsupported commands. Of the 90 added mixed inputs,
+51 stopped at an unsupported Python call. For example, the inventory
+prints a label and a count together. The grammar accepts a single value
+for `print`. Per-file reports repeat this pattern.
+
+## Frontend comparison on the original 538 inputs
+
+The runs below on 2026-12-31 used Rust 1.98.1 release builds, the same
 dependency lockfile, identical corpus and policy digests, and no installed
 checker. Each file includes every timing sample in nanoseconds, warmups
 first. Tool versions and the CLI digest appear in the report.
@@ -138,7 +158,7 @@ times. This observation covers the test directory and workload launches.
 It cannot establish absence of every possible host effect.
 
 The [line report comparison](../benchmarks/measurements/2026-12-31-ranges.json) keeps all
-538 corpus inputs unchanged. One separate refusal case now supplies two
+538 original inputs unchanged. One separate refusal case now supplies two
 print commands in `sed -n '2,4p;6p' data`. The original single range
 `sed -n '2,4p' data` moved to the CLI tests, where it must parse and
 then stop before native execution even with a positive test response.
