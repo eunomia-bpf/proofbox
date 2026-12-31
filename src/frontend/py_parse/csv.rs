@@ -43,7 +43,7 @@ pub(super) fn numeric_field(body: &Expr, row: &str, rows: &Expr) -> Result<Value
     bail!("expected a numeric field of the local row")
 }
 
-pub(super) fn maximum(rows: &Expr, key: &ast::ExprLambda) -> Result<Value> {
+pub(super) fn extremum(rows: &Expr, key: &ast::ExprLambda) -> Result<Value> {
     let args = &key.args;
     let [param] = args.args.as_slice() else {
         bail!("expected a single row parameter")

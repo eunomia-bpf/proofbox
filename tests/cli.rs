@@ -593,6 +593,8 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"print("first second".split()[0])"#,
         r#"print("label", "literal")"#,
         r#"print(set(row["source"] for row in rows))"#,
+        r#"print(sorted(set(open("data"))))"#,
+        r#"import csv; rows = csv.DictReader(open("data")); print(min(rows, key=lambda r: float(r["native"])))"#,
         r#"print(sum("x" in r["source"] for r in rows))"#,
         r#"print(open("data").readline())"#,
         r#"print(open("data").read().count("~~~") // 2)"#,

@@ -45,7 +45,7 @@ fn python_data_reductions_preserve_reads_through_assignments() -> Result<()> {
 #[test]
 fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
     let f = Fixture::new()?;
-    for op in ["max", "sorted"] {
+    for op in ["min", "max", "sorted"] {
         for key in ["len", "int"] {
             let source = format!("import os; print({op}(open(os.getenv('INPUT')), key={key}))");
             let tree = f.ast("py", &source)?;
@@ -63,6 +63,31 @@ fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
 }
 
 #[test]
+fn sorted_distinct_lines_keep_the_read_or_named_input() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    for (input, dependency) in [
+        (r#"open("data")"#, file.clone()),
+        (r#"open("data", "r")"#, file.clone()),
+        ("lines", json!({"e":"var","name":"lines"})),
+        (r#"r["id"] for r in rows"#, json!({"e":"var","name":"rows"})),
+    ] {
+        let source = format!("print(sorted(set({input})))");
+        let tree = f.ast("py", &source)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":pure(pure(dependency))})
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
@@ -75,6 +100,8 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "list(map(int, open('data', 'rb')))",
         "sum(map(int, open('data').read()))",
         "sum(map(int, rows), other)",
+        "min(rows, key=other)",
+        "min(rows, key=len, default=other)",
         "max(rows, key=other)",
         "max(rows, key=len, default=other)",
         "sorted(rows, key=lambda x: len(x))",
@@ -99,6 +126,7 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "list",
         "sum",
         "max",
+        "min",
         "sorted",
         "statistics",
         "json",
@@ -733,6 +761,7 @@ fn numeric_table_reports_depend_only_on_the_named_rows() -> Result<()> {
         r#"statistics.median(float(r["native"]) for r in rows)"#,
         "statistics.stdev(int(r[0]) for r in rows)",
         "sum(int(r[1]) for r in rows)",
+        r#"min(rows, key=lambda r: float(r["native"]))"#,
         r#"max(rows, key=lambda r: len(r["source"]))"#,
         "max(rows, key=lambda r: float(r[0]))",
     ] {
@@ -777,6 +806,10 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "statistics.stdev(float(r[0], extra) for r in rows)",
         "statistics.median(float(r[0]) for r in source())",
         "statistics.median(float(float[0]) for float in rows)",
+        "min(rows, key=lambda r: float(other[0]))",
+        "min(rows, key=lambda r: float(r[key]))",
+        "min(rows, key=lambda min: float(min[0]))",
+        "min(rows, key=lambda r=other: float(r[0]))",
         "max(rows, key=lambda float: float(float[0]))",
         "max(rows, key=lambda r: len(r[True]))",
         "sum(int(r[-1]) for r in rows)",
@@ -854,6 +887,14 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
     for expr in [
         "set = rows",
         "set(rows)",
+        "sorted(set())",
+        "sorted(set(rows, other))",
+        "sorted(set(rows, key=other))",
+        "sorted(set(rows), reverse=True)",
+        "sorted(set(load()))",
+        r#"sorted(set(open("data", "w")))"#,
+        r#"sorted(set(open("data", "rb")))"#,
+        r#"sorted(set(open("data").read()))"#,
         "set(row[key] for row in rows)",
         "set(row[0] for row in rows)",
         r#"set(other["x"] for row in rows)"#,

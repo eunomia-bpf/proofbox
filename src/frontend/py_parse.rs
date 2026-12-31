@@ -162,6 +162,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "list",
         "map",
         "max",
+        "min",
         "open",
         "print",
         "set",
@@ -296,6 +297,20 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
                 mode: v,
             })
         }
+        ("sorted", [Expr::Call(inner)], [])
+            if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")
+                && inner.keywords.is_empty()
+                && let [source @ (Expr::Name(_) | Expr::Call(_))] = inner.args.as_slice() =>
+        {
+            // Preserve both transformations and the input to deduplication.
+            let input = match source {
+                Expr::Name(_) => value(source)?,
+                _ => read_open(source, &["r"])?,
+            };
+            Ok(Value::CallPure {
+                args: vec![Value::CallPure { args: vec![input] }],
+            })
+        }
         ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
             args: vec![value(v)?],
         }),
@@ -309,7 +324,7 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
             })
         }
         ("list" | "sum", [input], []) => reductions::transform(input),
-        (op @ ("max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
+        (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
             reductions::keyed(op, input, &kw.value)
         }
         _ => bail!("unsupported Python call"),

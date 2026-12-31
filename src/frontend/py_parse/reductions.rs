@@ -58,10 +58,10 @@ pub(super) fn mapped(callback: &Expr, source: &Expr) -> Result<Value> {
 }
 
 pub(super) fn keyed(op: &str, input: &Expr, key: &Expr) -> Result<Value> {
-    if op == "max"
+    if matches!(op, "min" | "max")
         && let Expr::Lambda(selector) = key
     {
-        return csv::maximum(input, selector);
+        return csv::extremum(input, selector);
     }
     ensure!(
         matches!(name(key)?, "int" | "len"),
