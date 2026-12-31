@@ -36,6 +36,34 @@ and a few pure calls. It rejects general attribute access, reflection,
 dynamic code, unknown calls and unsupported control flow. Source inputs
 are limited to 64 KiB each. The parsers also bound tokens and nesting.
 
+### Python TOML and text search reports
+
+The frontend can describe reads in manifest queries and text searches.
+
+```python
+import tomllib
+import re
+
+print(sorted(tomllib.load(open("Cargo.toml", "rb"))["dependencies"]))
+data = tomllib.loads(open("Cargo.toml").read())
+print(data["package"])
+print(re.findall(r"^## (.+)", open("README.md").read(), re.M))
+```
+
+- `tomllib.load` requires a direct `open` in binary read mode.
+  `sorted` takes one positional argument. Sort keys are opaque.
+- `tomllib.loads` and `re.findall` accept a text input in the form of a
+  string literal, a name, `os.getenv(...)`, `Path(...).read_text()` or
+  `open(...).read()` with default or `"r"` mode.
+- The search pattern must be a string literal. The only optional argument
+  is a positional `re.M` or `re.MULTILINE`. Flags outside this position,
+  aliases and rebinding `re`, `tomllib` or `sorted` are opaque.
+
+These checks cover syntax. The frontend does not compile patterns,
+read files or infer the runtime type of a variable. A checker must
+account for imports and all nested input effects or return OPAQUE.
+These reports have no native execution path.
+
 ### Python text and JSON reports
 
 The same parser handles standalone Python and literal `python3 -c` scripts.
