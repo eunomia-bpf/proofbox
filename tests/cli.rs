@@ -588,6 +588,8 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
     for source in [
         r#"print("first second".split()[0])"#,
         r#"print("label", "literal")"#,
+        r#"import statistics; print(statistics.median(samples[settings["warmups"]:]))"#,
+        r#"import statistics; print(statistics.median(float(r[0]) for r in rows))"#,
         r#"print("rows", len(open("data").read()), sep=",")"#,
         r#"print(sum(1 for x in open("data")))"#,
         r#"print(all(x.strip() for x in open("data")))"#,

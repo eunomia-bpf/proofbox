@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check_reports import QUERY, REDIRECTED, check_reports
+from check_reports import OFFSET, QUERY, REDIRECTED, check_reports
 from controls import CASES, POLICIES
 from report import control_table
 from run_benchmark import ROOT, checker_controls
@@ -100,7 +100,7 @@ class Controls(unittest.TestCase):
                     for verdict in expected.values()]
             if policy.stem in ("readable", "classified"):
                 columns = 'print("report", "rows", len(open("data").read().splitlines()), sep=",")'
-                for source in (QUERY, columns):
+                for source in (QUERY, columns, OFFSET):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
@@ -118,8 +118,8 @@ class Controls(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
             results = check_reports("verish", "checker", Path(tmp))
-            self.assertEqual(sum(map(len, results.values())), 23)
-            for name in ("csv", "columns"):
+            self.assertEqual(sum(map(len, results.values())), 27)
+            for name in ("csv", "columns", "offset"):
                 self.assertEqual(results["readable"][name], "PROVED")
                 self.assertEqual(results["classified"][name], "VIOLATION")
                 self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

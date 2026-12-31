@@ -114,6 +114,7 @@ The table lists arguments in evaluation order for the
 | `json.loads`, `tomllib.loads`, `json.dumps` | Input expression, then `lit_other` for an explicit JSON indent |
 | `re.findall` | Literal pattern, text expression, then `lit_other` for an explicit multiline flag |
 | `csv.reader`, `csv.DictReader` | Text `open`, then a `lit_str` for an explicit delimiter |
+| Sample suffix in a statistic | Named sequence, then the starting offset expression |
 | Map, list, sort, reductions, JSON projections | One iterable expression per transformation |
 
 For `print("rows", n, sep=",")`, the frontend emits
@@ -121,6 +122,12 @@ For `print("rows", n, sep=",")`, the frontend emits
 The checker must carry any taint on `n` to stdout, including when the
 shell redirects the report. Single-value `print(n)` still emits
 `stdout(var("n"))`.
+
+For `statistics.median(samples[settings["warmups"]:])`, the outer
+`call_pure` takes one argument, the suffix. The suffix itself is
+`call_pure([var("samples"), call_pure([var("settings"), lit_str("warmups")])])`.
+Both bindings can influence the result. A classified offset alone can
+therefore make the output sensitive.
 
 For example, `re.findall("id", open("data").read(), re.M)` retains
 the file in the second argument.

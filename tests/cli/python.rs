@@ -618,3 +618,110 @@ fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn statistics_keep_the_sample_and_offset_dependencies_separate() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = r#"import json; import statistics
+samples = json.load(open("times"))
+settings = json.load(open("data"))
+print(statistics.median(samples[settings["latency"]["warmups"]:]))"#;
+    let py = f.ast("py", source)?;
+    assert_eq!(
+        py,
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"]
+    );
+    for (i, var, path) in [(2, "samples", "times"), (3, "settings", "data")] {
+        assert_eq!(
+            py["stmts"][i],
+            json!({"op":"assign","var":var,"expr":{
+                "e":"call_pure","args":[{"e":"open","mode":"r","path":{"e":"lit_str","v":path}}]
+            }})
+        );
+    }
+    let latency = json!({"e":"call_pure","args":[
+        {"e":"var","name":"settings"}, {"e":"lit_str","v":"latency"}
+    ]});
+    let offset = json!({"e":"call_pure","args":[latency,{"e":"lit_str","v":"warmups"}]});
+    let statistic = |start: Value| {
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[{"e":"var","name":"samples"},start]}
+        ]}})
+    };
+    assert_eq!(py["stmts"][4]["expr"], statistic(offset));
+    for (start, arg) in [
+        ("2", json!({"e":"lit_other"})),
+        ("n", json!({"e":"var","name":"n"})),
+    ] {
+        let code = format!("import statistics; print(statistics.stdev(samples[{start}:]))");
+        assert_eq!(f.ast("py", &code)?["stmts"][1]["expr"], statistic(arg));
+    }
+    Ok(())
+}
+
+#[test]
+fn numeric_table_reports_depend_only_on_the_named_rows() -> Result<()> {
+    let f = Fixture::new()?;
+    for reduction in [
+        r#"statistics.median(float(r["native"]) for r in rows)"#,
+        "statistics.stdev(int(r[0]) for r in rows)",
+        "sum(int(r[1]) for r in rows)",
+        r#"max(rows, key=lambda r: len(r["source"]))"#,
+        "max(rows, key=lambda r: float(r[0]))",
+    ] {
+        let code = format!(
+            r#"import json; import statistics; rows = json.load(open("data")); print({reduction})"#
+        );
+        let py = f.ast("py", &code)?;
+        assert_eq!(
+            py,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+        );
+        assert_eq!(
+            py["stmts"][3]["expr"],
+            json!({"e":"stdout","val":{
+                "e":"call_pure","args":[{"e":"var","name":"rows"}]
+            }}),
+            "{reduction}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "statistics.median(xs[:])",
+        "statistics.median(xs[:n])",
+        "statistics.median(xs[n:m])",
+        "statistics.median(xs[n::stride])",
+        "statistics.median(xs[offset():])",
+        "statistics.median(xs[config[key]:])",
+        "statistics.median(xs[config()[0]:])",
+        "statistics.median(xs[True:])",
+        "statistics.median(xs[-1:])",
+        "statistics.stdev(load()[1:])",
+        "sum(xs[n:])",
+        "statistics.median(float(other[0]) for r in rows)",
+        "statistics.median(float(r[key]) for r in rows)",
+        "statistics.median(float(r[0]) for r in rows if flag)",
+        "statistics.stdev(float(r[0]) for r in rows for s in extra)",
+        "statistics.stdev(float(r[0], extra) for r in rows)",
+        "statistics.median(float(r[0]) for r in source())",
+        "statistics.median(float(float[0]) for float in rows)",
+        "max(rows, key=lambda float: float(float[0]))",
+        "max(rows, key=lambda r: len(r[True]))",
+        "sum(int(r[-1]) for r in rows)",
+        "float = other",
+    ] {
+        let source = format!("import statistics\n{expr}");
+        let py = f.ast("py", &source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2, "{expr}");
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
+        assert_eq!(shell["op"], "opaque", "{expr}");
+    }
+    Ok(())
+}

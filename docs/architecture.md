@@ -202,8 +202,9 @@ with a nonnegative integer literal.
 
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
 literal string separator. Indexing requires a string or nonnegative
-integer literal. Slices and computed keys remain opaque. `json.load`
-requires a direct `open` with default mode, `"r"` or `"rb"`.
+integer literal. Computed keys remain opaque. Only the statistics calls
+below accept a slice. `json.load` requires a direct `open` with default
+mode, `"r"` or `"rb"`.
 
 ### Python data reductions
 
@@ -231,6 +232,24 @@ function chosen from `int`, `len` and `json.loads`. The keyed forms of
 The other operations shown take a single data argument. Arbitrary
 callbacks and extra arguments are opaque.
 
+To omit warmup measurements, `statistics.median` and `statistics.stdev`
+can take a suffix of a named sequence.
+
+```python
+import json
+import statistics
+
+results = json.load(open("timings.json"))
+samples = results["latency"]["samples_ns"]["native"]
+print(statistics.median(samples[results["latency"]["warmups"]:]))
+```
+
+The start must be a nonnegative integer literal or a name with zero or
+more literal field lookups. An omitted start, an upper bound, a stride or
+a call in the offset makes the report opaque. The checker must track
+[both inputs](ir-schema.md#pure-transformations-and-dependencies) even
+when the offset comes from a different file.
+
 ### Python line counts and predicates
 
 The frontend recognizes a single synchronous generator in these reports.
@@ -257,19 +276,27 @@ There is no native lowering for these reports.
 
 ### CSV and TSV reports
 
-Consider a script that computes a total from a table.
+Consider these reports over named rows.
 
 ```python
 import csv
+import statistics
+
 rows = csv.DictReader(open("out/metrics.tsv"), delimiter="\t")
 print(sum(int(row["bytes"]) for row in rows))
+times = csv.DictReader(open("out/launch.csv"))
+print(statistics.median(float(r["native"]) for r in times))
+changes = csv.reader(open("out/churn.tsv"), delimiter="\t")
+print(max(changes, key=lambda r: int(r[0])))
 ```
 
 The frontend records the file read, the tab delimiter and the assignment.
-The sum depends on `rows`. The same rule applies to
-`max(rows, key=lambda row: int(row["bytes"]))`. Both selectors require a
-literal string key on their own row. A filter, another iterator, a default
-parameter or a reference to another variable makes the program opaque.
+The sum depends on `rows`. The same rule applies to `statistics.median`,
+`statistics.stdev` and a `max` key selector. Each selector applies
+`int`, `float` or `len` to one field of its own row, using a literal
+string key or a nonnegative integer column number. A filter, another
+iterator, a default parameter or a reference to another variable makes
+the program opaque.
 
 `csv.reader` and `csv.DictReader` take a direct `open` in default mode or
 `"r"` with an optional single-character literal `delimiter` on the reader.

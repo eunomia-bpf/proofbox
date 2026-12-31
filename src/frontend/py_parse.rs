@@ -151,7 +151,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     // Keep fixed calls unambiguous in every binding context, including
     // comprehension targets and selector parameters.
     const RESERVED: &[&str] = &[
-        "Path", "all", "any", "bool", "int", "len", "list", "map", "max", "open", "print",
+        "Path", "all", "any", "bool", "float", "int", "len", "list", "map", "max", "open", "print",
         "sorted", "str", "sum",
     ];
     ensure!(
@@ -429,7 +429,10 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         };
     }
     match (name(&attr.value)?, method, args) {
-        ("statistics", "median" | "stdev", [input]) => reductions::transform(input),
+        ("statistics", "median" | "stdev", [Expr::GeneratorExp(generator)]) => {
+            generators::reduction(method, generator)
+        }
+        ("statistics", "median" | "stdev", [input]) => reductions::statistic(input),
         ("os", "getenv", [key]) => Ok(Value::EnvRead { key: boxed(key)? }),
         ("json", "load", [input]) => Ok(Value::CallPure {
             args: vec![read_open(input, &["r", "rb"])?],

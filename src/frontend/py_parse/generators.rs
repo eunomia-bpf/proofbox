@@ -13,13 +13,12 @@ pub(super) fn reduction(op: &str, generator: &ast::ExprGeneratorExp) -> Result<V
     let elt = generator.elt.as_ref();
     let supported = match (op, elt, clause.ifs.as_slice()) {
         ("all" | "any", test, []) => predicate(test, item),
-        ("sum", Expr::Call(call), []) if name(&call.func)? == "int" => {
-            return csv::numeric_field(elt, item, &clause.iter);
-        }
-        ("sum", Expr::Call(call), []) => {
+        ("sum", Expr::Call(call), []) if name(&call.func)? == "bool" => {
             call.keywords.is_empty()
-                && name(&call.func)? == "bool"
                 && matches!(call.args.as_slice(), [test] if predicate(test, item))
+        }
+        ("sum" | "median" | "stdev", Expr::Call(_), []) => {
+            return csv::numeric_field(elt, item, &clause.iter);
         }
         ("sum", Expr::Constant(c), filters) => {
             matches!(&c.value, Constant::Int(n) if *n == 1.into())

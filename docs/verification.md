@@ -42,13 +42,25 @@ python3 benchmarks/check_reports.py --verish target/debug/verish \
 ```
 
 Strict replay checks the [nine policy controls](benchmarks.md#checker-controls)
-and fourteen additional records. Eight records compare two Python reports
+and eighteen additional records. Twelve records compare three Python reports
 with their equivalents inside `python3 -c` under two policies. The CSV
 report reads `data`, selects the count column, sorts it numerically and
 prints JSON. A second report places the read in the third print argument.
 
 ```python
 print("report", "rows", len(open("data").read().splitlines()), sep=",")
+```
+
+In the third report, only the starting position depends on the file.
+Changing that position can change the median even when every sample
+is public.
+
+```python
+import json
+import statistics
+samples = json.loads("[2, 3, 7]")
+settings = json.load(open("data"))
+print("median", statistics.median(samples[settings["warmups"]:]))
 ```
 
 Each form must report the read when proved and reject the flow to stdout
