@@ -32,7 +32,9 @@ theorem analyzeSh_sound (env : List (String × String)) (cwd : NormPath) (ast : 
 
 /-- Opaque shell ASTs are summarized by `top`, which covers nothing concrete. -/
 theorem analyzeSh_opaque (env : List (String × String)) (cwd : NormPath) (r : String) :
-    analyzeSh env cwd (.opaque r) = topSummary := rfl
+    analyzeSh env cwd (.opaque r) = topSummary := by
+  unfold analyzeSh
+  rw [evalSh.eq_1]
 
 theorem topSummary_checked_fails (P : Policy) : checkPolicy topSummary P = false :=
   opaque_rejected topSummary P (by simp [topSummary, EffectSummary.top])
