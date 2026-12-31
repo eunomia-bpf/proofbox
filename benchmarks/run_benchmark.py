@@ -15,6 +15,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+import controls
 from report import markdown
 
 HERE = Path(__file__).resolve().parent
@@ -68,28 +69,59 @@ def summarize(rows, expected, live):
     return counts, reasons
 
 
+def replay_batch(cli, checker, live, policy, path, size, dest):
+    args = [cli, "replay", "--policy", policy, "--checker", checker]
+    if live:
+        args.append("--strict")
+    start = time.perf_counter_ns()
+    result = subprocess.run([*args, path], cwd=ROOT, env=ENV, capture_output=True,
+                            stdin=subprocess.DEVNULL, timeout=300)
+    elapsed = time.perf_counter_ns() - start
+    dest.write_bytes(result.stdout)
+    dest.with_suffix(".stderr").write_bytes(result.stderr)
+    if result.returncode not in (0, 2):
+        raise RuntimeError(f"replay failed for {dest.name}: {result.stderr!r}")
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    counts, reasons = summarize(rows, size, live)
+    if (result.returncode == 0) != (counts["PROVED"] == size):
+        raise ValueError(f"verdict and status disagree for {dest.name}")
+    return rows, counts, reasons, elapsed
+
+
+def checker_controls(cli, checker, evidence):
+    directory = evidence / "controls"
+    directory.mkdir()
+    results = {}
+    for name, (rules, expected) in controls.POLICIES.items():
+        policy = directory / f"{name}.yaml"
+        policy.write_text(rules)
+        path = directory / f"{name}.inputs.jsonl"
+        cases = [controls.CASES[key] for key in expected]
+        path.write_text("".join(
+            json.dumps(dict(kind=case.kind, source=case.source)) + "\n" for case in cases
+        ))
+        dest = directory / f"{name}.reports.jsonl"
+        rows, _, _, _ = replay_batch(cli, checker, True, policy, path, len(cases), dest)
+        results[name] = {}
+        for key, row in zip(expected, rows, strict=True):
+            try:
+                controls.CASES[key].validate(row, expected[key], ROOT)
+            except ValueError as exc:
+                raise ValueError(f"checker control {name}/{key}: {exc} (see {dest})") from exc
+            results[name][key] = row["verdict"]
+    return results
+
+
 def replay(cli, checker, live, evidence):
     files = corpus()
     summaries = []
     for name in ("readonly", "workspace-write", "no-net-no-secrets"):
         policy = POLICIES / f"{name}.yaml"
         for category, (path, size) in files.items():
-            args = [cli, "replay", "--policy", policy, "--checker", checker]
-            if live:
-                args.append("--strict")
-            start = time.perf_counter_ns()
-            result = subprocess.run([*args, path], cwd=ROOT, env=ENV, capture_output=True,
-                                    stdin=subprocess.DEVNULL, timeout=300)
-            elapsed = time.perf_counter_ns() - start
             dest = evidence / f"{policy.stem}-{category}.jsonl"
-            dest.write_bytes(result.stdout)
-            dest.with_suffix(".stderr").write_bytes(result.stderr)
-            if result.returncode not in (0, 2):
-                raise RuntimeError(f"replay failed for {dest.name}: {result.stderr!r}")
-            rows = [json.loads(line) for line in result.stdout.splitlines()]
-            counts, reasons = summarize(rows, size, live)
-            if (result.returncode == 0) != (counts["PROVED"] == size):
-                raise ValueError(f"verdict and status disagree for {dest.name}")
+            _, counts, reasons, elapsed = replay_batch(
+                cli, checker, live, policy, path, size, dest,
+            )
             summaries.append(dict(policy=policy.stem, category=category, size=size,
                                   counts=counts, reasons=reasons, elapsed_ns=elapsed))
     return summaries
@@ -208,6 +240,8 @@ def main():
         shutil.copyfile(lock, evidence / "Cargo.lock")
     data["inputs"] = {str(p.relative_to(HERE)): digest(p) for p in
                       sorted([*TRACES.glob("*.jsonl"), *POLICIES.glob("*.yaml")])}
+    if live:
+        data["controls"] = checker_controls(cli, checker, evidence)
     data["observations"] = refusals(cli, checker, evidence)
     data["replay"] = replay(cli, checker, live, evidence)
     data["latency"] = measure(cli, checker, live, args.repetitions)

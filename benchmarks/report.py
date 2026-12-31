@@ -50,6 +50,19 @@ def coverage(rows, live):
     return lines
 
 
+def control_table(results):
+    lines = [
+        "## Checker controls", "",
+        "These analysis-only decisions are separate from corpus coverage.",
+        "OPAQUE indicates that the effect was left unresolved.", "",
+        "| Policy | Case | Verdict |", "| --- | --- | --- |",
+    ]
+    for policy, cases in results.items():
+        for case, verdict in cases.items():
+            lines.append(f"| {policy} | {case} | {verdict} |")
+    return lines + [""]
+
+
 def markdown(data):
     live = bool(data["checker"])
     obs, latency = data["observations"], data["latency"]
@@ -63,6 +76,8 @@ def markdown(data):
     ]
     if live:
         lines += [f'Checker SHA-256 `{data["checker"]}`', ""]
+    if "controls" in data:
+        lines += control_table(data["controls"])
     lines += coverage(data["replay"], live)
     lines += ["", "## Refusal observations", ""]
     if "unavailable" in obs:
