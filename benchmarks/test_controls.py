@@ -159,7 +159,9 @@ class Controls(unittest.TestCase):
                 functions = ('import ast\ntree = ast.parse(open("data").read())\n'
                              'print([node.name for node in ast.walk(tree) '
                              'if isinstance(node, ast.FunctionDef)])')
-                for source in (QUERY, columns, offset, pairs, distinct, functions):
+                frequencies = ('from collections import Counter\n'
+                               'print(Counter(open("data").read().lower().split()).most_common(5))')
+                for source in (QUERY, columns, offset, pairs, distinct, functions, frequencies):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
@@ -197,7 +199,7 @@ class Controls(unittest.TestCase):
         for name in ("equal", "embedded-equal", "equal-reversed", "embedded-equal-reversed"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
-        for name in ("columns", "offset", "pairs", "distinct", "functions"):
+        for name in ("columns", "offset", "pairs", "distinct", "functions", "frequencies"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

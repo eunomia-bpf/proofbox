@@ -174,8 +174,11 @@ fn function_names(item: &str, body: &Expr, clause: &ast::Comprehension) -> Resul
 
 // A fixed prefix projection depends on the sequence alone. The separator
 // and index must be literals and the receiver must be the local item.
-pub(super) fn prefixes(set: &ast::ExprSetComp) -> Result<Value> {
-    let [clause] = set.generators.as_slice() else {
+pub(super) fn prefix_source<'a>(
+    body: &Expr,
+    clauses: &'a [ast::Comprehension],
+) -> Result<&'a Expr> {
+    let [clause] = clauses else {
         bail!("expected one prefix projection clause")
     };
     ensure!(
@@ -183,7 +186,7 @@ pub(super) fn prefixes(set: &ast::ExprSetComp) -> Result<Value> {
         "unsupported prefix projection clause"
     );
     let item = name(&clause.target)?;
-    let Expr::Subscript(field) = set.elt.as_ref() else {
+    let Expr::Subscript(field) = body else {
         bail!("expected a prefix field")
     };
     let Expr::Call(split) = field.value.as_ref() else {
@@ -200,9 +203,5 @@ pub(super) fn prefixes(set: &ast::ExprSetComp) -> Result<Value> {
                 if matches!(&c.value, Constant::Int(n) if *n == 0.into())),
         "expected the first field of the local item"
     );
-    Ok(Value::CallPure {
-        args: vec![Value::Var {
-            name: name(&clause.iter)?.to_owned(),
-        }],
-    })
+    Ok(&clause.iter)
 }

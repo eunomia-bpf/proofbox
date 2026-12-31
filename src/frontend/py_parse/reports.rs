@@ -1,4 +1,4 @@
-use super::{Value, name, read_open, value};
+use super::{Value, generators, name, read_open, value};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{self, Constant, Expr};
 
@@ -10,10 +10,16 @@ pub(super) fn line_set(expr: &Expr) -> Result<Value> {
         name(&call.func)? == "set" && call.keywords.is_empty(),
         "expected a line set"
     );
-    let input = match call.args.as_slice() {
-        [source @ Expr::Name(_)] => value(source)?,
-        [source] => read_open(source, &["r"])?,
-        _ => bail!("expected one line source"),
+    let [source] = call.args.as_slice() else {
+        bail!("expected one line source")
+    };
+    line_reduction(source)
+}
+
+fn line_reduction(source: &Expr) -> Result<Value> {
+    let input = match source {
+        Expr::Name(_) => value(source)?,
+        _ => read_open(source, &["r"])?,
     };
     Ok(Value::CallPure { args: vec![input] })
 }
@@ -31,6 +37,25 @@ fn receiver<'a>(expr: &'a Expr, method: &str) -> Option<&'a Expr> {
     } else {
         None
     }
+}
+
+pub(super) fn counter(input: &Expr) -> Result<Value> {
+    if let Expr::GeneratorExp(generator) = input {
+        let source = generators::prefix_source(&generator.elt, &generator.generators)?;
+        return line_reduction(source);
+    }
+    // Recognize the complete word-count chain without admitting arbitrary
+    // receivers or dropping any arguments to read, lower or split.
+    let Some(file) = receiver(input, "split")
+        .and_then(|text| receiver(text, "lower"))
+        .and_then(|read| receiver(read, "read"))
+    else {
+        bail!("expected a prefix generator or lowercased words")
+    };
+    let pure = |arg| Value::CallPure { args: vec![arg] };
+    let lower = pure(read_open(file, &["r"])?);
+    let words = pure(lower);
+    Ok(pure(words))
 }
 
 fn bytes(expr: &Expr) -> Result<Value> {

@@ -597,6 +597,8 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"print(set(row["source"] for row in rows))"#,
         r#"print(sorted(set(open("data"))))"#,
         r#"print(sorted({x.split("/")[0] for x in files}))"#,
+        r#"from collections import Counter; print(Counter(x.split("/")[0] for x in open("data")))"#,
+        r#"from collections import Counter; print(Counter(open("data").read().lower().split()).most_common(5))"#,
         r#"print(len(set(open("data")) - set(open("reference"))))"#,
         r#"print(open("data","rb").read() == open("reference","rb").read())"#,
         r#"import json; from pathlib import Path; print(json.dumps({"key": Path("data").read_text().strip()}))"#,
@@ -619,7 +621,7 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"import json; print([json.loads(x) for x in open("data")])"#,
     ] {
         let shell = format!("python3 -c '{source}' > out/log");
-        let expected = if source.starts_with("import ") {
+        let expected = if source.starts_with("import ") || source.starts_with("from ") {
             "Error: unsupported native Python statement"
         } else {
             "Error: expected a literal print argument"

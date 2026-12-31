@@ -152,6 +152,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     // Keep fixed calls unambiguous in every binding context, including
     // comprehension targets and selector parameters.
     const RESERVED: &[&str] = &[
+        "Counter",
         "Path",
         "all",
         "any",
@@ -206,13 +207,18 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
             })
         }
         Stmt::ImportFrom(s)
-            if s.module.as_deref() == Some("pathlib")
-                && s.level.is_none_or(|level| level.to_u32() == 0)
-                && matches!(s.names.as_slice(), [alias] if alias.name.as_str() == "Path" && alias.asname.is_none()) =>
+            if s.level.is_none_or(|level| level.to_u32() == 0)
+                && let Some(module) = s.module.as_deref()
+                && let [alias] = s.names.as_slice()
+                && alias.asname.is_none()
+                && matches!(
+                    (module, alias.name.as_str()),
+                    ("pathlib", "Path") | ("collections", "Counter")
+                ) =>
         {
             Ok(Statement::Import {
-                module: "pathlib".into(),
-                names: vec!["Path".into()],
+                module: module.into(),
+                names: vec![alias.name.to_string()],
             })
         }
         _ => bail!("unsupported Python statement"),
@@ -230,7 +236,14 @@ fn value(expr: &Expr) -> Result<Value> {
             name: name(expr)?.to_owned(),
         }),
         Expr::ListComp(list) => generators::projection(list),
-        Expr::SetComp(set) => generators::prefixes(set),
+        Expr::SetComp(set) => {
+            let source = generators::prefix_source(&set.elt, &set.generators)?;
+            Ok(Value::CallPure {
+                args: vec![Value::Var {
+                    name: name(source)?.to_owned(),
+                }],
+            })
+        }
         Expr::Dict(dict) => reports::text_fields(dict),
         Expr::Compare(cmp) if cmp.ops == [ast::CmpOp::Eq] => reports::byte_equality(cmp),
         Expr::BinOp(b) if b.op == ast::Operator::Sub => Ok(Value::CallPure {
@@ -283,6 +296,7 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
         return method(attr, args, keywords);
     }
     match (name(&call.func)?, args, keywords) {
+        ("Counter", [input], []) => reports::counter(input),
         ("print", [v], []) => Ok(Value::Stdout { val: boxed(v)? }),
         ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
             labelled_print(args, keywords)
@@ -413,6 +427,15 @@ fn findall(pattern: &Expr, text: &Expr, flags: &[Expr]) -> Result<Value> {
 fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
     let method = attr.attr.as_str();
     match (method, args, keywords) {
+        ("most_common", [Expr::Constant(limit)], [])
+            if matches!(&limit.value, Constant::Int(n) if *n > 0.into())
+                && let Expr::Call(call) = attr.value.as_ref()
+                && name(&call.func)? == "Counter" =>
+        {
+            return Ok(Value::CallPure {
+                args: vec![function(call)?, Value::LitOther],
+            });
+        }
         ("dumps", [input], [kw])
             if name(&attr.value)? == "json"
                 && kw.arg.as_deref() == Some("indent")

@@ -35,6 +35,9 @@ FUNCTIONS = '''import ast
 tree = ast.parse(open("data").read())
 print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])'''
 
+FREQUENCIES = '''from collections import Counter
+print(Counter(open("data").read().lower().split()).most_common(5))'''
+
 # Only data is classified. Check its influence in each argument position.
 EQUALITY = 'print(open("{}", "rb").read() == open("{}", "rb").read())'
 
@@ -57,6 +60,7 @@ def check_reports(cli, checker, evidence):
         "pairs": (PAIRS, ("data",)),
         "distinct": (DISTINCT, ("data",)),
         "functions": (FUNCTIONS, ("data",)),
+        "frequencies": (FREQUENCIES, ("data",)),
         "equal": (EQUALITY.format("data", "reference"), ("data", "reference")),
         "equal-reversed": (EQUALITY.format("reference", "data"), ("reference", "data")),
     }

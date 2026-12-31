@@ -1128,3 +1128,80 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn counter_reports_preserve_file_and_sequence_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |arg: Value| json!({"e":"call_pure","args":[arg]});
+    let counts = pure(pure(pure(file.clone())));
+    for (expr, expected) in [
+        (
+            r#"Counter(x.split("/")[0] for x in open("data"))"#,
+            pure(file),
+        ),
+        (
+            r#"Counter(row.split(":")[0] for row in rows)"#,
+            pure(json!({"e":"var","name":"rows"})),
+        ),
+        (
+            r#"Counter(open("data","r").read().lower().split()).most_common(5)"#,
+            json!({"e":"call_pure","args":[counts,{"e":"lit_other"}]}),
+        ),
+    ] {
+        let code = format!("from collections import Counter\nprint({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree,
+            json!({"stmts":[
+                {"op":"import","module":"collections","names":["Counter"]},
+                {"op":"expr","expr":{"e":"stdout","val":expected}}
+            ]})
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn counter_reports_reject_other_bindings_inputs_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    for statement in [
+        "from collections import Counter as C",
+        "from collections import Counter, deque",
+        "from .collections import Counter",
+        "from pathlib import Counter",
+        "from collections import Path",
+        "Counter = rows",
+        "Counter()",
+        "Counter(rows)",
+        r#"Counter(Counter.split("/")[0] for Counter in rows)"#,
+        r#"Counter(other.split("/")[0] for x in rows)"#,
+        r#"Counter(x.split(sep)[0] for x in rows)"#,
+        r#"Counter(x.split("/")[0] for x in rows if keep)"#,
+        r#"Counter(x.split("/")[0] for x in open("data","w"))"#,
+        r#"Counter(open("data","rb").read().lower().split())"#,
+        r#"Counter(open("data").read(n).lower().split())"#,
+        r#"Counter(open("data").read().lower(x).split())"#,
+        r#"Counter(open("data").read().lower().split(maxsplit=n))"#,
+        r#"Counter(open("data").read().lower().split(), extra=rows)"#,
+        r#"Counter(open("data").read().lower().split()).most_common(n)"#,
+        r#"Counter(open("data").read().lower().split()).most_common(0)"#,
+        "rows.most_common(5)",
+    ] {
+        let code = format!("from collections import Counter\n{statement}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{statement}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["op"],
+            "opaque",
+            "{statement}"
+        );
+    }
+    Ok(())
+}
