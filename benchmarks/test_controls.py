@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check_reports import EQUALITY, QUERY, REDIRECTED, check_reports, run_example
+from check_reports import EQUALITY, QUERY, FILE_REPORTS, check_reports, run_example
 from controls import CASES, POLICIES, Control
 from report import control_table
 from run_benchmark import ROOT, checker_controls
@@ -77,8 +77,8 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected PROVED"):
             CASES["echo"].validate(report("OPAQUE"), "PROVED", ROOT)
 
-    def test_redirected_reports_need_both_operands(self):
-        for name, case in REDIRECTED.items():
+    def test_file_reports_need_both_operands(self):
+        for name, case in FILE_REPORTS.items():
             with self.subTest(source=case.source):
                 operand = ".git" if name == "history" else "data"
                 self.assertEqual(case.reads, (operand,))
@@ -161,7 +161,9 @@ class Controls(unittest.TestCase):
                              'if isinstance(node, ast.FunctionDef)])')
                 frequencies = ('from collections import Counter\n'
                                'print(Counter(open("data").read().lower().split()).most_common(5))')
-                for source in (QUERY, columns, offset, pairs, distinct, functions, frequencies):
+                first_line = 'with open("data") as f: print(f.readline())'
+                for source in (QUERY, columns, offset, pairs, distinct, functions,
+                               frequencies, first_line):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
@@ -176,11 +178,11 @@ class Controls(unittest.TestCase):
                     rows.extend(report(expected["python"], reads=[left, right]) for _ in range(2))
             if policy.stem in ("readable", "writable", "write-only"):
                 self.assertEqual(records[len(rows):], [
-                    {"kind": "sh", "source": case.source} for case in REDIRECTED.values()
+                    {"kind": case.kind, "source": case.source} for case in FILE_REPORTS.values()
                 ])
                 verdict = "PROVED" if policy.stem == "writable" else "VIOLATION"
                 rows.extend(report(verdict, reads=case.reads, writes=["out/report"])
-                            for case in REDIRECTED.values())
+                            for case in FILE_REPORTS.values())
             self.assertEqual(len(rows), size)
             return rows, {}, {}, 0
 
@@ -190,7 +192,7 @@ class Controls(unittest.TestCase):
             self.assertEqual(results["readable"]["csv"], "PROVED")
             self.assertEqual(results["classified"]["csv"], "VIOLATION")
             self.assertEqual(results["classified"]["embedded-csv"], "OPAQUE")
-            for name in ("line-range", "json-tool", "history"):
+            for name in ("line-range", "json-tool", "history", "json-output", "embedded-append"):
                 self.assertEqual(results["readable"][name], "VIOLATION")
                 self.assertEqual(results["writable"][name], "PROVED")
                 self.assertEqual(results["write-only"][name], "VIOLATION")
@@ -199,7 +201,7 @@ class Controls(unittest.TestCase):
         for name in ("equal", "embedded-equal", "equal-reversed", "embedded-equal-reversed"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
-        for name in ("columns", "offset", "pairs", "distinct", "functions", "frequencies"):
+        for name in ("columns", "offset", "pairs", "distinct", "functions", "frequencies", "first-line"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

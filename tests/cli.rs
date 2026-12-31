@@ -605,6 +605,11 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"import csv; rows = csv.DictReader(open("data")); print(min(rows, key=lambda r: float(r["native"])))"#,
         r#"print(sum("x" in r["source"] for r in rows))"#,
         r#"print(open("data").readline())"#,
+        r#"with open("data") as f: print(f.readline())"#,
+        r#"with open("out/data","a") as f: f.write("done")"#,
+        r#"import json
+rows = json.load(open("data"))
+with open("out/data","w") as f: json.dump(rows,f,indent=2)"#,
         r#"print(open("data").read().count("~~~") // 2)"#,
         r#"import ast; tree = ast.parse(open("data").read()); print([n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)])"#,
         r#"import statistics; print(statistics.median(samples[settings["warmups"]:]))"#,
@@ -621,18 +626,19 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"import json; print([json.loads(x) for x in open("data")])"#,
     ] {
         let shell = format!("python3 -c '{source}' > out/log");
-        let expected = if source.starts_with("import ") || source.starts_with("from ") {
-            "Error: unsupported native Python statement"
-        } else {
-            "Error: expected a literal print argument"
-        };
         let py = f.ast("py", source)?;
+        let expected = if py["stmts"][0]["expr"]["e"] == "stdout" {
+            "Error: expected a literal print argument"
+        } else {
+            "Error: unsupported native Python statement"
+        };
         assert_eq!(f.ast("sh", &shell)?["embedded_py"], py);
         for (kind, code) in [("py", source), ("sh", shell.as_str())] {
             let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
             assert_eq!(out.status.code(), Some(1));
             assert_eq!(String::from_utf8(out.stderr)?.trim(), expected, "{code}");
             assert!(out.stdout.is_empty());
+            assert!(!f.0.path().join("out/data").exists());
             assert!(!f.0.path().join("out/log").exists());
         }
     }

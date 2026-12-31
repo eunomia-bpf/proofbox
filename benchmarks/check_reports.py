@@ -41,18 +41,29 @@ print(Counter(open("data").read().lower().split()).most_common(5))'''
 # Only data is classified. Check its influence in each argument position.
 EQUALITY = 'print(open("{}", "rb").read() == open("{}", "rb").read())'
 
-REDIRECTED = {
+FIRST_LINE = 'with open("data") as f: print(f.readline())'
+
+JSON_OUTPUT = '''import json
+rows = json.load(open("data"))
+with open("out/report", "w") as f: json.dump(rows, f, indent=2)'''
+
+APPEND = '''text = open("data").read()
+with open("out/report", "a") as f: f.write(text)'''
+
+FILE_REPORTS = {
     "line-range": Control("sh", "sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report",
                           reads=("data",), write="out/report"),
     "json-tool": Control("sh", "python3 -m json.tool data > out/report",
                          reads=("data",), write="out/report"),
     "history": Control("sh", "git log --first-parent --format='%h %cs %s' > out/report",
                        reads=(".git",), write="out/report"),
+    "json-output": Control("py", JSON_OUTPUT, reads=("data",), write="out/report"),
+    "embedded-append": Control("sh", f"python3 -c '{APPEND}'", reads=("data",), write="out/report"),
 }
 
 
 def check_reports(cli, checker, evidence):
-    cases = {**CASES, **REDIRECTED}
+    cases = {**CASES, **FILE_REPORTS}
     queries = {
         "csv": (QUERY, ("data",)),
         "columns": (COLUMNS, ("data",)),
@@ -61,6 +72,7 @@ def check_reports(cli, checker, evidence):
         "distinct": (DISTINCT, ("data",)),
         "functions": (FUNCTIONS, ("data",)),
         "frequencies": (FREQUENCIES, ("data",)),
+        "first-line": (FIRST_LINE, ("data",)),
         "equal": (EQUALITY.format("data", "reference"), ("data", "reference")),
         "equal-reversed": (EQUALITY.format("reference", "data"), ("reference", "data")),
     }
@@ -80,7 +92,7 @@ def check_reports(cli, checker, evidence):
     for name in ("readable", "writable", "write-only"):
         rules, expected = policies[name]
         verdict = "PROVED" if name == "writable" else "VIOLATION"
-        policies[name] = (rules, {**expected, **dict.fromkeys(REDIRECTED, verdict)})
+        policies[name] = (rules, {**expected, **dict.fromkeys(FILE_REPORTS, verdict)})
     return checker_controls(cli, checker, evidence, cases=cases, policies=policies)
 
 
