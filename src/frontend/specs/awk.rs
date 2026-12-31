@@ -24,6 +24,24 @@ fn filter(guard: &str) -> bool {
     matches!(guard, "" | "NF") || above(guard, "NR")
 }
 
+fn field_equals(guard: &str) -> bool {
+    let Some((lhs, rhs)) = guard.split_once("==") else {
+        return false;
+    };
+    let Some(label) = rhs
+        .trim()
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+    else {
+        return false;
+    };
+    field(lhs.trim())
+        && !label.is_empty()
+        && label
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 fn metrics(values: &str) -> bool {
     let metric = |value: &str| matches!(value.trim(), "NF" | "NR" | "FNR" | "length");
     match values.split_once(',') {
@@ -32,29 +50,65 @@ fn metrics(values: &str) -> bool {
     }
 }
 
+fn print_values(action: &str) -> Option<&str> {
+    let ("print", values) = action.split_once(char::is_whitespace)? else {
+        return None;
+    };
+    Some(values.trim())
+}
+
 fn print_action(guard: &str, action: &str) -> bool {
+    if field_equals(guard) {
+        return print_values(action).is_some_and(field);
+    }
     if !(filter(guard) || lines::pattern(guard) || above(guard, "length")) {
         return false;
     }
-    let Some(("print", values)) = action.split_once(char::is_whitespace) else {
+    let Some(values) = print_values(action) else {
         return action == "print";
     };
     // A field can be printed for every record. Metric reports require
     // an explicit selection and one or two complete metric names.
-    field(values.trim()) || (!guard.is_empty() && metrics(values))
+    field(values) || (!guard.is_empty() && metrics(values))
+}
+
+fn accumulator(name: &str) -> bool {
+    matches!(name, "n" | "count" | "sum" | "total" | "max")
+}
+
+fn field_sum(action: &str, result: &str) -> bool {
+    let Some((name, value)) = action.split_once("+=") else {
+        return false;
+    };
+    (accumulator(result) || matches!(result, "new" | "old"))
+        && name.trim() == result
+        && field(value.trim())
 }
 
 fn aggregate(guard: &str, action: &str, result: &str) -> bool {
+    if let Some((first, second)) = result.split_once(',') {
+        let Some((left, right)) = action.split_once(';') else {
+            return false;
+        };
+        let (first, second) = (first.trim(), second.trim());
+        return filter(guard)
+            && first != second
+            && field_sum(left, first)
+            && field_sum(right, second);
+    }
+    if filter(guard) && field_sum(action, result) {
+        return true;
+    }
     // Use ordinary scalar names only. The update and final print must
     // refer to the same accumulator.
-    if !matches!(result, "n" | "count" | "sum" | "total" | "max") {
+    if !accumulator(result) {
         return false;
     }
     let Some(update) = action.strip_prefix(result).map(str::trim_start) else {
         return false;
     };
     if filter(guard) {
-        return update == "++" || update.strip_prefix("+=").is_some_and(|v| field(v.trim()));
+        return update == "++";
     }
     matches!(guard.split_once('>'), Some((lhs, rhs)) if lhs.trim() == "length" && rhs.trim() == result)
         && update
@@ -82,12 +136,7 @@ fn program(source: &str) -> bool {
     let Some(("END", output, "")) = block(rest) else {
         return false;
     };
-    let mut words = output.split_ascii_whitespace();
-    words.next() == Some("print")
-        && words
-            .next()
-            .is_some_and(|result| aggregate(guard, action, result))
-        && words.next().is_none()
+    print_values(output).is_some_and(|result| aggregate(guard, action, result))
 }
 
 pub(super) fn report(args: &[&str]) -> bool {

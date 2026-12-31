@@ -240,6 +240,83 @@ fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
 }
 
 #[test]
+fn awk_field_reports_keep_complete_programs_and_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for program in [
+        "{new += $1; old += $2} END {print new,old}",
+        "NR>1 {total+=$3; n += $4} END {print total , n}",
+        r#"$1 == "A" {print $2}"#,
+        "$3==\"in_progress\" {print\t$10}",
+    ] {
+        let tree = f.ast("sh", &format!("awk '{program}' data 'more data' > out/log"))?;
+        assert_eq!(
+            tree,
+            json!({
+                "op":"simple", "cmd":{"lit":"awk"},
+                "args":[{"lit":program},{"lit":"data"},{"lit":"more data"}],
+                "redirects":[{"kind":"out","target":{"lit":"out/log"}}],
+                "env_assigns":[]
+            })
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn awk_field_reports_require_matching_sums_or_a_literal_filter() -> Result<()> {
+    let f = Fixture::new()?;
+    for program in [
+        "{new += $1; old += $2} END {print old,new}",
+        "{new += $1; new += $2} END {print new,new}",
+        "{new += $1; old += $2} END {print new}",
+        "{new += $1; old += $2} END {print new,old,n}",
+        "{new += $1; old += $2; n++} END {print new,old}",
+        "{new += $1; old += $NF} END {print new,old}",
+        "{new += $1; old++} END {print new,old}",
+        "{NF += $1; old += $2} END {print NF,old}",
+        r#"$1 == value {print $2}"#,
+        r#"$1 == "" {print $2}"#,
+        r#"$1 == "A-B" {print $2}"#,
+        r#"$1 == "A" "B" {print $2}"#,
+        r#"$1 == "A" || NF {print $2}"#,
+        r#"$1 == "A" {print $2,$3}"#,
+        r#"$1 == "A" {print $2} {print $3}"#,
+    ] {
+        let code = format!("awk '{program}' data | wc -l");
+        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{program}");
+    }
+    for code in [
+        r#"awk -F, '$1 == "A" {print $2}' data"#,
+        r#"awk '$1 == "A" {print $2}' n=1 data"#,
+        r#"awk '$1 == "A" {print $2}' "$file""#,
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn awk_field_reports_stop_before_native_output() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "A 1\n")?;
+    for code in [
+        "awk '{new += $1; old += $2} END {print new,old}' data > out/log",
+        r#"cat data | awk '$1 == "A" {print $2}' > out/log"#,
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr)?.trim(),
+            "Error: unsupported native invocation"
+        );
+        assert!(out.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn line_metrics_preserve_programs_files_and_streams() -> Result<()> {
     let f = Fixture::new()?;
     let program = "length > 80 {print FNR, length}";
