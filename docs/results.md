@@ -61,6 +61,24 @@ The positive process control used direct echo.
 Only unsupported syntax was measured. Cases requiring a successful
 checked run were skipped. The separate protocol fixture is excluded.
 
+## Awk field reports
+
+In a separate replay, the unprivileged Rust 1.98.1 release build at
+`54b535b` parsed 501 of 654 shell inputs per policy, up from 499 at
+`29a1e42`. The two additional [shell inputs](../benchmarks/traces/sh.jsonl#L391-L392)
+sum two fields and select paths by status. The number of refusals for
+unsupported awk programs or flags fell from 15 to 9 across the three
+policies. The three remaining inputs per policy use `-F`.
+
+With 230 Python and 114 mixed inputs, the frontend parsed **845 of 1,044**
+per policy. Apart from the six changed responses, all 3,126 others
+matched the base run byte for byte.
+The inputs, policies and dependency lockfile were unchanged. All 34
+frontend refusal observations passed. The checker was unavailable, so
+all 3,132 decisions remained OPAQUE. No launch timings were collected.
+
+CLI SHA-256 `4bb7456cf95263f427b9025658c06ffeab145ed9c95329719bf5d1b0bf722e5a`
+
 ## Wall-clock latency
 
 These samples come from the [earlier inventory run](../benchmarks/measurements/2026-12-31-inventory.json).
