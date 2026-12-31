@@ -27,6 +27,28 @@ def sedFiles (args : List String) : List String :=
 def awkFiles (args : List String) : List String :=
   (args.drop 1).filter (fun a => !a.startsWith "-")
 
+/-- Non-flag operands, skipping the argument of flags that take a separate
+value (e.g. `sort -k 2 FILE`, `cut -d ":" -f 1 FILE`). -/
+def valueFlagFiles (valFlags : List String) (args : List String) : List String :=
+  let rec go : List String → List String
+    | [] => []
+    | a :: rest =>
+      if valFlags.contains a then
+        match rest with | [] => [] | _ :: t => go t
+      else if a.startsWith "-" then go rest
+      else a :: go rest
+  go args
+
+/-- Output file of `sort -o FILE` (if present). -/
+def sortOut (args : List String) : Option String :=
+  let rec go : List String → Option String
+    | [] => none
+    | a :: rest =>
+      if a == "-o" then
+        match rest with | [] => none | v :: _ => if v.startsWith "-" then none else some v
+      else go rest
+  go args
+
 /-- Host of an http(s) URL. -/
 def hostOf (u : String) : String :=
   (u.splitOn "://").drop 1 |>.headD u |>.splitOn "/" |>.headD u
@@ -35,8 +57,20 @@ def hostOf (u : String) : String :=
 def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "cat" | "head" | "tail" | "wc" | "cut" | "sort" | "uniq" =>
+  | "cat" | "head" | "tail" | "wc" =>
     files.map (fun a => .read (joinPath cwd a))
+  | "cut" =>
+    (valueFlagFiles ["-d", "-b", "-c", "-f", "--output-delimiter"] args).map
+      (fun a => .read (joinPath cwd a))
+  | "sort" =>
+    let ins := valueFlagFiles ["-k", "-t", "-o", "-S", "-T", "--key", "--field-separator"] args
+    ins.map (fun a => .read (joinPath cwd a)) ++
+      (match sortOut args with
+       | some o =>
+         [.write (joinPath cwd o)] ++ ins.map (fun a => .flow (joinPath cwd a) (joinPath cwd o))
+       | none => [])
+  | "uniq" =>
+    (valueFlagFiles ["-f", "-s", "-w"] args).map (fun a => .read (joinPath cwd a))
   | "grep" | "rg" =>
     (files.drop 1).map (fun a => .read (joinPath cwd a))
   | "sed" =>
