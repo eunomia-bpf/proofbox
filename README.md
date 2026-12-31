@@ -64,7 +64,15 @@ target/debug/verish run --policy "$sample/policy.yaml" \
 plan. `VIOLATION` and `OPAQUE` stop execution. Use `--file script.py --lang py`
 to supply a file or `replay records.jsonl` to check a batch without running it.
 
-## Measurements
+## JSON projection results
+
+The [JSON projection replay](docs/results.md#json-projections) parsed
+**384 of 538 inputs per policy**. Four additional Python reports list
+keys, select fields, decode JSON lines or indent output. These
+[forms](docs/architecture.md#python-text-and-json-reports) support
+analysis only. The checker was unavailable.
+
+## Baseline measurements
 
 Support for [line reports](docs/architecture.md#line-reports-with-sed-and-awk)
 raised the shell count from 282 to 290 of 372 inputs per policy. The

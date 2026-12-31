@@ -50,7 +50,25 @@ See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/REA
 
 CLI SHA-256 `b778044e74f388f3fe9e7dd733fe840212076594823f695270ff1774c4b2e2a3`
 
-## Replay
+## JSON projections
+
+The [release at d7680f4](../benchmarks/measurements/2026-12-31-projections.json)
+used the same lockfile, traces and policies as the
+[text and JSON baseline](../benchmarks/measurements/2026-12-31-python.json).
+It parsed **73 of 119 Python inputs** per policy, up from 69. The four
+additions are rows 50, 53, 59 and 61 of [the Python corpus](../benchmarks/traces/py.jsonl).
+They list keys, select target names, decode JSON lines and indent output.
+One directory query stayed opaque with a more specific diagnostic.
+All other reports matched the baseline.
+
+The frontend parsed 384 of 538 inputs per policy. Across the three
+policies, 462 requests stopped in the frontend and 1,152 reached the
+missing checker. All 1,614 verdicts were OPAQUE. All 34 benign refusal
+observations passed. Median echo launch times were 2.038 ms native,
+8.010 ms under bubblewrap and 7.438 ms under strace. Proof coverage
+and successful checked execution latency remain unmeasured.
+
+## Baseline replay
 
 Analyzed 1,614 input-policy pairs.
 

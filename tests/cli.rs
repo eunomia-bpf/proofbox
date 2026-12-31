@@ -1037,6 +1037,101 @@ fn python_json_reports_match_embedded_queries() -> Result<()> {
 }
 
 #[test]
+fn json_projections_keep_input_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let rows = json!({"e":"var","name":"rows"});
+    let targets = json!({"e":"call_pure","args":[rows,{"e":"lit_str","v":"targets"}]});
+    for (expr, expected) in [
+        (r#"[t["name"] for t in rows["targets"]]"#, pure(targets)),
+        (
+            r#"[json.loads(line) for line in open("data")]"#,
+            pure(file.clone()),
+        ),
+        ("rows.keys()", pure(rows.clone())),
+        (
+            r#"json.load(open("data")).keys()"#,
+            pure(pure(file.clone())),
+        ),
+        (
+            "json.dumps(rows, indent=2)",
+            json!({"e":"call_pure","args":[rows,{"e":"lit_other"}]}),
+        ),
+    ] {
+        let code = format!(r#"import json; rows = json.load(open("data")); print({expr})"#);
+        let ast = f.ast("py", &code)?;
+        assert_eq!(
+            ast["stmts"][1],
+            json!({"op":"assign","var":"rows","expr":pure(file.clone())})
+        );
+        assert_eq!(
+            ast["stmts"][2]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{expr}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            ast
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "[other['name'] for t in rows]",
+        "[t[key] for t in rows]",
+        "[t['name'] for t in rows if enabled]",
+        "[t['name'] for t in rows for u in more]",
+        "[t['name'] async for t in rows]",
+        "[t['name'] for t, u in rows]",
+        "[t['name'] for t in unknown()]",
+        "[json.loads(other) for line in rows]",
+        "[json.loads(json) for json in rows]",
+        "[json.loads(line, strict=False) for line in rows]",
+        "[json.loads(line) for line in open('data', 'w')]",
+        "[parser.loads(line) for line in rows]",
+        "[print(line) for line in rows]",
+        "rows.keys('name')",
+        "unknown().keys()",
+        "json.dumps(rows, indent=level)",
+        "json.dumps(rows, indent=True)",
+        "json.dumps(rows, indent=2, sort_keys=True)",
+        "json.dumps(rows, more, indent=2)",
+        "json.dumps(rows, **options)",
+        "other.dumps(rows, indent=2)",
+    ] {
+        let ast = f.ast("py", &format!("import json\nprint({expr})"))?;
+        let stmts = &ast["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
+        assert_eq!(stmts[0]["line"], 2);
+        assert!(stmts.get(1).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn json_projections_stop_before_output_creation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let code =
+        r#"python3 -c 'import json; print([json.loads(x) for x in open("data")])' > out/log"#;
+    assert_eq!(f.ast("sh", code)?["op"], "simple");
+    let out = f.cli().args(["run", "-c", code]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr)?.trim(),
+        "Error: unsupported native Python statement"
+    );
+    assert!(out.stdout.is_empty());
+    assert!(!f.0.path().join("out/log").exists());
+    Ok(())
+}
+
+#[test]
 fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [

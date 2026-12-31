@@ -225,6 +225,21 @@ fn value(expr: &Expr) -> Result<Value> {
         Expr::Name(_) => Ok(Value::Var {
             name: name(expr)?.to_owned(),
         }),
+        Expr::ListComp(list) => projection(list),
+        Expr::Call(call)
+            if let Expr::Attribute(attr) = call.func.as_ref()
+                && attr.attr.as_str() == "dumps"
+                && name(&attr.value)? == "json"
+                && let [input] = call.args.as_slice()
+                && let [keyword] = call.keywords.as_slice()
+                && keyword.arg.as_deref() == Some("indent")
+                && let Expr::Constant(indent) = &keyword.value
+                && matches!(indent.value, Constant::Int(_)) =>
+        {
+            Ok(Value::CallPure {
+                args: vec![value(input)?, Value::LitOther],
+            })
+        }
         Expr::BinOp(b) if b.op == ast::Operator::Add => Ok(Value::Binop {
             left: boxed(&b.left)?,
             right: boxed(&b.right)?,
@@ -283,6 +298,46 @@ fn value(expr: &Expr) -> Result<Value> {
     }
 }
 
+// The item is local to the comprehension. Only erase the body when it
+// depends exclusively on that item and introduces no further effects.
+fn projection(list: &ast::ExprListComp) -> Result<Value> {
+    let [clause] = list.generators.as_slice() else {
+        bail!("expected one projection clause")
+    };
+    ensure!(
+        !clause.is_async && clause.ifs.is_empty(),
+        "unsupported projection clause"
+    );
+    let item = name(&clause.target)?;
+    ensure!(item != "json", "shadowed JSON module");
+    let subject = match list.elt.as_ref() {
+        Expr::Subscript(field)
+            if let Expr::Constant(key) = field.slice.as_ref()
+                && matches!(key.value, Constant::Str(_)) =>
+        {
+            field.value.as_ref()
+        }
+        Expr::Call(call)
+            if let Expr::Attribute(attr) = call.func.as_ref()
+                && name(&attr.value)? == "json"
+                && attr.attr.as_str() == "loads"
+                && call.keywords.is_empty()
+                && let [line] = call.args.as_slice() =>
+        {
+            line
+        }
+        _ => bail!("unsupported projection body"),
+    };
+    ensure!(name(subject)? == item, "expected the local projection item");
+    let input = value(&clause.iter)?;
+    ensure!(
+        matches!(input, Value::Var { .. } | Value::CallPure { .. })
+            || matches!(&input, Value::Open { mode, .. } if matches!(mode.as_str(), "r" | "rb")),
+        "unsupported projection input"
+    );
+    Ok(Value::CallPure { args: vec![input] })
+}
+
 fn boxed(expr: &Expr) -> Result<Box<Value>> {
     Ok(Box::new(value(expr)?))
 }
@@ -327,6 +382,16 @@ fn findall(pattern: &Expr, text: &Expr, flags: &[Expr]) -> Result<Value> {
 
 fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
     let method = attr.attr.as_str();
+    if method == "keys" && args.is_empty() {
+        let mapping = value(&attr.value)?;
+        ensure!(
+            matches!(mapping, Value::Var { .. } | Value::CallPure { .. }),
+            "unsupported keys receiver"
+        );
+        return Ok(Value::CallPure {
+            args: vec![mapping],
+        });
+    }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
     if matches!(method, "split" | "splitlines") {
