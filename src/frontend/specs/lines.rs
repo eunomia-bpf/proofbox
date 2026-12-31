@@ -20,7 +20,8 @@ pub(super) fn pattern(address: &str) -> bool {
         .strip_prefix(r"\[")
         .and_then(|s| s.strip_suffix(r"\]"))
         .unwrap_or(body);
-    !body.is_empty() && (body == "}" || text(body))
+    // Heading markers belong to the address, not the substitution grammar.
+    !body.is_empty() && (body == "}" || text(body.trim_start_matches('#')))
 }
 
 pub(super) fn range(addresses: &str) -> bool {
