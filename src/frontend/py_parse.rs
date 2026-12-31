@@ -1,3 +1,5 @@
+mod reductions;
+
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::{
     Mode, Parse, Tok,
@@ -100,6 +102,11 @@ pub fn parse(source: &str) -> Python {
 
 fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr
+        && (n.ctx != ast::ExprContext::Store
+            || !matches!(
+                n.id.as_str(),
+                "map" | "int" | "list" | "sum" | "max" | "sorted" | "statistics"
+            ))
         && !n.id.contains("__")
         && n.id.is_ascii()
         && !matches!(
@@ -141,6 +148,16 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
         Stmt::Expr(s) => Ok(Statement::Expr {
             expr: value(&s.value)?,
         }),
+        Stmt::Import(s)
+            if let [module] = s.names.as_slice()
+                && module.asname.is_none()
+                && module.name.as_str() == "statistics" =>
+        {
+            Ok(Statement::Import {
+                module: module.name.to_string(),
+                names: vec![],
+            })
+        }
         Stmt::Import(s) => {
             let [alias] = s.names.as_slice() else {
                 bail!("multiple imports")
@@ -195,12 +212,17 @@ fn value(expr: &Expr) -> Result<Value> {
                 args: vec![value(&s.value)?, value(&s.slice)?],
             })
         }
-        Expr::Call(call) if call.keywords.is_empty() => {
+        Expr::Call(call) if !call.keywords.is_empty() => reductions::keyed(call),
+        Expr::Call(call) => {
             let args = call.args.as_slice();
             if let Expr::Attribute(attr) = call.func.as_ref() {
                 return method(attr, args);
             }
             match (name(&call.func)?, args) {
+                ("map", [callback, input]) => reductions::mapped(callback, input),
+                ("list" | "sum", [input @ (Expr::Name(_) | Expr::Call(_))]) => {
+                    reductions::transform(input)
+                }
                 ("print", [v]) => Ok(Value::Stdout { val: boxed(v)? }),
                 ("open", [path]) => Ok(Value::Open {
                     path: boxed(path)?,
@@ -315,6 +337,7 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
         };
     }
     match (name(&attr.value)?, method, args) {
+        ("statistics", "median" | "stdev", [input]) => reductions::transform(input),
         ("os", "getenv", [key]) => Ok(Value::EnvRead { key: boxed(key)? }),
         (module @ ("json" | "tomllib"), "load", [arg @ Expr::Call(file)])
             if name(&file.func)? == "open" =>

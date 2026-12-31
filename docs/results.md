@@ -109,3 +109,24 @@ Successful executions printed the same line. Times include process startup.
 Successful `verish run` latency is unavailable. A separate missing-checker
 refusal took 1.870 ms at p50 and 2.534 ms at p95.
 That measurement includes no workload execution.
+
+## Python data reductions
+
+The [release run at 693c886](../benchmarks/measurements/2026-12-31-reductions.json)
+compares data reductions with the
+[text and JSON baseline](../benchmarks/measurements/2026-12-31-python.json).
+Both builds used the same dependency lockfile, 538 inputs and three
+policies. This comparison isolates the change to data reductions.
+
+The frontend parsed 75 of 119 Python inputs per policy, up from 69.
+The six additions compute a JSON length total, a median, a standard
+deviation, a longest line, a numeric sort and a sum. One recursive
+directory query stayed opaque with a different diagnostic. Every
+shell and mixed report matched the baseline.
+
+Across all three policies the frontend rejected 456 inputs and sent
+1,158 to the checker boundary. The checker was absent, so all 1,614
+returned OPAQUE. All 34 benign refusal observations passed. Median
+launch times were 1.538 ms for native echo, 6.852 ms for bubblewrap
+and 6.769 ms for strace. Proof coverage and successful checked
+execution latency remain unmeasured.

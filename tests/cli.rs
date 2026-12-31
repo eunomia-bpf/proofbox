@@ -363,6 +363,146 @@ fn observed_refusals_with_protocol_fixture() -> Result<()> {
 }
 
 #[test]
+fn python_data_reductions_preserve_reads_through_assignments() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let rows = json!({"e":"var","name":"rows"});
+    for (source, module, assigned, printed) in [
+        (
+            r#"import json; rows = map(json.loads, open("data")); print(sum(map(len, rows)))"#,
+            "json",
+            pure(file.clone()),
+            pure(pure(rows.clone())),
+        ),
+        (
+            r#"import statistics; rows = list(map(int, open("data", "r"))); print(statistics.median(rows))"#,
+            "statistics",
+            pure(pure(file.clone())),
+            pure(rows.clone()),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"]
+        );
+        assert_eq!(
+            tree["stmts"],
+            json!([
+                {"op":"import","module":module,"names":[]},
+                {"op":"assign","var":"rows","expr":assigned},
+                {"op":"expr","expr":{"e":"stdout","val":printed}}
+            ])
+        );
+    }
+    let tree = f.ast(
+        "py",
+        "import statistics; print(statistics.stdev(map(int,open('data'))))",
+    )?;
+    assert_eq!(tree["stmts"][1]["expr"]["val"], pure(pure(file)));
+    Ok(())
+}
+
+#[test]
+fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
+    let f = Fixture::new()?;
+    for op in ["max", "sorted"] {
+        for key in ["len", "int"] {
+            let source = format!("import os; print({op}(open(os.getenv('INPUT')), key={key}))");
+            let tree = f.ast("py", &source)?;
+            assert_eq!(
+                tree["stmts"][1]["expr"]["val"],
+                json!({
+                    "e":"call_pure","args":[{"e":"open","mode":"r","path":{
+                        "e":"env_read","key":{"e":"lit_str","v":"INPUT"}
+                    }}]
+                })
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "map(convert, rows)",
+        "map(other.loads, rows)",
+        "map(json.load, rows)",
+        "map(int, rows, extra)",
+        "map(int, rows, strict=True)",
+        "map(len, open('data', 'w'))",
+        "list(map(int, open('data', 'rb')))",
+        "sum(map(int, open('data').read()))",
+        "sum(map(int, rows), other)",
+        "max(rows, key=other)",
+        "max(rows, key=len, default=other)",
+        "sorted(rows, key=lambda x: len(x))",
+        "sorted(rows, key=int, reverse=True)",
+        "sorted(rows, **options)",
+        "sorted(rows, other=int)",
+        "unknown(rows, key=int)",
+        "statistics.stdev(rows, other)",
+        "statistics.median(rows, extra=True)",
+        "statistics.median(unknown())",
+        "import statistics as stats",
+    ] {
+        let tree = f.ast("py", &format!("import statistics; import json\n{code}"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 2, "{code}");
+        assert!(tree["stmts"].get(1).is_none());
+    }
+    for symbol in [
+        "map",
+        "int",
+        "len",
+        "list",
+        "sum",
+        "max",
+        "sorted",
+        "statistics",
+        "json",
+    ] {
+        let tree = f.ast("py", &format!("{symbol} = other"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{symbol}");
+    }
+    assert_eq!(
+        f.ast("sh", "python3 -c 'print(sum(map(f, rows)))'")?["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
+fn python_data_reductions_stop_before_native_output() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for source in [
+        r#"print(sum(map(int, open("data"))))"#,
+        r#"print(sorted(open("data"), key=int))"#,
+    ] {
+        let shell = format!("python3 -c '{source}' > out/log");
+        assert_eq!(f.ast("sh", &shell)?["op"], "simple");
+        for (kind, program) in [("py", source), ("sh", shell.as_str())] {
+            let out = f
+                .cli()
+                .args(["run", "--lang", kind, "-c", program])
+                .output()?;
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!(
+                String::from_utf8(out.stderr)?.trim(),
+                "Error: expected a literal print argument"
+            );
+            assert!(out.stdout.is_empty());
+            assert!(!f.0.path().join("out/log").exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn git_history_queries_preserve_literals() -> Result<()> {
     let f = Fixture::new()?;
     let ast = f.ast(

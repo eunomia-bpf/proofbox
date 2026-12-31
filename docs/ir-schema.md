@@ -72,6 +72,25 @@ another type is given.
 | `stdout`, `call_pure` | `val`, or `args` array |
 | `opaque` | numeric `line` and string `reason` |
 
+For [data reductions](architecture.md#python-data-reductions), each
+operation emits one `call_pure` with the iterable as its sole argument.
+The frontend checks the fixed callback or key before omitting its name.
+For example, `sum(map(int, open("counts")))` produces
+
+```json
+{
+  "e": "call_pure",
+  "args": [{
+    "e": "call_pure",
+    "args": [{"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "counts"}}]
+  }]
+}
+```
+
+For a lazy map, the request already includes the effects of constructing
+the iterable. If a later statement consumes the map through a `var`,
+the checker must carry the original dependencies through the assignment.
+
 `call_pure` represents a transformation with no additional effects of
 its own. Its arguments can have effects. For example, the expression
 `open("data").read().splitlines()[0]` produces
