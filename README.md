@@ -56,12 +56,18 @@ to supply a file or `replay records.jsonl` to check a batch without running it.
 
 ## Measurements
 
-The [benchmark](docs/benchmarks.md) replays 1,044 inputs under three policies.
-The frontend parsed **861 of 1,044** inputs per policy, including 501 shell,
-245 Python and 115 mixed inputs. It refused 183 locally. The
-[measured run](docs/results.md) had no checker installed, so all 3,132
-decisions were `OPAQUE`. Proof coverage and successful checked execution
-latency remain unmeasured.
+The [benchmark](docs/benchmarks.md) replays 1,044 inputs under three policies
+through the built Lean 4 checker, 3,132 checked decisions in all. Under
+`workspace-write` and `no-net-no-secrets` the checker **proved 861 of 1,044**
+inputs (82.47%): 501 shell, 245 Python and 115 mixed. Under `readonly` it
+proved 602 (57.66%), reporting 259 violations and 183 opaque. The 183
+frontend refusals per policy stay in the denominator.
+
+On this host, `verish run` on `echo ready` took 54.5 ms at p50, compared
+with 1.4 ms for direct echo, 6.2 ms under `bwrap` and 6.1 ms under `strace`.
+All 40 refusal observations blocked before exec with no change to the test
+directory. Full tables and the top opaque reasons are in the
+[measured results](docs/results.md).
 
 ## References
 
