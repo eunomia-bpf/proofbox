@@ -67,7 +67,7 @@ submitted program runs and these records do not affect benchmark totals.
 ## Compare native execution with replay
 
 CI adds `--check-execution` to the command above. Omit the flag to run
-only the 19 analysis cases. The flag runs five separate checks in fresh
+only the analysis cases. The flag runs five separate checks in fresh
 directories, each with the same source, working directory and policy for
 `replay --strict` and `run`. Only these fixed examples and the
 [refusal observations](benchmarks.md#refusal-observations) use `run`.
