@@ -1,0 +1,15 @@
+name = "verish"
+version = "0.1.0"
+defaultTargets = ["Verish"]
+
+[[lean_lib]]
+name = "Verish"
+globs = ["Verish", "Verish.+"]
+
+[[lean_exe]]
+name = "verish-axioms"
+root = "Verish.Audit.AxiomGate"
+
+[[lean_exe]]
+name = "verish-check"
+root = "Verish.Audit.CLI"

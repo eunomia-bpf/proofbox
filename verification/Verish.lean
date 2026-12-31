@@ -1,0 +1,46 @@
+import Lean
+import Verish.Core.EffectCore
+import Verish.Core.PolicyCheck
+import Verish.Core.Compose
+import Verish.Sh.Ast
+import Verish.Sh.WordDomain
+import Verish.Py.Ast
+import Verish.Py.Semantics
+import Verish.Sh.Semantics
+import Verish.Sh.ToolSpec
+import Verish.Sh.Analyzer
+import Verish.Py.Analyzer
+
+/-!
+# Verish verified core
+
+Compile-time meta-audit: checks that the core soundness theorems exist and that
+every one of them depends only on `{propext, Classical.choice, Quot.sound}`.
+-/
+namespace Verish
+
+open Lean Meta
+
+/-- Theorems that must be present with only standard axioms. -/
+def auditedTheorems : List Name :=
+  [ `Verish.checkPolicy_sound
+  , `Verish.opaque_rejected
+  , `Verish.compose_sound
+  , `Verish.Sh.analyzeSh_sound
+  , `Verish.Py.analyzePy_sound
+  , `Verish.Py.analyzePy_opaque_rejected
+  , `Verish.Sh.cmdSound_traceCovered
+  , `Verish.Sh.resolveWord_sound ]
+
+#eval show MetaM Unit from do
+  let env ← getEnv
+  for n in auditedTheorems do
+    match env.find? n with
+    | none => throwError s!"missing audited theorem: {n}"
+    | some _ =>
+      let axs ← collectAxioms n
+      for a in axs do
+        unless a == `propext || a == `Classical.choice || a == `Quot.sound do
+          throwError s!"disallowed axiom {a} in {n}"
+
+end Verish

@@ -1,0 +1,299 @@
+import Lean.Data.Json
+import Verish
+
+/-!
+# `verish-check` CLI
+
+Reads one v1 JSON request on stdin and prints one v1 JSON report on stdout.
+The shell and Python analyzers produce a summary that is checked against the
+policy; an opaque program or summary fails closed as `OPAQUE`.
+-/
+namespace Verish.Audit
+
+open Lean (Json JsonNumber Json.mkObj)
+
+namespace J
+
+/-- Look up a string field. -/
+def str? (j : Json) (k : String) : Option String :=
+  (j.getObjVal? k).toOption.bind (·.getStr?.toOption)
+
+def arr? (j : Json) (k : String) : List Json :=
+  match (j.getObjVal? k).toOption with
+  | some (.arr a) => a.toList
+  | _ => []
+
+def strs (j : Json) (k : String) : List String :=
+  (arr? j k).filterMap (·.getStr?.toOption)
+
+def bool? (j : Json) (k : String) (d : Bool) : Bool :=
+  match (j.getObjVal? k).toOption with
+  | some (.bool b) => b
+  | _ => d
+
+def nat? (j : Json) (k : String) (d : Nat) : Nat :=
+  match (j.getObjVal? k).toOption with
+  | some v => v.getNat?.toOption.getD d
+  | none => d
+
+def obj? (j : Json) : Option Json :=
+  match j with
+  | .obj _ => some j
+  | _ => none
+
+def field? (j : Json) (k : String) : Option Json :=
+  (j.getObjVal? k).toOption
+
+end J
+
+/-- Successive path-set elements from JSON string list. -/
+def parsePathSet (cwd : NormPath) (l : List String) (under : Bool := false) : PathSet :=
+  l.foldl (fun acc s =>
+    let p := joinPath cwd s
+    .union acc (if under then .under p else .single p)) .empty
+
+/-- Parse a policy object. -/
+def parsePolicy (cwd : NormPath) (j : Json) : Policy :=
+  { reads := parsePathSet cwd (J.strs j "read_allow") true
+    writes := parsePathSet cwd (J.strs j "write_allow") true
+    deletes := parsePathSet cwd (J.strs j "delete_allow") true
+    net := J.strs j "net_allow"
+    execs := []
+    secretReads := parsePathSet cwd (J.strs j "secret_paths") true
+    allowSecretToStdout := J.bool? j "allow_secret_to_stdout" false
+    allowSecretToNet := J.bool? j "allow_secret_to_net" false }
+
+/-- Parse a word. -/
+partial def parseWord : Json → Option Sh.Word
+  | .str s => some (.lit s)
+  | j =>
+    match J.str? j "lit" with
+    | some s => some (.lit s)
+    | none =>
+      match J.str? j "var" with
+      | some v => some (.var v)
+      | none =>
+        match J.field? j "concat" with
+        | some (.arr ws) =>
+          let ps := ws.toList.mapM parseWord
+          ps.map fun ls => Sh.Word.concat ls
+        | _ => none
+
+/-- Parse a redirection kind from the v1 contract. -/
+def parseRedirKind : String → Sh.RedirKind
+  | "in" => .inRedir
+  | "append" => .append
+  | _ => .outRedir
+
+/-- Parse embedded Python statements. -/
+partial def parsePyExpr (j : Json) : Option Py.PyExpr :=
+  match J.str? j "e" with
+  | some "lit_str" => (J.str? j "v").map Py.PyExpr.litStr
+  | some "lit_other" => some .litOther
+  | some "var" => (J.str? j "name").map Py.PyExpr.var
+  | some "join_path" =>
+    match J.field? j "parts" with
+    | some (.arr ps) => (ps.toList.mapM parsePyExpr).map Py.PyExpr.joinPath
+    | _ => none
+  | some "binop" =>
+    match J.field? j "left", J.field? j "right" with
+    | some l, some r =>
+      match parsePyExpr l, parsePyExpr r with
+      | some a, some b => some (.binop a b)
+      | _, _ => none
+    | _, _ => none
+  | some "open" =>
+    match J.field? j "path", J.str? j "mode" with
+    | some p, some m => (parsePyExpr p).map fun pe => .open pe m
+    | _, _ => none
+  | some "path_read" => (J.field? j "path" >>= parsePyExpr).map .pathRead
+  | some "path_write" =>
+    match J.field? j "path", J.field? j "val" with
+    | some p, some v =>
+      (parsePyExpr p >>= fun pe => parsePyExpr v >>= fun ev => some (.pathWrite pe ev))
+    | _, _ => none
+  | some "path_delete" => (J.field? j "path" >>= parsePyExpr).map .pathDelete
+  | some "env_read" => (J.field? j "key" >>= parsePyExpr).map .envRead
+  | some "net_call" =>
+    match J.field? j "host", J.field? j "payload" with
+    | some h, some p =>
+      (parsePyExpr h >>= fun he => parsePyExpr p >>= fun pe => some (.netCall he 443 pe))
+    | _, _ => none
+  | some "subproc" =>
+    match J.field? j "argv" with
+    | some (.arr a) => (a.toList.mapM parsePyExpr).map fun es => .subproc es false none
+    | _ => none
+  | some "stdout" => (J.field? j "val" >>= parsePyExpr).map .stdout
+  | some "call_pure" =>
+    match J.field? j "args" with
+    | some (.arr a) => (a.toList.mapM parsePyExpr).map Py.PyExpr.callPure
+    | _ => none
+  | some "opaque" => some (.opaque "opaque")
+  | _ => none
+
+partial def parsePyStmt (j : Json) : Option Py.PyStmt :=
+  match J.str? j "op" with
+  | some "assign" =>
+    match J.str? j "var", J.field? j "expr" with
+    | some v, some e => (parsePyExpr e).map fun pe => .assign v pe
+    | _, _ => none
+  | some "expr" => (J.field? j "expr" >>= parsePyExpr).map .expr
+  | some "import" => (J.str? j "module").map fun m => .import m (J.strs j "names")
+  | some "if" =>
+    match J.field? j "then_body", J.field? j "else_body" with
+    | some (.arr t), some (.arr e) =>
+      (t.toList.mapM parsePyStmt >>= fun tb => (e.toList.mapM parsePyStmt).map fun eb => .ifStmt tb eb)
+    | _, _ => none
+  | some "loop" =>
+    match J.field? j "body" with
+    | some (.arr b) => (b.toList.mapM parsePyStmt).map .loop
+    | _ => none
+  | some "opaque" => some (.opaque "opaque")
+  | _ => none
+
+def parsePyAst (j : Json) : Option Py.PyAst :=
+  match J.field? j "stmts" with
+  | some (.arr ss) => (ss.toList.mapM parsePyStmt).map fun l => .mk l
+  | _ => none
+
+/-- Parse a shell AST. -/
+partial def parseShAst (j : Json) : Option Sh.ShAst :=
+  match J.str? j "op" with
+  | some "simple" =>
+    match J.field? j "cmd" >>= parseWord with
+    | none => none
+    | some cmd =>
+      let args := match J.field? j "args" with
+        | some (.arr as) => match as.toList.mapM parseWord with
+          | some ws => ws
+          | none => []
+        | _ => []
+      let redirs := match J.field? j "redirects" with
+        | some (.arr rs) => rs.toList.filterMap fun r =>
+          match J.field? r "target" >>= parseWord with
+          | some t => some { kind := parseRedirKind (J.str? r "kind" |>.getD "out"), target := t }
+          | none => none
+        | _ => []
+      let emb := J.field? j "embedded_py" >>= parsePyAst
+      some (.simple cmd args redirs [] emb)
+  | some "pipe" => bin j (fun l r => .pipe l r)
+  | some "seq" => bin j (fun l r => .seq l r)
+  | some "and" => bin j (fun l r => .and l r)
+  | some "or" => bin j (fun l r => .or l r)
+  | some "for_in" =>
+    match J.str? j "var", J.field? j "body" >>= parseShAst with
+    | some v, some b =>
+      let items := match J.field? j "items" with
+        | some (.arr is) => (is.toList.mapM parseWord).getD []
+        | _ => []
+      some (.forIn v items b)
+    | _, _ => none
+  | some "if_else" =>
+    match J.field? j "cond" >>= parseShAst, J.field? j "then_branch" >>= parseShAst,
+      J.field? j "else_branch" >>= parseShAst with
+    | some c, some t, some e => some (.ifElse c t e)
+    | _, _, _ => none
+  | some "opaque" => some (.opaque "opaque")
+  | _ => none
+where
+  bin (j : Json) (f : Sh.ShAst → Sh.ShAst → Sh.ShAst) : Option Sh.ShAst :=
+    match J.field? j "left" >>= parseShAst, J.field? j "right" >>= parseShAst with
+    | some l, some r => some (f l r)
+    | _, _ => none
+
+/-- Run the interactive evaluator to obtain the trace, then summarize. -/
+def evalProgram (cwd : NormPath) (kind : String) (ast : Json) : Option EffectSummary :=
+  match kind with
+  | "sh" =>
+    match parseShAst ast with
+    | none => none
+    | some sh => (Sh.evalSh [] cwd sh).map Sh.summaryOf
+  | "py" =>
+    match parsePyAst ast with
+    | none => none
+    | some p => (Py.runPy cwd p).map Sh.summaryOf
+  | _ => none
+
+/-- Path-set to JSON string array. -/
+partial def pathSetStrings (cwd : NormPath) : PathSet → List String
+  | .empty => []
+  | .single p => [normString cwd p]
+  | .under p => [normString cwd p]
+  | .any => ["/"]
+  | .union a b => pathSetStrings cwd a ++ pathSetStrings cwd b
+where
+  normString (cwd : NormPath) (p : NormPath) : String :=
+    "/" ++ String.intercalate "/" p
+
+/-- JSON of the effects object. -/
+def effectsJson (cwd : NormPath) (E : EffectSummary) (isOpq : Bool) : Json :=
+  Json.mkObj
+    [ ("reads", Lean.toJson (pathSetStrings cwd E.reads))
+    , ("writes", Lean.toJson (pathSetStrings cwd E.writes))
+    , ("deletes", Lean.toJson (pathSetStrings cwd E.deletes))
+    , ("net", Lean.toJson E.net)
+    , ("execs", Lean.toJson E.execs)
+    , ("tainted_flows", Lean.toJson (E.taintFlows.map fun p =>
+        s!"{norm cwd p.1}->{norm cwd p.2}"))
+    , ("opaque", Lean.toJson isOpq) ]
+where
+  norm (cwd : NormPath) (p : NormPath) : String := "/" ++ String.intercalate "/" p
+
+def jsonStr (s : String) : Json := Lean.toJson s
+
+/-- Report object. -/
+def reportJson (verdict reason : String) (effects : Json) : Json :=
+  Json.mkObj [("version", Lean.toJson (1 : Nat)), ("verdict", jsonStr verdict),
+    ("reason", jsonStr reason), ("effects", effects)]
+
+def sanitize (cwd : NormPath) (E : EffectSummary) : EffectSummary := E
+
+/-- Reason string for a policy failure. -/
+def failReason (cwd : NormPath) (E : EffectSummary) (P : Policy) : String :=
+  if E.opaq then "opaque effect summary"
+  else if !PathSet.covers E.reads P.reads then "read outside policy"
+  else if !PathSet.covers E.writes P.writes then "write outside policy"
+  else if !PathSet.covers E.deletes P.deletes then "delete outside policy"
+  else if !E.net.all (fun h => inList h P.net) then "network outside policy"
+  else if !E.execs.all (fun x => inList x P.execs) then "exec outside policy"
+  else if !E.taintFlows.all (fun p => flowOk P p.1) then "secret flow to stdout"
+  else if !E.taintNet.all (fun p => netFlowOk P p.1) then "secret flow to network"
+  else ""
+
+/-- Handle one request. -/
+def handle (req : Json) : Json :=
+  let cwdStr := (J.str? req "cwd").getD "/"
+  let cwd := joinPath [] cwdStr
+  let polJ := (J.field? req "policy").getD (Json.mkObj [])
+  let P := parsePolicy cwd polJ
+  let prog := (J.field? req "program").getD (Json.mkObj [])
+  let kind := (J.str? prog "kind").getD ""
+  let ast := (J.field? prog "ast").getD (Json.mkObj [])
+  match evalProgram cwd kind ast with
+  | none =>
+    reportJson "OPAQUE" "unsupported or unparsed program" (effectsJson cwd {} true)
+  | some E =>
+    if E.opaq then
+      reportJson "OPAQUE" "opaque" (effectsJson cwd E true)
+    else if checkPolicy E P then
+      reportJson "PROVED" "effects within policy" (effectsJson cwd E false)
+    else
+      reportJson "VIOLATION" (failReason cwd E P) (effectsJson cwd E false)
+
+/-- CLI entry point. -/
+def main (args : List String) : IO UInt32 := do
+  let input ←
+    match args with
+    | ["--input", f] => IO.FS.readFile f
+    | _ => (← IO.getStdin).readToEnd
+  match Json.parse input with
+  | .error e =>
+    IO.eprintln s!"invalid JSON: {e}"
+    return 1
+  | .ok req =>
+    IO.println (handle req).compress
+    return 0
+
+end Verish.Audit
+
+def main (args : List String) : IO UInt32 := Verish.Audit.main args
