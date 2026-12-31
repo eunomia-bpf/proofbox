@@ -98,11 +98,21 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
          [.write (joinPath cwd o)] ++ ins.map (fun a => .flow (joinPath cwd a) (joinPath cwd o))
        | none => [])
   | "uniq" =>
-    (operandsSkipping ["-f", "-s", "-w"] args).map (fun a => .read (joinPath cwd a))
+    let ins := operandsSkipping ["-f", "-s", "-w"] args
+    match ins with
+    | [] => []
+    | [a] => [.read (joinPath cwd a)]
+    | a :: b :: _ =>
+      [.read (joinPath cwd a), .write (joinPath cwd b),
+       .flow (joinPath cwd a) (joinPath cwd b)]
   | "head" | "tail" =>
     (headTailFiles args).map (fun a => .read (joinPath cwd a))
   | "grep" | "rg" =>
     (grepFiles args).map (fun a => .read (joinPath cwd a))
+  | "tr" =>
+    let ops := operandsSkipping [] args
+    let rest := if args.contains "-d" || args.contains "--delete" then ops.drop 1 else ops.drop 2
+    rest.map (fun a => .read (joinPath cwd a))
   | "ls" =>
     let fs := filesOf args
     if fs.isEmpty then [.read cwd] else fs.map (fun a => .read (joinPath cwd a))
