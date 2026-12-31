@@ -45,6 +45,12 @@ FILE_SIZE = 'import os\nprint(os.path.getsize("data"))'
 
 FIRST_LINE = 'with open("data") as f: print(f.readline())'
 
+LINE_PREFIX = 'print(open("data").read().splitlines()[:5])'
+
+QUANTILES = '''import statistics
+counts = list(map(int, open("data")))
+print(statistics.quantiles(counts, n=10))'''
+
 JSON_OUTPUT = '''import json
 rows = json.load(open("data"))
 with open("out/report", "w") as f: json.dump(rows, f, indent=2)'''
@@ -76,6 +82,8 @@ def check_reports(cli, checker, evidence):
         "frequencies": (FREQUENCIES, ("data",)),
         "first-line": (FIRST_LINE, ("data",)),
         "file-size": (FILE_SIZE, ("data",)),
+        "line-prefix": (LINE_PREFIX, ("data",)),
+        "quantiles": (QUANTILES, ("data",)),
     }
     for key, query in (("equal", EQUALITY), ("same-file", SAME_FILE)):
         queries[key] = (query.format("data", "reference"), ("data", "reference"))
