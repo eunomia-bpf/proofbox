@@ -1,5 +1,29 @@
 # Benchmark results
 
+## Shell line reports
+
+The [range run](../benchmarks/measurements/2026-12-31-ranges.json) at
+`1d9e13d` used the same release settings, lockfile, inputs and policies
+as the [text and JSON run](../benchmarks/measurements/2026-12-31-python.json).
+Each run analyzed the same 538 inputs under three policies.
+
+| Per policy | Text and JSON | With line reports |
+| --- | ---: | ---: |
+| Shell inputs parsed | 282 / 372 | 290 / 372 |
+| Total inputs parsed | 380 / 538 | 388 / 538 |
+| Frontend refusals | 158 | 150 |
+
+The eight additions were two numeric ranges, two pattern ranges and a
+prefix replacement in sed, plus two ranges and a field print in awk.
+Every other report matched across all three policies. Both runs lacked
+a checker, so all 1,614 decisions in each run were OPAQUE.
+
+All 34 benign refusal observations passed with the updated sed case.
+Median launch times were 1.765 ms for native echo, 4.700 ms for
+bubblewrap and 6.908 ms for strace. Checked execution remains unmeasured.
+
+## Python reporting baseline
+
 2026-12-31 UTC on Linux 6.8.0-124-generic x86_64, Python 3.13.5,
 bubblewrap 0.12.0, strace 6.13.
 See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).

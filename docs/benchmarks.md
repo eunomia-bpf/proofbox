@@ -80,6 +80,12 @@ include file contents, symlink targets, inode numbers, modes and change
 times. This observation covers the test directory and workload launches.
 It cannot establish absence of every possible host effect.
 
+The [line report comparison](../benchmarks/measurements/2026-12-31-ranges.json) keeps all
+538 corpus inputs unchanged. One separate refusal case now supplies two
+print commands in `sed -n '2,4p;6p' data`. The original single range
+`sed -n '2,4p' data` moved to the CLI tests, where it must parse and
+then stop before native execution even with a positive test response.
+
 Without a checker the positive tracing control launches echo directly.
 With a checker, `verish run` must successfully launch echo under the same
 policy. Six additional file and pipeline cases then test refusal before
