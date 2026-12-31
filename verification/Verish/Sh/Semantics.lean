@@ -124,8 +124,12 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
   | "awk" =>
     (awkFiles args).map (fun a => .read (joinPath cwd a))
   | "find" =>
-    match files with
-    | d :: _ => [.read (joinPath cwd d)] ++
+    let roots := operandsSkipping ["-name", "-iname", "-type", "-maxdepth", "-mindepth",
+      "-path", "-ipath", "-newer", "-size", "-mtime", "-atime", "-ctime", "-perm",
+      "-user", "-group", "-links"] args
+    match roots with
+    | d :: more =>
+      [.read (joinPath cwd d)] ++ (more.map fun m => .read (joinPath cwd m)) ++
         (if args.contains "-delete" then [.delete (joinPath cwd d)] else [])
     | [] => []
   | "cp" | "mv" =>
