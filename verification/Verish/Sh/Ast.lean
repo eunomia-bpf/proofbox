@@ -17,6 +17,12 @@ inductive RedirKind : Type where
   | inRedir : RedirKind
   | outRedir : RedirKind
   | append : RedirKind
+  /-- `2>FILE` (stderr to a file). -/
+  | errOut : RedirKind
+  /-- `2>>FILE` (stderr appended to a file). -/
+  | errAppend : RedirKind
+  /-- `2>&1` (stderr merged into stdout). -/
+  | errMerge : RedirKind
   deriving Repr, Inhabited, DecidableEq
 
 structure Redir where
