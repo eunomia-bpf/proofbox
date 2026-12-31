@@ -42,7 +42,12 @@ enum Action {
     /// Execute an approved native plan.
     Run(Input),
     /// Check JSON Lines records with kind and source fields. Never execute.
-    Replay { file: PathBuf },
+    Replay {
+        file: PathBuf,
+        /// Stop on checker transport or protocol errors instead of reporting OPAQUE.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 #[derive(Args)]
@@ -99,11 +104,17 @@ impl ContextData {
             .unwrap_or_else(|err| Report::opaque(format!("{err:#}")))
     }
 
-    fn replay(&self, path: &Path) -> Result<ExitCode> {
+    fn replay(&self, path: &Path, strict: bool) -> Result<ExitCode> {
         let mut code = ExitCode::SUCCESS;
-        for line in BufReader::new(fs::File::open(path)?).lines() {
+        for (index, line) in BufReader::new(fs::File::open(path)?).lines().enumerate() {
             let trace: Trace = serde_json::from_str(&line?)?;
-            let report = self.check(&Program::parse(trace.kind, &trace.source));
+            let program = Program::parse(trace.kind, &trace.source);
+            let report = if strict {
+                bridge::check(&self.checker, &self.request(&program))
+                    .with_context(|| format!("checker error at record {}", index + 1))?
+            } else {
+                self.check(&program)
+            };
             println!("{}", serde_json::to_string(&report)?);
             if report.verdict != Verdict::Proved {
                 code = ExitCode::from(2);
@@ -126,7 +137,7 @@ fn main() -> Result<ExitCode> {
         checker,
     };
     match cli.action {
-        Action::Replay { file } => ctx.replay(&file),
+        Action::Replay { file, strict } => ctx.replay(&file, strict),
         Action::Check { input, emit_ir } => {
             let program = input.parse()?;
             if emit_ir {

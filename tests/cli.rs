@@ -296,3 +296,32 @@ fn policy_errors_stop_before_checking() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn strict_replay_separates_opaque_syntax_from_checker_errors() -> Result<()> {
+    let f = Fixture::new()?;
+    fs::write(
+        f.0.path().join("records.jsonl"),
+        "{\"kind\":\"py\",\"source\":\"print(\"}\n{\"kind\":\"sh\",\"source\":\"echo ready\"}\n",
+    )?;
+    let replay = || {
+        f.cli()
+            .args(["replay", "--strict", "records.jsonl"])
+            .output()
+    };
+    for reply in [None, Some("invalid")] {
+        if let Some(body) = reply {
+            f.peer(body, 0)?;
+        }
+        let out = replay()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8(out.stderr)?.contains("checker error at record 2"));
+        let row: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(row["verdict"], "OPAQUE");
+    }
+    f.peer(&report("VIOLATION").to_string(), 0)?;
+    let out = replay()?;
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(String::from_utf8(out.stdout)?.lines().count(), 2);
+    Ok(())
+}
