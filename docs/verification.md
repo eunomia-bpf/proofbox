@@ -46,7 +46,7 @@ and additional reports. Four records compare standalone Python with
 the same source inside `python3 -c`. The CSV report reads `data`, selects
 the count column, sorts it numerically and prints JSON.
 
-Eight more Python reports use the same four comparisons each. The
+Ten more Python reports use the same four comparisons each. The
 first places the read in the third print argument.
 
 ```python
@@ -108,6 +108,19 @@ The file size alone depends on the input.
 ```python
 import os
 print(os.path.getsize("data"))
+```
+
+Limiting the number of lines or reporting only the cut points of a
+distribution still reveals information from the input.
+
+```python
+print(open("data").read().splitlines()[:5])
+```
+
+```python
+import statistics
+counts = list(map(int, open("data")))
+print(statistics.quantiles(counts, n=10))
 ```
 
 Each form must report the read when proved and reject the flow to stdout

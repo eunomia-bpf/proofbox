@@ -135,6 +135,9 @@ The table lists arguments in evaluation order for the
 | --- | --- |
 | Labelled `print` | Label, remaining positional values, then the optional literal separator |
 | Split, index, `keys()` | Receiver, then the separator or index if present |
+| `splitlines()[:N]` | Nested split expression, then `lit_other` for the line limit |
+| `statistics.quantiles(data, n=N)` | Data expression, then `lit_other` for the number of intervals |
+| Direct print of `sys.version` or `sys.version_info` | Empty list for public interpreter metadata, inside `stdout` |
 | `json.load`, `tomllib.load` | The direct `open` expression, retaining the read mode |
 | `json.loads`, `tomllib.loads`, `json.dumps` | Input expression, then `lit_other` for an explicit JSON indent |
 | `re.findall` | Literal pattern, text expression, then `lit_other` for an explicit multiline flag |
