@@ -41,6 +41,15 @@ target/debug/verish run --policy "$sample/policy.yaml" \
 plan. `VIOLATION` and `OPAQUE` stop execution. Use `--file script.py --lang py`
 to supply a file or `replay records.jsonl` to check a batch without running it.
 
+## Measurements
+
+The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
+The [initial results](docs/results.md) include frontend refusal reasons and
+host timings. Proof coverage and successful checked execution latency
+remain unmeasured until a compatible checker is available.
+
+## References
+
 - [Architecture and supported operations](docs/architecture.md)
 - [Policy](docs/policy.md) and [JSON interface](docs/ir-schema.md)
 - [Trust assumptions](docs/trustbase.md) and [threats](docs/threat-model.md)

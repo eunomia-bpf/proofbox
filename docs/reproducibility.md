@@ -51,3 +51,8 @@ verdict. Invalid inputs such as malformed records or policy errors produce
 a command error. `check --emit-ir` stops before the checker and returns 0
 when it prints a request, including one containing opaque syntax. `run`
 reports refusals on stderr and forwards a completed pipeline's final status.
+
+Use `replay --strict` for measurement with a working checker. On a checker
+transport or protocol error the CLI reports the record number and exits
+with status 1. Earlier reports may already be on stdout. Discard partial
+batches when computing coverage. See the [benchmark method](benchmarks.md).
