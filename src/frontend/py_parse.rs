@@ -9,6 +9,7 @@ use serde::Serialize;
 mod csv;
 mod generators;
 mod reductions;
+mod reports;
 
 #[derive(Serialize)]
 pub struct Python {
@@ -229,6 +230,12 @@ fn value(expr: &Expr) -> Result<Value> {
             name: name(expr)?.to_owned(),
         }),
         Expr::ListComp(list) => generators::projection(list),
+        Expr::SetComp(set) => generators::prefixes(set),
+        Expr::Dict(dict) => reports::text_fields(dict),
+        Expr::Compare(cmp) if cmp.ops == [ast::CmpOp::Eq] => reports::byte_equality(cmp),
+        Expr::BinOp(b) if b.op == ast::Operator::Sub => Ok(Value::CallPure {
+            args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
+        }),
         Expr::Call(call) => function(call),
         Expr::BinOp(b) if b.op == ast::Operator::Add => Ok(Value::Binop {
             left: boxed(&b.left)?,
@@ -297,18 +304,13 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
                 mode: v,
             })
         }
-        ("sorted", [Expr::Call(inner)], [])
+        ("sorted", [set @ Expr::Call(inner)], [])
             if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")
                 && inner.keywords.is_empty()
-                && let [source @ (Expr::Name(_) | Expr::Call(_))] = inner.args.as_slice() =>
+                && matches!(inner.args.as_slice(), [Expr::Name(_) | Expr::Call(_)]) =>
         {
-            // Preserve both transformations and the input to deduplication.
-            let input = match source {
-                Expr::Name(_) => value(source)?,
-                _ => read_open(source, &["r"])?,
-            };
             Ok(Value::CallPure {
-                args: vec![Value::CallPure { args: vec![input] }],
+                args: vec![reports::line_set(set)?],
             })
         }
         ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {

@@ -171,3 +171,38 @@ fn function_names(item: &str, body: &Expr, clause: &ast::Comprehension) -> Resul
         }],
     })
 }
+
+// A fixed prefix projection depends on the sequence alone. The separator
+// and index must be literals and the receiver must be the local item.
+pub(super) fn prefixes(set: &ast::ExprSetComp) -> Result<Value> {
+    let [clause] = set.generators.as_slice() else {
+        bail!("expected one prefix projection clause")
+    };
+    ensure!(
+        !clause.is_async && clause.ifs.is_empty(),
+        "unsupported prefix projection clause"
+    );
+    let item = name(&clause.target)?;
+    let Expr::Subscript(field) = set.elt.as_ref() else {
+        bail!("expected a prefix field")
+    };
+    let Expr::Call(split) = field.value.as_ref() else {
+        bail!("expected a split")
+    };
+    let [Expr::Constant(separator)] = split.args.as_slice() else {
+        bail!("expected one literal separator")
+    };
+    ensure!(
+        attribute(&split.func, item, "split")
+            && split.keywords.is_empty()
+            && matches!(&separator.value, Constant::Str(s) if !s.is_empty())
+            && matches!(field.slice.as_ref(), Expr::Constant(c)
+                if matches!(&c.value, Constant::Int(n) if *n == 0.into())),
+        "expected the first field of the local item"
+    );
+    Ok(Value::CallPure {
+        args: vec![Value::Var {
+            name: name(&clause.iter)?.to_owned(),
+        }],
+    })
+}

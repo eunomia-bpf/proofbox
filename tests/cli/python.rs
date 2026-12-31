@@ -1000,3 +1000,131 @@ fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn file_comparisons_keep_both_operands_in_order() -> Result<()> {
+    let f = Fixture::new()?;
+    let read =
+        |path: &str, mode: &str| json!({"e":"open","path":{"e":"lit_str","v":path},"mode":mode});
+    let pure = |v: Value| json!({"e":"call_pure","args":[v]});
+    for (expr, left, right) in [
+        (
+            r#"open("data","rb").read() == open("reference","rb").read()"#,
+            read("data", "rb"),
+            read("reference", "rb"),
+        ),
+        (
+            r#"set(open("data")) - set(open("reference","r"))"#,
+            pure(read("data", "r")),
+            pure(read("reference", "r")),
+        ),
+        (
+            r#"set(rows) - set(open("data"))"#,
+            pure(json!({"e":"var","name":"rows"})),
+            pure(read("data", "r")),
+        ),
+    ] {
+        let code = format!("print({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({
+                "e":"stdout","val":{"e":"call_pure","args":[left,right]}
+            })
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn dictionary_reports_retain_reads_even_for_repeated_keys() -> Result<()> {
+    let f = Fixture::new()?;
+    let code = r#"import json
+from pathlib import Path
+report = {"part": Path("a").read_text().strip(), "part": Path("b").read_text()}
+Path("out/report").write_text(json.dumps(report, indent=2))"#;
+    let tree = f.ast("py", code)?;
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+        tree
+    );
+    let read = |path: &str| json!({"e":"path_read","path":{"e":"lit_str","v":path}});
+    let key = json!({"e":"lit_str","v":"part"});
+    assert_eq!(
+        tree["stmts"][2],
+        json!({"op":"assign","var":"report","expr":{
+            "e":"call_pure","args":[key,{"e":"call_pure","args":[read("a")]},key,read("b")]
+        }})
+    );
+    assert_eq!(
+        tree["stmts"][3]["expr"],
+        json!({
+            "e":"path_write","path":{"e":"lit_str","v":"out/report"},
+            "val":{"e":"call_pure","args":[{"e":"var","name":"report"},{"e":"lit_other"}]}
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn prefix_sets_keep_the_sequence_as_the_only_dependency() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = r#"print(sorted({x.split("/")[0] for x in files}))"#;
+    let tree = f.ast("py", source)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{
+            "e":"call_pure","args":[{"e":"call_pure","args":[{"e":"var","name":"files"}]}]
+        }})
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        r#"open("a","rb").read() == open("b","rb").read() == extra"#,
+        r#"open("a","rb").read() == open("b","rb").read(1)"#,
+        r#"open("a","rb").read() == open("b","wb").read()"#,
+        r#"open("a","rb") == open("b","rb").read()"#,
+        r#"open("a","rb").read() == other()"#,
+        r#"set(open("a")) - set(open("b","w"))"#,
+        r#"set(open("a")) - set(open("b").read())"#,
+        r#"set(rows) - set(rows, key=k)"#,
+        r#"set(rows) - other"#,
+        r#"{key: Path("a").read_text()}"#,
+        r#"{"a": Path("a").read_text(), **extra}"#,
+        r#"{"a": Path("a").read_text(), "b": other()}"#,
+        r#"{"a": Path("a").read_bytes().strip()}"#,
+        r#"{"a": Path("a").read_text().strip(chars)}"#,
+        r#"{other.split("/")[0] for x in files}"#,
+        r#"{x.split(sep)[0] for x in files}"#,
+        r#"{x.split("")[0] for x in files}"#,
+        r#"{x.split("/", maxsplit=n)[0] for x in files}"#,
+        r#"{x.split("/")[n] for x in files}"#,
+        r#"{x.split("/")[0] for x in files if x}"#,
+        r#"{x.split("/")[0] for x in files for y in more}"#,
+        r#"{x.split("/")[0] for x in load()}"#,
+    ] {
+        let code = format!("import json\nprint({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}' > out/log"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}
