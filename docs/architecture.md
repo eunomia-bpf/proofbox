@@ -94,6 +94,22 @@ path, even when a checker approves the request.
   argument is always the program. Options, assignment operands and extra
   actions are opaque.
 
+  Two field sums can share a record action. Each `+=` takes one numbered
+  field. The final print must name the two distinct sums in update order.
+  Sum names are `new`, `old`, `n`, `count`, `sum`, `total` and `max`.
+  A field comparison can select records for a single field print. The
+  right side of `==` must be a nonempty double-quoted string of ASCII
+  letters, digits or underscores.
+
+  ```sh
+  awk '{new += $1; old += $2} END {print new,old}' out/churn.tsv
+  awk '$1 == "A" {print $2}' out/paths.tsv > out/added
+  ```
+
+  The first report reads `out/churn.tsv`. The second reads `out/paths.tsv`
+  and redirects output to `out/added` even when no records match. The
+  checker must account for those effects or return OPAQUE.
+
   A print action with an explicit condition can also output one or two
   record measurements. Choose from the field count (`NF`), record number
   across all files (`NR`), record number within a file (`FNR`) and record
