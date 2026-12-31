@@ -1,11 +1,12 @@
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-    process::Command,
-};
+use std::{fs, os::unix::fs::symlink, process::Command};
 use tempfile::{TempDir, tempdir};
+
+#[path = "cli/python.rs"]
+mod python;
+#[path = "cli/shell.rs"]
+mod shell;
 
 struct Fixture(TempDir);
 
@@ -43,9 +44,9 @@ impl Fixture {
     // Test-only protocol peer. It exercises the process boundary without
     // attributing any result to a proof.
     fn peer(&self, response: &str, exit: i32) -> Result<()> {
-        let path = self.0.path().join("verish-check");
+        let source = self.0.path().join("peer.py");
         fs::write(
-            &path,
+            &source,
             format!(
                 r#"#!/usr/bin/python3 -IS
 import json, os, sys
@@ -59,7 +60,15 @@ sys.exit({exit})
 "#
             ),
         )?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        // Only the installer opens the executable for writing. Parallel
+        // tests can otherwise inherit a writable descriptor during fork,
+        // causing the next exec to fail with ETXTBSY.
+        let status = Command::new("/usr/bin/install")
+            .args(["-m", "700"])
+            .arg(source)
+            .arg(self.0.path().join("verish-check"))
+            .status()?;
+        ensure!(status.success(), "could not install test peer");
         Ok(())
     }
 }
@@ -451,7 +460,15 @@ fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
     f.peer(&report("PROVED").to_string(), 0)?;
     for code in [
         "git log -1 --format=%h -- src > out/log",
+        "sed -n '2,4p' data",
+        "sed -n '/start/,/end/p' data > out/log",
+        "awk '/start/,/end/' data > out/log",
+        "echo sample | sed 's/^ *sample//' > out/log",
         "awk 'NF {count++} END {print count}' data > out/log",
+        "git rev-list --count HEAD > out/log",
+        "git ls-tree -r --name-only HEAD > out/log",
+        "git ls-files 'docs/*.md' | wc -l > out/log",
+        "git --version > out/log",
     ] {
         let output = f.cli().args(["run", "-c", code]).output()?;
         assert_eq!(output.status.code(), Some(1));
@@ -568,21 +585,33 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
 fn python_reports_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
-    for (kind, code) in [
-        ("py", "print('first second'.split()[0])"),
-        (
-            "sh",
-            r#"python3 -c 'print("first".splitlines())' > out/log"#,
-        ),
+    for source in [
+        r#"print("first second".split()[0])"#,
+        r#"print(sum(1 for x in open("data")))"#,
+        r#"print(all(x.strip() for x in open("data")))"#,
+        r#"print("first".splitlines())"#,
+        r#"print(sum(map(int, open("data"))))"#,
+        r#"print(sorted(open("data"), key=int))"#,
+        r#"import tomllib; print(tomllib.load(open("file","rb")))"#,
+        r#"import re; print(re.findall("a","data",re.MULTILINE))"#,
+        r#"import csv; print(list(csv.reader(open("data"))))"#,
+        r#"import json; print([json.loads(x) for x in open("data")])"#,
     ] {
-        let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
-        assert_eq!(out.status.code(), Some(1));
-        assert_eq!(
-            String::from_utf8(out.stderr)?.trim(),
+        let shell = format!("python3 -c '{source}' > out/log");
+        let expected = if source.starts_with("import ") {
+            "Error: unsupported native Python statement"
+        } else {
             "Error: expected a literal print argument"
-        );
-        assert!(out.stdout.is_empty());
-        assert!(!f.0.path().join("out/log").exists());
+        };
+        let py = f.ast("py", source)?;
+        assert_eq!(f.ast("sh", &shell)?["embedded_py"], py);
+        for (kind, code) in [("py", source), ("sh", shell.as_str())] {
+            let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!(String::from_utf8(out.stderr)?.trim(), expected, "{code}");
+            assert!(out.stdout.is_empty());
+            assert!(!f.0.path().join("out/log").exists());
+        }
     }
     Ok(())
 }

@@ -6,6 +6,10 @@ use rustpython_parser::{
 };
 use serde::Serialize;
 
+mod csv;
+mod generators;
+mod reductions;
+
 #[derive(Serialize)]
 pub struct Python {
     pub stmts: Vec<Statement>,
@@ -37,6 +41,35 @@ pub enum Value {
 }
 
 impl Python {
+    // Represent the standard library formatter directly. The file name is
+    // a string operand, never Python source or a module to load.
+    pub(super) fn json_tool(file: &str) -> Result<Self> {
+        ensure!(
+            !file.starts_with('-')
+                && !file.chars().any(char::is_control)
+                && file.split('/').all(|part| !matches!(part, "" | "." | "..")),
+            "expected a relative JSON input file"
+        );
+        let input = Value::Open {
+            path: Box::new(Value::LitStr { v: file.into() }),
+            mode: "r".into(),
+        };
+        let formatted = Value::CallPure { args: vec![input] };
+        Ok(Self {
+            stmts: vec![
+                Statement::Import {
+                    module: "json.tool".into(),
+                    names: vec![],
+                },
+                Statement::Expr {
+                    expr: Value::Stdout {
+                        val: Box::new(formatted),
+                    },
+                },
+            ],
+        })
+    }
+
     fn opaque(line: usize, reason: &str) -> Self {
         Self {
             stmts: vec![Statement::Opaque {
@@ -96,18 +129,36 @@ pub fn parse(source: &str) -> Python {
     Python { stmts }
 }
 
+const MODULES: &[&str] = &["csv", "json", "os", "re", "statistics", "tomllib"];
+
 fn name(expr: &Expr) -> Result<&str> {
-    if let Expr::Name(n) = expr
-        && !n.id.contains("__")
-        && n.id.is_ascii()
-        && !matches!(
-            n.id.as_str(),
-            "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
-        )
-    {
-        return Ok(n.id.as_str());
+    if let Expr::Name(n) = expr {
+        return identifier(n.id.as_str(), n.ctx == ast::ExprContext::Store);
     }
     bail!("expected simple Python name")
+}
+
+fn identifier(id: &str, binding: bool) -> Result<&str> {
+    ensure!(
+        id.is_ascii()
+            && !id.contains("__")
+            && !matches!(
+                id,
+                "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
+            ),
+        "expected simple Python name"
+    );
+    // Keep fixed calls unambiguous in every binding context, including
+    // comprehension targets and selector parameters.
+    const RESERVED: &[&str] = &[
+        "Path", "all", "any", "bool", "int", "len", "list", "map", "max", "open", "print",
+        "sorted", "str", "sum",
+    ];
+    ensure!(
+        !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
+        "rebinding a reserved name"
+    );
+    Ok(id)
 }
 
 fn statement(stmt: &Stmt) -> Result<Statement> {
@@ -116,16 +167,8 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
             };
-            let var = name(target)?;
-            ensure!(
-                !matches!(
-                    var,
-                    "open" | "print" | "Path" | "os" | "json" | "len" | "str"
-                ),
-                "rebinding a reserved name"
-            );
             Ok(Statement::Assign {
-                var: var.to_owned(),
+                var: name(target)?.to_owned(),
                 expr: value(&s.value)?,
             })
         }
@@ -137,7 +180,7 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
                 bail!("multiple imports")
             };
             ensure!(
-                alias.asname.is_none() && matches!(alias.name.as_str(), "json" | "os"),
+                alias.asname.is_none() && MODULES.contains(&alias.name.as_str()),
                 "unsupported module"
             );
             Ok(Statement::Import {
@@ -169,6 +212,8 @@ fn value(expr: &Expr) -> Result<Value> {
         Expr::Name(_) => Ok(Value::Var {
             name: name(expr)?.to_owned(),
         }),
+        Expr::ListComp(list) => generators::projection(list),
+        Expr::Call(call) => function(call),
         Expr::BinOp(b) if b.op == ast::Operator::Add => Ok(Value::Binop {
             left: boxed(&b.left)?,
             right: boxed(&b.right)?,
@@ -185,46 +230,143 @@ fn value(expr: &Expr) -> Result<Value> {
                 args: vec![value(&s.value)?, value(&s.slice)?],
             })
         }
-        Expr::Call(call) if call.keywords.is_empty() => {
-            let args = call.args.as_slice();
-            if let Expr::Attribute(attr) = call.func.as_ref() {
-                return method(attr, args);
-            }
-            match (name(&call.func)?, args) {
-                ("print", [v]) => Ok(Value::Stdout { val: boxed(v)? }),
-                ("open", [path]) => Ok(Value::Open {
-                    path: boxed(path)?,
-                    mode: "r".into(),
-                }),
-                ("open", [path, mode]) => {
-                    let Value::LitStr { v } = value(mode)? else {
-                        bail!("dynamic open mode")
-                    };
-                    ensure!(
-                        matches!(v.as_str(), "r" | "w" | "a" | "rb" | "wb"),
-                        "unsupported open mode"
-                    );
-                    Ok(Value::Open {
-                        path: boxed(path)?,
-                        mode: v,
-                    })
-                }
-                ("len" | "str", [v]) => Ok(Value::CallPure {
-                    args: vec![value(v)?],
-                }),
-                _ => bail!("unsupported Python call"),
-            }
-        }
         _ => bail!("unsupported Python expression"),
     }
+}
+
+fn function(call: &ast::ExprCall) -> Result<Value> {
+    let args = call.args.as_slice();
+    let keywords = call.keywords.as_slice();
+    if let Expr::Attribute(attr) = call.func.as_ref() {
+        if csv::is_reader(&call.func) {
+            let [file] = args else {
+                bail!("expected one CSV file")
+            };
+            return csv::reader(file, keywords);
+        }
+        return method(attr, args, keywords);
+    }
+    match (name(&call.func)?, args, keywords) {
+        ("print", [v], []) => Ok(Value::Stdout { val: boxed(v)? }),
+        ("open", [path], []) => Ok(Value::Open {
+            path: boxed(path)?,
+            mode: "r".into(),
+        }),
+        ("open", [path, mode], []) => {
+            let Value::LitStr { v } = value(mode)? else {
+                bail!("dynamic open mode")
+            };
+            ensure!(
+                matches!(v.as_str(), "r" | "w" | "a" | "rb" | "wb"),
+                "unsupported open mode"
+            );
+            Ok(Value::Open {
+                path: boxed(path)?,
+                mode: v,
+            })
+        }
+        ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
+            args: vec![value(v)?],
+        }),
+        (op @ ("sum" | "all" | "any"), [Expr::GeneratorExp(generator)], []) => {
+            generators::reduction(op, generator)
+        }
+        ("map", [callback, input], []) => reductions::mapped(callback, input),
+        ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
+            Ok(Value::CallPure {
+                args: vec![value(input)?],
+            })
+        }
+        ("list" | "sum", [input], []) => reductions::transform(input),
+        (op @ ("max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
+            reductions::keyed(op, input, &kw.value)
+        }
+        _ => bail!("unsupported Python call"),
+    }
+}
+
+// Check the source shape before lowering. A subsequent .read() would
+// otherwise be indistinguishable from the file object itself in the IR.
+fn read_open(expr: &Expr, modes: &[&str]) -> Result<Value> {
+    ensure!(
+        matches!(expr, Expr::Call(file) if name(&file.func)? == "open"),
+        "expected a direct file open"
+    );
+    let input = value(expr)?;
+    ensure!(
+        matches!(&input, Value::Open {mode, ..} if modes.contains(&mode.as_str())),
+        "unsupported file input mode"
+    );
+    Ok(input)
 }
 
 fn boxed(expr: &Expr) -> Result<Box<Value>> {
     Ok(Box::new(value(expr)?))
 }
 
-fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
+fn report_text(expr: &Expr) -> Result<Value> {
+    // Lowering erases .read() and the distinction between text and bytes.
+    let method = if let Expr::Call(call) = expr
+        && let Expr::Attribute(attr) = call.func.as_ref()
+    {
+        Some(attr.attr.as_str())
+    } else {
+        None
+    };
+    let input = value(expr)?;
+    match (&input, method) {
+        (Value::LitStr { .. } | Value::Var { .. }, None)
+        | (Value::EnvRead { .. }, Some("getenv"))
+        | (Value::PathRead { .. }, Some("read_text")) => Ok(input),
+        (Value::Open { mode, .. }, Some("read")) if mode == "r" => Ok(input),
+        _ => bail!("expected a text input"),
+    }
+}
+
+fn findall(pattern: &Expr, text: &Expr, flags: &[Expr]) -> Result<Value> {
+    let pattern = value(pattern)?;
+    ensure!(
+        matches!(pattern, Value::LitStr { .. }),
+        "expected a literal pattern"
+    );
+    let mut args = vec![pattern, report_text(text)?];
+    match flags {
+        [] => (),
+        [Expr::Attribute(flag)]
+            if name(&flag.value)? == "re" && matches!(flag.attr.as_str(), "M" | "MULTILINE") =>
+        {
+            args.push(Value::LitOther);
+        }
+        _ => bail!("unsupported search flags"),
+    }
+    Ok(Value::CallPure { args })
+}
+
+fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
     let method = attr.attr.as_str();
+    match (method, args, keywords) {
+        ("dumps", [input], [kw])
+            if name(&attr.value)? == "json"
+                && kw.arg.as_deref() == Some("indent")
+                && matches!(&kw.value, Expr::Constant(c) if matches!(c.value, Constant::Int(_))) =>
+        {
+            return Ok(Value::CallPure {
+                args: vec![value(input)?, Value::LitOther],
+            });
+        }
+        (_, _, []) => (),
+        _ => bail!("unsupported Python keyword"),
+    }
+    if method == "keys" && args.is_empty() {
+        let mapping = value(&attr.value)?;
+        ensure!(
+            matches!(mapping, Value::Var { .. } | Value::CallPure { .. }),
+            "unsupported keys receiver"
+        );
+        return Ok(Value::CallPure {
+            args: vec![mapping],
+        });
+    }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
     if matches!(method, "split" | "splitlines") {
@@ -264,15 +406,18 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
         };
     }
     match (name(&attr.value)?, method, args) {
+        ("statistics", "median" | "stdev", [input]) => reductions::transform(input),
         ("os", "getenv", [key]) => Ok(Value::EnvRead { key: boxed(key)? }),
-        ("json", "load", [arg @ Expr::Call(file)]) if name(&file.func)? == "open" => {
-            let input = value(arg)?;
-            ensure!(
-                matches!(&input, Value::Open { mode, .. } if matches!(mode.as_str(), "r" | "rb")),
-                "expected read-only JSON input"
-            );
-            Ok(Value::CallPure { args: vec![input] })
-        }
+        ("json", "load", [input]) => Ok(Value::CallPure {
+            args: vec![read_open(input, &["r", "rb"])?],
+        }),
+        ("tomllib", "load", [input]) => Ok(Value::CallPure {
+            args: vec![read_open(input, &["rb"])?],
+        }),
+        ("tomllib", "loads", [text]) => Ok(Value::CallPure {
+            args: vec![report_text(text)?],
+        }),
+        ("re", "findall", [pattern, text, flags @ ..]) => findall(pattern, text, flags),
         ("json", "loads" | "dumps", [v]) => Ok(Value::CallPure {
             args: vec![value(v)?],
         }),

@@ -1,0 +1,563 @@
+use super::{Fixture, Result, Value, json};
+
+#[test]
+fn python_data_reductions_preserve_reads_through_assignments() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let rows = json!({"e":"var","name":"rows"});
+    for (source, module, assigned, printed) in [
+        (
+            r#"import json; rows = map(json.loads, open("data")); print(sum(map(len, rows)))"#,
+            "json",
+            pure(file.clone()),
+            pure(pure(rows.clone())),
+        ),
+        (
+            r#"import statistics; rows = list(map(int, open("data", "r"))); print(statistics.median(rows))"#,
+            "statistics",
+            pure(pure(file.clone())),
+            pure(rows.clone()),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"]
+        );
+        assert_eq!(
+            tree["stmts"],
+            json!([
+                {"op":"import","module":module,"names":[]},
+                {"op":"assign","var":"rows","expr":assigned},
+                {"op":"expr","expr":{"e":"stdout","val":printed}}
+            ])
+        );
+    }
+    let tree = f.ast(
+        "py",
+        "import statistics; print(statistics.stdev(map(int,open('data'))))",
+    )?;
+    assert_eq!(tree["stmts"][1]["expr"]["val"], pure(pure(file)));
+    Ok(())
+}
+
+#[test]
+fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
+    let f = Fixture::new()?;
+    for op in ["max", "sorted"] {
+        for key in ["len", "int"] {
+            let source = format!("import os; print({op}(open(os.getenv('INPUT')), key={key}))");
+            let tree = f.ast("py", &source)?;
+            assert_eq!(
+                tree["stmts"][1]["expr"]["val"],
+                json!({
+                    "e":"call_pure","args":[{"e":"open","mode":"r","path":{
+                        "e":"env_read","key":{"e":"lit_str","v":"INPUT"}
+                    }}]
+                })
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "map(convert, rows)",
+        "map(other.loads, rows)",
+        "map(json.load, rows)",
+        "map(int, rows, extra)",
+        "map(int, rows, strict=True)",
+        "map(len, open('data', 'w'))",
+        "list(map(int, open('data', 'rb')))",
+        "sum(map(int, open('data').read()))",
+        "sum(map(int, rows), other)",
+        "max(rows, key=other)",
+        "max(rows, key=len, default=other)",
+        "sorted(rows, key=lambda x: len(x))",
+        "sorted(rows, key=int, reverse=True)",
+        "sorted(rows, **options)",
+        "sorted(rows, other=int)",
+        "unknown(rows, key=int)",
+        "statistics.stdev(rows, other)",
+        "statistics.median(rows, extra=True)",
+        "statistics.median(unknown())",
+        "import statistics as stats",
+    ] {
+        let tree = f.ast("py", &format!("import statistics; import json\n{code}"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 2, "{code}");
+        assert!(tree["stmts"].get(1).is_none());
+    }
+    for symbol in [
+        "map",
+        "int",
+        "len",
+        "list",
+        "sum",
+        "max",
+        "sorted",
+        "statistics",
+        "json",
+    ] {
+        let tree = f.ast("py", &format!("{symbol} = other"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{symbol}");
+    }
+    assert_eq!(
+        f.ast("sh", "python3 -c 'print(sum(map(f, rows)))'")?["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
+fn python_manifest_queries_preserve_the_source_and_mode() -> Result<()> {
+    let f = Fixture::new()?;
+    let code =
+        r#"import tomllib; print(sorted(tomllib.load(open("Cargo.toml","rb"))["dependencies"]))"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        ast,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    let file = json!({"e":"open","mode":"rb","path":{"e":"lit_str","v":"Cargo.toml"}});
+    let load = json!({"e":"call_pure","args":[file]});
+    let index = json!({"e":"call_pure","args":[load,{"e":"lit_str","v":"dependencies"}]});
+    assert_eq!(
+        ast["stmts"],
+        json!([
+            {"op":"import","module":"tomllib","names":[]},
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"call_pure","args":[index]}}}
+        ])
+    );
+
+    let tree = f.ast(
+        "py",
+        "import tomllib\ndata = tomllib.loads(open('manifest').read())\nprint(data['package'])",
+    )?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({
+            "op":"assign","var":"data","expr":{"e":"call_pure","args":[
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"manifest"}}
+            ]}
+        })
+    );
+    assert_eq!(
+        tree["stmts"][2]["expr"]["val"]["args"][0],
+        json!({"e":"var","name":"data"})
+    );
+    Ok(())
+}
+
+#[test]
+fn python_search_queries_retain_text_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let code = r#"import re; print(re.findall(r"^fn (\w+)", open("src","r").read(), re.M))"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        ast,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    assert_eq!(
+        ast["stmts"][0],
+        json!({"op":"import","module":"re","names":[]})
+    );
+    assert_eq!(
+        ast["stmts"][1]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"lit_str","v":r"^fn (\w+)"},
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"src"}},
+            {"e":"lit_other"}
+        ]})
+    );
+    for (source, input) in [
+        ("'sample'", json!({"e":"lit_str","v":"sample"})),
+        ("body", json!({"e":"var","name":"body"})),
+        (
+            "Path('data').read_text()",
+            json!({"e":"path_read","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            "os.getenv('LABELS')",
+            json!({"e":"env_read","key":{"e":"lit_str","v":"LABELS"}}),
+        ),
+    ] {
+        let query = format!(
+            "import re; import os; from pathlib import Path; print(re.findall('a', {source}))"
+        );
+        let tree = f.ast("py", &query)?;
+        assert_eq!(
+            tree["stmts"][3]["expr"]["val"]["args"],
+            json!([{"e":"lit_str","v":"a"},input])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_report_limits_reject_the_whole_script() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "import tomllib as config",
+        "from re import findall",
+        "tomllib = data",
+        "re = data",
+        "sorted = data",
+        "tomllib.load(stream)",
+        "tomllib.load(open('file'))",
+        "tomllib.load(open('file', 'wb'))",
+        "tomllib.load(open('file', 'rb'), parse_float=convert)",
+        "tomllib.loads(open('file'))",
+        "tomllib.loads(open('file', 'rb').read())",
+        "tomllib.loads(open('file', 'w').read())",
+        "tomllib.loads(Path('file').read_bytes())",
+        "sorted(data, key=str)",
+        "sorted(data, other)",
+        "re.findall(pattern, body)",
+        "re.findall('a', unknown())",
+        "re.findall('a', body, flags=re.M)",
+        "re.findall('a', body, flags)",
+        "re.findall('a', body, other.M)",
+        "re.findall('a', body, re.I)",
+        "re.findall('a', body, re.M, re.M)",
+        "print(re.M)",
+    ] {
+        let tree = f.ast("py", &format!("import re; import tomllib\n{code}"))?;
+        let stmts = &tree["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{code}");
+        assert_eq!(stmts[0]["line"], 2);
+        assert!(stmts.get(1).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn csv_reports_keep_the_file_and_row_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let import = json!({"op":"import","module":"csv","names":[]});
+    for reduction in [
+        r#"sum(int(r["n"]) for r in rows)"#,
+        r#"max(rows, key=lambda row: int(row["n"]))"#,
+    ] {
+        let source = format!(
+            r#"import csv; rows = csv.DictReader(open("data", "r"), delimiter="\t"); print({reduction})"#
+        );
+        let py = f.ast("py", &source)?;
+        assert_eq!(
+            py["stmts"],
+            json!([
+                import,
+                {"op":"assign","var":"rows","expr":{"e":"call_pure","args":[
+                    file, {"e":"lit_str","v":"\t"}
+                ]}},
+                {"op":"expr","expr":{"e":"stdout","val":{
+                    "e":"call_pure","args":[{"e":"var","name":"rows"}]
+                }}}
+            ])
+        );
+        let sh = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
+        assert_eq!(sh["embedded_py"], py);
+        assert_eq!(sh["redirects"][0]["target"], json!({"lit":"out/log"}));
+    }
+    for reader in ["reader", "DictReader"] {
+        let source = format!("import csv; print(list(csv.{reader}(open('data')))[0])");
+        let py = f.ast("py", &source)?;
+        let read = json!({"e":"call_pure","args":[file]});
+        let list = json!({"e":"call_pure","args":[read]});
+        assert_eq!(
+            py["stmts"][1]["expr"]["val"],
+            json!({"e":"call_pure","args":[list,{"e":"lit_other"}]})
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn csv_reports_reject_other_inputs_and_callbacks() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "import csv as tables",
+        "import csv, json",
+        "csv.reader(source)",
+        "csv.reader(open('data').read())",
+        "csv.reader(open('data','rb'))",
+        "csv.DictReader(open('data','w'))",
+        "csv.DictReader(open('data'), fields)",
+        "csv.reader(open('data'), delimiter=sep)",
+        "csv.reader(open('data'), delimiter='')",
+        "csv.reader(open('data'), delimiter='::')",
+        "csv.reader(open('data'), **options)",
+        "csv.reader(open('data'), delimiter=',', strict=True)",
+        "list(csv.reader(open('data')), extra)",
+        "sum(int(r['n']) for r in rows if flag)",
+        "sum(int(r['n']) for r in rows for s in items)",
+        "sum(int(other['n']) for r in rows)",
+        "sum(int(r[key]) for r in rows)",
+        "sum(int(r['n'], base) for r in rows)",
+        "sum(int(int['n']) for int in rows)",
+        "max(rows, key=lambda r: int(other['n']))",
+        "max(rows, key=lambda r: int(r[key]))",
+        "max(rows, key=lambda r: convert(r['n']))",
+        "max(rows, key=lambda int: int(int['n']))",
+        "max(rows, key=lambda r=other: int(r['n']))",
+        "max(rows, key=lambda r, *args: int(r['n']))",
+        "max(rows, key=lambda r, *, x=other: int(r['n']))",
+        "max(rows, key=lambda r: int(r['n']), default=other)",
+        "csv = other",
+        "list = other",
+        "int = other",
+        "sum = other",
+        "max = other",
+    ] {
+        let py = f.ast("py", &format!("import csv\n{expr}"))?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2, "{expr}");
+        assert!(py["stmts"].get(1).is_none());
+    }
+    let sh = f.ast(
+        "sh",
+        "python3 -c 'import csv; csv.reader(source)' > out/log",
+    )?;
+    assert_eq!(sh["op"], "opaque");
+    Ok(())
+}
+
+#[test]
+fn json_projections_keep_input_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let rows = json!({"e":"var","name":"rows"});
+    let targets = json!({"e":"call_pure","args":[rows,{"e":"lit_str","v":"targets"}]});
+    for (expr, expected) in [
+        (r#"[t["name"] for t in rows["targets"]]"#, pure(targets)),
+        (
+            r#"[json.loads(line) for line in open("data")]"#,
+            pure(file.clone()),
+        ),
+        ("rows.keys()", pure(rows.clone())),
+        (
+            r#"json.load(open("data")).keys()"#,
+            pure(pure(file.clone())),
+        ),
+        (
+            "json.dumps(rows, indent=2)",
+            json!({"e":"call_pure","args":[rows,{"e":"lit_other"}]}),
+        ),
+    ] {
+        let code = format!(r#"import json; rows = json.load(open("data")); print({expr})"#);
+        let ast = f.ast("py", &code)?;
+        assert_eq!(
+            ast["stmts"][1],
+            json!({"op":"assign","var":"rows","expr":pure(file.clone())})
+        );
+        assert_eq!(
+            ast["stmts"][2]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{expr}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            ast
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "[other['name'] for t in rows]",
+        "[t[key] for t in rows]",
+        "[t['name'] for t in rows if enabled]",
+        "[t['name'] for t in rows for u in more]",
+        "[t['name'] async for t in rows]",
+        "[t['name'] for t, u in rows]",
+        "[t['name'] for t in unknown()]",
+        "[json.loads(other) for line in rows]",
+        "[json.loads(json) for json in rows]",
+        "[json.loads(line, strict=False) for line in rows]",
+        "[json.loads(line) for line in open('data', 'w')]",
+        "[parser.loads(line) for line in rows]",
+        "[print(line) for line in rows]",
+        "rows.keys('name')",
+        "unknown().keys()",
+        "json.dumps(rows, indent=level)",
+        "json.dumps(rows, indent=True)",
+        "json.dumps(rows, indent=2, sort_keys=True)",
+        "json.dumps(rows, more, indent=2)",
+        "json.dumps(rows, **options)",
+        "other.dumps(rows, indent=2)",
+    ] {
+        let ast = f.ast("py", &format!("import json\nprint({expr})"))?;
+        let stmts = &ast["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
+        assert_eq!(stmts[0]["line"], 2);
+        assert!(stmts.get(1).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
+    let f = Fixture::new()?;
+    let code =
+        r#"lines = open("data").read().splitlines(); print(sum(bool(x.strip()) for x in lines))"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        ast,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    let file = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
+    assert_eq!(
+        ast["stmts"],
+        json!([
+            {"op":"assign","var":"lines","expr":{"e":"call_pure","args":[file]}},
+            {"op":"expr","expr":{"e":"stdout","val":{
+                "e":"call_pure","args":[{"e":"var","name":"lines"}]
+            }}}
+        ])
+    );
+    for expr in [
+        "sum(1 for row in open('data'))",
+        "sum(1 for row in open('data', 'r') if '*' in row)",
+        "sum(1 for row in open('data') if row.strip())",
+        "sum(bool('ok' in row) for row in open('data'))",
+        "all(row.strip() for row in open('data'))",
+        "any('ok' in row for row in open('data'))",
+    ] {
+        let tree = f.ast("py", expr)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"call_pure","args":[file]}),
+            "{expr}"
+        );
+    }
+    let env = f.ast(
+        "py",
+        "import os\nprint(any(x.strip() for x in os.getenv('LABELS').splitlines()))",
+    )?;
+    assert_eq!(
+        env["stmts"][1]["expr"]["val"],
+        json!({"e":"call_pure","args":[{"e":"call_pure","args":[
+            {"e":"env_read","key":{"e":"lit_str","v":"LABELS"}}
+        ]}]})
+    );
+    Ok(())
+}
+
+#[test]
+fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "sum(1 for x in lines if key in x)",
+        "sum(1 for x in lines if 'ok' in x in lines)",
+        "sum(1 for x in lines if x.strip() if x.strip())",
+        "sum(1 for x in lines if print(x))",
+        "sum(1 for x in lines for y in other)",
+        "sum(1 async for x in lines)",
+        "sum(1 for x, y in lines)",
+        "sum(2 for x in lines)",
+        "sum((1 for x in lines), 1)",
+        "sum(bool(x.strip()) for x in lines if x.strip())",
+        "sum(bool(x.strip(), y) for x in lines)",
+        "sum(bool(y.strip()) for x in lines)",
+        "sum(bool(bool.strip()) for bool in lines)",
+        "any(x.strip(y) for x in lines)",
+        "all(x.strip(chars=y) for x in lines)",
+        "all(x.strip() for x in unknown())",
+        "all(x.strip() for x in data.splitlines(True))",
+        "any(x.strip() for x in open('data', 'a'))",
+        "any(x.strip() for x in open('data').read())",
+        "any(x.strip() for x in open('data', 'rb'))",
+        "any(x.strip() for x in open(path, mode='r'))",
+    ] {
+        let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
+        let stmts = &ast["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
+        assert_eq!(stmts[0]["line"], 2, "{expr}");
+        assert!(stmts.get(1).is_none());
+    }
+    for name in ["sum", "all", "any", "bool"] {
+        let ast = f.ast("py", &format!("{name} = len"))?;
+        assert_eq!(ast["stmts"][0]["op"], "opaque", "{name}");
+    }
+    assert_eq!(
+        f.ast(
+            "sh",
+            "python3 -c 'print(sum(1 for x in lines if y.strip()))'"
+        )?["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
+fn combined_reports_retain_inputs_across_keyword_calls() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = r#"import csv; import json
+rows = list(csv.DictReader(open("data"), delimiter="|"))
+counts = [row["count"] for row in rows]
+print(json.dumps(sorted(counts, key=int), indent=2))"#;
+    let tree = f.ast("py", source)?;
+    let stmts = &tree["stmts"];
+    assert_eq!(
+        stmts[2],
+        json!({"op":"assign","var":"rows","expr":{
+            "e":"call_pure","args":[{"e":"call_pure","args":[
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}},
+                {"e":"lit_str","v":"|"}
+            ]}]
+        }})
+    );
+    assert_eq!(
+        stmts[3],
+        json!({"op":"assign","var":"counts","expr":{
+            "e":"call_pure","args":[{"e":"var","name":"rows"}]
+        }})
+    );
+    assert_eq!(
+        stmts[4]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[{"e":"var","name":"counts"}]},
+            {"e":"lit_other"}
+        ]}})
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    Ok(())
+}
+
+#[test]
+fn keywords_and_bindings_stay_local_to_supported_forms() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "list(csv.reader(open('data'), indent=2))",
+        "json.dumps(rows, delimiter=',')",
+        "sorted(rows, indent=2)",
+        "sorted(rows, key=lambda row: int(row['n']))",
+        "max(rows, key=lambda json: int(json['n']))",
+        "[csv['n'] for csv in rows]",
+        "sum(1 for statistics in rows)",
+        "sum(int(re['n']) for re in rows)",
+        "max(rows, key=lambda open: int(open['n']))",
+        "statistics.median(csv.reader(open('data')))",
+        "sum(map(int, rows), key=len)",
+    ] {
+        let source =
+            format!("import csv; import json; import statistics; import re\nprint({expr})");
+        let tree = f.ast("py", &source)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+        assert!(tree["stmts"].get(1).is_none());
+    }
+    Ok(())
+}
