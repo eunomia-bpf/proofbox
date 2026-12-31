@@ -406,3 +406,61 @@ fn git_history_queries_preserve_literals() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn awk_reports_preserve_program_and_input_order() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = "NR > 1 { total += $3 } END { print total }";
+    let ast = f.ast("sh", &format!("awk '{source}' a b | wc -l"))?;
+    assert_eq!(
+        ast["left"]["args"],
+        json!([{"lit":source},{"lit":"a"},{"lit":"b"}])
+    );
+    for code in [
+        "awk '{print}'",
+        "awk 'NF {print $10}' data",
+        "awk '{n += $1} END {print n}' data",
+        "awk 'NF {n++} END {print n}' data",
+        "awk 'length > max {max=length} END {print max}' data",
+        "awk 'NR>1 {count++} END {print count}' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in [
+        "awk 'NF {n++}' data",
+        "awk 'NF {n++} END {print total}' data",
+        "awk 'NF {n++} END {print n} extra' data",
+        "awk '{print $2} {print $3}' data",
+        "awk '{print $1,$2}' data",
+        "awk 'NR> {print $3}' data",
+        "awk '{print $}' data",
+        "awk '{print $1}' n=3 data",
+        "awk -F, '{print $1}' data",
+        "awk '{print $3}' $data",
+        "awk 'length > n {max=length} END {print max}' data",
+        "awk '{print $1}\n' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [
+        "git log -1 --format=%h -- src > out/log",
+        "awk 'NF {count++} END {print count}' data > out/log",
+    ] {
+        let output = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(output.stderr)?.trim(),
+            "Error: unsupported native invocation"
+        );
+        assert!(output.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}

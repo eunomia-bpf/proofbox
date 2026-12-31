@@ -1,3 +1,4 @@
+mod awk;
 mod git;
 
 use super::{
@@ -47,11 +48,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             );
         }
         "awk" => {
-            ensure!(
-                matches!(args.as_slice(), ["{print}" | "{print $0}" | "{print $1}" | "{print $2}", paths @ ..]
-                if paths.iter().all(|p| !p.starts_with('-') && !p.contains('='))),
-                "unsupported awk program or flags"
-            );
+            ensure!(awk::report(&args), "unsupported awk program or flags");
         }
         "find" => {
             ensure!(
