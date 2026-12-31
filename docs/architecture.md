@@ -160,17 +160,23 @@ print(sorted(tomllib.load(open("Cargo.toml", "rb"))["dependencies"]))
 data = tomllib.loads(open("Cargo.toml").read())
 print(data["package"])
 print(re.findall(r"^## (.+)", open("README.md").read(), re.M))
+print(open("README.md").read().count("~~~") // 2)
 ```
 
 - `tomllib.load` requires a direct `open` in binary read mode.
   A plain `sorted` takes one positional argument. See
   [data reductions](#python-data-reductions) for the supported sort keys.
-- `tomllib.loads` and `re.findall` accept a text input in the form of a
-  string literal, a name, `os.getenv(...)`, `Path(...).read_text()` or
+- `tomllib.loads`, `re.findall` and `count` accept text from a string
+  literal, a name, `os.getenv(...)`, `Path(...).read_text()` or
   `open(...).read()` with default or `"r"` mode.
-- The search pattern must be a string literal. The only optional argument
+- The `re.findall` pattern must be a string literal. The only optional argument
   is a positional `re.M` or `re.MULTILINE`. Flags outside this position,
   aliases and rebinding `re`, `tomllib` or `sorted` are opaque.
+- `text.count("~~~")` counts nonoverlapping occurrences of a nonempty
+  literal substring. The count can be divided into groups with `//` and
+  a positive integer literal. The example counts pairs of markers without
+  checking whether they delimit Markdown blocks. Bounds on the search,
+  computed divisors and floor division of other expressions are opaque.
 
 ### Python text and JSON reports
 

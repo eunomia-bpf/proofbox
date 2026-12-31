@@ -563,6 +563,73 @@ fn keywords_and_bindings_stay_local_to_supported_forms() -> Result<()> {
 }
 
 #[test]
+fn substring_counts_preserve_text_dependencies_through_floor_division() -> Result<()> {
+    let f = Fixture::new()?;
+    for (text, receiver) in [
+        (
+            r#"open("data").read()"#,
+            json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"Path("data").read_text()"#,
+            json!({"e":"path_read","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"os.getenv("LABEL")"#,
+            json!({"e":"env_read","key":{"e":"lit_str","v":"LABEL"}}),
+        ),
+        ("body", json!({"e":"var","name":"body"})),
+        (r#""~~~""#, json!({"e":"lit_str","v":"~~~"})),
+    ] {
+        let count = json!({"e":"call_pure","args":[receiver,{"e":"lit_str","v":"~~~"}]});
+        let pairs = json!({"e":"call_pure","args":[count,{"e":"lit_other"}]});
+        for (suffix, expected) in [("", count), (" // 2", pairs)] {
+            let source = format!(r#"print({text}.count("~~~"){suffix})"#);
+            let py = f.ast("py", &source)?;
+            assert_eq!(py["stmts"][0]["expr"], json!({"e":"stdout","val":expected}));
+            let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/report"))?;
+            assert_eq!(shell["embedded_py"], py);
+            assert_eq!(
+                shell["redirects"],
+                json!([{"kind":"append","target":{"lit":"out/report"}}])
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_substring_counts_reject_the_whole_report() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        r#"open("data").count("x")"#,
+        r#"open("data", "rb").read().count("x")"#,
+        r#"open("data", "w").read().count("x")"#,
+        r#"Path("data").read_bytes().count("x")"#,
+        r#"body.count("")"#,
+        "body.count(needle)",
+        r#"body.count("x", 1)"#,
+        r#"body.count(sub="x")"#,
+        r#"body.count("x") // 0"#,
+        r#"body.count("x") // -2"#,
+        r#"body.count("x") // True"#,
+        r#"body.count("x") // n"#,
+        r#"body.count("x") // len(body)"#,
+        r#"body.count("x") / 2"#,
+        "len(body) // 2",
+    ] {
+        let source = format!("body = open(\"data\").read()\nprint({expr})");
+        let py = f.ast("py", &source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2);
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/report"))?;
+        assert_eq!(shell["op"], "opaque", "{expr}");
+    }
+    Ok(())
+}
+
+#[test]
 fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
     let f = Fixture::new()?;
     let source = r#"import os; n = len(open("data").read()); print("row", n, os.getenv("LABEL"), open("notes").read(), sep=",")"#;

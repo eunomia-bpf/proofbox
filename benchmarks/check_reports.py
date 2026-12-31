@@ -23,6 +23,8 @@ samples = json.loads("[2, 3, 7]")
 settings = json.load(open("data"))
 print("median", statistics.median(samples[settings["warmups"]:]))'''
 
+PAIRS = 'print(open("data").read().count("~~~") // 2)'
+
 REDIRECTED = {
     "line-range": Control("sh", "sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report",
                           read="data", write="out/report"),
@@ -33,7 +35,7 @@ REDIRECTED = {
 
 def check_reports(cli, checker, evidence):
     cases = {**CASES, **REDIRECTED}
-    queries = {"csv": QUERY, "columns": COLUMNS, "offset": OFFSET}
+    queries = {"csv": QUERY, "columns": COLUMNS, "offset": OFFSET, "pairs": PAIRS}
     for key, source in queries.items():
         cases[key] = Control("py", source, read="data")
         cases[f"embedded-{key}"] = Control("sh", f"python3 -c '{source}'", read="data")

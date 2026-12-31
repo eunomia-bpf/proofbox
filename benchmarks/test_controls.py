@@ -104,7 +104,8 @@ class Controls(unittest.TestCase):
                           'samples = json.loads("[2, 3, 7]")\n'
                           'settings = json.load(open("data"))\n'
                           'print("median", statistics.median(samples[settings["warmups"]:]))')
-                for source in (QUERY, columns, offset):
+                pairs = 'print(open("data").read().count("~~~") // 2)'
+                for source in (QUERY, columns, offset, pairs):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
@@ -122,8 +123,8 @@ class Controls(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
             results = check_reports("verish", "checker", Path(tmp))
-            self.assertEqual(sum(map(len, results.values())), 27)
-            for name in ("csv", "columns", "offset"):
+            self.assertEqual(sum(map(len, results.values())), 31)
+            for name in ("csv", "columns", "offset", "pairs"):
                 self.assertEqual(results["readable"][name], "PROVED")
                 self.assertEqual(results["classified"][name], "VIOLATION")
                 self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

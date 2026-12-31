@@ -218,6 +218,19 @@ fn value(expr: &Expr) -> Result<Value> {
             left: boxed(&b.left)?,
             right: boxed(&b.right)?,
         }),
+        // Check the numerator before lowering erases the method name.
+        Expr::BinOp(b)
+            if b.op == ast::Operator::FloorDiv
+                && let Expr::Call(call) = b.left.as_ref()
+                && let Expr::Attribute(attr) = call.func.as_ref()
+                && attr.attr.as_str() == "count"
+                && let Expr::Constant(c) = b.right.as_ref()
+                && matches!(&c.value, Constant::Int(n) if *n > 0.into()) =>
+        {
+            Ok(Value::CallPure {
+                args: vec![value(&b.left)?, Value::LitOther],
+            })
+        }
         Expr::Subscript(s) => {
             let Expr::Constant(index) = s.slice.as_ref() else {
                 bail!("expected literal Python index")
@@ -392,6 +405,20 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
     }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
+    if method == "count" {
+        let [needle] = args else {
+            bail!("expected one substring")
+        };
+        let text = report_text(&attr.value)?;
+        let needle = value(needle)?;
+        ensure!(
+            matches!(&needle, Value::LitStr { v } if !v.is_empty()),
+            "expected a nonempty literal substring"
+        );
+        return Ok(Value::CallPure {
+            args: vec![text, needle],
+        });
+    }
     if matches!(method, "split" | "splitlines") {
         let mut inputs = vec![value(&attr.value)?];
         match (method, args) {
