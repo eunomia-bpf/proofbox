@@ -117,6 +117,9 @@ The table lists arguments in evaluation order for the
 | [Function names](architecture.md#python-function-names) | One `var` for the tree passed to `ast.walk` |
 | [Binary equality or line set difference](architecture.md#python-file-comparisons-and-summaries) | Left and right reads, each wrapped in its own `call_pure` for a set |
 | Prefix set | One `var` for the input sequence |
+| [Prefix counts](architecture.md#python-frequency-reports) | One `var` or read-only text `open` for the generator input |
+| Word counts | Nested unary calls for `lower`, `split` and `Counter`, starting with the text `open` |
+| `most_common` | Counter expression, then `lit_other` for the positive integer limit |
 | Text dictionary | Alternating `lit_str` keys and `path_read` values, with a nested `call_pure` for each `strip()` |
 | Substring count | Text expression, then the nonempty literal substring |
 | Floor division of a count | The nested count expression, then `lit_other` for the positive integer divisor |

@@ -5,17 +5,17 @@ bubblewrap 0.12.0, strace 6.13.
 See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).
 
 Replay and refusal observations used the Rust 1.98.1 release build
-at `afe3b15` as an unprivileged user.
+at `124ea61` as an unprivileged user.
 
-CLI SHA-256 `9bfd3327aed2d10dfb8b695d219630ce282de7863b0204442b0376c21bbb078f`
+CLI SHA-256 `a602ddd39c47a46b9a5cc6ce9f9ea1df7a4620d60896eeac1ec0847284c58999`
 
 ## Replay
 
-The frontend parsed **847 of 1,044** inputs per policy. The
-[earlier inventory](benchmarks.md#expanded-corpus) parsed 676. The 171
-additional inputs comprise 59 shell, 44 Python and 68 mixed reports.
-Across all 3,132 input-policy pairs, 591 stopped in the frontend and
-2,541 needed the checker.
+The frontend parsed **850 of 1,044** inputs per policy. The
+[earlier inventory](benchmarks.md#expanded-corpus) parsed 676. The 174
+additional inputs comprise 59 shell, 47 Python and 68 mixed reports.
+Across all 3,132 input-policy pairs, 582 stopped in the frontend and
+2,550 needed the checker.
 
 **Proof coverage unavailable.** No checker was installed. The CLI returned
 OPAQUE for every input. The table separates frontend refusals from
@@ -25,18 +25,18 @@ are unavailable for all three policies.
 | Policy | Category | Inputs | Frontend OPAQUE | Missing checker |
 | --- | --- | ---: | ---: | ---: |
 | readonly | sh | 654 | 155 | 499 |
-| readonly | py | 253 | 19 | 234 |
+| readonly | py | 253 | 16 | 237 |
 | readonly | mixed | 137 | 23 | 114 |
 | workspace-write | sh | 654 | 155 | 499 |
-| workspace-write | py | 253 | 19 | 234 |
+| workspace-write | py | 253 | 16 | 237 |
 | workspace-write | mixed | 137 | 23 | 114 |
 | no-net-no-secrets | sh | 654 | 155 | 499 |
-| no-net-no-secrets | py | 253 | 19 | 234 |
+| no-net-no-secrets | py | 253 | 16 | 237 |
 | no-net-no-secrets | mixed | 137 | 23 | 114 |
 
 ## Most frequent OPAQUE reasons
 
-Up to ten exact reasons across all policies (591 decisions).
+Up to ten exact reasons across all policies (582 decisions).
 Each input contributes once per policy. Missing checker errors are excluded.
 
 | Reason | Count |
@@ -46,11 +46,11 @@ Each input contributes once per policy. Missing checker errors are excluded.
 | embedded Python: unsupported module | 48 |
 | unsupported expansion | 33 |
 | unsupported shell metacharacter | 30 |
-| unsupported Python statement | 21 |
 | unsupported python3 arguments | 18 |
 | unsupported awk program or flags | 15 |
 | embedded Python: multiple imports | 15 |
 | unsupported path method | 9 |
+| unsupported Python statement | 9 |
 
 ## Refusal observations
 

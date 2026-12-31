@@ -57,12 +57,12 @@ single value. Per-file reports repeat this pattern.
 The [later replay](results.md#replay) used the same inputs, policy files
 and dependency lockfile. Shell line reports and Git history queries
 added 49 and 10 parses per policy respectively. Python reports added
-another 112, including 44 standalone and 68 embedded programs.
+another 115, including 47 standalone and 68 embedded programs.
 
-Four more of the original 538 inputs reach the checker boundary under
-all three policies. They extract unique path prefixes, sort distinct
-lines, count a line set difference and compare two files byte for byte.
-The other 1,602 responses remained byte-identical.
+Six more of the original 538 inputs reach the checker boundary under
+all three policies. They extract unique path prefixes, count prefixes
+and words, sort distinct lines, count a line set difference and compare
+two files byte for byte. The other 1,596 responses remained byte-identical.
 
 ## Frontend comparison on the original 538 inputs
 
