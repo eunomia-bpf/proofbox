@@ -460,6 +460,8 @@ fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
     f.peer(&report("PROVED").to_string(), 0)?;
     for code in [
         "git log -1 --format=%h -- src > out/log",
+        "git log --first-parent --format='%h %cs %s' > out/log",
+        "git rev-list --count d02beb2..HEAD | wc -c > out/log",
         "sed -n '2,4p' data",
         "sed -n '/start/,/end/p' data > out/log",
         "awk '/start/,/end/' data > out/log",

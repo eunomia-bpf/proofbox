@@ -98,8 +98,12 @@ fn git_metadata_queries_preserve_filters_and_pipeline() -> Result<()> {
     for code in [
         "git --version",
         "git rev-list --count HEAD",
+        "git rev-list --count main..HEAD",
         "git rev-list --count origin/main -- src",
+        "git rev-list --count d02beb2..HEAD -- src",
+        "git rev-parse --short HEAD",
         "git ls-tree -r --name-only HEAD",
+        "git ls-tree -r -l HEAD -- docs",
         "git ls-tree -r --name-only v1.0 -- docs",
         "git ls-files -s",
         "git ls-files --stage src/main.rs",
@@ -118,7 +122,14 @@ fn unsupported_git_filters_reject_the_whole_report() -> Result<()> {
         "rev-list --count",
         "rev-list --count --all",
         "rev-list --count HEAD main",
-        "rev-list --count main..HEAD",
+        "rev-list --count main...HEAD",
+        "rev-list --count ..HEAD",
+        "rev-list --count main..",
+        "rev-list --count main..HEAD..other",
+        "rev-list --count main..--all",
+        "rev-list --count main..HEAD --",
+        "rev-parse --short HEAD extra",
+        "ls-tree -r -l main..HEAD",
         "ls-tree -r --name-only $rev",
         "ls-tree -r --name-only HEAD -- '*.rs'",
         "ls-files --",
@@ -134,6 +145,55 @@ fn unsupported_git_filters_reject_the_whole_report() -> Result<()> {
         "ls-files ':(glob)*.rs'",
     ] {
         let code = format!("git {args} | wc -l > out/log");
+        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn git_history_reports_keep_filters_ranges_and_output() -> Result<()> {
+    let f = Fixture::new()?;
+    let log = f.ast(
+        "sh",
+        "git log --first-parent --format='%h %cs %s' > out/report",
+    )?;
+    assert_eq!(
+        log["args"],
+        json!([{"lit":"log"}, {"lit":"--first-parent"}, {"lit":"--format=%h %cs %s"}])
+    );
+    assert_eq!(
+        log["redirects"],
+        json!([{"kind":"out","target":{"lit":"out/report"}}])
+    );
+    let count = f.ast("sh", "git rev-list --count d02beb2..HEAD | wc -c")?;
+    assert_eq!(count["left"]["args"][2]["lit"], "d02beb2..HEAD");
+    for args in [
+        "log --merges --oneline",
+        "log --no-merges -2 --format=%s -- docs",
+        "log --oneline --follow -- benchmarks/run_benchmark.py",
+        "diff --name-status d02beb2 HEAD",
+        "diff --check origin/main...HEAD -- src",
+        "diff --dirstat=files,0 d02beb2 HEAD",
+    ] {
+        assert_eq!(
+            f.ast("sh", &format!("git {args}"))?["op"],
+            "simple",
+            "{args}"
+        );
+    }
+    for args in [
+        "log --merges --no-merges",
+        "log --first-parent --format=%x",
+        "log --oneline --follow",
+        "log --follow -- a b",
+        "log --follow -- ../a",
+        "log --follow -- $file",
+        "diff --check",
+        "diff --name-status HEAD",
+        "diff --dirstat=files,0 main..HEAD",
+        "diff --dirstat=unknown main HEAD",
+    ] {
+        let code = format!("git {args} | wc -l > out/report");
         assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
     }
     Ok(())
