@@ -343,6 +343,23 @@ when the offset comes from a different file.
 
 ### Python file comparisons and summaries
 
+A size or identity query can disclose information even when it never
+reads file contents. The frontend records a [read](ir-schema.md#file-metadata)
+for each path, without looking up the files on the host.
+
+```python
+import os
+from pathlib import Path
+
+print(os.path.getsize("Cargo.lock"))
+print(Path("out/summary.md").samefile("out/summary.txt"))
+```
+
+Each path must be a nonempty string literal without a NUL character.
+The calls take only the positional arguments shown. Computed paths,
+file descriptors, directory walks and `Path.resolve()` remain opaque.
+Neither query has a native execution plan.
+
 A comparison can reveal information about either file. The frontend
 keeps both operands in order, even when the output is a boolean or
 a count.
@@ -372,6 +389,40 @@ clauses are opaque. A report dictionary needs literal string keys and
 `Path(...).read_text()` values, optionally followed by `.strip()` with no
 arguments. All fields contribute their reads, including earlier values
 of repeated keys. These forms support analysis only.
+
+### Python file contexts
+
+A final `with open(...)` can print the first line of a text file.
+
+```python
+with open("data") as f:
+    print(f.readline())
+```
+
+For output, the block can write a string literal or a named value,
+or serialize a named value with `json.dump`. These are separate examples.
+
+```python
+with open("out/report.log", "a") as log:
+    log.write("statistics complete\n")
+```
+
+```python
+import csv
+import json
+rows = list(csv.DictReader(open("data")))
+with open("out/report", "w") as report:
+    json.dump(rows, report, indent=2)
+```
+
+The path must be a string literal. Reading uses the default mode or
+`"r"`. Writing uses `"w"` or `"a"`. The only optional formatting argument
+is an integer literal for `indent`. Each block must bind one simple name
+and contain one call using that handle. The handle cannot be the payload.
+The binding survives the block in Python, so the frontend accepts the
+block only at the end of the program. Whole-file `f.read()` inside the
+block, extra calls and other context managers remain opaque. There is
+no native execution plan for these [file effects](ir-schema.md#file-contexts).
 
 ### Python frequency reports
 

@@ -1205,3 +1205,160 @@ fn counter_reports_reject_other_bindings_inputs_and_arguments() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn final_file_context_preserves_handle_effects() -> Result<()> {
+    let f = Fixture::new()?;
+    let path = json!({"e":"lit_str","v":"data"});
+    let read = json!({"e":"stdout","val":{"e":"open","path":path,"mode":"r"}});
+    let write = |val: Value| json!({"e":"path_write","path":path,"val":val});
+    let rows = json!({"e":"var","name":"rows"});
+    for (context, expected) in [
+        (r#"open("data") as f: print(f.readline())"#, read.clone()),
+        (r#"open("data","r") as src: print(src.readline())"#, read),
+        (
+            r#"open("data","a") as log: log.write("done\n")"#,
+            write(json!({"e":"lit_str","v":"done\n"})),
+        ),
+        (
+            r#"open("data","w") as out: out.write(rows)"#,
+            write(rows.clone()),
+        ),
+        (
+            r#"open("data","w") as out: json.dump(rows,out)"#,
+            write(json!({"e":"call_pure","args":[rows]})),
+        ),
+        (
+            r#"open("data","w") as out:
+    json.dump(rows,out,indent=2)"#,
+            write(json!({"e":"call_pure","args":[rows,{"e":"lit_other"}]})),
+        ),
+    ] {
+        let code = format!("import json\nrows = open(\"input\").read()\nwith {context}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree,
+            json!({"stmts":[
+                {"op":"import","module":"json","names":[]},
+                {"op":"assign","var":"rows","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"input"}}},
+                {"op":"expr","expr":expected}
+            ]}),
+            "{context}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
+    let f = Fixture::new()?;
+    for context in [
+        r#"open(path) as f: print(f.readline())"#,
+        r#"open("data", **options) as f: print(f.readline())"#,
+        r#"open("data").read() as f: print(f.readline())"#,
+        r#"open("data"): print(f.read())"#,
+        r#"open("data") as print: print(print.readline())"#,
+        r#"open("data") as f, open("other") as g: print(f.read())"#,
+        r#"open("data") as f: print(f.readline()); print("done")"#,
+        r#"open("data") as f: print(f.readline())
+print(f)"#,
+        r#"open("data") as f: print(g.readline())"#,
+        r#"open("data") as f: print(f.read())"#,
+        r#"open("data") as f: print(f.readline(1))"#,
+        r#"open("data") as f: print(f.readline(),file=other)"#,
+        r#"open("data","w") as f: print(f.readline())"#,
+        r#"open("data") as f: f.write(text)"#,
+        r#"open("data","wb") as f: f.write(text)"#,
+        r#"open("data","w") as f: f.write(f)"#,
+        r#"open("data","a") as f: g.write(text)"#,
+        r#"open("data","a") as f: f.write(open("other").read())"#,
+        r#"open("data","w") as f: json.dump(f,f)"#,
+        r#"open("data","w") as f: json.dump(rows,g)"#,
+        r#"open("data","w") as f: other.dump(rows,f)"#,
+        r#"open("data","w") as f: json.dump(rows,f,indent=n)"#,
+        r#"open("data","w") as f: json.dump(rows,f,default=fmt)"#,
+    ] {
+        let code = format!("import json\nwith {context}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{context}");
+        assert_eq!(tree["stmts"][0]["line"], 2, "{context}");
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["op"],
+            "opaque",
+            "{context}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn file_metadata_reports_retain_each_read_in_order() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |path: &str| json!({"e":"path_read","path":{"e":"lit_str","v":path}});
+    for (expr, expected) in [
+        (r#"os.path.getsize("data")"#, read("data")),
+        (
+            r#"Path("reference").samefile("data")"#,
+            json!({"e":"call_pure","args":[read("reference"),read("data")]}),
+        ),
+        (
+            r#"Path("data").samefile("data")"#,
+            json!({"e":"call_pure","args":[read("data"),read("data")]}),
+        ),
+    ] {
+        let code = format!("import os\nfrom pathlib import Path\nresult = {expr}\nprint(result)");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][2],
+            json!({"op":"assign","var":"result","expr":expected})
+        );
+        assert_eq!(
+            tree["stmts"][3]["expr"],
+            json!({"e":"stdout","val":{"e":"var","name":"result"}})
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn file_metadata_reports_require_fixed_receivers_and_literal_paths() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        r#"other.path.getsize("data")"#,
+        r#"os.other.getsize("data")"#,
+        r#"os.path.getsize(filename="data")"#,
+        r#"os.path.getsize("data", "other")"#,
+        "os.path.getsize(3)",
+        "os.path.getsize(path)",
+        r#"os.path.getsize("")"#,
+        r#"os.path.getsize("data\x00")"#,
+        r#"Path(path).samefile("data")"#,
+        r#"Path("data").samefile(other)"#,
+        r#"Path("data").samefile(other_path="other")"#,
+        r#"Path("data").samefile("other", "extra")"#,
+        r#"Path("data", options=True).samefile("other")"#,
+        r#"other("data").samefile("other")"#,
+        r#"Path("data").resolve()"#,
+    ] {
+        let code = format!("import os\nfrom pathlib import Path\nprint({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"][0]["line"], 3, "{expr}");
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}

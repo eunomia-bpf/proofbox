@@ -80,6 +80,31 @@ another type is given.
 | `stdout`, `call_pure` | `val`, or `args` array |
 | `opaque` | numeric `line` and string `reason` |
 
+### File metadata
+
+The [metadata queries](architecture.md#python-file-comparisons-and-summaries)
+use the same read permission and taint as file contents.
+`os.path.getsize("data")` emits `path_read(lit_str("data"))`.
+`Path("data").samefile("reference")` emits a `call_pure` whose arguments
+are `path_read(lit_str("data"))` and `path_read(lit_str("reference"))`
+in that order. Both reads contribute to the result even if the paths
+are identical.
+
+### File contexts
+
+A [final file context](architecture.md#python-file-contexts) contributes
+one expression statement. Printing the first line emits
+`stdout(open(path, "r"))`. The read can taint stdout even when the
+rest of the file is unused.
+
+Both append and overwrite emit `path_write(path, val)`. The policy checks
+the same write permission for both. This effect does not encode how to
+modify the file. A text write retains the literal or variable directly.
+For `json.dump(rows, report, indent=2)`, the value is
+`call_pure([var("rows"), lit_other])`. Without `indent`, the only argument
+is the variable. The checker must preserve the flow from the assigned
+value to the output path or return OPAQUE.
+
 ### Pure transformations and dependencies
 
 `call_pure` represents a transformation with no additional effects of its

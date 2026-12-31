@@ -121,8 +121,8 @@ pub fn parse(source: &str) -> Python {
         }
     };
     let mut stmts = Vec::new();
-    for stmt in suite {
-        match statement(&stmt) {
+    for (i, stmt) in suite.iter().enumerate() {
+        match statement(stmt, i + 1 == suite.len()) {
             Ok(s) => stmts.push(s),
             Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
         }
@@ -179,8 +179,13 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     Ok(id)
 }
 
-fn statement(stmt: &Stmt) -> Result<Statement> {
+fn statement(stmt: &Stmt, last: bool) -> Result<Statement> {
     match stmt {
+        // A with target remains bound after the block. Elide that binding
+        // only when there are no later statements that could observe it.
+        Stmt::With(block) if last => Ok(Statement::Expr {
+            expr: reports::file_context(block)?,
+        }),
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
@@ -424,6 +429,17 @@ fn findall(pattern: &Expr, text: &Expr, flags: &[Expr]) -> Result<Value> {
     Ok(Value::CallPure { args })
 }
 
+// File size and identity can disclose information about a path. Use the
+// same read and taint as for file contents, without consulting the host.
+fn metadata_read(expr: &Expr) -> Result<Value> {
+    let path = boxed(expr)?;
+    ensure!(
+        matches!(&*path, Value::LitStr { v } if !v.is_empty() && !v.contains('\0')),
+        "expected a literal metadata path"
+    );
+    Ok(Value::PathRead { path })
+}
+
 fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
     let method = attr.attr.as_str();
     match (method, args, keywords) {
@@ -436,14 +452,15 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
                 args: vec![function(call)?, Value::LitOther],
             });
         }
-        ("dumps", [input], [kw])
-            if name(&attr.value)? == "json"
-                && kw.arg.as_deref() == Some("indent")
-                && matches!(&kw.value, Expr::Constant(c) if matches!(c.value, Constant::Int(_))) =>
+        ("dumps", [input], _) if name(&attr.value)? == "json" => {
+            return reports::json_format(input, keywords);
+        }
+        ("getsize", [path], [])
+            if let Expr::Attribute(module) = attr.value.as_ref()
+                && module.attr.as_str() == "path"
+                && name(&module.value)? == "os" =>
         {
-            return Ok(Value::CallPure {
-                args: vec![value(input)?, Value::LitOther],
-            });
+            return metadata_read(path);
         }
         (_, _, []) => (),
         _ => bail!("unsupported Python keyword"),
@@ -502,6 +519,11 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
             bail!("unsupported path")
         };
         ensure!(name(&call.func)? == "Path", "unsupported method receiver");
+        if let ("samefile", [other]) = (method, args) {
+            return Ok(Value::CallPure {
+                args: vec![metadata_read(path)?, metadata_read(other)?],
+            });
+        }
         let path = boxed(path)?;
         return match (method, args) {
             ("read_text" | "read_bytes", []) => Ok(Value::PathRead { path }),
@@ -529,7 +551,7 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
             args: vec![report_text(text)?],
         }),
         ("re", "findall", [pattern, text, flags @ ..]) => findall(pattern, text, flags),
-        ("json", "loads" | "dumps", [v]) => Ok(Value::CallPure {
+        ("json", "loads", [v]) => Ok(Value::CallPure {
             args: vec![value(v)?],
         }),
         _ => bail!("unsupported Python method"),

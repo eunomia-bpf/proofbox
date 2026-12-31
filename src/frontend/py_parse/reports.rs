@@ -109,3 +109,82 @@ pub(super) fn text_fields(dict: &ast::ExprDict) -> Result<Value> {
     }
     Ok(Value::CallPure { args })
 }
+
+// The only use of the handle must be the operation on the opened file.
+// A literal path and a named or literal payload have no nested effects.
+pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
+    let ([item], [ast::Stmt::Expr(body)]) = (block.items.as_slice(), block.body.as_slice()) else {
+        bail!("expected one file and one operation")
+    };
+    let (Some(target), Expr::Call(file), Expr::Call(call)) =
+        (&item.optional_vars, &item.context_expr, body.value.as_ref())
+    else {
+        bail!("expected a named file and a call")
+    };
+    let handle = name(target)?;
+    ensure!(name(&file.func)? == "open", "expected a direct file open");
+    let Value::Open { path, mode } = super::function(file)? else {
+        bail!("expected a direct file open")
+    };
+    ensure!(
+        matches!(*path, Value::LitStr { .. }),
+        "expected a literal file path"
+    );
+    if mode == "r" {
+        let [read] = call.args.as_slice() else {
+            bail!("expected a single printed read")
+        };
+        let Some(source) = receiver(read, "readline") else {
+            bail!("expected a first-line read")
+        };
+        ensure!(
+            name(&call.func)? == "print" && call.keywords.is_empty() && name(source)? == handle,
+            "expected a printed read from the opened file"
+        );
+        return Ok(Value::Stdout {
+            val: Box::new(Value::Open { path, mode }),
+        });
+    }
+    ensure!(matches!(mode.as_str(), "w" | "a"), "expected a text output");
+    Ok(Value::PathWrite {
+        path,
+        val: Box::new(written_value(handle, call)?),
+    })
+}
+
+fn written_value(handle: &str, call: &ast::ExprCall) -> Result<Value> {
+    let Expr::Attribute(attr) = call.func.as_ref() else {
+        bail!("expected a file write")
+    };
+    match (attr.attr.as_str(), call.args.as_slice()) {
+        ("write", [text]) if name(&attr.value)? == handle && call.keywords.is_empty() => {
+            let text = value(text)?;
+            ensure!(
+                matches!(&text, Value::LitStr { .. })
+                    || matches!(&text, Value::Var { name } if name != handle),
+                "expected a text literal or name"
+            );
+            Ok(text)
+        }
+        ("dump", [data, dest])
+            if name(&attr.value)? == "json" && name(dest)? == handle && name(data)? != handle =>
+        {
+            json_format(data, &call.keywords)
+        }
+        _ => bail!("expected a write to the opened file"),
+    }
+}
+
+pub(super) fn json_format(data: &Expr, keywords: &[ast::Keyword]) -> Result<Value> {
+    let mut args = vec![value(data)?];
+    match keywords {
+        [] => (),
+        [kw] if kw.arg.as_deref() == Some("indent")
+            && matches!(&kw.value, Expr::Constant(c) if matches!(c.value, Constant::Int(_))) =>
+        {
+            args.push(Value::LitOther)
+        }
+        _ => bail!("unsupported Python keyword"),
+    }
+    Ok(Value::CallPure { args })
+}
