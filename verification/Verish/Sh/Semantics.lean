@@ -72,14 +72,30 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
     | _ => []
   | _ => []
 
+/-- stdout pseudo-path for content emitted by a command. -/
+def stdoutPath : NormPath := ["__stdout__"]
+
 /-- Events of a simple command including redirects. -/
 def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
     (redirs : List (RedirKind × String)) : List OsEvent :=
-  (redirs.flatMap fun r =>
-    match r.1 with
-    | .inRedir => [.read (joinPath cwd r.2)]
-    | .outRedir => [.write (joinPath cwd r.2)]
-    | .append => [.write (joinPath cwd r.2)]) ++ cmdEvents cwd cmd args
+  let base :=
+    (redirs.flatMap fun r =>
+      match r.1 with
+      | .inRedir => [.read (joinPath cwd r.2)]
+      | .outRedir => [.write (joinPath cwd r.2)]
+      | .append => [.write (joinPath cwd r.2)]) ++ cmdEvents cwd cmd args
+  let reads := (base.filterMap fun ev => match ev with
+    | .read p => some p
+    | _ => none)
+  let outTargets : List NormPath :=
+    match (redirs.filterMap fun r => match r.1 with
+      | .outRedir => some (joinPath cwd r.2)
+      | .append => some (joinPath cwd r.2)
+      | .inRedir => none) with
+    | [] => [stdoutPath]
+    | ts => ts
+  let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
+  base ++ flows
 
 /-- Run embedded Python attached to a simple command, if present. -/
 def embeddedEvents (cwd : NormPath) (ast : ShAst) : Option (List OsEvent) :=
