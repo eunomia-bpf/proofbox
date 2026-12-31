@@ -97,6 +97,22 @@ result, or return OPAQUE. The operation name and numeric index value
 are absent from this representation, so the result has no known
 concrete value.
 
+For [line counts and predicates](architecture.md#python-line-counts-and-predicates),
+the iterable is the only argument. For example,
+`sum(1 for line in open("data") if "ok" in line)` produces
+
+```json
+{
+  "e": "call_pure",
+  "args": [{"e": "open", "path": {"e": "lit_str", "v": "data"}, "mode": "r"}]
+}
+```
+
+The item binding stays local to the generator. The frontend checks that
+the predicate has no external inputs or effects before omitting it.
+If the iterable is a variable, the checker must carry its dependencies
+through the reduction, including taint from an earlier assignment.
+
 ## Report
 
 The verdict is `PROVED`, `VIOLATION` or `OPAQUE`. All fields below are
