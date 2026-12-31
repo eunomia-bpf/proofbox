@@ -169,10 +169,23 @@ def seqJoin (a b : EffectSummary) : EffectSummary := join a b
 end EffectSummary
 
 
-/-- `cwd` components for a relative path; absolute paths start at root. -/
+/-- Collapse `.` and `..` segments of a path; `acc` is the reversed root. -/
+def normSegs : List String → List String → List String
+  | [], acc => acc.reverse
+  | s :: rest, acc =>
+    if s == "." then normSegs rest acc
+    else if s == ".." then
+      match acc with
+      | [] => normSegs rest []
+      | _ :: t => normSegs rest t
+    else normSegs rest (s :: acc)
+
+/-- `cwd` components for a relative path; absolute paths start at root.
+`.` and `..` segments are resolved so that a relative traversal cannot
+masquerade as a path under a prefix. -/
 def joinPath (cwd : NormPath) (p : String) : NormPath :=
   let segs := p.splitOn "/" |>.filter (fun s => !s.isEmpty)
-  if p.startsWith "/" then segs else cwd ++ segs
+  if p.startsWith "/" then normSegs segs [] else normSegs segs cwd.reverse
 
 /-- Union of single-path sets. -/
 def pathSetOf (cwd : NormPath) : List String → PathSet
