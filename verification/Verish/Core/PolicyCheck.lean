@@ -402,4 +402,33 @@ theorem eventsIn_netEvs (srcs : List NormPath) (h : String) :
   change (s, h) ∈ List.map (fun s => (s, h)) srcs
   exact List.mem_map_of_mem hs
 
+
+theorem checkPolicy_taintFlows (E : EffectSummary) (P : Policy)
+    (h : checkPolicy E P = true) :
+    E.taintFlows.all (fun p => flowOk P p.1) = true := by
+  unfold checkPolicy at h
+  split at h
+  · simp at h
+  · simp only [Bool.and_eq_true] at h
+    exact h.1.2
+
+theorem checkPolicy_taintNet (E : EffectSummary) (P : Policy)
+    (h : checkPolicy E P = true) :
+    E.taintNet.all (fun p => netFlowOk P p.1) = true := by
+  unfold checkPolicy at h
+  split at h
+  · simp at h
+  · simp only [Bool.and_eq_true] at h
+    exact h.2
+
+theorem checkPolicy_secret_flow (E : EffectSummary) (P : Policy) (a dst : NormPath)
+    (h : checkPolicy E P = true) (hm : EventMem E (.flow a dst))
+    (hs : P.secretReads.Mem a) : P.allowSecretToStdout = true :=
+  flowOk_sound P a (list_all_sound _ _ (checkPolicy_taintFlows E P h) (a, dst) hm) hs
+
+theorem checkPolicy_secret_net (E : EffectSummary) (P : Policy) (a : NormPath) (hst : String)
+    (h : checkPolicy E P = true) (hm : EventMem E (.netFlow a hst))
+    (hs : P.secretReads.Mem a) : P.allowSecretToNet = true :=
+  netFlowOk_sound P a (list_all_sound _ _ (checkPolicy_taintNet E P h) (a, hst) hm) hs
+
 end Verish
