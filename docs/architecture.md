@@ -73,9 +73,30 @@ path, even when a checker approves the request.
   requests the last commit date for a path. Log formats support space-separated
   fields drawn from `%h`, `%H`, `%cs` and `%s`. Diff summaries accept two
   revision names or a three-dot range, with optional path filters after
-  `--`. The staged form is limited to `git diff --cached --name-only` and
+  `--`. The staged diff form is limited to `git diff --cached --name-only` and
   optional path filters. The parser checks syntax only. It does not resolve
   revisions, inspect Git configuration or authorize a host Git process.
+  It also accepts `git --version` and the metadata queries below.
+
+  ```sh
+  git rev-list --count HEAD
+  git ls-tree -r --name-only HEAD -- src
+  git ls-files -s
+  git ls-files -- 'docs/*.md' | wc -l
+  ```
+
+  The count and tree forms take one revision name, optionally followed by
+  `--` and plain relative paths. The index form accepts an optional `-s` or
+  `--stage`, then optional path filters with or without `--`. A separator
+  requires at least one filter. Only the index form accepts a literal
+  `*.ext` as the final path component, with an ASCII alphanumeric extension.
+  Quote or escape the star to keep it literal.
+
+  In the last example the Git arguments are `ls-files`, `--` and `docs/*.md`.
+  The frontend never expands the filter against the filesystem. The checker
+  must account for repository reads such as the index, refs and objects and
+  for data passed through the pipe, or return OPAQUE.
+
 - [awk](../src/frontend/specs/awk.rs) accepts a record or numbered field
   print, a count, a field sum or a maximum line length. An aggregate needs
   a matching final print, as in `awk 'NF {n++} END {print n}' data`.
