@@ -35,7 +35,8 @@ target/debug/verish check --policy "$sample/policy.yaml" --emit-ir --lang py \
 
 The [report grammar](docs/architecture.md#analysis-syntax) also covers
 Git metadata, sed and awk line selections, JSON formatting, Python text
-searches, projections and reductions. These queries are analysis only.
+searches, file comparisons, projections and reductions. These queries
+are analysis only.
 
 ## Check and execute
 
@@ -56,8 +57,8 @@ to supply a file or `replay records.jsonl` to check a batch without running it.
 ## Measurements
 
 The [benchmark](docs/benchmarks.md) replays 1,044 inputs under three policies.
-The frontend parsed **833 of 1,044** inputs per policy, including 489 shell,
-230 Python and 114 mixed inputs. It refused 211 locally. The
+The frontend parsed **847 of 1,044** inputs per policy, including 499 shell,
+234 Python and 114 mixed inputs. It refused 197 locally. The
 [measured run](docs/results.md) had no checker installed, so all 3,132
 decisions were `OPAQUE`. Proof coverage and successful checked execution
 latency remain unmeasured.

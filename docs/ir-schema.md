@@ -115,11 +115,18 @@ The table lists arguments in evaluation order for the
 | `re.findall` | Literal pattern, text expression, then `lit_other` for an explicit multiline flag |
 | `ast.parse` | Text expression, including any file read |
 | [Function names](architecture.md#python-function-names) | One `var` for the tree passed to `ast.walk` |
+| [Binary equality or line set difference](architecture.md#python-file-comparisons-and-summaries) | Left and right reads, each wrapped in its own `call_pure` for a set |
+| Prefix set | One `var` for the input sequence |
+| Text dictionary | Alternating `lit_str` keys and `path_read` values, with a nested `call_pure` for each `strip()` |
 | Substring count | Text expression, then the nonempty literal substring |
 | Floor division of a count | The nested count expression, then `lit_other` for the positive integer divisor |
 | `csv.reader`, `csv.DictReader` | Text `open`, then a `lit_str` for an explicit delimiter |
 | Sample suffix in a statistic | Named sequence, then the starting offset expression |
 | Map, list, sort, reductions, JSON projections | One iterable expression per transformation |
+
+For byte equality, `call_pure([open("a", "rb"), open("b", "rb")])`
+retains both reads. A checker must propagate the combined taint even
+when a secret occurs only in the second operand.
 
 For `print("rows", n, sep=",")`, the frontend emits
 `stdout(call_pure([lit_str("rows"), var("n"), lit_str(",")]))`.

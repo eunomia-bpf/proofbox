@@ -55,11 +55,14 @@ prints a label and a count together. At that revision, `print` accepted a
 single value. Per-file reports repeat this pattern.
 
 The [later replay](results.md#replay) used the same inputs, policy files
-and dependency lockfile. Shell line reports added 49 parses per policy.
-Python report support added another 108, including 40 standalone and 68
-embedded programs. Of the original 538 inputs, only the report that sorts
-unique lines from `out/modules` changed. It now reaches the checker boundary
-under all three policies. The other 1,611 responses remained byte-identical.
+and dependency lockfile. Shell line reports and Git history queries
+added 49 and 10 parses per policy respectively. Python reports added
+another 112, including 44 standalone and 68 embedded programs.
+
+Four more of the original 538 inputs reach the checker boundary under
+all three policies. They extract unique path prefixes, sort distinct
+lines, count a line set difference and compare two files byte for byte.
+The other 1,602 responses remained byte-identical.
 
 ## Frontend comparison on the original 538 inputs
 

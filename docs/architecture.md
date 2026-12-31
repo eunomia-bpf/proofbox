@@ -324,6 +324,38 @@ a call in the offset makes the report opaque. The checker must track
 [both inputs](ir-schema.md#pure-transformations-and-dependencies) even
 when the offset comes from a different file.
 
+### Python file comparisons and summaries
+
+A comparison can reveal information about either file. The frontend
+keeps both operands in order, even when the output is a boolean or
+a count.
+
+```python
+print(open("actual", "rb").read() == open("expected", "rb").read())
+print(len(set(open("locked")) - set(open("packages"))))
+```
+
+Equality requires two complete binary reads. A size argument or a
+chained comparison makes the report opaque. For a set difference, each
+`set` takes a name or a direct text file opened for reading.
+
+```python
+import json
+from pathlib import Path
+
+files = json.load(open("files.json"))
+print(sorted({x.split("/")[0] for x in files}))
+report = {"head": Path("head").read_text().strip(), "body": Path("body").read_text()}
+Path("out/report.json").write_text(json.dumps(report, indent=2))
+```
+
+The prefix set takes one named iterable and selects field zero of the
+local item's split on a nonempty literal separator. Filters and additional
+clauses are opaque. A report dictionary needs literal string keys and
+`Path(...).read_text()` values, optionally followed by `.strip()` with no
+arguments. All fields contribute their reads, including earlier values
+of repeated keys. These forms support analysis only.
+
 ### Python line counts and predicates
 
 The frontend recognizes a single synchronous generator in these reports.

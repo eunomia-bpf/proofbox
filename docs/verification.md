@@ -93,6 +93,16 @@ print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
 Each form must report the read when proved and reject the flow to stdout
 when `data` is classified as secret.
 
+Eight more records compare two files in both operand orders, standalone
+and embedded, with public inputs and with only `data` classified.
+
+```python
+print(open("data", "rb").read() == open("reference", "rb").read())
+```
+
+A proof must report reads of both `data` and `reference`. When `data`
+is secret, printing the comparison result must be refused in either order.
+
 Three policies exercise each redirected report.
 
 ```sh
