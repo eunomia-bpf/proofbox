@@ -25,6 +25,18 @@ target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
 `--emit-ir` prints the request without invoking the checker. Treat it as
 sensitive if the source contains private data.
 
+For example, this query keeps the input file and the dependency on
+`rows` visible to the checker.
+
+```sh
+target/debug/verish check --policy "$sample/policy.yaml" --emit-ir --lang py \
+  -c 'import csv; rows = csv.DictReader(open("counts.csv")); print(sum(int(r["n"]) for r in rows))'
+```
+
+The [report grammar](docs/architecture.md#analysis-syntax) also covers
+Git metadata, sed and awk line selections, JSON formatting, Python text
+searches, projections and reductions. These queries are analysis only.
+
 ## Check and execute
 
 Install the trusted checker beside `verish`, or supply its absolute path with
@@ -44,11 +56,11 @@ to supply a file or `replay records.jsonl` to check a batch without running it.
 ## Measurements
 
 The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
-With Python text and JSON reports included, the frontend now parses
-380 inputs per policy, up from 347. It rejects the other 158. The
-[latest run](docs/results.md) had no checker installed, so all inputs
-returned `OPAQUE`. Proof coverage and successful checked execution
-latency remain unmeasured.
+The frontend parsed **431 of 538** inputs per policy, up from 380.
+That includes 301 shell, 100 Python and 30 mixed inputs. It refused
+the remaining 107 locally. The [measured run](docs/results.md) had no
+checker installed, so all 1,614 decisions were `OPAQUE`. Proof coverage
+and successful checked execution latency remain unmeasured.
 
 ## References
 
