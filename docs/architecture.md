@@ -130,6 +130,24 @@ code, unknown calls and unsupported control flow make the whole script
 opaque. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.
 
+A report can print a literal string label followed by one or more
+supported expressions. The only optional keyword is a literal string
+`sep`. For example, these reports count lines and print two fields
+from a table.
+
+```python
+import json
+
+print("lines", len(open("data").read().splitlines()))
+row = json.load(open("timings.json"))
+print("launch", row["native"], row["strace"], sep=",")
+```
+
+The frontend keeps every column in a single [stdout expression](ir-schema.md#pure-transformations-and-dependencies).
+A computed label, argument unpacking, a variable separator or a `file`
+keyword makes a multi-value print opaque. Even a report containing
+only literal columns has no native lowering.
+
 ### Python TOML and text search reports
 
 The frontend can describe reads in manifest queries and text searches.

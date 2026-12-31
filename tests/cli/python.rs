@@ -561,3 +561,60 @@ fn keywords_and_bindings_stay_local_to_supported_forms() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = r#"import os; n = len(open("data").read()); print("row", n, os.getenv("LABEL"), open("notes").read(), sep=",")"#;
+    let py = f.ast("py", source)?;
+    assert_eq!(
+        py["stmts"][2]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_str","v":"row"},
+            {"e":"var","name":"n"},
+            {"e":"env_read","key":{"e":"lit_str","v":"LABEL"}},
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"notes"}},
+            {"e":"lit_str","v":","}
+        ]}})
+    );
+    let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/table"))?;
+    assert_eq!(shell["embedded_py"], py);
+    assert_eq!(
+        shell["redirects"],
+        json!([{"kind":"append","target":{"lit":"out/table"}}])
+    );
+    let count = f.ast("py", r#"print("bytes", len(open("data", "rb").read()))"#)?;
+    assert_eq!(
+        count["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_str","v":"bytes"},
+            {"e":"call_pure","args":[{"e":"open","mode":"rb","path":{"e":"lit_str","v":"data"}}]}
+        ]}})
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()> {
+    let f = Fixture::new()?;
+    for arguments in [
+        "label, n",
+        "1, 2",
+        r#""rows", *items"#,
+        r#""rows", n, unknown()"#,
+        r#""rows", n, sep=label"#,
+        r#""rows", n, sep=None"#,
+        r#""rows", n, sep=",", end="""#,
+        r#""rows", n, file=stream"#,
+        r#""rows", n, **options"#,
+    ] {
+        let code = format!("n = 1\nprint({arguments})");
+        let py = f.ast("py", &code)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(py["stmts"][0]["line"], 2);
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{code}' >> out/table"))?;
+        assert_eq!(shell["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

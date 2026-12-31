@@ -14,6 +14,8 @@ rows = list(csv.DictReader(open("data"), delimiter="|"))
 counts = [row["count"] for row in rows]
 print(json.dumps(sorted(counts, key=int), indent=2))'''
 
+COLUMNS = 'print("report", "rows", len(open("data").read().splitlines()), sep=",")'
+
 REDIRECTED = {
     "line-range": Control("sh", "sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report",
                           read="data", write="out/report"),
@@ -23,18 +25,19 @@ REDIRECTED = {
 
 
 def check_reports(cli, checker, evidence):
-    cases = {
-        **CASES,
-        "csv": Control("py", QUERY, read="data"),
-        "embedded-csv": Control("sh", f"python3 -c '{QUERY}'", read="data"),
-        **REDIRECTED,
-    }
+    cases = {**CASES, **REDIRECTED}
+    queries = {"csv": QUERY, "columns": COLUMNS}
+    for key, source in queries.items():
+        cases[key] = Control("py", source, read="data")
+        cases[f"embedded-{key}"] = Control("sh", f"python3 -c '{source}'", read="data")
     policies = POLICIES.copy()
     for name in ("readable", "classified"):
         rules, expected = POLICIES[name]
-        policies[name] = (rules, {
-            **expected, "csv": expected["python"], "embedded-csv": expected["embedded"],
-        })
+        decisions = expected.copy()
+        for key in queries:
+            decisions[key] = expected["python"]
+            decisions[f"embedded-{key}"] = expected["embedded"]
+        policies[name] = (rules, decisions)
     # Remove each permission independently from the read/write policy.
     policies["write-only"] = ("read_allow: []\nwrite_allow: [out]\n", {})
     for name in ("readable", "writable", "write-only"):

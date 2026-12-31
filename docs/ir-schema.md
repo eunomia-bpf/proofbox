@@ -108,12 +108,19 @@ The table lists arguments in evaluation order for the
 
 | Transformation | Arguments to `call_pure` |
 | --- | --- |
+| Labelled `print` | Label, remaining positional values, then the optional literal separator |
 | Split, index, `keys()` | Receiver, then the separator or index if present |
 | `json.load`, `tomllib.load` | The direct `open` expression, retaining the read mode |
 | `json.loads`, `tomllib.loads`, `json.dumps` | Input expression, then `lit_other` for an explicit JSON indent |
 | `re.findall` | Literal pattern, text expression, then `lit_other` for an explicit multiline flag |
 | `csv.reader`, `csv.DictReader` | Text `open`, then a `lit_str` for an explicit delimiter |
 | Map, list, sort, reductions, JSON projections | One iterable expression per transformation |
+
+For `print("rows", n, sep=",")`, the frontend emits
+`stdout(call_pure([lit_str("rows"), var("n"), lit_str(",")]))`.
+The checker must carry any taint on `n` to stdout, including when the
+shell redirects the report. Single-value `print(n)` still emits
+`stdout(var("n"))`.
 
 For example, `re.findall("id", open("data").read(), re.M)` retains
 the file in the second argument.

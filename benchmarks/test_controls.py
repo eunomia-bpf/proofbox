@@ -99,11 +99,13 @@ class Controls(unittest.TestCase):
             rows = [report(verdict, reads=["data"], writes=["out/report"])
                     for verdict in expected.values()]
             if policy.stem in ("readable", "classified"):
-                self.assertEqual(records[len(rows):len(rows) + 2], [
-                    {"kind": "py", "source": QUERY},
-                    {"kind": "sh", "source": f"python3 -c '{QUERY}'"},
-                ])
-                rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
+                columns = 'print("report", "rows", len(open("data").read().splitlines()), sep=",")'
+                for source in (QUERY, columns):
+                    self.assertEqual(records[len(rows):len(rows) + 2], [
+                        {"kind": "py", "source": source},
+                        {"kind": "sh", "source": f"python3 -c '{source}'"},
+                    ])
+                    rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
             if policy.stem in ("readable", "writable", "write-only"):
                 self.assertEqual(records[len(rows):], [
                     {"kind": "sh", "source": case.source} for case in REDIRECTED.values()
@@ -116,10 +118,11 @@ class Controls(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
             results = check_reports("verish", "checker", Path(tmp))
-            self.assertEqual(sum(map(len, results.values())), 19)
-            self.assertEqual(results["readable"]["csv"], "PROVED")
-            self.assertEqual(results["classified"]["csv"], "VIOLATION")
-            self.assertEqual(results["classified"]["embedded-csv"], "OPAQUE")
+            self.assertEqual(sum(map(len, results.values())), 23)
+            for name in ("csv", "columns"):
+                self.assertEqual(results["readable"][name], "PROVED")
+                self.assertEqual(results["classified"][name], "VIOLATION")
+                self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")
             for name in ("line-range", "json-tool"):
                 self.assertEqual(results["readable"][name], "VIOLATION")
                 self.assertEqual(results["writable"][name], "PROVED")

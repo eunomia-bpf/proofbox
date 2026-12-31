@@ -248,6 +248,9 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
     }
     match (name(&call.func)?, args, keywords) {
         ("print", [v], []) => Ok(Value::Stdout { val: boxed(v)? }),
+        ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
+            labelled_print(args, keywords)
+        }
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(path)?,
             mode: "r".into(),
@@ -283,6 +286,26 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
         }
         _ => bail!("unsupported Python call"),
     }
+}
+
+fn labelled_print(columns: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
+    // Only joining the columns is pure. Each value can carry its own reads.
+    let mut args = columns.iter().map(value).collect::<Result<Vec<_>>>()?;
+    match keywords {
+        [] => (),
+        [kw] if kw.arg.as_deref() == Some("sep") => {
+            let separator = value(&kw.value)?;
+            ensure!(
+                matches!(separator, Value::LitStr { .. }),
+                "expected a literal print separator"
+            );
+            args.push(separator);
+        }
+        _ => bail!("unsupported print keyword"),
+    }
+    Ok(Value::Stdout {
+        val: Box::new(Value::CallPure { args }),
+    })
 }
 
 // Check the source shape before lowering. A subsequent .read() would

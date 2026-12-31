@@ -587,6 +587,8 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
     f.peer(&report("PROVED").to_string(), 0)?;
     for source in [
         r#"print("first second".split()[0])"#,
+        r#"print("label", "literal")"#,
+        r#"print("rows", len(open("data").read()), sep=",")"#,
         r#"print(sum(1 for x in open("data")))"#,
         r#"print(all(x.strip() for x in open("data")))"#,
         r#"print("first".splitlines())"#,
