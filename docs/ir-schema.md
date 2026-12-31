@@ -56,6 +56,25 @@ A tree is an object with a `stmts` array. Each statement has an `op` tag.
 | `import` | `module` text and `names` list of strings |
 | `opaque` | `line` number and `reason` text |
 
+For [JSON projections](architecture.md#python-text-and-json-reports),
+the frontend checks the comprehension body before emitting a single
+`call_pure` over the iterable. For example,
+`[json.loads(line) for line in open("pages.jsonl")]` produces
+
+```json
+{
+  "e": "call_pure",
+  "args": [
+    {"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "pages.jsonl"}}
+  ]
+}
+```
+
+The local item never becomes a free `var`. A literal field selection
+retains the taint of the whole input. For `keys()`, the sole argument
+is the receiver. For `json.dumps(data, indent=2)`, the arguments are
+the expression for `data` followed by `lit_other` for the indentation.
+
 Expressions are objects tagged by `e`. Child values are expressions unless
 another type is given.
 

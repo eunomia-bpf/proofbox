@@ -49,7 +49,23 @@ print(Path("README.md").read_text().splitlines()[0])
 body = open("notes.txt").read()
 print(len(body.split()))
 print(json.load(open("data.json"))["items"][0]["name"])
+meta = json.load(open("meta.json"))
+print(meta.keys())
+print([t["name"] for t in meta["targets"]])
+pages = [json.loads(line) for line in open("pages.jsonl")]
+print(json.dumps(pages, indent=2))
 ```
+
+The two list comprehensions illustrate the entire supported body syntax.
+Select a literal string field from the local item or decode that item
+with `json.loads`. Use one synchronous loop over a name, a read-only file
+or a supported pure expression. Filters, additional clauses and references
+to other variables in the body are opaque. The loop variable cannot
+shadow `json`. The parser checks syntax without inferring runtime types.
+
+`keys()` takes no arguments. Its receiver must be a name or a supported
+pure expression. For `json.dumps`, the only optional keyword is `indent`
+with a nonnegative integer literal.
 
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
 literal string separator. Indexing requires a string or nonnegative
