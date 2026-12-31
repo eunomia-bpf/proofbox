@@ -1,5 +1,3 @@
-mod reductions;
-
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::{
     Mode, Parse, Tok,
@@ -8,7 +6,9 @@ use rustpython_parser::{
 };
 use serde::Serialize;
 
-mod lines;
+mod csv;
+mod generators;
+mod reductions;
 
 #[derive(Serialize)]
 pub struct Python {
@@ -129,38 +129,36 @@ pub fn parse(source: &str) -> Python {
     Python { stmts }
 }
 
+const MODULES: &[&str] = &["csv", "json", "os", "re", "statistics", "tomllib"];
+
 fn name(expr: &Expr) -> Result<&str> {
-    if let Expr::Name(n) = expr
-        && (n.ctx != ast::ExprContext::Store
-            || !matches!(
-                n.id.as_str(),
-                "map" | "int" | "list" | "sum" | "max" | "sorted" | "statistics"
-            ))
-        && !n.id.contains("__")
-        && n.id.is_ascii()
-        && !matches!(
-            n.id.as_str(),
-            "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
-        )
-    {
-        // Report symbols must stay fixed in every binding context.
-        ensure!(
-            n.ctx != ast::ExprContext::Store
-                || !matches!(n.id.as_str(), "tomllib" | "re" | "sorted"),
-            "rebinding a report name"
-        );
-        return Ok(n.id.as_str());
+    if let Expr::Name(n) = expr {
+        return identifier(n.id.as_str(), n.ctx == ast::ExprContext::Store);
     }
     bail!("expected simple Python name")
 }
 
-fn binding(target: &Expr) -> Result<&str> {
+fn identifier(id: &str, binding: bool) -> Result<&str> {
+    ensure!(
+        id.is_ascii()
+            && !id.contains("__")
+            && !matches!(
+                id,
+                "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
+            ),
+        "expected simple Python name"
+    );
+    // Keep fixed calls unambiguous in every binding context, including
+    // comprehension targets and selector parameters.
     const RESERVED: &[&str] = &[
-        "open", "print", "Path", "os", "json", "len", "str", "sum", "all", "any", "bool",
+        "Path", "all", "any", "bool", "int", "len", "list", "map", "max", "open", "print",
+        "sorted", "str", "sum",
     ];
-    let var = name(target)?;
-    ensure!(!RESERVED.contains(&var), "rebinding a reserved name");
-    Ok(var)
+    ensure!(
+        !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
+        "rebinding a reserved name"
+    );
+    Ok(id)
 }
 
 fn statement(stmt: &Stmt) -> Result<Statement> {
@@ -170,30 +168,19 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
                 bail!("multiple targets")
             };
             Ok(Statement::Assign {
-                var: binding(target)?.to_owned(),
+                var: name(target)?.to_owned(),
                 expr: value(&s.value)?,
             })
         }
         Stmt::Expr(s) => Ok(Statement::Expr {
             expr: value(&s.value)?,
         }),
-        Stmt::Import(s)
-            if let [module] = s.names.as_slice()
-                && module.asname.is_none()
-                && module.name.as_str() == "statistics" =>
-        {
-            Ok(Statement::Import {
-                module: module.name.to_string(),
-                names: vec![],
-            })
-        }
         Stmt::Import(s) => {
             let [alias] = s.names.as_slice() else {
                 bail!("multiple imports")
             };
             ensure!(
-                alias.asname.is_none()
-                    && matches!(alias.name.as_str(), "json" | "os" | "tomllib" | "re"),
+                alias.asname.is_none() && MODULES.contains(&alias.name.as_str()),
                 "unsupported module"
             );
             Ok(Statement::Import {
@@ -225,21 +212,8 @@ fn value(expr: &Expr) -> Result<Value> {
         Expr::Name(_) => Ok(Value::Var {
             name: name(expr)?.to_owned(),
         }),
-        Expr::ListComp(list) => projection(list),
-        Expr::Call(call)
-            if let Expr::Attribute(attr) = call.func.as_ref()
-                && attr.attr.as_str() == "dumps"
-                && name(&attr.value)? == "json"
-                && let [input] = call.args.as_slice()
-                && let [keyword] = call.keywords.as_slice()
-                && keyword.arg.as_deref() == Some("indent")
-                && let Expr::Constant(indent) = &keyword.value
-                && matches!(indent.value, Constant::Int(_)) =>
-        {
-            Ok(Value::CallPure {
-                args: vec![value(input)?, Value::LitOther],
-            })
-        }
+        Expr::ListComp(list) => generators::projection(list),
+        Expr::Call(call) => function(call),
         Expr::BinOp(b) if b.op == ast::Operator::Add => Ok(Value::Binop {
             left: boxed(&b.left)?,
             right: boxed(&b.right)?,
@@ -256,86 +230,74 @@ fn value(expr: &Expr) -> Result<Value> {
                 args: vec![value(&s.value)?, value(&s.slice)?],
             })
         }
-        Expr::Call(call) if !call.keywords.is_empty() => reductions::keyed(call),
-        Expr::Call(call) => {
-            let args = call.args.as_slice();
-            if let Expr::Attribute(attr) = call.func.as_ref() {
-                return method(attr, args);
-            }
-            match (name(&call.func)?, args) {
-                ("map", [callback, input]) => reductions::mapped(callback, input),
-                ("list" | "sum", [input @ (Expr::Name(_) | Expr::Call(_))]) => {
-                    reductions::transform(input)
-                }
-                ("print", [v]) => Ok(Value::Stdout { val: boxed(v)? }),
-                ("open", [path]) => Ok(Value::Open {
-                    path: boxed(path)?,
-                    mode: "r".into(),
-                }),
-                ("open", [path, mode]) => {
-                    let Value::LitStr { v } = value(mode)? else {
-                        bail!("dynamic open mode")
-                    };
-                    ensure!(
-                        matches!(v.as_str(), "r" | "w" | "a" | "rb" | "wb"),
-                        "unsupported open mode"
-                    );
-                    Ok(Value::Open {
-                        path: boxed(path)?,
-                        mode: v,
-                    })
-                }
-                ("len" | "str" | "sorted", [v]) => Ok(Value::CallPure {
-                    args: vec![value(v)?],
-                }),
-                (op @ ("sum" | "all" | "any"), [Expr::GeneratorExp(generator)]) => {
-                    lines::reduction(op, generator)
-                }
-                _ => bail!("unsupported Python call"),
-            }
-        }
         _ => bail!("unsupported Python expression"),
     }
 }
 
-// The item is local to the comprehension. Only erase the body when it
-// depends exclusively on that item and introduces no further effects.
-fn projection(list: &ast::ExprListComp) -> Result<Value> {
-    let [clause] = list.generators.as_slice() else {
-        bail!("expected one projection clause")
-    };
-    ensure!(
-        !clause.is_async && clause.ifs.is_empty(),
-        "unsupported projection clause"
-    );
-    let item = name(&clause.target)?;
-    ensure!(item != "json", "shadowed JSON module");
-    let subject = match list.elt.as_ref() {
-        Expr::Subscript(field)
-            if let Expr::Constant(key) = field.slice.as_ref()
-                && matches!(key.value, Constant::Str(_)) =>
-        {
-            field.value.as_ref()
+fn function(call: &ast::ExprCall) -> Result<Value> {
+    let args = call.args.as_slice();
+    let keywords = call.keywords.as_slice();
+    if let Expr::Attribute(attr) = call.func.as_ref() {
+        if csv::is_reader(&call.func) {
+            let [file] = args else {
+                bail!("expected one CSV file")
+            };
+            return csv::reader(file, keywords);
         }
-        Expr::Call(call)
-            if let Expr::Attribute(attr) = call.func.as_ref()
-                && name(&attr.value)? == "json"
-                && attr.attr.as_str() == "loads"
-                && call.keywords.is_empty()
-                && let [line] = call.args.as_slice() =>
-        {
-            line
+        return method(attr, args, keywords);
+    }
+    match (name(&call.func)?, args, keywords) {
+        ("print", [v], []) => Ok(Value::Stdout { val: boxed(v)? }),
+        ("open", [path], []) => Ok(Value::Open {
+            path: boxed(path)?,
+            mode: "r".into(),
+        }),
+        ("open", [path, mode], []) => {
+            let Value::LitStr { v } = value(mode)? else {
+                bail!("dynamic open mode")
+            };
+            ensure!(
+                matches!(v.as_str(), "r" | "w" | "a" | "rb" | "wb"),
+                "unsupported open mode"
+            );
+            Ok(Value::Open {
+                path: boxed(path)?,
+                mode: v,
+            })
         }
-        _ => bail!("unsupported projection body"),
-    };
-    ensure!(name(subject)? == item, "expected the local projection item");
-    let input = value(&clause.iter)?;
+        ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
+            args: vec![value(v)?],
+        }),
+        (op @ ("sum" | "all" | "any"), [Expr::GeneratorExp(generator)], []) => {
+            generators::reduction(op, generator)
+        }
+        ("map", [callback, input], []) => reductions::mapped(callback, input),
+        ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
+            Ok(Value::CallPure {
+                args: vec![value(input)?],
+            })
+        }
+        ("list" | "sum", [input], []) => reductions::transform(input),
+        (op @ ("max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
+            reductions::keyed(op, input, &kw.value)
+        }
+        _ => bail!("unsupported Python call"),
+    }
+}
+
+// Check the source shape before lowering. A subsequent .read() would
+// otherwise be indistinguishable from the file object itself in the IR.
+fn read_open(expr: &Expr, modes: &[&str]) -> Result<Value> {
     ensure!(
-        matches!(input, Value::Var { .. } | Value::CallPure { .. })
-            || matches!(&input, Value::Open { mode, .. } if matches!(mode.as_str(), "r" | "rb")),
-        "unsupported projection input"
+        matches!(expr, Expr::Call(file) if name(&file.func)? == "open"),
+        "expected a direct file open"
     );
-    Ok(Value::CallPure { args: vec![input] })
+    let input = value(expr)?;
+    ensure!(
+        matches!(&input, Value::Open {mode, ..} if modes.contains(&mode.as_str())),
+        "unsupported file input mode"
+    );
+    Ok(input)
 }
 
 fn boxed(expr: &Expr) -> Result<Box<Value>> {
@@ -380,8 +342,21 @@ fn findall(pattern: &Expr, text: &Expr, flags: &[Expr]) -> Result<Value> {
     Ok(Value::CallPure { args })
 }
 
-fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
+fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
     let method = attr.attr.as_str();
+    match (method, args, keywords) {
+        ("dumps", [input], [kw])
+            if name(&attr.value)? == "json"
+                && kw.arg.as_deref() == Some("indent")
+                && matches!(&kw.value, Expr::Constant(c) if matches!(c.value, Constant::Int(_))) =>
+        {
+            return Ok(Value::CallPure {
+                args: vec![value(input)?, Value::LitOther],
+            });
+        }
+        (_, _, []) => (),
+        _ => bail!("unsupported Python keyword"),
+    }
     if method == "keys" && args.is_empty() {
         let mapping = value(&attr.value)?;
         ensure!(
@@ -433,17 +408,12 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
     match (name(&attr.value)?, method, args) {
         ("statistics", "median" | "stdev", [input]) => reductions::transform(input),
         ("os", "getenv", [key]) => Ok(Value::EnvRead { key: boxed(key)? }),
-        (module @ ("json" | "tomllib"), "load", [arg @ Expr::Call(file)])
-            if name(&file.func)? == "open" =>
-        {
-            let input = value(arg)?;
-            ensure!(
-                matches!(&input, Value::Open { mode, .. }
-                    if mode == "rb" || (module == "json" && mode == "r")),
-                "unsupported {module}.load input mode"
-            );
-            Ok(Value::CallPure { args: vec![input] })
-        }
+        ("json", "load", [input]) => Ok(Value::CallPure {
+            args: vec![read_open(input, &["r", "rb"])?],
+        }),
+        ("tomllib", "load", [input]) => Ok(Value::CallPure {
+            args: vec![read_open(input, &["rb"])?],
+        }),
         ("tomllib", "loads", [text]) => Ok(Value::CallPure {
             args: vec![report_text(text)?],
         }),

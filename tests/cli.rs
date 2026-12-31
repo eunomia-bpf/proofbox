@@ -3,6 +3,11 @@ use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, process::Command};
 use tempfile::{TempDir, tempdir};
 
+#[path = "cli/python.rs"]
+mod python;
+#[path = "cli/shell.rs"]
+mod shell;
+
 struct Fixture(TempDir);
 
 impl Fixture {
@@ -120,83 +125,6 @@ done"#,
         "from pathlib import Path\nx = Path('data').read_text()\nprint(x)",
     )?;
     assert_eq!(ast["stmts"][1]["expr"]["e"], "path_read");
-    Ok(())
-}
-
-#[test]
-fn json_tool_preserves_the_file_read_and_shell_output() -> Result<()> {
-    let f = Fixture::new()?;
-    let file = "data/team's report.json";
-    let tree = f.ast("sh", &format!(r#"python3 -m json.tool "{file}" > out/log"#))?;
-    assert_eq!(
-        tree,
-        json!({
-            "op":"simple", "cmd":{"lit":"python3"},
-            "args":[{"lit":"-m"},{"lit":"json.tool"},{"lit":file}],
-            "redirects":[{"kind":"out","target":{"lit":"out/log"}}],
-            "env_assigns":[],
-            "embedded_py":{"stmts":[
-                {"op":"import","module":"json.tool","names":[]},
-                {"op":"expr","expr":{"e":"stdout","val":{"e":"call_pure","args":[
-                    {"e":"open","mode":"r","path":{"e":"lit_str","v":file}}
-                ]}}}
-            ]}
-        })
-    );
-    let pipe = f.ast("sh", "python3 -m json.tool .env | wc -l >> out/log")?;
-    assert_eq!(pipe["op"], "pipe");
-    let read = &pipe["left"]["embedded_py"]["stmts"][1]["expr"]["val"]["args"][0];
-    assert_eq!(read["path"]["v"], ".env");
-    assert_eq!(pipe["right"]["redirects"][0]["kind"], "append");
-    assert!(!f.0.path().join("out/log").exists());
-    Ok(())
-}
-
-#[test]
-fn json_tool_requires_one_literal_input_and_no_options() -> Result<()> {
-    let f = Fixture::new()?;
-    for args in [
-        "json.tool",
-        "json.tool -",
-        "json.tool ''",
-        "json.tool --help",
-        "json.tool --compact data",
-        "json.tool data --indent 2",
-        "json.tool data report",
-        "json.tool $file",
-        "json.tool \"dir/$file\"",
-        "json.tool /data",
-        "json.tool dir/../data",
-        "json.tool dir/",
-        "json.tool 'two\nlines'",
-        "json data",
-        "other.tool data",
-    ] {
-        let source = format!("python3 -m {args} | wc -l");
-        assert_eq!(f.ast("sh", &source)?["op"], "opaque", "{source}");
-    }
-    assert_eq!(f.ast("py", "import json.tool")?["stmts"][0]["op"], "opaque");
-    Ok(())
-}
-
-#[test]
-fn json_tool_stops_before_native_output_even_after_approval() -> Result<()> {
-    let f = Fixture::new()?;
-    f.peer(&report("PROVED").to_string(), 0)?;
-    fs::write(f.0.path().join("data"), "{}")?;
-    for code in [
-        "python3 -m json.tool data > out/log",
-        "python3 -m json.tool data | wc -l > out/log",
-    ] {
-        let out = f.cli().args(["run", "-c", code]).output()?;
-        assert_eq!(out.status.code(), Some(1));
-        assert_eq!(
-            String::from_utf8(out.stderr)?.trim(),
-            "Error: unsupported native Python statement"
-        );
-        assert!(out.stdout.is_empty());
-        assert!(!f.0.path().join("out/log").exists());
-    }
     Ok(())
 }
 
@@ -440,146 +368,6 @@ fn observed_refusals_with_protocol_fixture() -> Result<()> {
 }
 
 #[test]
-fn python_data_reductions_preserve_reads_through_assignments() -> Result<()> {
-    let f = Fixture::new()?;
-    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
-    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
-    let rows = json!({"e":"var","name":"rows"});
-    for (source, module, assigned, printed) in [
-        (
-            r#"import json; rows = map(json.loads, open("data")); print(sum(map(len, rows)))"#,
-            "json",
-            pure(file.clone()),
-            pure(pure(rows.clone())),
-        ),
-        (
-            r#"import statistics; rows = list(map(int, open("data", "r"))); print(statistics.median(rows))"#,
-            "statistics",
-            pure(pure(file.clone())),
-            pure(rows.clone()),
-        ),
-    ] {
-        let tree = f.ast("py", source)?;
-        assert_eq!(
-            tree,
-            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"]
-        );
-        assert_eq!(
-            tree["stmts"],
-            json!([
-                {"op":"import","module":module,"names":[]},
-                {"op":"assign","var":"rows","expr":assigned},
-                {"op":"expr","expr":{"e":"stdout","val":printed}}
-            ])
-        );
-    }
-    let tree = f.ast(
-        "py",
-        "import statistics; print(statistics.stdev(map(int,open('data'))))",
-    )?;
-    assert_eq!(tree["stmts"][1]["expr"]["val"], pure(pure(file)));
-    Ok(())
-}
-
-#[test]
-fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
-    let f = Fixture::new()?;
-    for op in ["max", "sorted"] {
-        for key in ["len", "int"] {
-            let source = format!("import os; print({op}(open(os.getenv('INPUT')), key={key}))");
-            let tree = f.ast("py", &source)?;
-            assert_eq!(
-                tree["stmts"][1]["expr"]["val"],
-                json!({
-                    "e":"call_pure","args":[{"e":"open","mode":"r","path":{
-                        "e":"env_read","key":{"e":"lit_str","v":"INPUT"}
-                    }}]
-                })
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
-    let f = Fixture::new()?;
-    for code in [
-        "map(convert, rows)",
-        "map(other.loads, rows)",
-        "map(json.load, rows)",
-        "map(int, rows, extra)",
-        "map(int, rows, strict=True)",
-        "map(len, open('data', 'w'))",
-        "list(map(int, open('data', 'rb')))",
-        "sum(map(int, open('data').read()))",
-        "sum(map(int, rows), other)",
-        "max(rows, key=other)",
-        "max(rows, key=len, default=other)",
-        "sorted(rows, key=lambda x: len(x))",
-        "sorted(rows, key=int, reverse=True)",
-        "sorted(rows, **options)",
-        "sorted(rows, other=int)",
-        "unknown(rows, key=int)",
-        "statistics.stdev(rows, other)",
-        "statistics.median(rows, extra=True)",
-        "statistics.median(unknown())",
-        "import statistics as stats",
-    ] {
-        let tree = f.ast("py", &format!("import statistics; import json\n{code}"))?;
-        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
-        assert_eq!(tree["stmts"][0]["line"], 2, "{code}");
-        assert!(tree["stmts"].get(1).is_none());
-    }
-    for symbol in [
-        "map",
-        "int",
-        "len",
-        "list",
-        "sum",
-        "max",
-        "sorted",
-        "statistics",
-        "json",
-    ] {
-        let tree = f.ast("py", &format!("{symbol} = other"))?;
-        assert_eq!(tree["stmts"][0]["op"], "opaque", "{symbol}");
-    }
-    assert_eq!(
-        f.ast("sh", "python3 -c 'print(sum(map(f, rows)))'")?["op"],
-        "opaque"
-    );
-    Ok(())
-}
-
-#[test]
-fn python_data_reductions_stop_before_native_output() -> Result<()> {
-    let f = Fixture::new()?;
-    f.peer(&report("PROVED").to_string(), 0)?;
-    for source in [
-        r#"print(sum(map(int, open("data"))))"#,
-        r#"print(sorted(open("data"), key=int))"#,
-    ] {
-        let shell = format!("python3 -c '{source}' > out/log");
-        assert_eq!(f.ast("sh", &shell)?["op"], "simple");
-        for (kind, program) in [("py", source), ("sh", shell.as_str())] {
-            let out = f
-                .cli()
-                .args(["run", "--lang", kind, "-c", program])
-                .output()?;
-            assert_eq!(out.status.code(), Some(1));
-            assert_eq!(
-                String::from_utf8(out.stderr)?.trim(),
-                "Error: expected a literal print argument"
-            );
-            assert!(out.stdout.is_empty());
-            assert!(!f.0.path().join("out/log").exists());
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn git_history_queries_preserve_literals() -> Result<()> {
     let f = Fixture::new()?;
     let ast = f.ast(
@@ -629,68 +417,6 @@ fn git_history_queries_preserve_literals() -> Result<()> {
 }
 
 #[test]
-fn git_metadata_queries_preserve_filters_and_pipeline() -> Result<()> {
-    let f = Fixture::new()?;
-    let tree = f.ast(
-        "sh",
-        "git ls-files -s -- 'docs/*.md' '*.rs' | wc -l > out/log",
-    )?;
-    assert_eq!(tree["op"], "pipe");
-    assert_eq!(tree["left"]["cmd"], json!({"lit":"git"}));
-    assert_eq!(
-        tree["left"]["args"],
-        json!([
-            {"lit":"ls-files"}, {"lit":"-s"}, {"lit":"--"},
-            {"lit":"docs/*.md"}, {"lit":"*.rs"}
-        ])
-    );
-    assert_eq!(tree["right"]["args"], json!([{"lit":"-l"}]));
-    assert_eq!(tree["right"]["redirects"][0]["target"]["lit"], "out/log");
-    for code in [
-        "git --version",
-        "git rev-list --count HEAD",
-        "git rev-list --count origin/main -- src",
-        "git ls-tree -r --name-only HEAD",
-        "git ls-tree -r --name-only v1.0 -- docs",
-        "git ls-files -s",
-        "git ls-files --stage src/main.rs",
-        "git ls-files 'docs/*.md'",
-    ] {
-        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
-    }
-    Ok(())
-}
-
-#[test]
-fn unsupported_git_filters_reject_the_whole_report() -> Result<()> {
-    let f = Fixture::new()?;
-    for args in [
-        "--version extra",
-        "rev-list --count",
-        "rev-list --count --all",
-        "rev-list --count HEAD main",
-        "rev-list --count main..HEAD",
-        "ls-tree -r --name-only $rev",
-        "ls-tree -r --name-only HEAD -- '*.rs'",
-        "ls-files --",
-        "ls-files -s --stage",
-        "ls-files --others",
-        "ls-files $file",
-        "ls-files docs/*.md",
-        "ls-files '../*.rs'",
-        "ls-files '/src/*.rs'",
-        "ls-files 'src/**/*.rs'",
-        "ls-files 'src/*.'",
-        "ls-files '*.rs' --stage",
-        "ls-files ':(glob)*.rs'",
-    ] {
-        let code = format!("git {args} | wc -l > out/log");
-        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
-    }
-    Ok(())
-}
-
-#[test]
 fn awk_reports_preserve_program_and_input_order() -> Result<()> {
     let f = Fixture::new()?;
     let source = "NR > 1 { total += $3 } END { print total }";
@@ -729,74 +455,6 @@ fn awk_reports_preserve_program_and_input_order() -> Result<()> {
 }
 
 #[test]
-fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
-    let f = Fixture::new()?;
-    let pattern = r"/^\[dependencies\]/,/^$/p";
-    let sed = f.ast("sh", &format!("sed -n '{pattern}' Cargo.toml > out/deps"))?;
-    assert_eq!(sed["cmd"], json!({"lit":"sed"}));
-    assert_eq!(
-        sed["args"],
-        json!([{"lit":"-n"}, {"lit":pattern}, {"lit":"Cargo.toml"}])
-    );
-    assert_eq!(
-        sed["redirects"],
-        json!([{"kind":"out", "target":{"lit":"out/deps"}}])
-    );
-
-    let range = "/pub struct Report/,/^}/";
-    let pipe = f.ast(
-        "sh",
-        &format!("awk '{range}' a 'b c' | sed 's/^ *- run: //'"),
-    )?;
-    assert_eq!(pipe["op"], "pipe");
-    assert_eq!(
-        pipe["left"]["args"],
-        json!([{"lit":range}, {"lit":"a"}, {"lit":"b c"}])
-    );
-    assert_eq!(pipe["right"]["args"], json!([{"lit":"s/^ *- run: //"}]));
-    for code in [
-        "sed -n '2,4p' data",
-        "sed -n -e '34p' data",
-        "sed -n '/^enum Action/,/^}/p' src/main.rs",
-        "sed -n '/^name = /p' data",
-        "sed 's/src/source/g' data",
-        "awk '/^version = / {print $3}' Cargo.lock",
-        "awk '/end$/ {print}' data",
-    ] {
-        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
-    }
-    Ok(())
-}
-
-#[test]
-fn line_reports_require_one_complete_program() -> Result<()> {
-    let f = Fixture::new()?;
-    for code in [
-        "sed -n '0,4p' data",
-        "sed -n '2,p' data",
-        "sed -n '2,4,6p' data",
-        "sed -n '2,4p;6p' data",
-        "sed -n '/start/,/end/p\n1p' data",
-        "sed -n '/a/,/b/p' -e '1p' data",
-        "sed -n '/[a-z]/,/b/p' data",
-        "sed -n '/x/,//p' data",
-        "sed 's/^ *//g' data",
-        "sed 's/^ *- run: //g/' data",
-        "sed 's/^ *- run: //p' data",
-        "awk '/one/,/two/,/three/' data",
-        "awk '/one/,/two/ {print}' data",
-        "awk '/one/,/two/' key=value",
-        "awk '/one/,/two/' $file",
-        "awk '/one/ {print $1} {print $2}' data",
-        "awk '/one/ {print $1}' -v n=2 data",
-    ] {
-        let query = format!("echo first | {code} > out/report");
-        assert_eq!(f.ast("sh", &query)?["op"], "opaque", "{code}");
-    }
-    Ok(())
-}
-
-#[test]
 fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
@@ -820,155 +478,6 @@ fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
         );
         assert!(output.stdout.is_empty());
         assert!(!f.0.path().join("out/log").exists());
-    }
-    Ok(())
-}
-
-#[test]
-fn python_manifest_queries_preserve_the_source_and_mode() -> Result<()> {
-    let f = Fixture::new()?;
-    let code =
-        r#"import tomllib; print(sorted(tomllib.load(open("Cargo.toml","rb"))["dependencies"]))"#;
-    let ast = f.ast("py", code)?;
-    assert_eq!(
-        ast,
-        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
-    );
-    let file = json!({"e":"open","mode":"rb","path":{"e":"lit_str","v":"Cargo.toml"}});
-    let load = json!({"e":"call_pure","args":[file]});
-    let index = json!({"e":"call_pure","args":[load,{"e":"lit_str","v":"dependencies"}]});
-    assert_eq!(
-        ast["stmts"],
-        json!([
-            {"op":"import","module":"tomllib","names":[]},
-            {"op":"expr","expr":{"e":"stdout","val":{"e":"call_pure","args":[index]}}}
-        ])
-    );
-
-    let tree = f.ast(
-        "py",
-        "import tomllib\ndata = tomllib.loads(open('manifest').read())\nprint(data['package'])",
-    )?;
-    assert_eq!(
-        tree["stmts"][1],
-        json!({
-            "op":"assign","var":"data","expr":{"e":"call_pure","args":[
-                {"e":"open","mode":"r","path":{"e":"lit_str","v":"manifest"}}
-            ]}
-        })
-    );
-    assert_eq!(
-        tree["stmts"][2]["expr"]["val"]["args"][0],
-        json!({"e":"var","name":"data"})
-    );
-    Ok(())
-}
-
-#[test]
-fn python_search_queries_retain_text_dependencies() -> Result<()> {
-    let f = Fixture::new()?;
-    let code = r#"import re; print(re.findall(r"^fn (\w+)", open("src","r").read(), re.M))"#;
-    let ast = f.ast("py", code)?;
-    assert_eq!(
-        ast,
-        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
-    );
-    assert_eq!(
-        ast["stmts"][0],
-        json!({"op":"import","module":"re","names":[]})
-    );
-    assert_eq!(
-        ast["stmts"][1]["expr"]["val"],
-        json!({"e":"call_pure","args":[
-            {"e":"lit_str","v":r"^fn (\w+)"},
-            {"e":"open","mode":"r","path":{"e":"lit_str","v":"src"}},
-            {"e":"lit_other"}
-        ]})
-    );
-    for (source, input) in [
-        ("'sample'", json!({"e":"lit_str","v":"sample"})),
-        ("body", json!({"e":"var","name":"body"})),
-        (
-            "Path('data').read_text()",
-            json!({"e":"path_read","path":{"e":"lit_str","v":"data"}}),
-        ),
-        (
-            "os.getenv('LABELS')",
-            json!({"e":"env_read","key":{"e":"lit_str","v":"LABELS"}}),
-        ),
-    ] {
-        let query = format!(
-            "import re; import os; from pathlib import Path; print(re.findall('a', {source}))"
-        );
-        let tree = f.ast("py", &query)?;
-        assert_eq!(
-            tree["stmts"][3]["expr"]["val"]["args"],
-            json!([{"e":"lit_str","v":"a"},input])
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn python_report_limits_reject_the_whole_script() -> Result<()> {
-    let f = Fixture::new()?;
-    for code in [
-        "import tomllib as config",
-        "from re import findall",
-        "tomllib = data",
-        "re = data",
-        "sorted = data",
-        "tomllib.load(stream)",
-        "tomllib.load(open('file'))",
-        "tomllib.load(open('file', 'wb'))",
-        "tomllib.load(open('file', 'rb'), parse_float=convert)",
-        "tomllib.loads(open('file'))",
-        "tomllib.loads(open('file', 'rb').read())",
-        "tomllib.loads(open('file', 'w').read())",
-        "tomllib.loads(Path('file').read_bytes())",
-        "sorted(data, key=str)",
-        "sorted(data, other)",
-        "re.findall(pattern, body)",
-        "re.findall('a', unknown())",
-        "re.findall('a', body, flags=re.M)",
-        "re.findall('a', body, flags)",
-        "re.findall('a', body, other.M)",
-        "re.findall('a', body, re.I)",
-        "re.findall('a', body, re.M, re.M)",
-        "print(re.M)",
-    ] {
-        let tree = f.ast("py", &format!("import re; import tomllib\n{code}"))?;
-        let stmts = &tree["stmts"];
-        assert_eq!(stmts[0]["op"], "opaque", "{code}");
-        assert_eq!(stmts[0]["line"], 2);
-        assert!(stmts.get(1).is_none());
-    }
-    Ok(())
-}
-
-#[test]
-fn python_library_reports_stop_before_native_output() -> Result<()> {
-    let f = Fixture::new()?;
-    f.peer(&report("PROVED").to_string(), 0)?;
-    for code in [
-        r#"import tomllib; print(tomllib.load(open("file","rb")))"#,
-        r#"import re; print(re.findall("a","data",re.MULTILINE))"#,
-    ] {
-        let shell = format!("python3 -c '{code}' > out/log");
-        assert_eq!(f.ast("sh", &shell)?["op"], "simple");
-        for (kind, source) in [("py", code), ("sh", shell.as_str())] {
-            let output = f
-                .cli()
-                .args(["run", "--lang", kind, "-c", source])
-                .output()?;
-            assert_eq!(output.status.code(), Some(1));
-            assert_eq!(
-                String::from_utf8(output.stderr)?.trim(),
-                "Error: unsupported native Python statement"
-            );
-            assert!(output.stdout.is_empty());
-            assert!(!f.0.path().join("out/log").exists());
-        }
     }
     Ok(())
 }
@@ -1037,101 +546,6 @@ fn python_json_reports_match_embedded_queries() -> Result<()> {
 }
 
 #[test]
-fn json_projections_keep_input_dependencies() -> Result<()> {
-    let f = Fixture::new()?;
-    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
-    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
-    let rows = json!({"e":"var","name":"rows"});
-    let targets = json!({"e":"call_pure","args":[rows,{"e":"lit_str","v":"targets"}]});
-    for (expr, expected) in [
-        (r#"[t["name"] for t in rows["targets"]]"#, pure(targets)),
-        (
-            r#"[json.loads(line) for line in open("data")]"#,
-            pure(file.clone()),
-        ),
-        ("rows.keys()", pure(rows.clone())),
-        (
-            r#"json.load(open("data")).keys()"#,
-            pure(pure(file.clone())),
-        ),
-        (
-            "json.dumps(rows, indent=2)",
-            json!({"e":"call_pure","args":[rows,{"e":"lit_other"}]}),
-        ),
-    ] {
-        let code = format!(r#"import json; rows = json.load(open("data")); print({expr})"#);
-        let ast = f.ast("py", &code)?;
-        assert_eq!(
-            ast["stmts"][1],
-            json!({"op":"assign","var":"rows","expr":pure(file.clone())})
-        );
-        assert_eq!(
-            ast["stmts"][2]["expr"],
-            json!({"e":"stdout","val":expected}),
-            "{expr}"
-        );
-        assert_eq!(
-            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
-            ast
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
-    let f = Fixture::new()?;
-    for expr in [
-        "[other['name'] for t in rows]",
-        "[t[key] for t in rows]",
-        "[t['name'] for t in rows if enabled]",
-        "[t['name'] for t in rows for u in more]",
-        "[t['name'] async for t in rows]",
-        "[t['name'] for t, u in rows]",
-        "[t['name'] for t in unknown()]",
-        "[json.loads(other) for line in rows]",
-        "[json.loads(json) for json in rows]",
-        "[json.loads(line, strict=False) for line in rows]",
-        "[json.loads(line) for line in open('data', 'w')]",
-        "[parser.loads(line) for line in rows]",
-        "[print(line) for line in rows]",
-        "rows.keys('name')",
-        "unknown().keys()",
-        "json.dumps(rows, indent=level)",
-        "json.dumps(rows, indent=True)",
-        "json.dumps(rows, indent=2, sort_keys=True)",
-        "json.dumps(rows, more, indent=2)",
-        "json.dumps(rows, **options)",
-        "other.dumps(rows, indent=2)",
-    ] {
-        let ast = f.ast("py", &format!("import json\nprint({expr})"))?;
-        let stmts = &ast["stmts"];
-        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
-        assert_eq!(stmts[0]["line"], 2);
-        assert!(stmts.get(1).is_none());
-    }
-    Ok(())
-}
-
-#[test]
-fn json_projections_stop_before_output_creation() -> Result<()> {
-    let f = Fixture::new()?;
-    f.peer(&report("PROVED").to_string(), 0)?;
-    let code =
-        r#"python3 -c 'import json; print([json.loads(x) for x in open("data")])' > out/log"#;
-    assert_eq!(f.ast("sh", code)?["op"], "simple");
-    let out = f.cli().args(["run", "-c", code]).output()?;
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(out.stderr)?.trim(),
-        "Error: unsupported native Python statement"
-    );
-    assert!(out.stdout.is_empty());
-    assert!(!f.0.path().join("out/log").exists());
-    Ok(())
-}
-
-#[test]
 fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
@@ -1171,120 +585,33 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
 fn python_reports_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
-    for (kind, code) in [
-        ("py", "print('first second'.split()[0])"),
-        ("py", "print(sum(1 for x in open('data')))"),
-        (
-            "sh",
-            r#"python3 -c 'print(all(x.strip() for x in open("data")))' > out/log"#,
-        ),
-        (
-            "sh",
-            r#"python3 -c 'print("first".splitlines())' > out/log"#,
-        ),
+    for source in [
+        r#"print("first second".split()[0])"#,
+        r#"print(sum(1 for x in open("data")))"#,
+        r#"print(all(x.strip() for x in open("data")))"#,
+        r#"print("first".splitlines())"#,
+        r#"print(sum(map(int, open("data"))))"#,
+        r#"print(sorted(open("data"), key=int))"#,
+        r#"import tomllib; print(tomllib.load(open("file","rb")))"#,
+        r#"import re; print(re.findall("a","data",re.MULTILINE))"#,
+        r#"import csv; print(list(csv.reader(open("data"))))"#,
+        r#"import json; print([json.loads(x) for x in open("data")])"#,
     ] {
-        let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
-        assert_eq!(out.status.code(), Some(1));
-        assert_eq!(
-            String::from_utf8(out.stderr)?.trim(),
+        let shell = format!("python3 -c '{source}' > out/log");
+        let expected = if source.starts_with("import ") {
+            "Error: unsupported native Python statement"
+        } else {
             "Error: expected a literal print argument"
-        );
-        assert!(out.stdout.is_empty());
-        assert!(!f.0.path().join("out/log").exists());
+        };
+        let py = f.ast("py", source)?;
+        assert_eq!(f.ast("sh", &shell)?["embedded_py"], py);
+        for (kind, code) in [("py", source), ("sh", shell.as_str())] {
+            let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!(String::from_utf8(out.stderr)?.trim(), expected, "{code}");
+            assert!(out.stdout.is_empty());
+            assert!(!f.0.path().join("out/log").exists());
+        }
     }
-    Ok(())
-}
-
-#[test]
-fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
-    let f = Fixture::new()?;
-    let code =
-        r#"lines = open("data").read().splitlines(); print(sum(bool(x.strip()) for x in lines))"#;
-    let ast = f.ast("py", code)?;
-    assert_eq!(
-        ast,
-        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
-    );
-    let file = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
-    assert_eq!(
-        ast["stmts"],
-        json!([
-            {"op":"assign","var":"lines","expr":{"e":"call_pure","args":[file]}},
-            {"op":"expr","expr":{"e":"stdout","val":{
-                "e":"call_pure","args":[{"e":"var","name":"lines"}]
-            }}}
-        ])
-    );
-    for expr in [
-        "sum(1 for row in open('data'))",
-        "sum(1 for row in open('data', 'r') if '*' in row)",
-        "sum(1 for row in open('data') if row.strip())",
-        "sum(bool('ok' in row) for row in open('data'))",
-        "all(row.strip() for row in open('data'))",
-        "any('ok' in row for row in open('data'))",
-    ] {
-        let tree = f.ast("py", expr)?;
-        assert_eq!(
-            tree["stmts"][0]["expr"],
-            json!({"e":"call_pure","args":[file]}),
-            "{expr}"
-        );
-    }
-    let env = f.ast(
-        "py",
-        "import os\nprint(any(x.strip() for x in os.getenv('LABELS').splitlines()))",
-    )?;
-    assert_eq!(
-        env["stmts"][1]["expr"]["val"],
-        json!({"e":"call_pure","args":[{"e":"call_pure","args":[
-            {"e":"env_read","key":{"e":"lit_str","v":"LABELS"}}
-        ]}]})
-    );
-    Ok(())
-}
-
-#[test]
-fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
-    let f = Fixture::new()?;
-    for expr in [
-        "sum(1 for x in lines if key in x)",
-        "sum(1 for x in lines if 'ok' in x in lines)",
-        "sum(1 for x in lines if x.strip() if x.strip())",
-        "sum(1 for x in lines if print(x))",
-        "sum(1 for x in lines for y in other)",
-        "sum(1 async for x in lines)",
-        "sum(1 for x, y in lines)",
-        "sum(2 for x in lines)",
-        "sum((1 for x in lines), 1)",
-        "sum(bool(x.strip()) for x in lines if x.strip())",
-        "sum(bool(x.strip(), y) for x in lines)",
-        "sum(bool(y.strip()) for x in lines)",
-        "sum(bool(bool.strip()) for bool in lines)",
-        "any(x.strip(y) for x in lines)",
-        "all(x.strip(chars=y) for x in lines)",
-        "all(x.strip() for x in unknown())",
-        "all(x.strip() for x in data.splitlines(True))",
-        "any(x.strip() for x in open('data', 'a'))",
-        "any(x.strip() for x in open('data').read())",
-        "any(x.strip() for x in open('data', 'rb'))",
-        "any(x.strip() for x in open(path, mode='r'))",
-    ] {
-        let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
-        let stmts = &ast["stmts"];
-        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
-        assert_eq!(stmts[0]["line"], 2, "{expr}");
-        assert!(stmts.get(1).is_none());
-    }
-    for name in ["sum", "all", "any", "bool"] {
-        let ast = f.ast("py", &format!("{name} = len"))?;
-        assert_eq!(ast["stmts"][0]["op"], "opaque", "{name}");
-    }
-    assert_eq!(
-        f.ast(
-            "sh",
-            "python3 -c 'print(sum(1 for x in lines if y.strip()))'"
-        )?["op"],
-        "opaque"
-    );
     Ok(())
 }

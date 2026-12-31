@@ -22,31 +22,20 @@ target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
   -c 'cat README.md | grep verish | wc -l'
 ```
 
-For a Git index query, quote the filter to preserve it as one literal
-argument in the request. Git queries are analysis-only. A
-[separate replay](docs/results.md#git-metadata-queries) with Git metadata
-queries enabled raised shell coverage from 282 to 287 inputs parsed out
-of 372 per policy.
-
-```sh
-target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
-  -c "git ls-files 'docs/*.md' | wc -l"
-```
-
 `--emit-ir` prints the request without invoking the checker. Treat it as
 sensitive if the source contains private data.
 
-To inspect a Python sum without reading the input file, run
+For example, this query keeps the input file and the dependency on
+`rows` visible to the checker.
 
 ```sh
-target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
-  --lang py -c 'print(sum(map(int, open("counts"))))'
+target/debug/verish check --policy "$sample/policy.yaml" --emit-ir --lang py \
+  -c 'import csv; rows = csv.DictReader(open("counts.csv")); print(sum(int(r["n"]) for r in rows))'
 ```
 
-This is one of the [data reductions](docs/architecture.md#python-data-reductions)
-supported for analysis only. In a [separate replay](docs/results.md#python-data-reductions),
-these operations raised the number of Python inputs parsed per policy
-from 69 to 75 of 119. The checker was unavailable for that run.
+The [report grammar](docs/architecture.md#analysis-syntax) also covers
+Git metadata, sed and awk line selections, JSON formatting, Python text
+searches, projections and reductions. These queries are analysis only.
 
 ## Check and execute
 
@@ -64,41 +53,15 @@ target/debug/verish run --policy "$sample/policy.yaml" \
 plan. `VIOLATION` and `OPAQUE` stop execution. Use `--file script.py --lang py`
 to supply a file or `replay records.jsonl` to check a batch without running it.
 
-## JSON projection results
-
-The [JSON projection replay](docs/results.md#json-projections) parsed
-**384 of 538 inputs per policy**. Four additional Python reports list
-keys, select fields, decode JSON lines or indent output. These
-[forms](docs/architecture.md#python-text-and-json-reports) support
-analysis only. The checker was unavailable.
-
-## Baseline measurements
-
-Support for [line reports](docs/architecture.md#line-reports-with-sed-and-awk)
-raised the shell count from 282 to 290 of 372 inputs per policy. The
-[eight additional reports](docs/results.md) use `sed` or `awk`. Both
-tools remain analysis-only.
-
-### Python reporting baseline
+## Measurements
 
 The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
-With Python line counts and predicates, the frontend now parses
-392 inputs per policy, up from 380. It rejects the other 146. The
-[latest run](docs/results.md) had no checker installed, so all inputs
-returned `OPAQUE` in that reference build.
-
-### JSON formatter
-
-An [isolated replay](docs/results.md#json-formatter-replay) with support
-for `python3 -m json.tool FILE` parsed 386 of 538 inputs per policy,
-including six additional shell reports. This form supports analysis only.
-Proof coverage and successful checked execution latency remain unmeasured.
-
-In a [separate replay](docs/results.md#toml-and-text-search-reports),
-the frontend parsed 75 of 119 Python inputs per policy, up from 69
-with text and JSON support alone. The six additional reports
-read TOML metadata or search text with a literal pattern. They remain
-[analysis-only](docs/architecture.md#python-toml-and-text-search-reports).
+The frontend parsed **431 of 538** inputs per policy, up from 380
+with the earlier text and JSON grammar.
+That includes 301 shell, 100 Python and 30 mixed inputs. It refused
+the remaining 107 locally. The [measured run](docs/results.md) had no
+checker installed, so all 1,614 decisions were `OPAQUE`. Proof coverage
+and successful checked execution latency remain unmeasured.
 
 ## References
 

@@ -1,0 +1,208 @@
+use super::{Fixture, Result, fs, json, report};
+
+#[test]
+fn json_tool_preserves_the_file_read_and_shell_output() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = "data/team's report.json";
+    let tree = f.ast("sh", &format!(r#"python3 -m json.tool "{file}" > out/log"#))?;
+    assert_eq!(
+        tree,
+        json!({
+            "op":"simple", "cmd":{"lit":"python3"},
+            "args":[{"lit":"-m"},{"lit":"json.tool"},{"lit":file}],
+            "redirects":[{"kind":"out","target":{"lit":"out/log"}}],
+            "env_assigns":[],
+            "embedded_py":{"stmts":[
+                {"op":"import","module":"json.tool","names":[]},
+                {"op":"expr","expr":{"e":"stdout","val":{"e":"call_pure","args":[
+                    {"e":"open","mode":"r","path":{"e":"lit_str","v":file}}
+                ]}}}
+            ]}
+        })
+    );
+    let pipe = f.ast("sh", "python3 -m json.tool .env | wc -l >> out/log")?;
+    assert_eq!(pipe["op"], "pipe");
+    let read = &pipe["left"]["embedded_py"]["stmts"][1]["expr"]["val"]["args"][0];
+    assert_eq!(read["path"]["v"], ".env");
+    assert_eq!(pipe["right"]["redirects"][0]["kind"], "append");
+    assert!(!f.0.path().join("out/log").exists());
+    Ok(())
+}
+
+#[test]
+fn json_tool_requires_one_literal_input_and_no_options() -> Result<()> {
+    let f = Fixture::new()?;
+    for args in [
+        "json.tool",
+        "json.tool -",
+        "json.tool ''",
+        "json.tool --help",
+        "json.tool --compact data",
+        "json.tool data --indent 2",
+        "json.tool data report",
+        "json.tool $file",
+        "json.tool \"dir/$file\"",
+        "json.tool /data",
+        "json.tool dir/../data",
+        "json.tool dir/",
+        "json.tool 'two\nlines'",
+        "json data",
+        "other.tool data",
+    ] {
+        let source = format!("python3 -m {args} | wc -l");
+        assert_eq!(f.ast("sh", &source)?["op"], "opaque", "{source}");
+    }
+    assert_eq!(f.ast("py", "import json.tool")?["stmts"][0]["op"], "opaque");
+    Ok(())
+}
+
+#[test]
+fn json_tool_stops_before_native_output_even_after_approval() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "{}")?;
+    for code in [
+        "python3 -m json.tool data > out/log",
+        "python3 -m json.tool data | wc -l > out/log",
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr)?.trim(),
+            "Error: unsupported native Python statement"
+        );
+        assert!(out.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn git_metadata_queries_preserve_filters_and_pipeline() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast(
+        "sh",
+        "git ls-files -s -- 'docs/*.md' '*.rs' | wc -l > out/log",
+    )?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["cmd"], json!({"lit":"git"}));
+    assert_eq!(
+        tree["left"]["args"],
+        json!([
+            {"lit":"ls-files"}, {"lit":"-s"}, {"lit":"--"},
+            {"lit":"docs/*.md"}, {"lit":"*.rs"}
+        ])
+    );
+    assert_eq!(tree["right"]["args"], json!([{"lit":"-l"}]));
+    assert_eq!(tree["right"]["redirects"][0]["target"]["lit"], "out/log");
+    for code in [
+        "git --version",
+        "git rev-list --count HEAD",
+        "git rev-list --count origin/main -- src",
+        "git ls-tree -r --name-only HEAD",
+        "git ls-tree -r --name-only v1.0 -- docs",
+        "git ls-files -s",
+        "git ls-files --stage src/main.rs",
+        "git ls-files 'docs/*.md'",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_git_filters_reject_the_whole_report() -> Result<()> {
+    let f = Fixture::new()?;
+    for args in [
+        "--version extra",
+        "rev-list --count",
+        "rev-list --count --all",
+        "rev-list --count HEAD main",
+        "rev-list --count main..HEAD",
+        "ls-tree -r --name-only $rev",
+        "ls-tree -r --name-only HEAD -- '*.rs'",
+        "ls-files --",
+        "ls-files -s --stage",
+        "ls-files --others",
+        "ls-files $file",
+        "ls-files docs/*.md",
+        "ls-files '../*.rs'",
+        "ls-files '/src/*.rs'",
+        "ls-files 'src/**/*.rs'",
+        "ls-files 'src/*.'",
+        "ls-files '*.rs' --stage",
+        "ls-files ':(glob)*.rs'",
+    ] {
+        let code = format!("git {args} | wc -l > out/log");
+        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
+    let f = Fixture::new()?;
+    let pattern = r"/^\[dependencies\]/,/^$/p";
+    let sed = f.ast("sh", &format!("sed -n '{pattern}' Cargo.toml > out/deps"))?;
+    assert_eq!(sed["cmd"], json!({"lit":"sed"}));
+    assert_eq!(
+        sed["args"],
+        json!([{"lit":"-n"}, {"lit":pattern}, {"lit":"Cargo.toml"}])
+    );
+    assert_eq!(
+        sed["redirects"],
+        json!([{"kind":"out", "target":{"lit":"out/deps"}}])
+    );
+
+    let range = "/pub struct Report/,/^}/";
+    let pipe = f.ast(
+        "sh",
+        &format!("awk '{range}' a 'b c' | sed 's/^ *- run: //'"),
+    )?;
+    assert_eq!(pipe["op"], "pipe");
+    assert_eq!(
+        pipe["left"]["args"],
+        json!([{"lit":range}, {"lit":"a"}, {"lit":"b c"}])
+    );
+    assert_eq!(pipe["right"]["args"], json!([{"lit":"s/^ *- run: //"}]));
+    for code in [
+        "sed -n '2,4p' data",
+        "sed -n -e '34p' data",
+        "sed -n '/^enum Action/,/^}/p' src/main.rs",
+        "sed -n '/^name = /p' data",
+        "sed 's/src/source/g' data",
+        "awk '/^version = / {print $3}' Cargo.lock",
+        "awk '/end$/ {print}' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn line_reports_require_one_complete_program() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "sed -n '0,4p' data",
+        "sed -n '2,p' data",
+        "sed -n '2,4,6p' data",
+        "sed -n '2,4p;6p' data",
+        "sed -n '/start/,/end/p\n1p' data",
+        "sed -n '/a/,/b/p' -e '1p' data",
+        "sed -n '/[a-z]/,/b/p' data",
+        "sed -n '/x/,//p' data",
+        "sed 's/^ *//g' data",
+        "sed 's/^ *- run: //g/' data",
+        "sed 's/^ *- run: //p' data",
+        "awk '/one/,/two/,/three/' data",
+        "awk '/one/,/two/ {print}' data",
+        "awk '/one/,/two/' key=value",
+        "awk '/one/,/two/' $file",
+        "awk '/one/ {print $1} {print $2}' data",
+        "awk '/one/ {print $1}' -v n=2 data",
+    ] {
+        let query = format!("echo first | {code} > out/report");
+        assert_eq!(f.ast("sh", &query)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

@@ -30,3 +30,36 @@ utility does not transfer to the host's tool suite.
 
 The Rust parsers, correspondence between source and IR, native lowering,
 and operating system remain in the [trusted base](trustbase.md).
+
+## Check the Rust and Lean interface
+
+After [building both executables](reproducibility.md), run the same
+integration check as CI from the repository root.
+
+```sh
+python3 benchmarks/check_reports.py --verish target/debug/verish \
+  --checker verification/.lake/build/bin/verish-check
+```
+
+Strict replay checks the [nine policy controls](benchmarks.md#checker-controls)
+and ten additional records. Four records compare standalone Python with
+the same source inside `python3 -c`. The CSV report reads `data`, selects
+the count column, sorts it numerically and prints JSON. Each form must
+report the read when proved and reject the flow to stdout when `data`
+is classified as secret.
+
+Six records check these two reports under three policies each.
+
+```sh
+sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report
+python3 -m json.tool data > out/report
+```
+
+With read and write permission, a proved report must include both the
+read of `data` and the write to `out/report`. Removing either permission
+must prevent approval. Unsupported file operations may return `OPAQUE`
+and appear as unresolved in the table.
+
+The command prints the evidence directory before replay. Inspect the
+inputs, policies, reports and stderr there if a comparison fails. No
+submitted program runs and these records do not affect benchmark totals.

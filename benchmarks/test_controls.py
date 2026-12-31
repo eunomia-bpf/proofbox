@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from controls import CASES
+from check_reports import QUERY, REDIRECTED, check_reports
+from controls import CASES, POLICIES
 from report import control_table
 from run_benchmark import ROOT, checker_controls
 
@@ -36,6 +37,18 @@ class Controls(unittest.TestCase):
             CASES[name].validate(report("OPAQUE"), "VIOLATION", ROOT)
         with self.assertRaisesRegex(ValueError, "expected PROVED"):
             CASES["echo"].validate(report("OPAQUE"), "PROVED", ROOT)
+
+    def test_redirected_reports_need_both_operands(self):
+        for case in REDIRECTED.values():
+            with self.subTest(source=case.source):
+                with self.assertRaisesRegex(ValueError, "missing reads entry for data"):
+                    case.validate(report("PROVED", writes=["out/report"]), "PROVED", ROOT)
+                with self.assertRaisesRegex(ValueError, "missing writes entry for out/report"):
+                    case.validate(report("PROVED", reads=["data"]), "PROVED", ROOT)
+                case.validate(report("PROVED", reads=["data"], writes=[str(ROOT / "out/report")]),
+                              "PROVED", ROOT)
+                case.validate(report("OPAQUE"), "PROVED", ROOT)
+                case.validate(report("OPAQUE"), "VIOLATION", ROOT)
 
     def test_strict_batches_and_evidence(self):
         def replay(args, **kwargs):
@@ -72,6 +85,47 @@ class Controls(unittest.TestCase):
                 self.assertEqual((directory / f"{name}.reports.stderr").read_bytes(), b"")
                 reports = (directory / f"{name}.reports.jsonl").read_text().splitlines()
                 self.assertEqual([json.loads(r)["verdict"] for r in reports], list(cases.values()))
+
+    def test_combined_reports_are_separate_from_measurement(self):
+        def replay(cli, checker, live, policy, path, size, dest):
+            self.assertTrue(live)
+            records = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(len(records), size)
+            if policy.stem == "write-only":
+                rules, expected = "read_allow: []\nwrite_allow: [out]\n", {}
+            else:
+                rules, expected = POLICIES[policy.stem]
+            self.assertEqual(policy.read_text(), rules)
+            rows = [report(verdict, reads=["data"], writes=["out/report"])
+                    for verdict in expected.values()]
+            if policy.stem in ("readable", "classified"):
+                self.assertEqual(records[len(rows):len(rows) + 2], [
+                    {"kind": "py", "source": QUERY},
+                    {"kind": "sh", "source": f"python3 -c '{QUERY}'"},
+                ])
+                rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
+            if policy.stem in ("readable", "writable", "write-only"):
+                self.assertEqual(records[len(rows):], [
+                    {"kind": "sh", "source": case.source} for case in REDIRECTED.values()
+                ])
+                verdict = "PROVED" if policy.stem == "writable" else "VIOLATION"
+                rows.extend(report(verdict, reads=["data"], writes=["out/report"])
+                            for _ in REDIRECTED)
+            self.assertEqual(len(rows), size)
+            return rows, {}, {}, 0
+
+        with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
+            results = check_reports("verish", "checker", Path(tmp))
+            self.assertEqual(sum(map(len, results.values())), 19)
+            self.assertEqual(results["readable"]["csv"], "PROVED")
+            self.assertEqual(results["classified"]["csv"], "VIOLATION")
+            self.assertEqual(results["classified"]["embedded-csv"], "OPAQUE")
+            for name in ("line-range", "json-tool"):
+                self.assertEqual(results["readable"][name], "VIOLATION")
+                self.assertEqual(results["writable"][name], "PROVED")
+                self.assertEqual(results["write-only"][name], "VIOLATION")
+        self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
+        self.assertNotIn("csv", CASES)
 
     def test_unconditional_approval_stops_the_run(self):
         approved = report("PROVED", reads=["data"], writes=["out/report"])
