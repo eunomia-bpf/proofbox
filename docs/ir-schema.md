@@ -43,6 +43,14 @@ of `in`, `out` or `append` and a `target` word.
 | `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
 | `opaque` | `reason` text |
 
+For `python3 -m json.tool FILE`, the shell node retains the three literal
+arguments and any redirects. Its `embedded_py` tree contains an import of
+`json.tool` with empty `names`, followed by an expression statement for
+`stdout(call_pure([open(FILE, "r")]))`. The path is a `lit_str` copied
+from the third argument. The checker must account for the file read and
+carry its taint through formatting to the shell's output destination,
+or return OPAQUE.
+
 ## Python
 
 A tree is an object with a `stmts` array. Each statement has an `op` tag.
@@ -72,9 +80,15 @@ another type is given.
 | `stdout`, `call_pure` | `val`, or `args` array |
 | `opaque` | numeric `line` and string `reason` |
 
-`call_pure` represents a transformation with no additional effects of
-its own. Its arguments can have effects. For example, the expression
-`open("data").read().splitlines()[0]` produces
+### Pure transformations and dependencies
+
+`call_pure` represents a transformation with no additional effects of its
+own. Its arguments can have effects. The checker must retain the effects
+of **every** argument and propagate their combined taint to the result,
+or return OPAQUE. Operation names and numeric values are absent, so a
+transformed value has no known concrete value.
+
+For example, `open("data").read().splitlines()[0]` produces
 
 ```json
 {
@@ -89,13 +103,45 @@ its own. Its arguments can have effects. For example, the expression
 }
 ```
 
-The first argument is the receiver for a split or an index operation.
-A separator or index follows it. For `json.load(open(...))`, the single
-argument is the open expression. The checker must retain the effects
-of evaluating every argument and propagate their combined taint to the
-result, or return OPAQUE. The operation name and numeric index value
-are absent from this representation, so the result has no known
-concrete value.
+The table lists arguments in evaluation order for the
+[supported forms](architecture.md#python-reports).
+
+| Transformation | Arguments to `call_pure` |
+| --- | --- |
+| Split, index, `keys()` | Receiver, then the separator or index if present |
+| `json.load`, `tomllib.load` | The direct `open` expression, retaining the read mode |
+| `json.loads`, `tomllib.loads`, `json.dumps` | Input expression, then `lit_other` for an explicit JSON indent |
+| `re.findall` | Literal pattern, text expression, then `lit_other` for an explicit multiline flag |
+| `csv.reader`, `csv.DictReader` | Text `open`, then a `lit_str` for an explicit delimiter |
+| Map, list, sort, reductions, JSON projections | One iterable expression per transformation |
+
+For example, `re.findall("id", open("data").read(), re.M)` retains
+the file in the second argument.
+
+```json
+{
+  "e": "call_pure",
+  "args": [
+    {"e": "lit_str", "v": "id"},
+    {"e": "open", "path": {"e": "lit_str", "v": "data"}, "mode": "r"},
+    {"e": "lit_other"}
+  ]
+}
+```
+
+A generator predicate, comprehension body or field selector can be
+omitted only after checking that it depends solely on its local item
+and constants and adds no effects. For example,
+`sum(1 for line in open("data") if "ok" in line)` and
+`[json.loads(line) for line in open("data")]` both retain the file
+as the sole argument. The local item never becomes a free `var`.
+
+Nested operations such as `list(csv.reader(open("data")))` and
+`sum(map(int, open("data")))` retain both levels of `call_pure`.
+Even a lazy map includes the effects of constructing the iterable.
+If a later statement consumes a `var`, the checker must carry the
+dependencies through the assignment. This includes the taint of the
+whole table when a reduction selects a single field.
 
 ## Report
 
