@@ -43,6 +43,13 @@ to supply a file or `replay records.jsonl` to check a batch without running it.
 
 ## Measurements
 
+Support for [line reports](docs/architecture.md#line-reports-with-sed-and-awk)
+raised the shell count from 282 to 290 of 372 inputs per policy. The
+[eight additional reports](docs/results.md) use `sed` or `awk`. Both
+tools remain analysis-only.
+
+### Python reporting baseline
+
 The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
 With Python line counts and predicates, the frontend now parses
 392 inputs per policy, up from 380. It rejects the other 146. The

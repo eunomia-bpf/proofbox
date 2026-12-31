@@ -108,6 +108,34 @@ path, even when a checker approves the request.
   argument is always the program. Options, assignment operands and extra
   actions are opaque.
 
+### Line reports with sed and awk
+
+Both commands support a small [pattern grammar](../src/frontend/specs/lines.rs).
+A pattern can match plain text, a closing brace or a section name in
+escaped square brackets. Plain text allows ASCII letters, digits, spaces
+and the characters `_ - : =`. Optional `^` and `$` anchor the match.
+`/^$/` selects an empty line.
+
+```sh
+sed -n '1,20p' src/main.rs
+sed -n '/^\[dependencies\]/,/^$/p' Cargo.toml > out/deps
+grep 'run:' .github/workflows/ci.yml | sed 's/^ *- run: //'
+awk '/pub struct Report/,/^}/' src/bridge.rs
+awk '/^version = / {print $3}' Cargo.lock
+```
+
+For `sed`, one or two positive line numbers or one or two patterns can
+precede `p`. A single substitution can match a literal prefix after
+optional leading spaces. Only an empty flag field or `g` is supported.
+For `awk`, two patterns separated by a comma use the default print
+action. One pattern can guard a record or field print. Extra commands,
+general regular expressions and dynamic operands remain opaque.
+
+The IR keeps every argument in order. For the first example, the
+arguments are `[{"lit":"-n"},{"lit":"1,20p"},{"lit":"src/main.rs"}]`.
+The checker must account for reads of all file operands, pipeline data
+and separate redirects. Neither utility runs through `verish run`.
+
 ## Native operations
 
 | Input | Supported execution |
