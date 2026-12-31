@@ -70,6 +70,43 @@ With no checker installed beside the CLI, the runner measures frontend
 refusals and reports missing-checker responses separately. It publishes
 no proof percentage. An explicit invalid checker path is an error.
 
+## Checker controls
+
+With a checker installed, the runner first sends nine analysis-only records
+through `replay --strict`. A successful launch of `echo ready` alone cannot
+show that the checker enforces policy. The native executor also rejects
+some file operations independently. These controls compare the checker's
+own decisions on the same source under different policies.
+
+| Case | Input | Expected when supported |
+| --- | --- | --- |
+| echo | `echo ready` | PROVED under the readable policy |
+| read | `cat data` | PROVED with workspace reads, VIOLATION without them |
+| redirect | `echo ready > out/report` | VIOLATION until writes to `out` are allowed |
+| python | Python below | PROVED with workspace reads, VIOLATION when `data` is classified as secret |
+| embedded | Same Python inside `python3 -c` | Same decisions as standalone Python |
+
+```python
+lines = open("data").read().splitlines()
+print(lines[0])
+```
+
+The two Python forms exercise a read through a split, assignment and
+index operation on the way to standard output. The benchmark never opens
+`data` or writes `out/report` for these comparisons. The names are operands
+in the submitted programs.
+
+The echo control must succeed. For the other inputs, OPAQUE is reported
+as unresolved. A contradictory decision or a PROVED report missing the
+expected file in `reads` or `writes` stops the run. The comparison accepts
+absolute paths and paths relative to the working directory. The evidence
+directory's `controls/` subdirectory retains policies, inputs, responses
+and stderr for each attempted batch, including failed checks.
+
+These decisions appear in their own table. They contribute to neither
+coverage nor timing. The controls sample behavior and cannot establish
+that the supplied binary is a trusted build.
+
 ## Refusal observations
 
 [The test driver](../tests/redteam/refusals.py) compares the emitted
