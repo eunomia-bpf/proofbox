@@ -27,7 +27,16 @@ def auditedTheorems : List Name :=
   , `Verish.opaque_rejected
   , `Verish.compose_sound
   , `Verish.Sh.analyzeSh_sound
+  , `Verish.Sh.analyzeSh_safe
+  , `Verish.Sh.analyzeSh_stuck_rejected
+  , `Verish.Sh.analyzeSh_secret_stdout
   , `Verish.Py.analyzePy_sound
+  , `Verish.Py.analyzePy_safe
+  , `Verish.Py.analyzePy_stuck_rejected
+  , `Verish.Py.analyzePy_secret_flow
+  , `Verish.Py.analyzePy_secret_net
+  , `Verish.checkPolicy_secret_flow
+  , `Verish.checkPolicy_secret_net
   , `Verish.Py.analyzePy_opaque_rejected
   , `Verish.Sh.cmdSound_traceCovered
   , `Verish.Sh.resolveWord_sound ]

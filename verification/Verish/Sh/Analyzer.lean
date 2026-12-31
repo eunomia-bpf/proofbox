@@ -40,4 +40,27 @@ theorem analyzeSh_opaque (env : List (String × String)) (cwd : NormPath) (r : S
 theorem topSummary_checked_fails (P : Policy) : checkPolicy topSummary P = false :=
   opaque_rejected topSummary P (by simp [topSummary, EffectSummary.top])
 
+/-- A successful audit of a shell run: if the executable check passes and the
+concrete run produces `τ`, every event of `τ` satisfies the policy. -/
+theorem analyzeSh_safe (env : List (String × String)) (cwd : NormPath) (ast : ShAst)
+    (P : Policy) (τ : List OsEvent) (h : evalSh env cwd ast = some τ)
+    (hc : checkPolicy (analyzeSh env cwd ast) P = true) : TraceSafe τ P :=
+  checkPolicy_sound _ P τ hc (analyzeSh_sound env cwd ast τ h)
+
+/-- A stuck shell run produces `top`, so the check fails under every policy. -/
+theorem analyzeSh_stuck_rejected (env : List (String × String)) (cwd : NormPath)
+    (ast : ShAst) (P : Policy) (h : evalSh env cwd ast = none) :
+    checkPolicy (analyzeSh env cwd ast) P = false := by
+  unfold analyzeSh at *; rw [h]
+  exact opaque_rejected _ P rfl
+
+/-- If a flow into stdout from a secret path is covered, the policy must permit
+secret output. -/
+theorem analyzeSh_secret_stdout (env : List (String × String)) (cwd : NormPath)
+    (ast : ShAst) (P : Policy) (a dst : NormPath)
+    (hc : checkPolicy (analyzeSh env cwd ast) P = true)
+    (hm : EventMem (analyzeSh env cwd ast) (.flow a dst))
+    (hs : P.secretReads.Mem a) : P.allowSecretToStdout = true :=
+  checkPolicy_secret_flow _ P a dst hc hm hs
+
 end Verish.Sh

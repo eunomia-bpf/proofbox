@@ -49,4 +49,33 @@ theorem callPure_taint (cwd : NormPath) (env : PEnv) (args : List PyExpr)
   rw [h]
   exact ⟨_, rfl, rfl⟩
 
+/-- A successful audit of a Python run: if the executable check passes and
+the concrete run produces `τ`, every event of `τ` satisfies the policy. -/
+theorem analyzePy_safe (cwd : NormPath) (p : PyAst) (P : Policy) (τ : List OsEvent)
+    (h : runPy cwd p = some τ)
+    (hc : checkPolicy (analyzePy cwd p) P = true) : TraceSafe τ P :=
+  checkPolicy_sound _ P τ hc (analyzePy_sound cwd p τ h)
+
+/-- A stuck Python run is rejected by every policy. -/
+theorem analyzePy_stuck_rejected (cwd : NormPath) (p : PyAst) (P : Policy)
+    (h : runPy cwd p = none) : checkPolicy (analyzePy cwd p) P = false := by
+  rw [analyzePy_opaque cwd p h]
+  exact opaque_rejected _ P rfl
+
+/-- A secret flow from `a` to `dst` in an accepted summary requires
+`allow_secret_to_stdout`. -/
+theorem analyzePy_secret_flow (cwd : NormPath) (p : PyAst) (P : Policy)
+    (a dst : NormPath) (hc : checkPolicy (analyzePy cwd p) P = true)
+    (hm : EventMem (analyzePy cwd p) (.flow a dst))
+    (hs : P.secretReads.Mem a) : P.allowSecretToStdout = true :=
+  checkPolicy_secret_flow _ P a dst hc hm hs
+
+/-- A secret network flow from `a` in an accepted summary requires
+`allow_secret_to_net`. -/
+theorem analyzePy_secret_net (cwd : NormPath) (p : PyAst) (P : Policy)
+    (a : NormPath) (hst : String) (hc : checkPolicy (analyzePy cwd p) P = true)
+    (hm : EventMem (analyzePy cwd p) (.netFlow a hst))
+    (hs : P.secretReads.Mem a) : P.allowSecretToNet = true :=
+  checkPolicy_secret_net _ P a hst hc hm hs
+
 end Verish.Py
