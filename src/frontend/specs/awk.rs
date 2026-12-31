@@ -16,9 +16,32 @@ fn field(text: &str) -> bool {
     text.strip_prefix('$').is_some_and(decimal)
 }
 
+fn above(guard: &str, name: &str) -> bool {
+    matches!(guard.split_once('>'), Some((lhs, rhs)) if lhs.trim() == name && decimal(rhs.trim()))
+}
+
 fn filter(guard: &str) -> bool {
-    matches!(guard, "" | "NF")
-        || matches!(guard.split_once('>'), Some((lhs, rhs)) if lhs.trim() == "NR" && decimal(rhs.trim()))
+    matches!(guard, "" | "NF") || above(guard, "NR")
+}
+
+fn metrics(values: &str) -> bool {
+    let metric = |value: &str| matches!(value.trim(), "NF" | "NR" | "FNR" | "length");
+    match values.split_once(',') {
+        Some((a, b)) => metric(a) && metric(b),
+        None => metric(values),
+    }
+}
+
+fn print_action(guard: &str, action: &str) -> bool {
+    if !(filter(guard) || lines::pattern(guard) || above(guard, "length")) {
+        return false;
+    }
+    let Some(("print", values)) = action.split_once(char::is_whitespace) else {
+        return action == "print";
+    };
+    // A field can be printed for every record. Metric reports require
+    // an explicit selection and one or two complete metric names.
+    field(values.trim()) || (!guard.is_empty() && metrics(values))
 }
 
 fn aggregate(guard: &str, action: &str, result: &str) -> bool {
@@ -54,11 +77,7 @@ fn program(source: &str) -> bool {
         return false;
     };
     if rest.is_empty() {
-        let mut words = action.split_ascii_whitespace();
-        return (filter(guard) || lines::pattern(guard))
-            && words.next() == Some("print")
-            && words.next().is_none_or(field)
-            && words.next().is_none();
+        return print_action(guard, action);
     }
     let Some(("END", output, "")) = block(rest) else {
         return false;

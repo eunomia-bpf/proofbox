@@ -180,6 +180,66 @@ fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
 }
 
 #[test]
+fn line_metrics_preserve_programs_files_and_streams() -> Result<()> {
+    let f = Fixture::new()?;
+    let program = "length > 80 {print FNR, length}";
+    let tree = f.ast("sh", &format!("awk '{program}' a 'b c' >> out/wrap"))?;
+    assert_eq!(
+        tree,
+        json!({
+            "op":"simple", "cmd":{"lit":"awk"},
+            "args":[{"lit":program},{"lit":"a"},{"lit":"b c"}],
+            "redirects":[{"kind":"append","target":{"lit":"out/wrap"}}],
+            "env_assigns":[]
+        })
+    );
+    let pipe = f.ast("sh", "sed -n '/^#/p' README.md | awk 'NF {print NF}'")?;
+    assert_eq!(pipe["op"], "pipe");
+    assert_eq!(
+        pipe["left"]["args"],
+        json!([{"lit":"-n"},{"lit":"/^#/p"},{"lit":"README.md"}])
+    );
+    assert_eq!(pipe["right"]["args"], json!([{"lit":"NF {print NF}"}]));
+    for code in [
+        "awk 'length>0 {print NR,length}' data",
+        "awk 'NR > 2 {print\tFNR , NF}' data",
+        "awk '/^## / {print length}' data",
+        "awk '/^## Results/,/^## References/' data",
+        "sed -n '/^## Results/,/^## References/p' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn line_metrics_require_complete_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "awk 'length > limit {print FNR, length}' data",
+        "awk 'length >= 80 {print FNR, length}' data",
+        "awk 'length > 80x {print FNR, length}' data",
+        "awk 'length > 80 {print FNR,}' data",
+        "awk '{print FNR, length}' data",
+        "awk 'NF {print FNR length}' data",
+        "awk 'NF {print FNR, length, NF}' data",
+        "awk 'NF {print FNR, $1}' data",
+        "awk 'NF {print NF + 1}' data",
+        "awk 'NF {printNF}' data",
+        "awk 'NF {print NF} END {print NR}' data",
+        "awk 'NF {print NF}' n=1 data",
+        "awk '/^## .*/ {print NF}' data",
+        "sed -n '/^#/p;2p' data",
+        "sed -n '/^##/,/^##/p' -e '3p' data",
+        "sed 's/^# /title/' data",
+    ] {
+        let query = format!("{code} | wc -l > out/report");
+        assert_eq!(f.ast("sh", &query)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_require_one_complete_program() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
