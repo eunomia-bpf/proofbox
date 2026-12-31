@@ -1,0 +1,38 @@
+import Verish.Py.Ast
+
+/-!
+# Shell IR AST (matches the shared JSON IR contract)
+-/
+namespace Verish.Sh
+
+/-- A shell word: literal, variable, concatenation, or opaque. -/
+inductive Word : Type where
+  | lit : String → Word
+  | var : String → Word
+  | concat : List Word → Word
+  | opaqueWord : String → Word
+  deriving Repr, Inhabited
+
+inductive RedirKind : Type where
+  | inRedir : RedirKind
+  | outRedir : RedirKind
+  | append : RedirKind
+  deriving Repr, Inhabited, DecidableEq
+
+structure Redir where
+  kind : RedirKind
+  target : Word
+  deriving Repr, Inhabited
+
+inductive ShAst : Type where
+  | simple : Word → List Word → List Redir → List (String × Word) → Option Verish.Py.PyAst → ShAst
+  | pipe : ShAst → ShAst → ShAst
+  | seq : ShAst → ShAst → ShAst
+  | and : ShAst → ShAst → ShAst
+  | or : ShAst → ShAst → ShAst
+  | forIn : String → List Word → ShAst → ShAst
+  | ifElse : ShAst → ShAst → ShAst → ShAst
+  | opaque : String → ShAst
+  deriving Repr, Inhabited
+
+end Verish.Sh
