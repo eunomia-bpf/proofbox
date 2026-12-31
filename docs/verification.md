@@ -46,7 +46,7 @@ and additional reports. Four records compare standalone Python with
 the same source inside `python3 -c`. The CSV report reads `data`, selects
 the count column, sorts it numerically and prints JSON.
 
-Six more Python reports use the same four comparisons each. The
+Seven more Python reports use the same four comparisons each. The
 first places the read in the third print argument.
 
 ```python
@@ -97,6 +97,12 @@ from collections import Counter
 print(Counter(open("data").read().lower().split()).most_common(5))
 ```
 
+The first line of a file opened in a `with` block also depends on `data`.
+
+```python
+with open("data") as f: print(f.readline())
+```
+
 Each form must report the read when proved and reject the flow to stdout
 when `data` is classified as secret.
 
@@ -110,12 +116,25 @@ print(open("data", "rb").read() == open("reference", "rb").read())
 A proof must report reads of both `data` and `reference`. When `data`
 is secret, printing the comparison result must be refused in either order.
 
-Three policies exercise each redirected report.
+Three policies exercise each report that writes a file.
 
 ```sh
 sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report
 python3 -m json.tool data > out/report
 git log --first-parent --format='%h %cs %s' > out/report
+```
+
+The same policies cover a standalone JSON write and an embedded append.
+
+```python
+import json
+rows = json.load(open("data"))
+with open("out/report", "w") as f: json.dump(rows, f, indent=2)
+```
+
+```sh
+python3 -c 'text = open("data").read()
+with open("out/report", "a") as f: f.write(text)'
 ```
 
 With read and write permission, a proved report must include the read

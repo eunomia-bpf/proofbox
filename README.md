@@ -57,16 +57,11 @@ to supply a file or `replay records.jsonl` to check a batch without running it.
 ## Measurements
 
 The [benchmark](docs/benchmarks.md) replays 1,044 inputs under three policies.
-The frontend parsed **850 of 1,044** inputs per policy, including 499 shell,
-237 Python and 114 mixed inputs. It refused 194 locally. The
+The frontend parsed **855 of 1,044** inputs per policy, including 501 shell,
+240 Python and 114 mixed inputs. It refused 189 locally. The
 [measured run](docs/results.md) had no checker installed, so all 3,132
 decisions were `OPAQUE`. Proof coverage and successful checked execution
 latency remain unmeasured.
-
-In a [separate comparison](docs/results.md#awk-field-reports) against
-`29a1e42`, paired awk sums and literal field comparisons raised the shell
-parse count from 499 to 501 of 654 inputs per policy. The frontend parsed
-845 of 1,044 inputs overall in that build.
 
 ## References
 
