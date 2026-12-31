@@ -61,13 +61,13 @@ that needed a checker still returned OPAQUE.
 
 | Added reports | Shell | Python | Mixed |
 | --- | ---: | ---: | ---: |
-| Git metadata and index filters | 5 | 0 | 0 |
+| [Git metadata and index filters](../benchmarks/measurements/2026-12-31-git.json) | 5 | 0 | 0 |
 | [sed and awk line selections](../benchmarks/measurements/2026-12-31-ranges.json) | 8 | 0 | 0 |
-| JSON formatter invoked with `-m` | 6 | 0 | 0 |
+| [JSON formatter invoked with `-m`](../benchmarks/measurements/2026-12-31-json-tool.json) | 6 | 0 | 0 |
 | [Line counts and predicates](../benchmarks/measurements/2026-12-31-lines.json) | 0 | 12 | 0 |
 | [TOML and text searches](../benchmarks/measurements/2026-12-31-manifests.json) | 0 | 6 | 0 |
-| Data reductions | 0 | 6 | 0 |
-| JSON projections | 0 | 4 | 0 |
+| [Data reductions](../benchmarks/measurements/2026-12-31-reductions.json) | 0 | 6 | 0 |
+| [JSON projections](../benchmarks/measurements/2026-12-31-projections.json) | 0 | 4 | 0 |
 | CSV and TSV readers | 0 | 3 | 1 |
 
 The JSON formatter inputs belong to the shell trace file. Categories
