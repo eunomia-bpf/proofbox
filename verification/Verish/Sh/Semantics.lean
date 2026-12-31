@@ -151,6 +151,12 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
     match args with
     | "-m" :: "json.tool" :: files => files.map (fun a => .read (joinPath cwd a))
     | _ => []
+  | "c_filter" =>
+    -- The project's own ProofCert-verified filter utility
+    -- (`tools/c-filter/verification/Cfilter/FilterProof.lean`): it filters a
+    -- line stream by a prefix byte, reading the file operands (or stdin) and
+    -- emitting filtered lines on stdout (flow added by `simpleEvents`).
+    files.map (fun a => .read (joinPath cwd a))
   | _ => []
 
 /-- stdout pseudo-path for content emitted by a command. -/
