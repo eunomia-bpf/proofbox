@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from controls import CASES
+from check_reports import QUERY, check_reports
+from controls import CASES, POLICIES
 from report import control_table
 from run_benchmark import ROOT, checker_controls
 
@@ -72,6 +73,33 @@ class Controls(unittest.TestCase):
                 self.assertEqual((directory / f"{name}.reports.stderr").read_bytes(), b"")
                 reports = (directory / f"{name}.reports.jsonl").read_text().splitlines()
                 self.assertEqual([json.loads(r)["verdict"] for r in reports], list(cases.values()))
+
+    def test_combined_reports_are_separate_from_measurement(self):
+        def replay(cli, checker, live, policy, path, size, dest):
+            self.assertTrue(live)
+            records = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(len(records), size)
+            rules, expected = POLICIES[policy.stem]
+            self.assertEqual(policy.read_text(), rules)
+            rows = [report(verdict, reads=["data"], writes=["out/report"])
+                    for verdict in expected.values()]
+            if policy.stem in ("readable", "classified"):
+                self.assertEqual(records[len(rows):], [
+                    {"kind": "py", "source": QUERY},
+                    {"kind": "sh", "source": f"python3 -c '{QUERY}'"},
+                ])
+                rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
+            self.assertEqual(len(rows), size)
+            return rows, {}, {}, 0
+
+        with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
+            results = check_reports("verish", "checker", Path(tmp))
+            self.assertEqual(sum(map(len, results.values())), 13)
+            self.assertEqual(results["readable"]["csv"], "PROVED")
+            self.assertEqual(results["classified"]["csv"], "VIOLATION")
+            self.assertEqual(results["classified"]["embedded-csv"], "OPAQUE")
+        self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
+        self.assertNotIn("csv", CASES)
 
     def test_unconditional_approval_stops_the_run(self):
         approved = report("PROVED", reads=["data"], writes=["out/report"])

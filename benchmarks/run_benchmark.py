@@ -88,24 +88,24 @@ def replay_batch(cli, checker, live, policy, path, size, dest):
     return rows, counts, reasons, elapsed
 
 
-def checker_controls(cli, checker, evidence):
+def checker_controls(cli, checker, evidence, *, cases=controls.CASES, policies=controls.POLICIES):
     directory = evidence / "controls"
     directory.mkdir()
     results = {}
-    for name, (rules, expected) in controls.POLICIES.items():
+    for name, (rules, expected) in policies.items():
         policy = directory / f"{name}.yaml"
         policy.write_text(rules)
         path = directory / f"{name}.inputs.jsonl"
-        cases = [controls.CASES[key] for key in expected]
         path.write_text("".join(
-            json.dumps(dict(kind=case.kind, source=case.source)) + "\n" for case in cases
+            json.dumps(dict(kind=cases[key].kind, source=cases[key].source)) + "\n"
+            for key in expected
         ))
         dest = directory / f"{name}.reports.jsonl"
-        rows, _, _, _ = replay_batch(cli, checker, True, policy, path, len(cases), dest)
+        rows, _, _, _ = replay_batch(cli, checker, True, policy, path, len(expected), dest)
         results[name] = {}
         for key, row in zip(expected, rows, strict=True):
             try:
-                controls.CASES[key].validate(row, expected[key], ROOT)
+                cases[key].validate(row, expected[key], ROOT)
             except ValueError as exc:
                 raise ValueError(f"checker control {name}/{key}: {exc} (see {dest})") from exc
             results[name][key] = row["verdict"]

@@ -29,3 +29,9 @@ jobs:
       - name: Build proofs and checker
         if: hashFiles('verification/lean-toolchain') != ''
         run: python3 tests/checks/check_proofs.py verification
+      - name: Check report effects through the Rust CLI
+        if: hashFiles('verification/lean-toolchain') != ''
+        run: |
+          cargo build --locked
+          python3 benchmarks/check_reports.py --verish target/debug/verish \
+            --checker verification/.lake/build/bin/verish-check
