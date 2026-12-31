@@ -106,6 +106,21 @@ end Verish.Sh
 
 namespace Verish.Sh
 
+/-- Taint flows across a command boundary: each path read in the first trace
+becomes a flow to each path written in the second trace. -/
+def crossFlows (t1 t2 : List OsEvent) : List OsEvent :=
+  let reads := t1.filterMap fun ev => match ev with
+    | .read p => some p
+    | _ => none
+  let writes := t2.filterMap fun ev => match ev with
+    | .write p => some p
+    | _ => none
+  reads.flatMap fun src => writes.map fun dst => OsEvent.flow src dst
+
+/-- Concatenate two consecutive traces, adding cross-boundary flows. -/
+def joinTraces (t1 t2 : List OsEvent) : List OsEvent :=
+  t1 ++ t2 ++ crossFlows t1 t2
+
 /-- Concrete word evaluation over a string environment, resolving redirects. -/
 def evalSh (env : List (String × String)) (cwd : NormPath) :
     ShAst → Option (List OsEvent)
@@ -123,7 +138,7 @@ def evalSh (env : List (String × String)) (cwd : NormPath) :
     | _, _, _, _, _ => none
   | .pipe l r | .seq l r | .and l r | .or l r =>
     match evalSh env cwd l, evalSh env cwd r with
-    | some t1, some t2 => some (t1 ++ t2)
+    | some t1, some t2 => some (joinTraces t1 t2)
     | _, _ => none
   | .forIn _ items body =>
     items.mapM (evalWord env) |>.bind fun _ =>
