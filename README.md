@@ -38,8 +38,7 @@ target/debug/verish run --policy "$sample/policy.yaml" \
 ```
 
 `check` emits a JSON report. `run` requires `PROVED` and a supported native
-plan. `VIOLATION` and `OPAQUE` stop execution. Use `--file script.py --lang py`
-to supply a file or `replay records.jsonl` to check a batch without running it.
+plan. `VIOLATION` and `OPAQUE` stop execution.
 
 ### Inspect CSV and TSV reports
 
@@ -52,6 +51,9 @@ The [CSV frontend](docs/architecture.md#csv-and-tsv-reports) retains the
 file read for analysis. Native execution remains disabled for these reports.
 The [CSV replay](docs/results.md#csv-and-tsv-replay) parsed 384 of 538
 inputs per policy, four more than the reference build measured below.
+
+Use `--file script.py --lang py`
+to supply a file or `replay records.jsonl` to check a batch without running it.
 
 ## Measurements
 
