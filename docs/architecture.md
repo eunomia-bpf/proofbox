@@ -36,6 +36,31 @@ and a few pure calls. It rejects general attribute access, reflection,
 dynamic code, unknown calls and unsupported control flow. Source inputs
 are limited to 64 KiB each. The parsers also bound tokens and nesting.
 
+### Python text and JSON reports
+
+The same parser handles standalone Python and literal `python3 -c` scripts.
+It accepts reports such as
+
+```python
+from pathlib import Path
+import json
+
+print(Path("README.md").read_text().splitlines()[0])
+body = open("notes.txt").read()
+print(len(body.split()))
+print(json.load(open("data.json"))["items"][0]["name"])
+```
+
+`splitlines()` takes no arguments. `split()` also accepts one nonempty
+literal string separator. Indexing requires a string or nonnegative
+integer literal. Slices and computed keys remain opaque. `json.load`
+requires a direct `open` with default mode, `"r"` or `"rb"`.
+
+These operations use [`call_pure`](ir-schema.md#python) to keep input
+effects visible to the checker. The frontend neither opens the named
+files nor evaluates the report. Native Python remains limited to a
+single literal print.
+
 ### Git and awk reports
 
 Both parsers require literal arguments and preserve their order in the

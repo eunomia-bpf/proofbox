@@ -72,6 +72,31 @@ another type is given.
 | `stdout`, `call_pure` | `val`, or `args` array |
 | `opaque` | numeric `line` and string `reason` |
 
+`call_pure` represents a transformation with no additional effects of
+its own. Its arguments can have effects. For example, the expression
+`open("data").read().splitlines()[0]` produces
+
+```json
+{
+  "e": "call_pure",
+  "args": [
+    {
+      "e": "call_pure",
+      "args": [{"e": "open", "path": {"e": "lit_str", "v": "data"}, "mode": "r"}]
+    },
+    {"e": "lit_other"}
+  ]
+}
+```
+
+The first argument is the receiver for a split or an index operation.
+A separator or index follows it. For `json.load(open(...))`, the single
+argument is the open expression. The checker must retain the effects
+of evaluating every argument and propagate their combined taint to the
+result, or return OPAQUE. The operation name and numeric index value
+are absent from this representation, so the result has no known
+concrete value.
+
 ## Report
 
 The verdict is `PROVED`, `VIOLATION` or `OPAQUE`. All fields below are
