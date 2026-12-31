@@ -1215,7 +1215,7 @@ fn final_file_context_preserves_handle_effects() -> Result<()> {
     let rows = json!({"e":"var","name":"rows"});
     for (context, expected) in [
         (r#"open("data") as f: print(f.readline())"#, read.clone()),
-        (r#"open("data","r") as src: print(src.read())"#, read),
+        (r#"open("data","r") as src: print(src.readline())"#, read),
         (
             r#"open("data","a") as log: log.write("done\n")"#,
             write(json!({"e":"lit_str","v":"done\n"})),
@@ -1257,19 +1257,20 @@ fn final_file_context_preserves_handle_effects() -> Result<()> {
 fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
     let f = Fixture::new()?;
     for context in [
-        r#"open(path) as f: print(f.read())"#,
-        r#"open("data", **options) as f: print(f.read())"#,
-        r#"open("data").read() as f: print(f.read())"#,
+        r#"open(path) as f: print(f.readline())"#,
+        r#"open("data", **options) as f: print(f.readline())"#,
+        r#"open("data").read() as f: print(f.readline())"#,
         r#"open("data"): print(f.read())"#,
-        r#"open("data") as print: print(print.read())"#,
+        r#"open("data") as print: print(print.readline())"#,
         r#"open("data") as f, open("other") as g: print(f.read())"#,
-        r#"open("data") as f: print(f.read()); print("done")"#,
-        r#"open("data") as f: print(f.read())
+        r#"open("data") as f: print(f.readline()); print("done")"#,
+        r#"open("data") as f: print(f.readline())
 print(f)"#,
-        r#"open("data") as f: print(g.read())"#,
-        r#"open("data") as f: print(f.read(1))"#,
+        r#"open("data") as f: print(g.readline())"#,
+        r#"open("data") as f: print(f.read())"#,
+        r#"open("data") as f: print(f.readline(1))"#,
         r#"open("data") as f: print(f.readline(),file=other)"#,
-        r#"open("data","w") as f: print(f.read())"#,
+        r#"open("data","w") as f: print(f.readline())"#,
         r#"open("data") as f: f.write(text)"#,
         r#"open("data","wb") as f: f.write(text)"#,
         r#"open("data","w") as f: f.write(f)"#,

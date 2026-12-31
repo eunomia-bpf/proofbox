@@ -134,8 +134,8 @@ pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
         let [read] = call.args.as_slice() else {
             bail!("expected a single printed read")
         };
-        let Some(source) = receiver(read, "read").or_else(|| receiver(read, "readline")) else {
-            bail!("expected a complete read or first line")
+        let Some(source) = receiver(read, "readline") else {
+            bail!("expected a first-line read")
         };
         ensure!(
             name(&call.func)? == "print" && call.keywords.is_empty() && name(source)? == handle,
