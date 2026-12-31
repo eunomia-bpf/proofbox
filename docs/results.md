@@ -4,7 +4,7 @@
 bubblewrap 0.12.0, strace 6.13.
 See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).
 
-CLI SHA-256 `3b1483ea7797bb44729fcdaa8ea382dae8fb8e26f90b24faaca45909aa728056`
+CLI SHA-256 `43222c29ca9fc71aa40a7b04a777eb2ef2a70812230bf9e5a9ca9d9437dcf8a9`
 
 ## Replay
 
@@ -17,33 +17,33 @@ are unavailable for all three policies.
 
 | Policy | Category | Inputs | Frontend OPAQUE | Missing checker |
 | --- | --- | ---: | ---: | ---: |
-| readonly | sh | 372 | 157 | 215 |
+| readonly | sh | 372 | 90 | 282 |
 | readonly | py | 119 | 81 | 38 |
 | readonly | mixed | 47 | 20 | 27 |
-| workspace-write | sh | 372 | 157 | 215 |
+| workspace-write | sh | 372 | 90 | 282 |
 | workspace-write | py | 119 | 81 | 38 |
 | workspace-write | mixed | 47 | 20 | 27 |
-| no-net-no-secrets | sh | 372 | 157 | 215 |
+| no-net-no-secrets | sh | 372 | 90 | 282 |
 | no-net-no-secrets | py | 119 | 81 | 38 |
 | no-net-no-secrets | mixed | 47 | 20 | 27 |
 
 ## Most frequent OPAQUE reasons
 
-Up to ten exact reasons across all policies (774 decisions).
+Up to ten exact reasons across all policies (573 decisions).
 Each input contributes once per policy. Missing checker errors are excluded.
 
 | Reason | Count |
 | --- | ---: |
-| unsupported git subcommand or flags | 171 |
 | unsupported command | 120 |
-| unsupported awk program or flags | 90 |
 | unsupported Python expression | 75 |
 | unsupported Python method | 57 |
+| unsupported git subcommand or flags | 45 |
 | embedded Python: unsupported module | 45 |
 | unsupported module | 39 |
 | expected simple Python name | 33 |
 | unsupported expansion | 30 |
 | expected inline Python | 27 |
+| unsupported Python call | 21 |
 
 ## Refusal observations
 
@@ -61,10 +61,10 @@ Successful executions printed the same line. Times include process startup.
 
 | Execution | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: |
-| native | 2.033 | 2.851 |
-| bwrap | 6.755 | 10.426 |
-| strace | 8.456 | 12.429 |
+| native | 1.835 | 2.097 |
+| bwrap | 5.289 | 6.930 |
+| strace | 7.149 | 8.510 |
 
 Successful `verish run` latency is unavailable. A separate missing-checker
-refusal took 2.386 ms at p50 and 3.578 ms at p95.
+refusal took 1.996 ms at p50 and 3.468 ms at p95.
 That measurement includes no workload execution.
