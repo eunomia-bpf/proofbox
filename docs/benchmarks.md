@@ -51,8 +51,14 @@ All 1,614 reports for the original inputs matched the earlier run.
 The new inputs include 43 shell commands starting with `jq` that the
 frontend refused as unsupported commands. Of the 90 added mixed inputs,
 51 stopped at an unsupported Python call. For example, the inventory
-prints a label and a count together. The grammar accepts a single value
-for `print`. Per-file reports repeat this pattern.
+prints a label and a count together. At that revision, `print` accepted a
+single value. Per-file reports repeat this pattern.
+
+The [later replay](results.md#replay) used the same inputs, policy files
+and dependency lockfile. Shell line reports added 49 parses per policy.
+Python report support added another 103, including 35 standalone and 68
+embedded programs. All 1,614 responses for the original inputs remained
+byte-identical. The counts below refer to the earlier, smaller corpus.
 
 ## Frontend comparison on the original 538 inputs
 
