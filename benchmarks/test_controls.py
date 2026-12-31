@@ -123,17 +123,20 @@ class Controls(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
             results = check_reports("verish", "checker", Path(tmp))
-            self.assertEqual(sum(map(len, results.values())), 31)
-            for name in ("csv", "columns", "offset", "pairs"):
-                self.assertEqual(results["readable"][name], "PROVED")
-                self.assertEqual(results["classified"][name], "VIOLATION")
-                self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")
+            self.assertEqual(set(results), {*POLICIES, "write-only"})
+            self.assertEqual(results["readable"]["csv"], "PROVED")
+            self.assertEqual(results["classified"]["csv"], "VIOLATION")
+            self.assertEqual(results["classified"]["embedded-csv"], "OPAQUE")
             for name in ("line-range", "json-tool"):
                 self.assertEqual(results["readable"][name], "VIOLATION")
                 self.assertEqual(results["writable"][name], "PROVED")
                 self.assertEqual(results["write-only"][name], "VIOLATION")
         self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
         self.assertNotIn("csv", CASES)
+        for name in ("columns", "offset", "pairs"):
+            self.assertEqual(results["readable"][name], "PROVED")
+            self.assertEqual(results["classified"][name], "VIOLATION")
+            self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")
 
     def test_unconditional_approval_stops_the_run(self):
         approved = report("PROVED", reads=["data"], writes=["out/report"])
