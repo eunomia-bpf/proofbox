@@ -1,3 +1,5 @@
+use super::lines;
+
 // Parse a single record action and, for aggregates, one final print.
 // No options precede the program, so every subsequent word is an input.
 fn block(source: &str) -> Option<(&str, &str, &str)> {
@@ -44,12 +46,16 @@ fn program(source: &str) -> bool {
     {
         return false;
     }
+    // Two patterns alone select a range with the default print action.
+    if lines::range(source) {
+        return true;
+    }
     let Some((guard, action, rest)) = block(source) else {
         return false;
     };
     if rest.is_empty() {
         let mut words = action.split_ascii_whitespace();
-        return filter(guard)
+        return (filter(guard) || lines::pattern(guard))
             && words.next() == Some("print")
             && words.next().is_none_or(field)
             && words.next().is_none();

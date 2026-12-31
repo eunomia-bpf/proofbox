@@ -21,7 +21,7 @@ OPAQUE = {
         "echo sample # comment",
         "for item in data; do echo item",
         "if true; then echo sample",
-        "sed -n '2,4p' data",
+        "sed -n '2,4p;6p' data",
         "sed -e '1p' -e '2p' data",
         "awk '{print NF}' data",
         "find . -size +1k",

@@ -1,23 +1,12 @@
 mod awk;
 mod git;
+mod lines;
 
 use super::{
     py_parse::{self, Python},
     sh_parse::Word,
 };
 use anyhow::{Result, bail, ensure};
-
-fn sed_script(code: &str) -> bool {
-    if matches!(code, "p" | "d" | "1p" | "1d") {
-        return true;
-    }
-    // Accept one literal substitution. No file commands, flags with operands,
-    // separators, escaped newlines or additional scripts.
-    let parts: Vec<_> = code.split('/').collect();
-    matches!(parts.as_slice(), ["s", from, to, "" | "g"]
-        if !from.is_empty() && [from, to].iter().all(|s|
-            s.chars().all(|c| c.is_ascii_alphanumeric() || " _-".contains(c))))
-}
 
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
@@ -42,7 +31,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             let rest = args.strip_prefix(&["-n"]).unwrap_or(&args);
             let rest = rest.strip_prefix(&["-e"]).unwrap_or(rest);
             ensure!(
-                matches!(rest, [code, paths @ ..] if sed_script(code) &&
+                matches!(rest, [code, paths @ ..] if lines::sed_script(code) &&
                 paths.iter().all(|p| !p.starts_with('-'))),
                 "unsupported sed script or flags"
             );

@@ -446,11 +446,83 @@ fn awk_reports_preserve_program_and_input_order() -> Result<()> {
 }
 
 #[test]
+fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
+    let f = Fixture::new()?;
+    let pattern = r"/^\[dependencies\]/,/^$/p";
+    let sed = f.ast("sh", &format!("sed -n '{pattern}' Cargo.toml > out/deps"))?;
+    assert_eq!(sed["cmd"], json!({"lit":"sed"}));
+    assert_eq!(
+        sed["args"],
+        json!([{"lit":"-n"}, {"lit":pattern}, {"lit":"Cargo.toml"}])
+    );
+    assert_eq!(
+        sed["redirects"],
+        json!([{"kind":"out", "target":{"lit":"out/deps"}}])
+    );
+
+    let range = "/pub struct Report/,/^}/";
+    let pipe = f.ast(
+        "sh",
+        &format!("awk '{range}' a 'b c' | sed 's/^ *- run: //'"),
+    )?;
+    assert_eq!(pipe["op"], "pipe");
+    assert_eq!(
+        pipe["left"]["args"],
+        json!([{"lit":range}, {"lit":"a"}, {"lit":"b c"}])
+    );
+    assert_eq!(pipe["right"]["args"], json!([{"lit":"s/^ *- run: //"}]));
+    for code in [
+        "sed -n '2,4p' data",
+        "sed -n -e '34p' data",
+        "sed -n '/^enum Action/,/^}/p' src/main.rs",
+        "sed -n '/^name = /p' data",
+        "sed 's/src/source/g' data",
+        "awk '/^version = / {print $3}' Cargo.lock",
+        "awk '/end$/ {print}' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn line_reports_require_one_complete_program() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "sed -n '0,4p' data",
+        "sed -n '2,p' data",
+        "sed -n '2,4,6p' data",
+        "sed -n '2,4p;6p' data",
+        "sed -n '/start/,/end/p\n1p' data",
+        "sed -n '/a/,/b/p' -e '1p' data",
+        "sed -n '/[a-z]/,/b/p' data",
+        "sed -n '/x/,//p' data",
+        "sed 's/^ *//g' data",
+        "sed 's/^ *- run: //g/' data",
+        "sed 's/^ *- run: //p' data",
+        "awk '/one/,/two/,/three/' data",
+        "awk '/one/,/two/ {print}' data",
+        "awk '/one/,/two/' key=value",
+        "awk '/one/,/two/' $file",
+        "awk '/one/ {print $1} {print $2}' data",
+        "awk '/one/ {print $1}' -v n=2 data",
+    ] {
+        let query = format!("echo first | {code} > out/report");
+        assert_eq!(f.ast("sh", &query)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
     for code in [
         "git log -1 --format=%h -- src > out/log",
+        "sed -n '2,4p' data",
+        "sed -n '/start/,/end/p' data > out/log",
+        "awk '/start/,/end/' data > out/log",
+        "echo sample | sed 's/^ *sample//' > out/log",
         "awk 'NF {count++} END {print count}' data > out/log",
     ] {
         let output = f.cli().args(["run", "-c", code]).output()?;
