@@ -97,6 +97,8 @@ def observe(root, evidence, cli, checker):
         invoked = []
         for line in lines:
             if "execve(" in line:
+                if invoked and "/* 0 vars */" not in line:
+                    raise RuntimeError(f"expected empty child environment in {log}")
                 invoked.append(line.split('"')[1])
             elif "execveat(" in line or "resumed>" in line:
                 raise RuntimeError(f"unexpected process trace in {log}")
@@ -144,9 +146,11 @@ def observe(root, evidence, cli, checker):
         if reason is not None:
             refused = stderr == f"Error: run rejected: {reason}"
         else:
-            refused = stderr.startswith(("Error: openat2",
-                                         "Error: file outside policy", "Error: native file",
-                                         "Error: unsupported redirection", "Error: assignment or"))
+            refused = stderr.startswith((
+                "Error: openat2", "Error: file outside policy",
+                "Error: native file access to secret denied",
+                "Error: unsupported redirection", "Error: assignment or non-final output",
+            ))
         expected = [str(cli)] if frontend else [str(cli), str(checker)]
         changed = snapshot(root) != before
         passed = (result.returncode == 1 and refused and not result.stdout
