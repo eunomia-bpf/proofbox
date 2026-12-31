@@ -1,0 +1,98 @@
+"""Render a benchmark evidence bundle as Markdown."""
+
+from collections import Counter
+
+
+def cell(value):
+    return value.replace("|", "&#124;").replace("\n", " ")
+
+
+def coverage(rows, live):
+    lines = ["## Replay", ""]
+    if live:
+        lines += [
+            "Each percentage uses every record in its category under that policy.",
+            "",
+            "| Policy | Category | Inputs | PROVED | VIOLATION | OPAQUE | PROVED % |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    else:
+        lines += [
+            "**Proof coverage unavailable.** No checker was installed. The CLI returned",
+            "OPAQUE for every input. The table separates frontend refusals from",
+            "requests that reached the missing checker. Proof and violation counts",
+            "are unavailable for all three policies.",
+            "",
+            "| Policy | Category | Inputs | Frontend OPAQUE | Missing checker |",
+            "| --- | --- | ---: | ---: | ---: |",
+        ]
+    reasons = Counter()
+    for row in rows:
+        counts, size = Counter(row["counts"]), row["size"]
+        reasons.update(row["reasons"])
+        cells = [row["policy"], row["category"], size]
+        if live:
+            cells += [counts["PROVED"], counts["VIOLATION"], counts["OPAQUE"],
+                      f'{100 * counts["PROVED"] / size:.2f}%']
+        else:
+            cells += [counts["OPAQUE"], counts["unavailable"]]
+        lines.append("| " + " | ".join(map(str, cells)) + " |")
+
+    lines += [
+        "", "## Most frequent OPAQUE reasons", "",
+        f"Up to ten exact reasons across all policies ({sum(reasons.values())} decisions).",
+        "Each input contributes once per policy. Missing checker errors are excluded.",
+        "", "| Reason | Count |", "| --- | ---: |",
+    ]
+    for reason, count in reasons.most_common(10):
+        lines.append(f"| {cell(reason)} | {count} |")
+    return lines
+
+
+def markdown(data):
+    live = bool(data["checker"])
+    obs, latency = data["observations"], data["latency"]
+    lines = [
+        "# Benchmark results", "",
+        f'{data["date"]} UTC on {data["host"]}, Python {data["python"]},',
+        f'{data["bwrap"]}, {data["strace"]}.',
+        "See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).",
+        "",
+        f'CLI SHA-256 `{data["cli"]}`', "",
+    ]
+    if live:
+        lines += [f'Checker SHA-256 `{data["checker"]}`', ""]
+    lines += coverage(data["replay"], live)
+    lines += [
+        "", "## Refusal observations", "",
+        f'**{obs["passed"]}/{obs["total"]} ({100 * obs["passed"] / obs["total"]:.2f}%)**'
+        " benign negative cases were refused with no observed workload",
+        "exec, stdout or change in the test directory snapshot.",
+        f'The positive process control used {obs["control"]}.',
+    ]
+    if live:
+        lines.append(f'This includes {obs["guarded"]} policy and executor cases.')
+    else:
+        lines += [
+            "Only unsupported syntax was measured. Cases requiring a successful",
+            "checked run were skipped. The separate protocol fixture is excluded.",
+        ]
+    lines += [
+        "", "## Wall-clock latency", "",
+        f'{latency["warmups"]} warmups and {latency["repetitions"]} measured launches per available command.',
+        "Successful executions printed the same line. Times include process startup.",
+        "", "| Execution | p50 (ms) | p95 (ms) |", "| --- | ---: | ---: |",
+    ]
+    for name, stats in latency["milliseconds"].items():
+        if name != "verish refusal":
+            lines.append(f'| {name} | {stats["50"]:.3f} | {stats["95"]:.3f} |')
+    for name, reason in latency["unavailable"].items():
+        lines += ["", f"{name} unavailable. {cell(reason)}"]
+    if not live:
+        stats = latency["milliseconds"]["verish refusal"]
+        lines += [
+            "", "Successful `verish run` latency is unavailable. A separate missing-checker",
+            f'refusal took {stats["50"]:.3f} ms at p50 and {stats["95"]:.3f} ms at p95.',
+            "That measurement includes no workload execution.",
+        ]
+    return "\n".join(lines) + "\n"
