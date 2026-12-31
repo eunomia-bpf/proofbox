@@ -61,6 +61,30 @@ effects visible to the checker. The frontend neither opens the named
 files nor evaluates the report. Native Python remains limited to a
 single literal print.
 
+### Python line counts and predicates
+
+The frontend recognizes a single synchronous generator in these reports.
+
+```python
+lines = open("README.md").read().splitlines()
+print(sum(bool(line.strip()) for line in lines))
+print(sum(1 for line in open("README.md") if "verish" in line))
+print(all(line.strip() for line in lines))
+print(any("Linux" in line for line in lines))
+```
+
+The source can be a name, a direct text `open` in default or `"r"` mode,
+or a supported `splitlines()` call. The predicate must be `item.strip()`
+or a literal string tested with `in item`, using the generator's own
+item. The parser accepts either predicate in `all`, `any` or
+`sum(bool(...))`. A count of ones can have one such filter or none.
+
+Nested generators, other body calls, references to other variables in
+the predicate and extra arguments are opaque. Assignments and generator
+targets cannot rebind `sum`, `bool`, `all` or `any`. These restrictions
+let the checker track a single input dependency for the whole reduction.
+There is no native lowering for these reports.
+
 ### Git and awk reports
 
 Both parsers require literal arguments and preserve their order in the

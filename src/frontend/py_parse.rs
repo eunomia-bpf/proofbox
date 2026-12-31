@@ -6,6 +6,8 @@ use rustpython_parser::{
 };
 use serde::Serialize;
 
+mod lines;
+
 #[derive(Serialize)]
 pub struct Python {
     pub stmts: Vec<Statement>,
@@ -110,22 +112,23 @@ fn name(expr: &Expr) -> Result<&str> {
     bail!("expected simple Python name")
 }
 
+fn binding(target: &Expr) -> Result<&str> {
+    const RESERVED: &[&str] = &[
+        "open", "print", "Path", "os", "json", "len", "str", "sum", "all", "any", "bool",
+    ];
+    let var = name(target)?;
+    ensure!(!RESERVED.contains(&var), "rebinding a reserved name");
+    Ok(var)
+}
+
 fn statement(stmt: &Stmt) -> Result<Statement> {
     match stmt {
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
             };
-            let var = name(target)?;
-            ensure!(
-                !matches!(
-                    var,
-                    "open" | "print" | "Path" | "os" | "json" | "len" | "str"
-                ),
-                "rebinding a reserved name"
-            );
             Ok(Statement::Assign {
-                var: var.to_owned(),
+                var: binding(target)?.to_owned(),
                 expr: value(&s.value)?,
             })
         }
@@ -212,6 +215,9 @@ fn value(expr: &Expr) -> Result<Value> {
                 ("len" | "str", [v]) => Ok(Value::CallPure {
                     args: vec![value(v)?],
                 }),
+                (op @ ("sum" | "all" | "any"), [Expr::GeneratorExp(generator)]) => {
+                    lines::reduction(op, generator)
+                }
                 _ => bail!("unsupported Python call"),
             }
         }

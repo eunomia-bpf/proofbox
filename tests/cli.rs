@@ -570,6 +570,11 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
     f.peer(&report("PROVED").to_string(), 0)?;
     for (kind, code) in [
         ("py", "print('first second'.split()[0])"),
+        ("py", "print(sum(1 for x in open('data')))"),
+        (
+            "sh",
+            r#"python3 -c 'print(all(x.strip() for x in open("data")))' > out/log"#,
+        ),
         (
             "sh",
             r#"python3 -c 'print("first".splitlines())' > out/log"#,
@@ -584,5 +589,99 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         assert!(out.stdout.is_empty());
         assert!(!f.0.path().join("out/log").exists());
     }
+    Ok(())
+}
+
+#[test]
+fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
+    let f = Fixture::new()?;
+    let code =
+        r#"lines = open("data").read().splitlines(); print(sum(bool(x.strip()) for x in lines))"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        ast,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    let file = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
+    assert_eq!(
+        ast["stmts"],
+        json!([
+            {"op":"assign","var":"lines","expr":{"e":"call_pure","args":[file]}},
+            {"op":"expr","expr":{"e":"stdout","val":{
+                "e":"call_pure","args":[{"e":"var","name":"lines"}]
+            }}}
+        ])
+    );
+    for expr in [
+        "sum(1 for row in open('data'))",
+        "sum(1 for row in open('data', 'r') if '*' in row)",
+        "sum(1 for row in open('data') if row.strip())",
+        "sum(bool('ok' in row) for row in open('data'))",
+        "all(row.strip() for row in open('data'))",
+        "any('ok' in row for row in open('data'))",
+    ] {
+        let tree = f.ast("py", expr)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"call_pure","args":[file]}),
+            "{expr}"
+        );
+    }
+    let env = f.ast(
+        "py",
+        "import os\nprint(any(x.strip() for x in os.getenv('LABELS').splitlines()))",
+    )?;
+    assert_eq!(
+        env["stmts"][1]["expr"]["val"],
+        json!({"e":"call_pure","args":[{"e":"call_pure","args":[
+            {"e":"env_read","key":{"e":"lit_str","v":"LABELS"}}
+        ]}]})
+    );
+    Ok(())
+}
+
+#[test]
+fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "sum(1 for x in lines if key in x)",
+        "sum(1 for x in lines if 'ok' in x in lines)",
+        "sum(1 for x in lines if x.strip() if x.strip())",
+        "sum(1 for x in lines if print(x))",
+        "sum(1 for x in lines for y in other)",
+        "sum(1 async for x in lines)",
+        "sum(1 for x, y in lines)",
+        "sum(2 for x in lines)",
+        "sum((1 for x in lines), 1)",
+        "sum(bool(x.strip()) for x in lines if x.strip())",
+        "sum(bool(x.strip(), y) for x in lines)",
+        "sum(bool(y.strip()) for x in lines)",
+        "sum(bool(bool.strip()) for bool in lines)",
+        "any(x.strip(y) for x in lines)",
+        "all(x.strip(chars=y) for x in lines)",
+        "all(x.strip() for x in unknown())",
+        "all(x.strip() for x in data.splitlines(True))",
+        "any(x.strip() for x in open('data', 'a'))",
+        "any(x.strip() for x in open('data').read())",
+        "any(x.strip() for x in open('data', 'rb'))",
+        "any(x.strip() for x in open(path, mode='r'))",
+    ] {
+        let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
+        let stmts = &ast["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
+        assert_eq!(stmts[0]["line"], 2, "{expr}");
+        assert!(stmts.get(1).is_none());
+    }
+    for name in ["sum", "all", "any", "bool"] {
+        let ast = f.ast("py", &format!("{name} = len"))?;
+        assert_eq!(ast["stmts"][0]["op"], "opaque", "{name}");
+    }
+    assert_eq!(
+        f.ast(
+            "sh",
+            "python3 -c 'print(sum(1 for x in lines if y.strip()))'"
+        )?["op"],
+        "opaque"
+    );
     Ok(())
 }
