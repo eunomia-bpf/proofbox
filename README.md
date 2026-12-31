@@ -53,7 +53,7 @@ tools remain analysis-only.
 The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
 With Python text and JSON reports included, the frontend now parses
 380 inputs per policy, up from 347. It rejects the other 158. The
-[baseline run](docs/results.md) had no checker installed, so all inputs
+[latest run](docs/results.md) had no checker installed, so all inputs
 returned `OPAQUE`. Proof coverage and successful checked execution
 latency remain unmeasured.
 
