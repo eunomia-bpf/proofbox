@@ -504,6 +504,118 @@ fn python_text_reports_retain_receiver_effects() -> Result<()> {
 }
 
 #[test]
+fn csv_reports_keep_the_file_and_row_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let import = json!({"op":"import","module":"csv","names":[]});
+    for reduction in [
+        r#"sum(int(r["n"]) for r in rows)"#,
+        r#"max(rows, key=lambda row: int(row["n"]))"#,
+    ] {
+        let source = format!(
+            r#"import csv; rows = csv.DictReader(open("data", "r"), delimiter="\t"); print({reduction})"#
+        );
+        let py = f.ast("py", &source)?;
+        assert_eq!(
+            py["stmts"],
+            json!([
+                import,
+                {"op":"assign","var":"rows","expr":{"e":"call_pure","args":[
+                    file, {"e":"lit_str","v":"\t"}
+                ]}},
+                {"op":"expr","expr":{"e":"stdout","val":{
+                    "e":"call_pure","args":[{"e":"var","name":"rows"}]
+                }}}
+            ])
+        );
+        let sh = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
+        assert_eq!(sh["embedded_py"], py);
+        assert_eq!(sh["redirects"][0]["target"], json!({"lit":"out/log"}));
+    }
+    for reader in ["reader", "DictReader"] {
+        let source = format!("import csv; print(list(csv.{reader}(open('data')))[0])");
+        let py = f.ast("py", &source)?;
+        let read = json!({"e":"call_pure","args":[file]});
+        let list = json!({"e":"call_pure","args":[read]});
+        assert_eq!(
+            py["stmts"][1]["expr"]["val"],
+            json!({"e":"call_pure","args":[list,{"e":"lit_other"}]})
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn csv_reports_reject_other_inputs_and_callbacks() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "import csv as tables",
+        "import csv, json",
+        "csv.reader(source)",
+        "csv.reader(open('data').read())",
+        "csv.reader(open('data','rb'))",
+        "csv.DictReader(open('data','w'))",
+        "csv.DictReader(open('data'), fields)",
+        "csv.reader(open('data'), delimiter=sep)",
+        "csv.reader(open('data'), delimiter='')",
+        "csv.reader(open('data'), delimiter='::')",
+        "csv.reader(open('data'), **options)",
+        "csv.reader(open('data'), delimiter=',', strict=True)",
+        "list(csv.reader(open('data')), extra)",
+        "sum(int(r['n']) for r in rows if flag)",
+        "sum(int(r['n']) for r in rows for s in items)",
+        "sum(int(other['n']) for r in rows)",
+        "sum(int(r[key]) for r in rows)",
+        "sum(int(r['n'], base) for r in rows)",
+        "sum(int(int['n']) for int in rows)",
+        "max(rows, key=lambda r: int(other['n']))",
+        "max(rows, key=lambda r: int(r[key]))",
+        "max(rows, key=lambda r: convert(r['n']))",
+        "max(rows, key=lambda int: int(int['n']))",
+        "max(rows, key=lambda r=other: int(r['n']))",
+        "max(rows, key=lambda r, *args: int(r['n']))",
+        "max(rows, key=lambda r, *, x=other: int(r['n']))",
+        "max(rows, key=lambda r: int(r['n']), default=other)",
+        "csv = other",
+        "list = other",
+        "int = other",
+        "sum = other",
+        "max = other",
+    ] {
+        let py = f.ast("py", &format!("import csv\n{expr}"))?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2, "{expr}");
+        assert!(py["stmts"].get(1).is_none());
+    }
+    let sh = f.ast(
+        "sh",
+        "python3 -c 'import csv; csv.reader(source)' > out/log",
+    )?;
+    assert_eq!(sh["op"], "opaque");
+    Ok(())
+}
+
+#[test]
+fn csv_reports_stop_before_native_output() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let source = r#"import csv; print(list(csv.reader(open("data"))))"#;
+    let shell = format!("python3 -c '{source}' > out/log");
+    assert_eq!(f.ast("sh", &shell)?["op"], "simple");
+    for (kind, code) in [("py", source), ("sh", shell.as_str())] {
+        let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr)?.trim(),
+            "Error: unsupported native Python statement"
+        );
+        assert!(out.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn python_json_reports_match_embedded_queries() -> Result<()> {
     let f = Fixture::new()?;
     let code = r#"import json; print(json.load(open("data", "rb"))["items"][0]["name"])"#;

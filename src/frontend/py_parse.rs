@@ -6,8 +6,6 @@ use rustpython_parser::{
 };
 use serde::Serialize;
 
-mod csv;
-
 #[derive(Serialize)]
 pub struct Python {
     pub stmts: Vec<Statement>,
@@ -116,6 +114,16 @@ fn name(expr: &Expr) -> Result<&str> {
 
 fn statement(stmt: &Stmt) -> Result<Statement> {
     match stmt {
+        Stmt::Import(s)
+            if let [module] = s.names.as_slice()
+                && module.name.as_str() == "csv"
+                && module.asname.is_none() =>
+        {
+            Ok(Statement::Import {
+                module: module.name.to_string(),
+                names: vec![],
+            })
+        }
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
@@ -141,7 +149,7 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
                 bail!("multiple imports")
             };
             ensure!(
-                alias.asname.is_none() && matches!(alias.name.as_str(), "csv" | "json" | "os"),
+                alias.asname.is_none() && matches!(alias.name.as_str(), "json" | "os"),
                 "unsupported module"
             );
             Ok(Statement::Import {
@@ -162,6 +170,8 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
         _ => bail!("unsupported Python statement"),
     }
 }
+
+mod csv;
 
 fn value(expr: &Expr) -> Result<Value> {
     match expr {
