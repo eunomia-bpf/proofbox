@@ -152,7 +152,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     // comprehension targets and selector parameters.
     const RESERVED: &[&str] = &[
         "Path", "all", "any", "bool", "float", "int", "len", "list", "map", "max", "open", "print",
-        "sorted", "str", "sum",
+        "set", "sorted", "str", "sum",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -284,7 +284,7 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
         ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
             args: vec![value(v)?],
         }),
-        (op @ ("sum" | "all" | "any"), [Expr::GeneratorExp(generator)], []) => {
+        (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
         }
         ("map", [callback, input], []) => reductions::mapped(callback, input),
@@ -439,6 +439,9 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         ensure!(call.keywords.is_empty(), "unsupported method receiver");
         if name(&call.func)? == "open" && method == "read" && args.is_empty() {
             return value(&attr.value);
+        }
+        if method == "readline" && args.is_empty() {
+            return read_open(&attr.value, &["r"]);
         }
         let [path] = call.args.as_slice() else {
             bail!("unsupported path")

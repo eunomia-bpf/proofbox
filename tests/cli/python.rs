@@ -792,3 +792,97 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn json_field_reductions_preserve_the_assigned_input() -> Result<()> {
+    let f = Fixture::new()?;
+    let rows = json!({"e":"call_pure","args":[{"e":"var","name":"rows"}]});
+    for (query, expected) in [
+        (
+            r#"len(set(r["source"] for r in rows))"#,
+            json!({"e":"call_pure","args":[rows]}),
+        ),
+        (r#"sum("\n" in row["source"] for row in rows)"#, rows),
+    ] {
+        let source =
+            format!(r#"import json; rows = map(json.loads, open("data")); print({query})"#);
+        let tree = f.ast("py", &source)?;
+        assert_eq!(
+            tree["stmts"][1],
+            json!({"op":"assign","var":"rows","expr":{
+                "e":"call_pure","args":[{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}]
+            }})
+        );
+        assert_eq!(
+            tree["stmts"][2]["expr"],
+            json!({"e":"stdout","val":expected})
+        );
+        let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/log"))?;
+        assert_eq!(shell["embedded_py"], tree);
+        assert_eq!(
+            shell["redirects"],
+            json!([{"kind":"append","target":{"lit":"out/log"}}])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn first_record_decoding_retains_the_file_read() -> Result<()> {
+    let f = Fixture::new()?;
+    for file in [r#"open("data")"#, r#"open("data", "r")"#] {
+        let source = format!(r#"import json; print(json.loads({file}.readline())["source"])"#);
+        let tree = f.ast("py", &source)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"],
+            json!({"e":"stdout","val":{"e":"call_pure","args":[
+                {"e":"call_pure","args":[{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}]},
+                {"e":"lit_str","v":"source"}
+            ]}})
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{source}' > out/log"))?["embedded_py"],
+            tree
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "set = rows",
+        "set(rows)",
+        "set(row[key] for row in rows)",
+        "set(row[0] for row in rows)",
+        r#"set(other["x"] for row in rows)"#,
+        r#"set(row["x"] for row in rows if flag)"#,
+        r#"set(row["x"] for row in rows for key in keys)"#,
+        r#"set(set["x"] for set in rows)"#,
+        r#"set(row["x"] for row in load())"#,
+        r#"sum(key in row["x"] for row in rows)"#,
+        r#"sum("a" in other["x"] for row in rows)"#,
+        r#"sum("a" in row[key] for row in rows)"#,
+        r#"sum("a" in row["x"] in more for row in rows)"#,
+        r#"sum("a" not in row["x"] for row in rows)"#,
+        r#"sum("a" in row["x"] for row in rows if flag)"#,
+        r#"open("data", "rb").readline()"#,
+        r#"open("data", "w").readline()"#,
+        r#"open("data").readline(1)"#,
+        r#"open("data").readline(size=1)"#,
+        "stream.readline()",
+    ] {
+        let source = format!("rows = open(\"data\")\n{expr}");
+        let tree = f.ast("py", &source)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{source}' > out/log"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}

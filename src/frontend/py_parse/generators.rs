@@ -12,6 +12,13 @@ pub(super) fn reduction(op: &str, generator: &ast::ExprGeneratorExp) -> Result<V
     let item = name(&clause.target)?;
     let elt = generator.elt.as_ref();
     let supported = match (op, elt, clause.ifs.as_slice()) {
+        ("set", field, []) => return field_reduction(field, item, &clause.iter),
+        ("sum", Expr::Compare(cmp), []) => {
+            let Some(field) = membership_target(cmp) else {
+                bail!("expected literal field membership")
+            };
+            return field_reduction(field, item, &clause.iter);
+        }
         ("all" | "any", test, []) => predicate(test, item),
         ("sum", Expr::Call(call), []) if name(&call.func)? == "bool" => {
             call.keywords.is_empty()
@@ -31,6 +38,42 @@ pub(super) fn reduction(op: &str, generator: &ast::ExprGeneratorExp) -> Result<V
     Ok(Value::CallPure {
         args: vec![lines(&clause.iter)?],
     })
+}
+
+fn field_reduction(field: &Expr, item: &str, rows: &Expr) -> Result<Value> {
+    ensure!(
+        name(string_field_owner(field)?)? == item,
+        "expected a literal string field of the local row"
+    );
+    Ok(Value::CallPure {
+        args: vec![Value::Var {
+            name: name(rows)?.to_owned(),
+        }],
+    })
+}
+
+fn string_field_owner(expr: &Expr) -> Result<&Expr> {
+    match expr {
+        Expr::Subscript(field)
+            if let Expr::Constant(key) = field.slice.as_ref()
+                && matches!(key.value, Constant::Str(_)) =>
+        {
+            Ok(&field.value)
+        }
+        _ => bail!("unsupported projection body"),
+    }
+}
+
+fn membership_target(cmp: &ast::ExprCompare) -> Option<&Expr> {
+    match cmp.comparators.as_slice() {
+        [target]
+            if cmp.ops == [ast::CmpOp::In]
+                && matches!(cmp.left.as_ref(), Expr::Constant(c) if matches!(c.value, Constant::Str(_))) =>
+        {
+            Some(target)
+        }
+        _ => None,
+    }
 }
 
 fn lines(expr: &Expr) -> Result<Value> {
@@ -54,9 +97,7 @@ fn predicate(expr: &Expr, item: &str) -> bool {
                     if attr.attr.as_str() == "strip" && name(&attr.value).ok() == Some(item))
         }
         Expr::Compare(cmp) => {
-            matches!(cmp.left.as_ref(), Expr::Constant(c) if matches!(c.value, Constant::Str(_)))
-                && cmp.ops == [ast::CmpOp::In]
-                && matches!(cmp.comparators.as_slice(), [target] if name(target).ok() == Some(item))
+            membership_target(cmp).and_then(|target| name(target).ok()) == Some(item)
         }
         _ => false,
     }
@@ -74,12 +115,6 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
     );
     let item = name(&clause.target)?;
     let subject = match list.elt.as_ref() {
-        Expr::Subscript(field)
-            if let Expr::Constant(key) = field.slice.as_ref()
-                && matches!(key.value, Constant::Str(_)) =>
-        {
-            field.value.as_ref()
-        }
         Expr::Call(call)
             if let Expr::Attribute(attr) = call.func.as_ref()
                 && name(&attr.value)? == "json"
@@ -89,7 +124,7 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
         {
             line
         }
-        _ => bail!("unsupported projection body"),
+        expr => string_field_owner(expr)?,
     };
     ensure!(name(subject)? == item, "expected the local projection item");
     let input = value(&clause.iter)?;
