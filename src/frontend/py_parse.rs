@@ -116,14 +116,11 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
             };
+            const RESERVED: &[&str] = &[
+                "open", "print", "Path", "os", "json", "tomllib", "re", "len", "str", "sorted",
+            ];
             let var = name(target)?;
-            ensure!(
-                !matches!(
-                    var,
-                    "open" | "print" | "Path" | "os" | "json" | "len" | "str"
-                ),
-                "rebinding a reserved name"
-            );
+            ensure!(!RESERVED.contains(&var), "rebinding a reserved name");
             Ok(Statement::Assign {
                 var: var.to_owned(),
                 expr: value(&s.value)?,
@@ -137,7 +134,8 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
                 bail!("multiple imports")
             };
             ensure!(
-                alias.asname.is_none() && matches!(alias.name.as_str(), "json" | "os"),
+                alias.asname.is_none()
+                    && matches!(alias.name.as_str(), "json" | "os" | "tomllib" | "re"),
                 "unsupported module"
             );
             Ok(Statement::Import {
@@ -209,7 +207,7 @@ fn value(expr: &Expr) -> Result<Value> {
                         mode: v,
                     })
                 }
-                ("len" | "str", [v]) => Ok(Value::CallPure {
+                ("len" | "str" | "sorted", [v]) => Ok(Value::CallPure {
                     args: vec![value(v)?],
                 }),
                 _ => bail!("unsupported Python call"),
@@ -221,6 +219,44 @@ fn value(expr: &Expr) -> Result<Value> {
 
 fn boxed(expr: &Expr) -> Result<Box<Value>> {
     Ok(Box::new(value(expr)?))
+}
+
+fn report_text(expr: &Expr) -> Result<Value> {
+    // Lowering erases .read() and the distinction between text and bytes.
+    let method = if let Expr::Call(call) = expr
+        && let Expr::Attribute(attr) = call.func.as_ref()
+    {
+        Some(attr.attr.as_str())
+    } else {
+        None
+    };
+    let input = value(expr)?;
+    match (&input, method) {
+        (Value::LitStr { .. } | Value::Var { .. }, None)
+        | (Value::EnvRead { .. }, Some("getenv"))
+        | (Value::PathRead { .. }, Some("read_text")) => Ok(input),
+        (Value::Open { mode, .. }, Some("read")) if mode == "r" => Ok(input),
+        _ => bail!("expected a text input"),
+    }
+}
+
+fn findall(pattern: &Expr, text: &Expr, flags: &[Expr]) -> Result<Value> {
+    let pattern = value(pattern)?;
+    ensure!(
+        matches!(pattern, Value::LitStr { .. }),
+        "expected a literal pattern"
+    );
+    let mut args = vec![pattern, report_text(text)?];
+    match flags {
+        [] => (),
+        [Expr::Attribute(flag)]
+            if name(&flag.value)? == "re" && matches!(flag.attr.as_str(), "M" | "MULTILINE") =>
+        {
+            args.push(Value::LitOther);
+        }
+        _ => bail!("unsupported search flags"),
+    }
+    Ok(Value::CallPure { args })
 }
 
 fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
@@ -265,14 +301,21 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
     }
     match (name(&attr.value)?, method, args) {
         ("os", "getenv", [key]) => Ok(Value::EnvRead { key: boxed(key)? }),
-        ("json", "load", [arg @ Expr::Call(file)]) if name(&file.func)? == "open" => {
+        (module @ ("json" | "tomllib"), "load", [arg @ Expr::Call(file)])
+            if name(&file.func)? == "open" =>
+        {
             let input = value(arg)?;
             ensure!(
-                matches!(&input, Value::Open { mode, .. } if matches!(mode.as_str(), "r" | "rb")),
-                "expected read-only JSON input"
+                matches!(&input, Value::Open { mode, .. }
+                    if mode == "rb" || (module == "json" && mode == "r")),
+                "unsupported {module}.load input mode"
             );
             Ok(Value::CallPure { args: vec![input] })
         }
+        ("tomllib", "loads", [text]) => Ok(Value::CallPure {
+            args: vec![report_text(text)?],
+        }),
+        ("re", "findall", [pattern, text, flags @ ..]) => findall(pattern, text, flags),
         ("json", "loads" | "dumps", [v]) => Ok(Value::CallPure {
             args: vec![value(v)?],
         }),

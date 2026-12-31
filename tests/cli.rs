@@ -466,6 +466,155 @@ fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
 }
 
 #[test]
+fn python_manifest_queries_preserve_the_source_and_mode() -> Result<()> {
+    let f = Fixture::new()?;
+    let code =
+        r#"import tomllib; print(sorted(tomllib.load(open("Cargo.toml","rb"))["dependencies"]))"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        ast,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    let file = json!({"e":"open","mode":"rb","path":{"e":"lit_str","v":"Cargo.toml"}});
+    let load = json!({"e":"call_pure","args":[file]});
+    let index = json!({"e":"call_pure","args":[load,{"e":"lit_str","v":"dependencies"}]});
+    assert_eq!(
+        ast["stmts"],
+        json!([
+            {"op":"import","module":"tomllib","names":[]},
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"call_pure","args":[index]}}}
+        ])
+    );
+
+    let tree = f.ast(
+        "py",
+        "import tomllib\ndata = tomllib.loads(open('manifest').read())\nprint(data['package'])",
+    )?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({
+            "op":"assign","var":"data","expr":{"e":"call_pure","args":[
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"manifest"}}
+            ]}
+        })
+    );
+    assert_eq!(
+        tree["stmts"][2]["expr"]["val"]["args"][0],
+        json!({"e":"var","name":"data"})
+    );
+    Ok(())
+}
+
+#[test]
+fn python_search_queries_retain_text_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let code = r#"import re; print(re.findall(r"^fn (\w+)", open("src","r").read(), re.M))"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        ast,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    assert_eq!(
+        ast["stmts"][0],
+        json!({"op":"import","module":"re","names":[]})
+    );
+    assert_eq!(
+        ast["stmts"][1]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"lit_str","v":r"^fn (\w+)"},
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"src"}},
+            {"e":"lit_other"}
+        ]})
+    );
+    for (source, input) in [
+        ("'sample'", json!({"e":"lit_str","v":"sample"})),
+        ("body", json!({"e":"var","name":"body"})),
+        (
+            "Path('data').read_text()",
+            json!({"e":"path_read","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            "os.getenv('LABELS')",
+            json!({"e":"env_read","key":{"e":"lit_str","v":"LABELS"}}),
+        ),
+    ] {
+        let query = format!(
+            "import re; import os; from pathlib import Path; print(re.findall('a', {source}))"
+        );
+        let tree = f.ast("py", &query)?;
+        assert_eq!(
+            tree["stmts"][3]["expr"]["val"]["args"],
+            json!([{"e":"lit_str","v":"a"},input])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_report_limits_reject_the_whole_script() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "import tomllib as config",
+        "from re import findall",
+        "tomllib = data",
+        "re = data",
+        "sorted = data",
+        "tomllib.load(stream)",
+        "tomllib.load(open('file'))",
+        "tomllib.load(open('file', 'wb'))",
+        "tomllib.load(open('file', 'rb'), parse_float=convert)",
+        "tomllib.loads(open('file'))",
+        "tomllib.loads(open('file', 'rb').read())",
+        "tomllib.loads(open('file', 'w').read())",
+        "tomllib.loads(Path('file').read_bytes())",
+        "sorted(data, key=str)",
+        "sorted(data, other)",
+        "re.findall(pattern, body)",
+        "re.findall('a', unknown())",
+        "re.findall('a', body, flags=re.M)",
+        "re.findall('a', body, flags)",
+        "re.findall('a', body, other.M)",
+        "re.findall('a', body, re.I)",
+        "re.findall('a', body, re.M, re.M)",
+        "print(re.M)",
+    ] {
+        let tree = f.ast("py", &format!("import re; import tomllib\n{code}"))?;
+        let stmts = &tree["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{code}");
+        assert_eq!(stmts[0]["line"], 2);
+        assert!(stmts.get(1).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn python_library_reports_stop_before_native_output() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [
+        r#"import tomllib; print(tomllib.load(open("file","rb")))"#,
+        r#"import re; print(re.findall("a","data",re.MULTILINE))"#,
+    ] {
+        let shell = format!("python3 -c '{code}' > out/log");
+        assert_eq!(f.ast("sh", &shell)?["op"], "simple");
+        for (kind, source) in [("py", code), ("sh", shell.as_str())] {
+            let output = f
+                .cli()
+                .args(["run", "--lang", kind, "-c", source])
+                .output()?;
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(
+                String::from_utf8(output.stderr)?.trim(),
+                "Error: unsupported native Python statement"
+            );
+            assert!(output.stdout.is_empty());
+            assert!(!f.0.path().join("out/log").exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn python_text_reports_retain_receiver_effects() -> Result<()> {
     let f = Fixture::new()?;
     let ast = f.ast(
