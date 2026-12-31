@@ -39,13 +39,15 @@ class Controls(unittest.TestCase):
             CASES["echo"].validate(report("OPAQUE"), "PROVED", ROOT)
 
     def test_redirected_reports_need_both_operands(self):
-        for case in REDIRECTED.values():
+        for name, case in REDIRECTED.items():
             with self.subTest(source=case.source):
-                with self.assertRaisesRegex(ValueError, "missing reads entry for data"):
+                operand = ".git" if name == "history" else "data"
+                self.assertEqual(case.read, operand)
+                with self.assertRaisesRegex(ValueError, "missing reads entry"):
                     case.validate(report("PROVED", writes=["out/report"]), "PROVED", ROOT)
                 with self.assertRaisesRegex(ValueError, "missing writes entry for out/report"):
-                    case.validate(report("PROVED", reads=["data"]), "PROVED", ROOT)
-                case.validate(report("PROVED", reads=["data"], writes=[str(ROOT / "out/report")]),
+                    case.validate(report("PROVED", reads=[operand]), "PROVED", ROOT)
+                case.validate(report("PROVED", reads=[operand], writes=[str(ROOT / "out/report")]),
                               "PROVED", ROOT)
                 case.validate(report("OPAQUE"), "PROVED", ROOT)
                 case.validate(report("OPAQUE"), "VIOLATION", ROOT)
@@ -109,18 +111,18 @@ class Controls(unittest.TestCase):
                     {"kind": "sh", "source": case.source} for case in REDIRECTED.values()
                 ])
                 verdict = "PROVED" if policy.stem == "writable" else "VIOLATION"
-                rows.extend(report(verdict, reads=["data"], writes=["out/report"])
-                            for _ in REDIRECTED)
+                rows.extend(report(verdict, reads=[case.read], writes=["out/report"])
+                            for case in REDIRECTED.values())
             self.assertEqual(len(rows), size)
             return rows, {}, {}, 0
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
             results = check_reports("verish", "checker", Path(tmp))
-            self.assertEqual(sum(map(len, results.values())), 19)
+            self.assertEqual(set(results), {*POLICIES, "write-only"})
             self.assertEqual(results["readable"]["csv"], "PROVED")
             self.assertEqual(results["classified"]["csv"], "VIOLATION")
             self.assertEqual(results["classified"]["embedded-csv"], "OPAQUE")
-            for name in ("line-range", "json-tool"):
+            for name in ("line-range", "json-tool", "history"):
                 self.assertEqual(results["readable"][name], "VIOLATION")
                 self.assertEqual(results["writable"][name], "PROVED")
                 self.assertEqual(results["write-only"][name], "VIOLATION")

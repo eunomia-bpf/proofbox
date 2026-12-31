@@ -19,6 +19,8 @@ REDIRECTED = {
                           read="data", write="out/report"),
     "json-tool": Control("sh", "python3 -m json.tool data > out/report",
                          read="data", write="out/report"),
+    "history": Control("sh", "git log --first-parent --format='%h %cs %s' > out/report",
+                       read=".git", write="out/report"),
 }
 
 
