@@ -153,24 +153,41 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
 def stdoutPath : NormPath := ["__stdout__"]
 
 /-- Events of a simple command including redirects. -/
+def devNull : NormPath := ["dev", "null"]
+
+/-- Is this redirection the null device (safe discard)? -/
+def isNullTarget (r : RedirKind × String) : Bool :=
+  (r.1 == .outRedir || r.1 == .append || r.1 == .errOut || r.1 == .errAppend)
+    && r.2 == "/dev/null"
+
 def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
     (redirs : List (RedirKind × String)) : List OsEvent :=
   let base :=
     (redirs.flatMap fun r =>
       match r.1 with
       | .inRedir => [.read (joinPath cwd r.2)]
-      | .outRedir => [.write (joinPath cwd r.2)]
-      | .append => [.write (joinPath cwd r.2)]) ++ cmdEvents cwd cmd args
+      | .outRedir =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .append =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .errOut =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .errAppend =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .errMerge => []) ++ cmdEvents cwd cmd args
   let reads := (base.filterMap fun ev => match ev with
     | .read p => some p
     | _ => none)
   let outTargets : List NormPath :=
-    match (redirs.filterMap fun r => match r.1 with
-      | .outRedir => some (joinPath cwd r.2)
-      | .append => some (joinPath cwd r.2)
-      | .inRedir => none) with
-    | [] => [stdoutPath]
-    | ts => ts
+    let outs := redirs.filterMap fun r => match r.1 with
+      | .outRedir => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+      | .append => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+      | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+      | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+      | .inRedir => none
+      | .errMerge => some stdoutPath
+    if outs.isEmpty && !(redirs.any (fun r => r.1 == .outRedir || r.1 == .append))
+    then [stdoutPath] else outs
   let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
   base ++ flows
 
@@ -178,9 +195,12 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
 def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     (evs : List OsEvent) : List OsEvent :=
   let outs := redirs.filterMap fun r => match r.1 with
-    | .outRedir => some (joinPath cwd r.2)
-    | .append => some (joinPath cwd r.2)
+    | .outRedir => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .append => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .inRedir => none
+    | .errMerge => some stdoutPath
   let flows := evs.filterMap fun ev => match ev with
     | .flow src dst =>
       if dst == stdoutPath then some (src, outs) else none
@@ -215,9 +235,11 @@ end Verish.Sh
 
 namespace Verish.Sh
 
-/-- Concrete word evaluation over a string environment, resolving redirects. -/
-def evalSh (env : List (String × String)) (cwd : NormPath) :
-    ShAst → Option (List OsEvent)
+/-- Concrete evaluation carrying the working directory across commands:
+`cd DIR` updates it, sequential/pipe/and/or threads the left result into
+the right, and a loop threads each iteration's cwd. -/
+def evalShCwd (env : List (String × String)) (cwd : NormPath) :
+    ShAst → Option (NormPath × List OsEvent)
   | .opaque _ => none
   | .simple cmd args redirs envs emb =>
     match envs.mapM (fun kv => match evalWord env kv.2 with
@@ -229,29 +251,46 @@ def evalSh (env : List (String × String)) (cwd : NormPath) :
         redirs.mapM (fun r => match evalWord env' r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
-        match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
-        | some pe => some (simpleEvents cwd c as rs ++ pe)
-        | none => none
+        if c == "cd" then
+          match as with
+          | [d] =>
+            if d.isEmpty then none
+            else some (joinPath cwd d, [])
+          | _ => none
+        else
+          match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
+          | some pe => some (cwd, simpleEvents cwd c as rs ++ pe)
+          | none => none
       | _, _, _, _ => none
   | .pipe l r | .seq l r | .and l r | .or l r =>
-    match evalSh env cwd l, evalSh env cwd r with
-    | some t1, some t2 => some (joinTraces t1 t2)
-    | _, _ => none
+    match evalShCwd env cwd l with
+    | none => none
+    | some (c1, t1) =>
+      match evalShCwd env c1 r with
+      | none => none
+      | some (c2, t2) => some (c2, joinTraces t1 t2)
   | .forIn v items body =>
-    let rec go (is : List Word) (acc : List OsEvent) : Option (List OsEvent) :=
+    let rec go (is : List Word) (cur : NormPath) (acc : List OsEvent) :
+        Option (NormPath × List OsEvent) :=
       match is with
-      | [] => some acc
+      | [] => some (cur, acc)
       | w :: ws =>
         match evalWord env w with
         | none => none
         | some val =>
-          match evalSh ((v, val) :: env.filter (fun kv => kv.1 != v)) cwd body with
-          | some t => go ws (acc ++ t)
+          match evalShCwd ((v, val) :: env.filter (fun kv => kv.1 != v)) cur body with
+          | some (c', t) => go ws c' (acc ++ t)
           | none => none
-    go items []
+    go items cwd []
   | .ifElse _ t e =>
-    match evalSh env cwd t, evalSh env cwd e with
-    | some tt, some te => some (tt ++ te)
+    match evalShCwd env cwd t, evalShCwd env cwd e with
+    | some (ct, tt), some (ce, te) =>
+      if ct == ce then some (ct, tt ++ te) else none
     | _, _ => none
+
+/-- Concrete word evaluation over a string environment, resolving redirects. -/
+def evalSh (env : List (String × String)) (cwd : NormPath) (ast : ShAst) :
+    Option (List OsEvent) :=
+  (evalShCwd env cwd ast).map (fun p => p.2)
 
 end Verish.Sh

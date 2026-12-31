@@ -85,6 +85,9 @@ partial def parseWord : Json → Option Sh.Word
 def parseRedirKind : String → Sh.RedirKind
   | "in" => .inRedir
   | "append" => .append
+  | "err_out" => .errOut
+  | "err_append" => .errAppend
+  | "err_merge" => .errMerge
   | _ => .outRedir
 
 /-- Parse embedded Python statements. -/
