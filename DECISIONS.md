@@ -1,5 +1,7 @@
 # Design decisions
 
+See [docs/REQUIREMENTS_ALLOWLIST.md](docs/REQUIREMENTS_ALLOWLIST.md) for the explicit allowlist and verbatim record of project requirements.
+
 ## 2026-12-31 — Check the plan before executing it
 
 The parser produces a typed program. The checker receives that program and
