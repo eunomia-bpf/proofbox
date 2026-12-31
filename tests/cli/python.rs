@@ -1295,3 +1295,70 @@ print(f)"#,
     }
     Ok(())
 }
+
+#[test]
+fn file_metadata_reports_retain_each_read_in_order() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |path: &str| json!({"e":"path_read","path":{"e":"lit_str","v":path}});
+    for (expr, expected) in [
+        (r#"os.path.getsize("data")"#, read("data")),
+        (
+            r#"Path("reference").samefile("data")"#,
+            json!({"e":"call_pure","args":[read("reference"),read("data")]}),
+        ),
+        (
+            r#"Path("data").samefile("data")"#,
+            json!({"e":"call_pure","args":[read("data"),read("data")]}),
+        ),
+    ] {
+        let code = format!("import os\nfrom pathlib import Path\nresult = {expr}\nprint(result)");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][2],
+            json!({"op":"assign","var":"result","expr":expected})
+        );
+        assert_eq!(
+            tree["stmts"][3]["expr"],
+            json!({"e":"stdout","val":{"e":"var","name":"result"}})
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn file_metadata_reports_require_fixed_receivers_and_literal_paths() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        r#"other.path.getsize("data")"#,
+        r#"os.other.getsize("data")"#,
+        r#"os.path.getsize(filename="data")"#,
+        r#"os.path.getsize("data", "other")"#,
+        "os.path.getsize(3)",
+        "os.path.getsize(path)",
+        r#"os.path.getsize("")"#,
+        r#"os.path.getsize("data\x00")"#,
+        r#"Path(path).samefile("data")"#,
+        r#"Path("data").samefile(other)"#,
+        r#"Path("data").samefile(other_path="other")"#,
+        r#"Path("data").samefile("other", "extra")"#,
+        r#"Path("data", options=True).samefile("other")"#,
+        r#"other("data").samefile("other")"#,
+        r#"Path("data").resolve()"#,
+    ] {
+        let code = format!("import os\nfrom pathlib import Path\nprint({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"][0]["line"], 3, "{expr}");
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}

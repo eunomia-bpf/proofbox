@@ -40,6 +40,8 @@ print(Counter(open("data").read().lower().split()).most_common(5))'''
 
 # Only data is classified. Check its influence in each argument position.
 EQUALITY = 'print(open("{}", "rb").read() == open("{}", "rb").read())'
+SAME_FILE = 'from pathlib import Path\nprint(Path("{}").samefile("{}"))'
+FILE_SIZE = 'import os\nprint(os.path.getsize("data"))'
 
 FIRST_LINE = 'with open("data") as f: print(f.readline())'
 
@@ -73,9 +75,11 @@ def check_reports(cli, checker, evidence):
         "functions": (FUNCTIONS, ("data",)),
         "frequencies": (FREQUENCIES, ("data",)),
         "first-line": (FIRST_LINE, ("data",)),
-        "equal": (EQUALITY.format("data", "reference"), ("data", "reference")),
-        "equal-reversed": (EQUALITY.format("reference", "data"), ("reference", "data")),
+        "file-size": (FILE_SIZE, ("data",)),
     }
+    for key, query in (("equal", EQUALITY), ("same-file", SAME_FILE)):
+        queries[key] = (query.format("data", "reference"), ("data", "reference"))
+        queries[f"{key}-reversed"] = (query.format("reference", "data"), ("reference", "data"))
     for key, (source, inputs) in queries.items():
         cases[key] = Control("py", source, reads=inputs)
         cases[f"embedded-{key}"] = Control("sh", f"python3 -c '{source}'", reads=inputs)

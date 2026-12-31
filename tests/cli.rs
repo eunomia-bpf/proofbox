@@ -601,6 +601,8 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"from collections import Counter; print(Counter(open("data").read().lower().split()).most_common(5))"#,
         r#"print(len(set(open("data")) - set(open("reference"))))"#,
         r#"print(open("data","rb").read() == open("reference","rb").read())"#,
+        r#"from pathlib import Path; print(Path("data").samefile("reference"))"#,
+        r#"import os; print(os.path.getsize("data"))"#,
         r#"import json; from pathlib import Path; print(json.dumps({"key": Path("data").read_text().strip()}))"#,
         r#"import csv; rows = csv.DictReader(open("data")); print(min(rows, key=lambda r: float(r["native"])))"#,
         r#"print(sum("x" in r["source"] for r in rows))"#,

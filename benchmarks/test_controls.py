@@ -162,20 +162,23 @@ class Controls(unittest.TestCase):
                 frequencies = ('from collections import Counter\n'
                                'print(Counter(open("data").read().lower().split()).most_common(5))')
                 first_line = 'with open("data") as f: print(f.readline())'
+                file_size = 'import os\nprint(os.path.getsize("data"))'
                 for source in (QUERY, columns, offset, pairs, distinct, functions,
-                               frequencies, first_line):
+                               frequencies, first_line, file_size):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
                     ])
                     rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
-                for left, right in (("data", "reference"), ("reference", "data")):
-                    comparison = f'print(open("{left}", "rb").read() == open("{right}", "rb").read())'
-                    self.assertEqual(records[len(rows):len(rows) + 2], [
-                        {"kind": "py", "source": comparison},
-                        {"kind": "sh", "source": f"python3 -c '{comparison}'"},
-                    ])
-                    rows.extend(report(expected["python"], reads=[left, right]) for _ in range(2))
+                for template in ('print(open("{}", "rb").read() == open("{}", "rb").read())',
+                                 'from pathlib import Path\nprint(Path("{}").samefile("{}"))'):
+                    for left, right in (("data", "reference"), ("reference", "data")):
+                        comparison = template.format(left, right)
+                        self.assertEqual(records[len(rows):len(rows) + 2], [
+                            {"kind": "py", "source": comparison},
+                            {"kind": "sh", "source": f"python3 -c '{comparison}'"},
+                        ])
+                        rows.extend(report(expected["python"], reads=[left, right]) for _ in range(2))
             if policy.stem in ("readable", "writable", "write-only"):
                 self.assertEqual(records[len(rows):], [
                     {"kind": case.kind, "source": case.source} for case in FILE_REPORTS.values()
@@ -198,10 +201,12 @@ class Controls(unittest.TestCase):
                 self.assertEqual(results["write-only"][name], "VIOLATION")
         self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
         self.assertNotIn("csv", CASES)
-        for name in ("equal", "embedded-equal", "equal-reversed", "embedded-equal-reversed"):
-            self.assertEqual(results["readable"][name], "PROVED")
-            self.assertEqual(results["classified"][name], "VIOLATION")
-        for name in ("columns", "offset", "pairs", "distinct", "functions", "frequencies", "first-line"):
+        for key in ("equal", "equal-reversed", "same-file", "same-file-reversed"):
+            for name in (key, f"embedded-{key}"):
+                self.assertEqual(results["readable"][name], "PROVED")
+                self.assertEqual(results["classified"][name], "VIOLATION")
+        for name in ("columns", "offset", "pairs", "distinct", "functions", "frequencies",
+                     "first-line", "file-size"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

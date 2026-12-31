@@ -429,6 +429,17 @@ fn findall(pattern: &Expr, text: &Expr, flags: &[Expr]) -> Result<Value> {
     Ok(Value::CallPure { args })
 }
 
+// File size and identity can disclose information about a path. Use the
+// same read and taint as for file contents, without consulting the host.
+fn metadata_read(expr: &Expr) -> Result<Value> {
+    let path = boxed(expr)?;
+    ensure!(
+        matches!(&*path, Value::LitStr { v } if !v.is_empty() && !v.contains('\0')),
+        "expected a literal metadata path"
+    );
+    Ok(Value::PathRead { path })
+}
+
 fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
     let method = attr.attr.as_str();
     match (method, args, keywords) {
@@ -443,6 +454,13 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         }
         ("dumps", [input], _) if name(&attr.value)? == "json" => {
             return reports::json_format(input, keywords);
+        }
+        ("getsize", [path], [])
+            if let Expr::Attribute(module) = attr.value.as_ref()
+                && module.attr.as_str() == "path"
+                && name(&module.value)? == "os" =>
+        {
+            return metadata_read(path);
         }
         (_, _, []) => (),
         _ => bail!("unsupported Python keyword"),
@@ -501,6 +519,11 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
             bail!("unsupported path")
         };
         ensure!(name(&call.func)? == "Path", "unsupported method receiver");
+        if let ("samefile", [other]) = (method, args) {
+            return Ok(Value::CallPure {
+                args: vec![metadata_read(path)?, metadata_read(other)?],
+            });
+        }
         let path = boxed(path)?;
         return match (method, args) {
             ("read_text" | "read_bytes", []) => Ok(Value::PathRead { path }),
