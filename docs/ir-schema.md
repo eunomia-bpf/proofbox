@@ -89,6 +89,10 @@ its own. Its arguments can have effects. For example, the expression
 }
 ```
 
+The first argument is the receiver for a split or an index operation.
+A separator or index follows it. For `json.load(open(...))`, the single
+argument is the open expression.
+
 For [TOML and search reports](architecture.md#python-toml-and-text-search-reports),
 `tomllib.load`, `tomllib.loads` and `sorted` each produce a single-argument
 `call_pure`. Binary reads retain `"mode": "rb"`. A search keeps its literal
@@ -107,9 +111,7 @@ produces
 }
 ```
 
-The first argument is the receiver for a split or an index operation.
-A separator or index follows it. For `json.load(open(...))`, the single
-argument is the open expression. The checker must retain the effects
+The checker must retain the effects
 of evaluating every argument and propagate their combined taint to the
 result, or return OPAQUE. The operation name and numeric index value
 are absent from this representation, so the result has no known
