@@ -464,3 +464,125 @@ fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_text_reports_retain_receiver_effects() -> Result<()> {
+    let f = Fixture::new()?;
+    let ast = f.ast(
+        "py",
+        "from pathlib import Path\nprint(Path('data').read_text().splitlines()[0])",
+    )?;
+    let read = json!({"e":"path_read", "path":{"e":"lit_str", "v":"data"}});
+    assert_eq!(
+        ast["stmts"][1]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[read]}, {"e":"lit_other"}
+        ]}})
+    );
+    let ast = f.ast("py", "body = open('data').read()\nprint(len(body.split()))")?;
+    assert_eq!(
+        ast["stmts"][0]["expr"],
+        json!({
+            "e":"open","mode":"r","path":{"e":"lit_str","v":"data"}
+        })
+    );
+    assert_eq!(
+        ast["stmts"][1]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"call_pure","args":[{"e":"var","name":"body"}]}
+        ]})
+    );
+    let ast = f.ast("py", "import os\nprint(os.getenv('LABELS').split(','))")?;
+    assert_eq!(
+        ast["stmts"][1]["expr"]["val"]["args"],
+        json!([
+            {"e":"env_read","key":{"e":"lit_str","v":"LABELS"}},
+            {"e":"lit_str","v":","}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn python_json_reports_match_embedded_queries() -> Result<()> {
+    let f = Fixture::new()?;
+    let code = r#"import json; print(json.load(open("data", "rb"))["items"][0]["name"])"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+        ast
+    );
+    let input = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"rb"});
+    let mut expected = json!({"e":"call_pure","args":[input]});
+    for key in [
+        json!({"e":"lit_str","v":"items"}),
+        json!({"e":"lit_other"}),
+        json!({"e":"lit_str","v":"name"}),
+    ] {
+        expected = json!({"e":"call_pure","args":[expected,key]});
+    }
+    assert_eq!(
+        ast["stmts"][1]["expr"],
+        json!({"e":"stdout","val":expected})
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "body.split(sep)",
+        "body.split('')",
+        "body.split(',', 1)",
+        "body.splitlines(True)",
+        "body.splitlines(keepends=True)",
+        "unknown().split()",
+        "items[key]",
+        "items[True]",
+        "items[-1]",
+        "items[:2]",
+        "items[0, 1]",
+        "unknown()[0]",
+        "json.load(stream)",
+        "json.load(open('data', 'w'))",
+        "json.load(open('data', 'a'))",
+        "json.load(open('data', mode='r'))",
+        "json.load(open('data').read())",
+        "json.load(open('data'), hook)",
+    ] {
+        let tree = f.ast("py", &format!("import json\nprint({expr})"))?;
+        let stmts = &tree["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
+        assert_eq!(stmts[0]["line"], 2);
+        assert!(stmts.get(1).is_none());
+    }
+    assert_eq!(
+        f.ast("sh", "python3 -c 'print(items[key])'")?["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
+fn python_reports_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for (kind, code) in [
+        ("py", "print('first second'.split()[0])"),
+        (
+            "sh",
+            r#"python3 -c 'print("first".splitlines())' > out/log"#,
+        ),
+    ] {
+        let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr)?.trim(),
+            "Error: expected a literal print argument"
+        );
+        assert!(out.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}

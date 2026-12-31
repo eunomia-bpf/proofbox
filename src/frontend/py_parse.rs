@@ -173,6 +173,18 @@ fn value(expr: &Expr) -> Result<Value> {
             left: boxed(&b.left)?,
             right: boxed(&b.right)?,
         }),
+        Expr::Subscript(s) => {
+            let Expr::Constant(index) = s.slice.as_ref() else {
+                bail!("expected literal Python index")
+            };
+            ensure!(
+                matches!(index.value, Constant::Str(_) | Constant::Int(_)),
+                "unsupported Python index"
+            );
+            Ok(Value::CallPure {
+                args: vec![value(&s.value)?, value(&s.slice)?],
+            })
+        }
         Expr::Call(call) if call.keywords.is_empty() => {
             let args = call.args.as_slice();
             if let Expr::Attribute(attr) = call.func.as_ref() {
@@ -213,6 +225,24 @@ fn boxed(expr: &Expr) -> Result<Box<Value>> {
 
 fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
     let method = attr.attr.as_str();
+    // Only the transformation is pure. Keep the receiver's reads and
+    // dependencies in the argument list, even for a zero-argument method.
+    if matches!(method, "split" | "splitlines") {
+        let mut inputs = vec![value(&attr.value)?];
+        match (method, args) {
+            (_, []) => (),
+            ("split", [separator]) => {
+                let sep = value(separator)?;
+                ensure!(
+                    matches!(&sep, Value::LitStr { v } if !v.is_empty()),
+                    "expected nonempty literal separator"
+                );
+                inputs.push(sep);
+            }
+            _ => bail!("unsupported split arguments"),
+        }
+        return Ok(Value::CallPure { args: inputs });
+    }
     if let Expr::Call(call) = attr.value.as_ref() {
         ensure!(call.keywords.is_empty(), "unsupported method receiver");
         if name(&call.func)? == "open" && method == "read" && args.is_empty() {
@@ -235,6 +265,14 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr]) -> Result<Value> {
     }
     match (name(&attr.value)?, method, args) {
         ("os", "getenv", [key]) => Ok(Value::EnvRead { key: boxed(key)? }),
+        ("json", "load", [arg @ Expr::Call(file)]) if name(&file.func)? == "open" => {
+            let input = value(arg)?;
+            ensure!(
+                matches!(&input, Value::Open { mode, .. } if matches!(mode.as_str(), "r" | "rb")),
+                "expected read-only JSON input"
+            );
+            Ok(Value::CallPure { args: vec![input] })
+        }
         ("json", "loads" | "dumps", [v]) => Ok(Value::CallPure {
             args: vec![value(v)?],
         }),
