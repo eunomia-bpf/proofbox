@@ -294,19 +294,46 @@ def handle (req : Json) : Json :=
     else
       reportJson "VIOLATION" (failReason cwd E P) (effectsJson cwd E false)
 
+/-- Streaming mode: one v1 JSON request per stdin line, one v1 JSON report per
+stdout line, flushed after each line. -/
+partial def runJsonl : IO UInt32 := do
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+  let rec loop : IO Unit := do
+    let line ← stdin.getLine
+    if line.isEmpty then pure ()
+    else
+      let text := line.trimAscii.toString
+      if text.isEmpty then loop
+      else
+        match Json.parse text with
+        | .error e =>
+          stdout.putStrLn ((reportJson "OPAQUE" s!"invalid JSON: {e}"
+            (effectsJson [] {} true)).compress)
+          stdout.flush
+        | .ok req =>
+          stdout.putStrLn (handle req).compress
+          stdout.flush
+        loop
+  loop
+  return 0
+
 /-- CLI entry point. -/
 def main (args : List String) : IO UInt32 := do
-  let input ←
-    match args with
-    | ["--input", f] => IO.FS.readFile f
-    | _ => (← IO.getStdin).readToEnd
-  match Json.parse input with
-  | .error e =>
-    IO.eprintln s!"invalid JSON: {e}"
-    return 1
-  | .ok req =>
-    IO.println (handle req).compress
-    return 0
+  match args with
+  | ["--jsonl"] => runJsonl
+  | _ =>
+    let input ←
+      match args with
+      | ["--input", f] => IO.FS.readFile f
+      | _ => (← IO.getStdin).readToEnd
+    match Json.parse input with
+    | .error e =>
+      IO.eprintln s!"invalid JSON: {e}"
+      return 1
+    | .ok req =>
+      IO.println (handle req).compress
+      return 0
 
 end Verish.Audit
 
