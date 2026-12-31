@@ -163,8 +163,11 @@ class Controls(unittest.TestCase):
                                'print(Counter(open("data").read().lower().split()).most_common(5))')
                 first_line = 'with open("data") as f: print(f.readline())'
                 file_size = 'import os\nprint(os.path.getsize("data"))'
+                prefix = 'print(open("data").read().splitlines()[:5])'
+                quantiles = ('import statistics\ncounts = list(map(int, open("data")))\n'
+                             'print(statistics.quantiles(counts, n=10))')
                 for source in (QUERY, columns, offset, pairs, distinct, functions,
-                               frequencies, first_line, file_size):
+                               frequencies, first_line, file_size, prefix, quantiles):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
@@ -206,7 +209,7 @@ class Controls(unittest.TestCase):
                 self.assertEqual(results["readable"][name], "PROVED")
                 self.assertEqual(results["classified"][name], "VIOLATION")
         for name in ("columns", "offset", "pairs", "distinct", "functions", "frequencies",
-                     "first-line", "file-size"):
+                     "first-line", "file-size", "line-prefix", "quantiles"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

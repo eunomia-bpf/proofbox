@@ -130,7 +130,16 @@ pub fn parse(source: &str) -> Python {
     Python { stmts }
 }
 
-const MODULES: &[&str] = &["ast", "csv", "json", "os", "re", "statistics", "tomllib"];
+const MODULES: &[&str] = &[
+    "ast",
+    "csv",
+    "json",
+    "os",
+    "re",
+    "statistics",
+    "sys",
+    "tomllib",
+];
 
 fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr {
@@ -230,6 +239,10 @@ fn statement(stmt: &Stmt, last: bool) -> Result<Statement> {
     }
 }
 
+fn positive_integer(expr: &Expr) -> bool {
+    matches!(expr, Expr::Constant(c) if matches!(&c.value, Constant::Int(n) if *n > 0.into()))
+}
+
 fn value(expr: &Expr) -> Result<Value> {
     match expr {
         Expr::Constant(c) => match &c.value {
@@ -265,14 +278,16 @@ fn value(expr: &Expr) -> Result<Value> {
                 && let Expr::Call(call) = b.left.as_ref()
                 && let Expr::Attribute(attr) = call.func.as_ref()
                 && attr.attr.as_str() == "count"
-                && let Expr::Constant(c) = b.right.as_ref()
-                && matches!(&c.value, Constant::Int(n) if *n > 0.into()) =>
+                && positive_integer(&b.right) =>
         {
             Ok(Value::CallPure {
                 args: vec![value(&b.left)?, Value::LitOther],
             })
         }
         Expr::Subscript(s) => {
+            if let Expr::Slice(slice) = s.slice.as_ref() {
+                return reports::line_prefix(&s.value, slice);
+            }
             let Expr::Constant(index) = s.slice.as_ref() else {
                 bail!("expected literal Python index")
             };
@@ -302,6 +317,16 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
     }
     match (name(&call.func)?, args, keywords) {
         ("Counter", [input], []) => reports::counter(input),
+        // Interpreter version metadata is independent of workspace inputs.
+        // Keep this exception local to print, outside general attribute lookup.
+        ("print", [Expr::Attribute(attr)], [])
+            if matches!(attr.attr.as_str(), "version" | "version_info")
+                && name(&attr.value)? == "sys" =>
+        {
+            Ok(Value::Stdout {
+                val: Box::new(Value::CallPure { args: vec![] }),
+            })
+        }
         ("print", [v], []) => Ok(Value::Stdout { val: boxed(v)? }),
         ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
             labelled_print(args, keywords)
@@ -443,8 +468,17 @@ fn metadata_read(expr: &Expr) -> Result<Value> {
 fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
     let method = attr.attr.as_str();
     match (method, args, keywords) {
-        ("most_common", [Expr::Constant(limit)], [])
-            if matches!(&limit.value, Constant::Int(n) if *n > 0.into())
+        ("quantiles", [input], [kw])
+            if name(&attr.value)? == "statistics"
+                && kw.arg.as_deref() == Some("n")
+                && positive_integer(&kw.value) =>
+        {
+            return Ok(Value::CallPure {
+                args: vec![reductions::data_source(input)?, Value::LitOther],
+            });
+        }
+        ("most_common", [limit], [])
+            if positive_integer(limit)
                 && let Expr::Call(call) = attr.value.as_ref()
                 && name(&call.func)? == "Counter" =>
         {

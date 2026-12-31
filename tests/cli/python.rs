@@ -1362,3 +1362,114 @@ fn file_metadata_reports_require_fixed_receivers_and_literal_paths() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn python_report_summaries_preserve_data_before_literal_limits() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |arg: Value| json!({"e":"call_pure","args":[arg]});
+    for (expr, data) in [
+        (
+            r#"open("data").read().splitlines()[:5]"#,
+            pure(read.clone()),
+        ),
+        (
+            r#"Path("data").read_text().splitlines()[:1]"#,
+            pure(json!({"e":"path_read","path":{"e":"lit_str","v":"data"}})),
+        ),
+        (
+            "text.splitlines()[:2]",
+            pure(json!({"e":"var","name":"text"})),
+        ),
+        (
+            "statistics.quantiles(counts, n=10)",
+            json!({"e":"var","name":"counts"}),
+        ),
+        (
+            r#"statistics.quantiles(list(map(int, open("data"))), n=4)"#,
+            pure(pure(read)),
+        ),
+    ] {
+        let code = format!("import statistics\nfrom pathlib import Path\nprint({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][2]["expr"],
+            json!({
+                "e":"stdout","val":{"e":"call_pure","args":[data,{"e":"lit_other"}]}
+            }),
+            "{expr}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_version_reports_have_no_file_or_stream_input() -> Result<()> {
+    let f = Fixture::new()?;
+    for attr in ["version", "version_info"] {
+        let code = format!("import sys; print(sys.{attr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"],
+            json!([
+                {"op":"import","module":"sys","names":[]},
+                {"op":"expr","expr":{"e":"stdout","val":{"e":"call_pure","args":[]}}}
+            ])
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result<()> {
+    let f = Fixture::new()?;
+    for stmt in [
+        "print(lines[:5])",
+        "print(text.split()[:5])",
+        "print(text.splitlines(True)[:5])",
+        "print(text.splitlines()[:limit])",
+        "print(text.splitlines()[:True])",
+        "print(text.splitlines()[:0])",
+        "print(text.splitlines()[1:5])",
+        "print(text.splitlines()[:5:2])",
+        r#"print(text.splitlines()[:open("limit").read()])"#,
+        r#"print(open("data", "wb").read().splitlines()[:5])"#,
+        "print(statistics.quantiles(counts))",
+        "print(statistics.quantiles(counts, 10))",
+        "print(statistics.quantiles(counts, n=-1))",
+        "print(statistics.quantiles(counts, n=0))",
+        "print(statistics.quantiles(counts, n=True))",
+        "print(statistics.quantiles(counts, n=limit))",
+        "print(statistics.quantiles(counts, n=4, method=choice))",
+        r#"print(statistics.quantiles(open("data", "w"), n=4))"#,
+        "print(other.quantiles(counts, n=10))",
+        "print(other.version)",
+        "print(sys.version_info[0])",
+        "print(sys.version, file=dest)",
+        "print(sys.stdin.read())",
+        "print(sys.argv)",
+        "print(sys.path)",
+        "sys = other",
+        "import sys as runtime",
+    ] {
+        let code = format!("import sys\nimport statistics\n{stmt}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{stmt}");
+        assert_eq!(tree["stmts"][0]["line"], 3, "{stmt}");
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["op"],
+            "opaque",
+            "{stmt}"
+        );
+    }
+    Ok(())
+}

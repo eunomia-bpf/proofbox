@@ -1,4 +1,4 @@
-use super::{Value, generators, name, read_open, value};
+use super::{Value, generators, name, positive_integer, read_open, report_text, value};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{self, Constant, Expr};
 
@@ -37,6 +37,24 @@ fn receiver<'a>(expr: &'a Expr, method: &str) -> Option<&'a Expr> {
     } else {
         None
     }
+}
+
+pub(super) fn line_prefix(input: &Expr, slice: &ast::ExprSlice) -> Result<Value> {
+    let Some(text) = receiver(input, "splitlines") else {
+        bail!("expected a splitlines prefix")
+    };
+    ensure!(
+        slice.lower.is_none()
+            && slice.step.is_none()
+            && slice.upper.as_deref().is_some_and(positive_integer),
+        "expected a positive line limit"
+    );
+    let lines = Value::CallPure {
+        args: vec![report_text(text)?],
+    };
+    Ok(Value::CallPure {
+        args: vec![lines, Value::LitOther],
+    })
 }
 
 pub(super) fn counter(input: &Expr) -> Result<Value> {

@@ -163,7 +163,7 @@ and separate redirects. Neither utility runs through `verish run`.
 Standalone Python and literal `python3 -c` scripts share a parser. It
 recognizes simple assignments, expressions, file operations, environment
 reads and printing. Use one unaliased import per statement from `ast`, `csv`,
-`json`, `os`, `re`, `statistics` or `tomllib`, or use
+`json`, `os`, `re`, `statistics`, `sys` or `tomllib`, or use
 `from pathlib import Path` or `from collections import Counter`.
 Assignments, loop variables and selector parameters cannot shadow these
 names or the builtins used by the grammar.
@@ -175,6 +175,19 @@ effects or return OPAQUE. General attribute access, reflection, dynamic
 code, unknown calls and unsupported control flow make the whole script
 opaque. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.
+
+For interpreter metadata, a single-argument `print` can report either
+version field. Both describe the interpreter itself. Neither requires
+access to a workspace file or stream.
+
+```python
+import sys
+print(sys.version)
+print(sys.version_info)
+```
+
+Other `sys` attributes, including `sys.stdin`, remain opaque. The frontend
+does not consult an installed interpreter to produce these reports.
 
 A report can print a literal string label followed by one or more
 supported expressions. The only optional keyword is a literal string
@@ -248,6 +261,7 @@ from pathlib import Path
 import json
 
 print(Path("README.md").read_text().splitlines()[0])
+print(open("out/help").read().splitlines()[:5])
 body = open("notes.txt").read()
 print(len(body.split()))
 print(json.load(open("data.json"))["items"][0]["name"])
@@ -271,9 +285,11 @@ with a nonnegative integer literal.
 
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
 literal string separator. Indexing requires a string or nonnegative
-integer literal. Computed keys remain opaque. Only the statistics calls
-below accept a slice. `json.load` requires a direct `open` with default
-mode, `"r"` or `"rb"`.
+integer literal. A text report can select the first few lines with
+`splitlines()[:N]`, where `N` is a positive integer literal. This slice
+requires an omitted start and no stride. The read still covers the whole
+input. Computed keys remain opaque. `json.load` requires a direct `open`
+with default mode, `"r"` or `"rb"`.
 
 For JSON Lines input, a report can inspect the first record or summarize
 a field across the file.
@@ -307,6 +323,7 @@ print(sum(map(len, pages)))
 data = list(map(int, open("counts")))
 print(statistics.median(data))
 print(statistics.stdev(data))
+print(statistics.quantiles(data, n=10))
 print(max(open("names"), key=len))
 print(sorted(set(open("names"))))
 print(sorted(open("counts"), key=int))
@@ -317,7 +334,9 @@ or a nested `map` or `list`. A map takes one iterable and a fixed
 function chosen from `int`, `len` and `json.loads`. The keyed forms of
 `min`, `max` and `sorted` accept `key=int` or `key=len`. For a named input,
 `min` and `max` also accept a [numeric field selector](#csv-and-tsv-reports).
-Arbitrary callbacks and extra arguments are opaque.
+For `statistics.quantiles`, supply one input and the keyword `n` with
+a positive integer literal. Arbitrary callbacks and extra arguments are
+opaque.
 
 To report distinct lines in order, `sorted(set(lines))` takes a name
 or a direct text `open` as the input to `set`. Neither call takes keywords

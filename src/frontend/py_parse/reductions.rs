@@ -36,16 +36,21 @@ pub(super) fn statistic(source: &Expr) -> Result<Value> {
 // A fixed callback has no inputs beyond the item. Keep the iterable's
 // entire expression, even when map defers iteration until a later statement.
 pub(super) fn transform(source: &Expr) -> Result<Value> {
-    let input = match source {
-        Expr::Name(_) => value(source)?,
+    Ok(Value::CallPure {
+        args: vec![data_source(source)?],
+    })
+}
+
+pub(super) fn data_source(source: &Expr) -> Result<Value> {
+    match source {
+        Expr::Name(_) => value(source),
         Expr::Call(call) => match call.func.as_ref() {
-            Expr::Name(n) if n.id.as_str() == "open" => read_open(source, &["r"])?,
-            Expr::Name(n) if matches!(n.id.as_str(), "map" | "list") => value(source)?,
+            Expr::Name(n) if n.id.as_str() == "open" => read_open(source, &["r"]),
+            Expr::Name(n) if matches!(n.id.as_str(), "map" | "list") => value(source),
             _ => bail!("unsupported data source"),
         },
         _ => bail!("unsupported data source"),
-    };
-    Ok(Value::CallPure { args: vec![input] })
+    }
 }
 
 pub(super) fn mapped(callback: &Expr, source: &Expr) -> Result<Value> {
