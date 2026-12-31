@@ -36,20 +36,22 @@ the evidence directory. Only `--write-results` also replaces
 
 ### Frontend comparison
 
-The two runs on 2026-12-31 used Rust 1.98.1 release builds, the same
+The three runs on 2026-12-31 used Rust 1.98.1 release builds, the same
 dependency lockfile, identical corpus and policy digests, and no installed
-checker. Both files include every timing sample in nanoseconds, warmups
+checker. Each file includes every timing sample in nanoseconds, warmups
 first. Tool versions and the CLI digest appear in the report.
 
-| Revision and measurements | Git refusals | awk refusals | All frontend refusals | Requests needing a checker |
-| --- | ---: | ---: | ---: | ---: |
-| [bfb7fc3](../benchmarks/measurements/2026-12-31.json) | 57 | 30 | 258 | 280 |
-| [3b41007](../benchmarks/measurements/2026-12-31-queries.json) | 15 | 5 | 191 | 347 |
+| Revision and measurements | Shell refusals | Python refusals | Mixed refusals | All frontend refusals | Requests needing a checker |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [bfb7fc3](../benchmarks/measurements/2026-12-31.json) | 157 | 81 | 20 | 258 | 280 |
+| [3b41007](../benchmarks/measurements/2026-12-31-queries.json) | 90 | 81 | 20 | 191 | 347 |
+| [eac50be](../benchmarks/measurements/2026-12-31-python.json) | 90 | 50 | 18 | 158 | 380 |
 
-Counts are per policy across all 538 inputs. The 67 changes were confined
-to shell queries, including repeated reports for different files. Python
-and mixed inputs produced identical reports across revisions. Every
-request that needed a checker still returned OPAQUE.
+Counts are per policy across all 538 inputs. The first change added
+42 Git and 25 awk queries. The next added 26 text reports over 13 files
+and seven JSON reports, two of them embedded in shell commands. Another
+13 Python inputs still failed parsing with a different diagnostic.
+Every request that needed a checker still returned OPAQUE.
 
 ## Counting decisions
 
