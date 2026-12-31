@@ -55,13 +55,12 @@ to supply a file or `replay records.jsonl` to check a batch without running it.
 
 ## Measurements
 
-The [benchmark](docs/benchmarks.md) replays 538 inputs under three policies.
-The frontend parsed **431 of 538** inputs per policy, up from 380
-with the earlier text and JSON grammar.
-That includes 301 shell, 100 Python and 30 mixed inputs. It refused
-the remaining 107 locally. The [measured run](docs/results.md) had no
-checker installed, so all 1,614 decisions were `OPAQUE`. Proof coverage
-and successful checked execution latency remain unmeasured.
+The [benchmark](docs/benchmarks.md) replays 1,044 inputs under three policies.
+The frontend parsed **676 of 1,044** inputs per policy, including 440 shell,
+190 Python and 46 mixed inputs. It refused 368 locally. The
+[measured run](docs/results.md) had no checker installed, so all 3,132
+decisions were `OPAQUE`. Proof coverage and successful checked execution
+latency remain unmeasured.
 
 ## References
 

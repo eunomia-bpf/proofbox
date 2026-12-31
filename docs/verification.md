@@ -34,7 +34,7 @@ and operating system remain in the [trusted base](trustbase.md).
 ## Check the Rust and Lean interface
 
 After [building both executables](reproducibility.md), run the same
-integration check as CI from the repository root.
+analysis checks as CI from the repository root.
 
 ```sh
 python3 benchmarks/check_reports.py --verish target/debug/verish \
@@ -65,3 +65,29 @@ operations may return `OPAQUE` and appear as unresolved in the table.
 The command prints the evidence directory before replay. Inspect the
 inputs, policies, reports and stderr there if a comparison fails. No
 submitted program runs and these records do not affect benchmark totals.
+
+## Compare native execution with replay
+
+CI adds `--check-execution` to the command above. Omit the flag to run
+only the analysis cases. The flag runs five separate checks in fresh
+directories, each with the same source, working directory and policy for
+`replay --strict` and `run`. Only these fixed examples and the
+[refusal observations](benchmarks.md#refusal-observations) use `run`.
+Recorded corpus inputs stay on the replay path.
+
+- `echo ready` must be proved and print `ready` followed by a newline.
+- `cat data | grep green | wc -l > out/count` reads a three-line file
+  containing two matches. An approved run must write `2` and a newline.
+- `python3 -c 'print("ready")' > out/message` must write the same bytes
+  as the echo example when approved.
+
+Both redirected examples run once with workspace reads and once with
+writes to `out` also allowed. A proved report must include the expected
+file effects. Without write permission the checker must refuse. Unsupported
+forms may return OPAQUE. A refusal must preserve the original output file,
+print no stdout and give the reason from replay. Each directory retains
+the report, files and captured streams.
+
+With working strace, the same checker also runs the 40 benign refusal
+observations. If tracing is unavailable the command reports that separately.
+None of these checks contribute to the measured results.
