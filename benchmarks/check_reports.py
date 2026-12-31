@@ -14,12 +14,20 @@ rows = list(csv.DictReader(open("data"), delimiter="|"))
 counts = [row["count"] for row in rows]
 print(json.dumps(sorted(counts, key=int), indent=2))'''
 
+REDIRECTED = {
+    "line-range": Control("sh", "sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report",
+                          read="data", write="out/report"),
+    "json-tool": Control("sh", "python3 -m json.tool data > out/report",
+                         read="data", write="out/report"),
+}
+
 
 def check_reports(cli, checker, evidence):
     cases = {
         **CASES,
-        "csv": Control("py", QUERY, "reads", "data"),
-        "embedded-csv": Control("sh", f"python3 -c '{QUERY}'", "reads", "data"),
+        "csv": Control("py", QUERY, read="data"),
+        "embedded-csv": Control("sh", f"python3 -c '{QUERY}'", read="data"),
+        **REDIRECTED,
     }
     policies = POLICIES.copy()
     for name in ("readable", "classified"):
@@ -27,6 +35,12 @@ def check_reports(cli, checker, evidence):
         policies[name] = (rules, {
             **expected, "csv": expected["python"], "embedded-csv": expected["embedded"],
         })
+    # Remove each permission independently from the read/write policy.
+    policies["write-only"] = ("read_allow: []\nwrite_allow: [out]\n", {})
+    for name in ("readable", "writable", "write-only"):
+        rules, expected = policies[name]
+        verdict = "PROVED" if name == "writable" else "VIOLATION"
+        policies[name] = (rules, {**expected, **dict.fromkeys(REDIRECTED, verdict)})
     return checker_controls(cli, checker, evidence, cases=cases, policies=policies)
 
 

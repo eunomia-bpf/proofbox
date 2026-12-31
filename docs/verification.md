@@ -41,13 +41,24 @@ python3 benchmarks/check_reports.py --verish target/debug/verish \
   --checker verification/.lake/build/bin/verish-check
 ```
 
-This sends the [nine policy controls](benchmarks.md#checker-controls)
-and four additional records through strict replay. A CSV report reads
-`data`, selects the count column, sorts it numerically and prints JSON.
-The check compares standalone Python with the same source inside
-`python3 -c`. Each form must report the read when proved and reject
-the flow to stdout when `data` is classified as secret. Unsupported file
-operations may return `OPAQUE` and appear as unresolved in the table.
+Strict replay checks the [nine policy controls](benchmarks.md#checker-controls)
+and ten additional records. Four records compare standalone Python with
+the same source inside `python3 -c`. The CSV report reads `data`, selects
+the count column, sorts it numerically and prints JSON. Each form must
+report the read when proved and reject the flow to stdout when `data`
+is classified as secret.
+
+Six records check these two reports under three policies each.
+
+```sh
+sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report
+python3 -m json.tool data > out/report
+```
+
+With read and write permission, a proved report must include both the
+read of `data` and the write to `out/report`. Removing either permission
+must prevent approval. Unsupported file operations may return `OPAQUE`
+and appear as unresolved in the table.
 
 The command prints the evidence directory before replay. Inspect the
 inputs, policies, reports and stderr there if a comparison fails. No
