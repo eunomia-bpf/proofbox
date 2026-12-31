@@ -127,11 +127,8 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
     let roots := operandsSkipping ["-name", "-iname", "-type", "-maxdepth", "-mindepth",
       "-path", "-ipath", "-newer", "-size", "-mtime", "-atime", "-ctime", "-perm",
       "-user", "-group", "-links"] args
-    match roots with
-    | d :: more =>
-      [.read (joinPath cwd d)] ++ (more.map fun m => .read (joinPath cwd m)) ++
-        (if args.contains "-delete" then [.delete (joinPath cwd d)] else [])
-    | [] => []
+    roots.map (fun r => .read (joinPath cwd r)) ++
+      (if args.contains "-delete" then roots.map (fun r => .delete (joinPath cwd r)) else [])
   | "cp" | "mv" =>
     match files with
     | s :: d :: _ => [.read (joinPath cwd s), .write (joinPath cwd d),
