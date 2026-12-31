@@ -17,16 +17,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     }
     let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
     match cmd {
-        "python3" => {
-            let ["-c", source] = args.as_slice() else {
-                bail!("expected inline Python")
-            };
-            let py = py_parse::parse(source);
-            if let Some(reason) = py.rejection() {
-                bail!("embedded Python: {reason}")
+        "python3" => match args.as_slice() {
+            ["-c", source] => {
+                let py = py_parse::parse(source);
+                if let Some(reason) = py.rejection() {
+                    bail!("embedded Python: {reason}")
+                }
+                return Ok(Some(py));
             }
-            return Ok(Some(py));
-        }
+            ["-m", "json.tool", file] => return Python::json_tool(file).map(Some),
+            _ => bail!("unsupported python3 arguments"),
+        },
         "sed" => {
             let rest = args.strip_prefix(&["-n"]).unwrap_or(&args);
             let rest = rest.strip_prefix(&["-e"]).unwrap_or(rest);

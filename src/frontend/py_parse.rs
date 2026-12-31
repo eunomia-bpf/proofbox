@@ -41,6 +41,35 @@ pub enum Value {
 }
 
 impl Python {
+    // Represent the standard library formatter directly. The file name is
+    // a string operand, never Python source or a module to load.
+    pub(super) fn json_tool(file: &str) -> Result<Self> {
+        ensure!(
+            !file.starts_with('-')
+                && !file.chars().any(char::is_control)
+                && file.split('/').all(|part| !matches!(part, "" | "." | "..")),
+            "expected a relative JSON input file"
+        );
+        let input = Value::Open {
+            path: Box::new(Value::LitStr { v: file.into() }),
+            mode: "r".into(),
+        };
+        let formatted = Value::CallPure { args: vec![input] };
+        Ok(Self {
+            stmts: vec![
+                Statement::Import {
+                    module: "json.tool".into(),
+                    names: vec![],
+                },
+                Statement::Expr {
+                    expr: Value::Stdout {
+                        val: Box::new(formatted),
+                    },
+                },
+            ],
+        })
+    }
+
     fn opaque(line: usize, reason: &str) -> Self {
         Self {
             stmts: vec![Statement::Opaque {

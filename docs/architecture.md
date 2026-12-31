@@ -30,6 +30,17 @@ These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
+For `python3 -m json.tool out/shell.json > out/request.txt`, the frontend
+records a read of `out/shell.json` and leaves the write to `out/request.txt`
+on the shell command. It builds the [embedded Python tree](ir-schema.md#shell)
+without importing a module or opening either file.
+
+This form describes the standard library formatter only. It accepts one
+literal relative input path without a leading dash, control characters,
+empty components, `.` or `..`. Stdin, a second positional output file,
+options and other module names are opaque. The executor never invokes
+Python with `-m`.
+
 Python covers single assignments and expressions, selected imports, simple
 names and literals, addition, printing, file operations, environment reads,
 and a few pure calls. It rejects general attribute access, reflection,
