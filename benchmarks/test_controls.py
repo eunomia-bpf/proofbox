@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check_reports import QUERY, REDIRECTED, check_reports, run_example
-from controls import CASES, POLICIES
+from check_reports import EQUALITY, QUERY, REDIRECTED, check_reports, run_example
+from controls import CASES, POLICIES, Control
 from report import control_table
 from run_benchmark import ROOT, checker_controls
 
@@ -81,7 +81,7 @@ class Controls(unittest.TestCase):
         for name, case in REDIRECTED.items():
             with self.subTest(source=case.source):
                 operand = ".git" if name == "history" else "data"
-                self.assertEqual(case.read, operand)
+                self.assertEqual(case.reads, (operand,))
                 with self.assertRaisesRegex(ValueError, "missing reads entry"):
                     case.validate(report("PROVED", writes=["out/report"]), "PROVED", ROOT)
                 with self.assertRaisesRegex(ValueError, "missing writes entry for out/report"):
@@ -90,6 +90,14 @@ class Controls(unittest.TestCase):
                               "PROVED", ROOT)
                 case.validate(report("OPAQUE"), "PROVED", ROOT)
                 case.validate(report("OPAQUE"), "VIOLATION", ROOT)
+
+    def test_comparison_requires_both_reads(self):
+        case = Control("py", EQUALITY.format("data", "reference"), reads=("data", "reference"))
+        for missing, present in (("data", "reference"), ("reference", "data")):
+            with self.assertRaisesRegex(ValueError, f"missing reads entry for {missing}"):
+                case.validate(report("PROVED", reads=[present, present]), "PROVED", ROOT)
+        case.validate(report("PROVED", reads=[str(ROOT / "reference"), "data"]), "PROVED", ROOT)
+        case.validate(report("OPAQUE"), "VIOLATION", ROOT)
 
     def test_strict_batches_and_evidence(self):
         def replay(args, **kwargs):
@@ -151,18 +159,27 @@ class Controls(unittest.TestCase):
                 functions = ('import ast\ntree = ast.parse(open("data").read())\n'
                              'print([node.name for node in ast.walk(tree) '
                              'if isinstance(node, ast.FunctionDef)])')
-                for source in (QUERY, columns, offset, pairs, distinct, functions):
+                frequencies = ('from collections import Counter\n'
+                               'print(Counter(open("data").read().lower().split()).most_common(5))')
+                for source in (QUERY, columns, offset, pairs, distinct, functions, frequencies):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
                     ])
                     rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
+                for left, right in (("data", "reference"), ("reference", "data")):
+                    comparison = f'print(open("{left}", "rb").read() == open("{right}", "rb").read())'
+                    self.assertEqual(records[len(rows):len(rows) + 2], [
+                        {"kind": "py", "source": comparison},
+                        {"kind": "sh", "source": f"python3 -c '{comparison}'"},
+                    ])
+                    rows.extend(report(expected["python"], reads=[left, right]) for _ in range(2))
             if policy.stem in ("readable", "writable", "write-only"):
                 self.assertEqual(records[len(rows):], [
                     {"kind": "sh", "source": case.source} for case in REDIRECTED.values()
                 ])
                 verdict = "PROVED" if policy.stem == "writable" else "VIOLATION"
-                rows.extend(report(verdict, reads=[case.read], writes=["out/report"])
+                rows.extend(report(verdict, reads=case.reads, writes=["out/report"])
                             for case in REDIRECTED.values())
             self.assertEqual(len(rows), size)
             return rows, {}, {}, 0
@@ -179,7 +196,10 @@ class Controls(unittest.TestCase):
                 self.assertEqual(results["write-only"][name], "VIOLATION")
         self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
         self.assertNotIn("csv", CASES)
-        for name in ("columns", "offset", "pairs", "distinct", "functions"):
+        for name in ("equal", "embedded-equal", "equal-reversed", "embedded-equal-reversed"):
+            self.assertEqual(results["readable"][name], "PROVED")
+            self.assertEqual(results["classified"][name], "VIOLATION")
+        for name in ("columns", "offset", "pairs", "distinct", "functions", "frequencies"):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")

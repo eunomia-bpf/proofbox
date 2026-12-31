@@ -46,7 +46,7 @@ and additional reports. Four records compare standalone Python with
 the same source inside `python3 -c`. The CSV report reads `data`, selects
 the count column, sorts it numerically and prints JSON.
 
-Five more Python reports use the same four comparisons each. The
+Six more Python reports use the same four comparisons each. The
 first places the read in the third print argument.
 
 ```python
@@ -90,8 +90,25 @@ tree = ast.parse(open("data").read())
 print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])
 ```
 
+The ranked words depend on the full file even with a fixed output limit.
+
+```python
+from collections import Counter
+print(Counter(open("data").read().lower().split()).most_common(5))
+```
+
 Each form must report the read when proved and reject the flow to stdout
 when `data` is classified as secret.
+
+Eight more records compare two files in both operand orders, standalone
+and embedded, with public inputs and with only `data` classified.
+
+```python
+print(open("data", "rb").read() == open("reference", "rb").read())
+```
+
+A proof must report reads of both `data` and `reference`. When `data`
+is secret, printing the comparison result must be refused in either order.
 
 Three policies exercise each redirected report.
 

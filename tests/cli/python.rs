@@ -1000,3 +1000,208 @@ fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn file_comparisons_keep_both_operands_in_order() -> Result<()> {
+    let f = Fixture::new()?;
+    let read =
+        |path: &str, mode: &str| json!({"e":"open","path":{"e":"lit_str","v":path},"mode":mode});
+    let pure = |v: Value| json!({"e":"call_pure","args":[v]});
+    for (expr, left, right) in [
+        (
+            r#"open("data","rb").read() == open("reference","rb").read()"#,
+            read("data", "rb"),
+            read("reference", "rb"),
+        ),
+        (
+            r#"set(open("data")) - set(open("reference","r"))"#,
+            pure(read("data", "r")),
+            pure(read("reference", "r")),
+        ),
+        (
+            r#"set(rows) - set(open("data"))"#,
+            pure(json!({"e":"var","name":"rows"})),
+            pure(read("data", "r")),
+        ),
+    ] {
+        let code = format!("print({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({
+                "e":"stdout","val":{"e":"call_pure","args":[left,right]}
+            })
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn dictionary_reports_retain_reads_even_for_repeated_keys() -> Result<()> {
+    let f = Fixture::new()?;
+    let code = r#"import json
+from pathlib import Path
+report = {"part": Path("a").read_text().strip(), "part": Path("b").read_text()}
+Path("out/report").write_text(json.dumps(report, indent=2))"#;
+    let tree = f.ast("py", code)?;
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+        tree
+    );
+    let read = |path: &str| json!({"e":"path_read","path":{"e":"lit_str","v":path}});
+    let key = json!({"e":"lit_str","v":"part"});
+    assert_eq!(
+        tree["stmts"][2],
+        json!({"op":"assign","var":"report","expr":{
+            "e":"call_pure","args":[key,{"e":"call_pure","args":[read("a")]},key,read("b")]
+        }})
+    );
+    assert_eq!(
+        tree["stmts"][3]["expr"],
+        json!({
+            "e":"path_write","path":{"e":"lit_str","v":"out/report"},
+            "val":{"e":"call_pure","args":[{"e":"var","name":"report"},{"e":"lit_other"}]}
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn prefix_sets_keep_the_sequence_as_the_only_dependency() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = r#"print(sorted({x.split("/")[0] for x in files}))"#;
+    let tree = f.ast("py", source)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{
+            "e":"call_pure","args":[{"e":"call_pure","args":[{"e":"var","name":"files"}]}]
+        }})
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        r#"open("a","rb").read() == open("b","rb").read() == extra"#,
+        r#"open("a","rb").read() == open("b","rb").read(1)"#,
+        r#"open("a","rb").read() == open("b","wb").read()"#,
+        r#"open("a","rb") == open("b","rb").read()"#,
+        r#"open("a","rb").read() == other()"#,
+        r#"set(open("a")) - set(open("b","w"))"#,
+        r#"set(open("a")) - set(open("b").read())"#,
+        r#"set(rows) - set(rows, key=k)"#,
+        r#"set(rows) - other"#,
+        r#"{key: Path("a").read_text()}"#,
+        r#"{"a": Path("a").read_text(), **extra}"#,
+        r#"{"a": Path("a").read_text(), "b": other()}"#,
+        r#"{"a": Path("a").read_bytes().strip()}"#,
+        r#"{"a": Path("a").read_text().strip(chars)}"#,
+        r#"{other.split("/")[0] for x in files}"#,
+        r#"{x.split(sep)[0] for x in files}"#,
+        r#"{x.split("")[0] for x in files}"#,
+        r#"{x.split("/", maxsplit=n)[0] for x in files}"#,
+        r#"{x.split("/")[n] for x in files}"#,
+        r#"{x.split("/")[0] for x in files if x}"#,
+        r#"{x.split("/")[0] for x in files for y in more}"#,
+        r#"{x.split("/")[0] for x in load()}"#,
+    ] {
+        let code = format!("import json\nprint({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}' > out/log"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn counter_reports_preserve_file_and_sequence_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |arg: Value| json!({"e":"call_pure","args":[arg]});
+    let counts = pure(pure(pure(file.clone())));
+    for (expr, expected) in [
+        (
+            r#"Counter(x.split("/")[0] for x in open("data"))"#,
+            pure(file),
+        ),
+        (
+            r#"Counter(row.split(":")[0] for row in rows)"#,
+            pure(json!({"e":"var","name":"rows"})),
+        ),
+        (
+            r#"Counter(open("data","r").read().lower().split()).most_common(5)"#,
+            json!({"e":"call_pure","args":[counts,{"e":"lit_other"}]}),
+        ),
+    ] {
+        let code = format!("from collections import Counter\nprint({expr})");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree,
+            json!({"stmts":[
+                {"op":"import","module":"collections","names":["Counter"]},
+                {"op":"expr","expr":{"e":"stdout","val":expected}}
+            ]})
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn counter_reports_reject_other_bindings_inputs_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    for statement in [
+        "from collections import Counter as C",
+        "from collections import Counter, deque",
+        "from .collections import Counter",
+        "from pathlib import Counter",
+        "from collections import Path",
+        "Counter = rows",
+        "Counter()",
+        "Counter(rows)",
+        r#"Counter(Counter.split("/")[0] for Counter in rows)"#,
+        r#"Counter(other.split("/")[0] for x in rows)"#,
+        r#"Counter(x.split(sep)[0] for x in rows)"#,
+        r#"Counter(x.split("/")[0] for x in rows if keep)"#,
+        r#"Counter(x.split("/")[0] for x in open("data","w"))"#,
+        r#"Counter(open("data","rb").read().lower().split())"#,
+        r#"Counter(open("data").read(n).lower().split())"#,
+        r#"Counter(open("data").read().lower(x).split())"#,
+        r#"Counter(open("data").read().lower().split(maxsplit=n))"#,
+        r#"Counter(open("data").read().lower().split(), extra=rows)"#,
+        r#"Counter(open("data").read().lower().split()).most_common(n)"#,
+        r#"Counter(open("data").read().lower().split()).most_common(0)"#,
+        "rows.most_common(5)",
+    ] {
+        let code = format!("from collections import Counter\n{statement}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{statement}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["op"],
+            "opaque",
+            "{statement}"
+        );
+    }
+    Ok(())
+}

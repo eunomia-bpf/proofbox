@@ -148,8 +148,9 @@ Standalone Python and literal `python3 -c` scripts share a parser. It
 recognizes simple assignments, expressions, file operations, environment
 reads and printing. Use one unaliased import per statement from `ast`, `csv`,
 `json`, `os`, `re`, `statistics` or `tomllib`, or use
-`from pathlib import Path`. Assignments, loop variables and selector
-parameters cannot shadow these names or the builtins used by the grammar.
+`from pathlib import Path` or `from collections import Counter`.
+Assignments, loop variables and selector parameters cannot shadow these
+names or the builtins used by the grammar.
 
 The frontend records input dependencies with [`call_pure`](ir-schema.md#python).
 It does not open the files, import modules, compile patterns or infer
@@ -323,6 +324,55 @@ more literal field lookups. An omitted start, an upper bound, a stride or
 a call in the offset makes the report opaque. The checker must track
 [both inputs](ir-schema.md#pure-transformations-and-dependencies) even
 when the offset comes from a different file.
+
+### Python file comparisons and summaries
+
+A comparison can reveal information about either file. The frontend
+keeps both operands in order, even when the output is a boolean or
+a count.
+
+```python
+print(open("actual", "rb").read() == open("expected", "rb").read())
+print(len(set(open("locked")) - set(open("packages"))))
+```
+
+Equality requires two complete binary reads. A size argument or a
+chained comparison makes the report opaque. For a set difference, each
+`set` takes a name or a direct text file opened for reading.
+
+```python
+import json
+from pathlib import Path
+
+files = json.load(open("files.json"))
+print(sorted({x.split("/")[0] for x in files}))
+report = {"head": Path("head").read_text().strip(), "body": Path("body").read_text()}
+Path("out/report.json").write_text(json.dumps(report, indent=2))
+```
+
+The prefix set takes one named iterable and selects field zero of the
+local item's split on a nonempty literal separator. Filters and additional
+clauses are opaque. A report dictionary needs literal string keys and
+`Path(...).read_text()` values, optionally followed by `.strip()` with no
+arguments. All fields contribute their reads, including earlier values
+of repeated keys. These forms support analysis only.
+
+### Python frequency reports
+
+```python
+from collections import Counter
+files = open("paths").read().splitlines()
+print(Counter(path.split("/")[0] for path in files))
+print(Counter(open("summary").read().lower().split()).most_common(5))
+```
+
+The first report counts prefixes using the same projection as the prefix
+set. The generator can iterate over a name or a direct text file opened
+for reading. The second counts words after reading a complete text file,
+lowercasing it and splitting on whitespace. All three methods take no
+arguments. Either form can use `most_common` directly on the result with
+one positive integer literal. Empty counters, updates and computed limits
+remain opaque. These reports have no native execution plan.
 
 ### Python line counts and predicates
 

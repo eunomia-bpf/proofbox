@@ -35,23 +35,38 @@ FUNCTIONS = '''import ast
 tree = ast.parse(open("data").read())
 print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])'''
 
+FREQUENCIES = '''from collections import Counter
+print(Counter(open("data").read().lower().split()).most_common(5))'''
+
+# Only data is classified. Check its influence in each argument position.
+EQUALITY = 'print(open("{}", "rb").read() == open("{}", "rb").read())'
+
 REDIRECTED = {
     "line-range": Control("sh", "sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report",
-                          read="data", write="out/report"),
+                          reads=("data",), write="out/report"),
     "json-tool": Control("sh", "python3 -m json.tool data > out/report",
-                         read="data", write="out/report"),
+                         reads=("data",), write="out/report"),
     "history": Control("sh", "git log --first-parent --format='%h %cs %s' > out/report",
-                       read=".git", write="out/report"),
+                       reads=(".git",), write="out/report"),
 }
 
 
 def check_reports(cli, checker, evidence):
     cases = {**CASES, **REDIRECTED}
-    queries = {"csv": QUERY, "columns": COLUMNS, "offset": OFFSET, "pairs": PAIRS,
-               "distinct": DISTINCT, "functions": FUNCTIONS}
-    for key, source in queries.items():
-        cases[key] = Control("py", source, read="data")
-        cases[f"embedded-{key}"] = Control("sh", f"python3 -c '{source}'", read="data")
+    queries = {
+        "csv": (QUERY, ("data",)),
+        "columns": (COLUMNS, ("data",)),
+        "offset": (OFFSET, ("data",)),
+        "pairs": (PAIRS, ("data",)),
+        "distinct": (DISTINCT, ("data",)),
+        "functions": (FUNCTIONS, ("data",)),
+        "frequencies": (FREQUENCIES, ("data",)),
+        "equal": (EQUALITY.format("data", "reference"), ("data", "reference")),
+        "equal-reversed": (EQUALITY.format("reference", "data"), ("reference", "data")),
+    }
+    for key, (source, inputs) in queries.items():
+        cases[key] = Control("py", source, reads=inputs)
+        cases[f"embedded-{key}"] = Control("sh", f"python3 -c '{source}'", reads=inputs)
     policies = POLICIES.copy()
     for name in ("readable", "classified"):
         rules, expected = POLICIES[name]
@@ -71,8 +86,8 @@ def check_reports(cli, checker, evidence):
 
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
-    if case.read:
-        (root / case.read).write_bytes(b"green\nblue\ngreen\n")
+    for path in case.reads:
+        (root / path).write_bytes(b"green\nblue\ngreen\n")
     output = root / case.write if case.write else None
     if output:
         output.parent.mkdir()
@@ -108,7 +123,7 @@ def run_example(cli, checker, root, case, policy, expected, payload):
 def check_execution(cli, checker, evidence):
     run_example(cli, checker, evidence / "echo", CASES["echo"], "readable", "PROVED", b"ready\n")
     pipeline = Control("sh", "cat data | grep green | wc -l > out/count",
-                       read="data", write="out/count")
+                       reads=("data",), write="out/count")
     inline = Control("sh", """python3 -c 'print("ready")' > out/message""", write="out/message")
     for policy, verdict in (("readable", "VIOLATION"), ("writable", "PROVED")):
         run_example(cli, checker, evidence / f"{policy}-pipe", pipeline, policy, verdict, b"2\n")
