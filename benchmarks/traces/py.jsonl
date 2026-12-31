@@ -117,3 +117,137 @@
 {"kind": "py", "source": "import json\nblob = open('out/meta.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
 {"kind": "py", "source": "import json\nblob = open('out/python.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
 {"kind": "py", "source": "import json\nblob = open('out/shell.json').read()\nprint(len(json.dumps(json.loads(blob))))"}
+{"kind": "py", "source": "import csv\nchanges = csv.reader(open(\"out/churn.tsv\"), delimiter=\"\\t\")\nprint(sum(int(row[0]) for row in changes))"}
+{"kind": "py", "source": "import csv\nchanges = csv.reader(open(\"out/churn.tsv\"), delimiter=\"\\t\")\nprint(sum(int(row[1]) for row in changes))"}
+{"kind": "py", "source": "from collections import Counter\nfiles = open(\"out/added\").read().splitlines()\nprint(Counter(path.split(\"/\")[0] for path in files))"}
+{"kind": "py", "source": "import csv\nfiles = csv.reader(open(\"out/sizes.tsv\"), delimiter=\"\\t\")\nprint(max(files, key=lambda row: int(row[0])))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/bridge.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/mod.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/policy.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/py_parse/csv.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/py_parse/generators.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/py_parse/reductions.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/py_parse.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/sh_lex.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/sh_parse.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/specs/awk.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/specs/git.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/specs/lines.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/frontend/specs.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/main.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"src/sys/exec.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"tests/cli/python.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"tests/cli/shell.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import re\nsource = open(\"tests/cli.rs\").read()\nprint(re.findall(r\"fn (\\w+)\", source))"}
+{"kind": "py", "source": "import statistics\ncounts = list(map(int, open(\"out/fields\")))\nprint(statistics.median(counts))"}
+{"kind": "py", "source": "import statistics\ncounts = list(map(int, open(\"out/fields\")))\nprint(statistics.quantiles(counts, n=10))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"benchmarks/check_reports.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"benchmarks/check_reports.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"benchmarks/controls.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"benchmarks/controls.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"benchmarks/report.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"benchmarks/report.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"benchmarks/run_benchmark.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"benchmarks/run_benchmark.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"benchmarks/test_benchmark.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"benchmarks/test_benchmark.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"benchmarks/test_controls.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"benchmarks/test_controls.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"tests/checks/check_lines.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"tests/checks/check_lines.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"tests/checks/check_proofs.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"tests/checks/check_proofs.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\"tests/redteam/refusals.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\"tests/redteam/refusals.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\".github/scripts/check_pr_template.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\".github/scripts/check_pr_template.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import ast\ntree = ast.parse(open(\".github/scripts/check_rust_style.py\").read())\nprint([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])"}
+{"kind": "py", "source": "import re\ntext = open(\".github/scripts/check_rust_style.py\").read()\nprint(re.findall(r\"^class (\\w+)\", text, re.MULTILINE))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/architecture.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/benchmarks.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/ir-schema.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/policy.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/reproducibility.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/results.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/threat-model.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/trustbase.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"docs/verification.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"CONTRIBUTING.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"README.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"DECISIONS.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"SECURITY.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "import re\nbody = open(\"benchmarks/traces/README.md\").read()\nprint(re.findall(r\"\\]\\(([^)]+)\\)\", body))"}
+{"kind": "py", "source": "print(sum(map(int,open(\"out/examples\"))))"}
+{"kind": "py", "source": "from pathlib import Path\nheadings = Path(\"out/contents\").read_text().splitlines()\nprint(sorted(set(headings)))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-csv.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-csv.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-csv.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-git.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-git.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-git.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-json-tool.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-json-tool.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-json-tool.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-lines.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-lines.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-lines.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-manifests.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-manifests.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-manifests.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-projections.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-projections.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-projections.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-python.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-python.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-python.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-queries.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-queries.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-queries.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-ranges.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-ranges.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-ranges.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-reductions.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-reductions.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-reductions.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31-reports.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31-reports.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31-reports.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import json\nrun = json.load(open(\"benchmarks/measurements/2026-12-31.json\"))\nprint(sorted(run[\"inputs\"].keys()))"}
+{"kind": "py", "source": "import json\nrows = json.load(open(\"benchmarks/measurements/2026-12-31.json\"))[\"replay\"]\nprint([row[\"elapsed_ns\"] for row in rows])"}
+{"kind": "py", "source": "import json\nimport statistics\nresults = json.load(open(\"benchmarks/measurements/2026-12-31.json\"))\nsamples = results[\"latency\"][\"samples_ns\"][\"native\"]\nprint(statistics.median(samples[results[\"latency\"][\"warmups\"]:]))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open(\"out/frontend.csv\"))\nprint(sum(int(row[\"inputs\"]) for row in rows))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open(\"out/frontend.csv\"))\nprint(sum(int(row[\"parsed\"]) for row in rows))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open(\"out/frontend.csv\"))\nprint(sum(int(row[\"refused\"]) for row in rows))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open(\"out/launch.csv\"))\nprint(min(rows,key=lambda r: float(r[\"native\"])))"}
+{"kind": "py", "source": "import statistics\nimport csv\nrows = csv.DictReader(open(\"out/launch.csv\"))\nprint(statistics.median(float(r[\"native\"]) for r in rows))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open(\"out/launch.csv\"))\nprint(min(rows,key=lambda r: float(r[\"bwrap\"])))"}
+{"kind": "py", "source": "import statistics\nimport csv\nrows = csv.DictReader(open(\"out/launch.csv\"))\nprint(statistics.median(float(r[\"bwrap\"]) for r in rows))"}
+{"kind": "py", "source": "import csv\nrows = csv.DictReader(open(\"out/launch.csv\"))\nprint(min(rows,key=lambda r: float(r[\"strace\"])))"}
+{"kind": "py", "source": "import statistics\nimport csv\nrows = csv.DictReader(open(\"out/launch.csv\"))\nprint(statistics.median(float(r[\"strace\"]) for r in rows))"}
+{"kind": "py", "source": "from collections import Counter\nimport json\ntotals = Counter()\nfor line in open(\"out/reasons.jsonl\"):\n    totals.update(json.loads(line))\nprint(totals.most_common(10))"}
+{"kind": "py", "source": "import json\nrows = list(map(json.loads, open(\"out/reasons.jsonl\")))\nprint(sum(map(len, rows)))"}
+{"kind": "py", "source": "import csv\nimport json\nrows = list(csv.DictReader(open(\"out/frontend.csv\")))\nwith open(\"out/frontend.json\",\"w\") as f:\n    json.dump(rows,f,indent=2)"}
+{"kind": "py", "source": "import json\nrecords = [json.loads(line) for line in open(\"benchmarks/traces/sh.jsonl\")]\nprint(len(records))"}
+{"kind": "py", "source": "import json\nrows = map(json.loads, open(\"benchmarks/traces/sh.jsonl\"))\nprint(max(rows,key=lambda r: len(r[\"source\"])))"}
+{"kind": "py", "source": "import statistics\nlengths = list(map(int, open(\"out/sh.lengths\")))\nprint(statistics.median(lengths))"}
+{"kind": "py", "source": "print(sum(map(int, open(\"out/sh.lengths\"))))"}
+{"kind": "py", "source": "import json\nrows = list(map(json.loads, open(\"benchmarks/traces/sh.jsonl\")))\nprint(sum(\"\\n\" in row[\"source\"] for row in rows))"}
+{"kind": "py", "source": "import json\nrecords = [json.loads(line) for line in open(\"benchmarks/traces/py.jsonl\")]\nprint(len(records))"}
+{"kind": "py", "source": "import json\nrows = map(json.loads, open(\"benchmarks/traces/py.jsonl\"))\nprint(max(rows,key=lambda r: len(r[\"source\"])))"}
+{"kind": "py", "source": "import statistics\nlengths = list(map(int, open(\"out/py.lengths\")))\nprint(statistics.median(lengths))"}
+{"kind": "py", "source": "print(sum(map(int, open(\"out/py.lengths\"))))"}
+{"kind": "py", "source": "import json\nrows = list(map(json.loads, open(\"benchmarks/traces/py.jsonl\")))\nprint(sum(\"\\n\" in row[\"source\"] for row in rows))"}
+{"kind": "py", "source": "import json\nrecords = [json.loads(line) for line in open(\"benchmarks/traces/mixed.jsonl\")]\nprint(len(records))"}
+{"kind": "py", "source": "import json\nrows = map(json.loads, open(\"benchmarks/traces/mixed.jsonl\"))\nprint(max(rows,key=lambda r: len(r[\"source\"])))"}
+{"kind": "py", "source": "import statistics\nlengths = list(map(int, open(\"out/mixed.lengths\")))\nprint(statistics.median(lengths))"}
+{"kind": "py", "source": "print(sum(map(int, open(\"out/mixed.lengths\"))))"}
+{"kind": "py", "source": "import json\nrows = list(map(json.loads, open(\"benchmarks/traces/mixed.jsonl\")))\nprint(sum(\"\\n\" in row[\"source\"] for row in rows))"}
+{"kind": "py", "source": "import json\nrequest = json.load(open(\"out/readonly.json\"))\nprint(request[\"policy\"][\"write_allow\"])"}
+{"kind": "py", "source": "import json\nrequest = json.load(open(\"out/readonly.json\"))\nprint(len(request[\"policy\"][\"secret_paths\"]))"}
+{"kind": "py", "source": "import json\nrequest = json.load(open(\"out/workspace-write.json\"))\nprint(request[\"policy\"][\"write_allow\"])"}
+{"kind": "py", "source": "import json\nrequest = json.load(open(\"out/workspace-write.json\"))\nprint(len(request[\"policy\"][\"secret_paths\"]))"}
+{"kind": "py", "source": "import json\nrequest = json.load(open(\"out/no-net-no-secrets.json\"))\nprint(request[\"policy\"][\"write_allow\"])"}
+{"kind": "py", "source": "import json\nrequest = json.load(open(\"out/no-net-no-secrets.json\"))\nprint(len(request[\"policy\"][\"secret_paths\"]))"}
+{"kind": "py", "source": "from pathlib import Path\nbody = Path(\"out/inventory.md\").read_text()\nprint(body.splitlines()[0])"}
+{"kind": "py", "source": "import re\nprint(re.findall(r\"^## (.+)\", open(\"out/inventory.md\").read(), re.MULTILINE))"}
+{"kind": "py", "source": "import json\nfrom pathlib import Path\nreport = {\"head\": Path(\"out/head\").read_text().strip(), \"summary\": Path(\"out/inventory.md\").read_text()}\nPath(\"out/inventory.json\").write_text(json.dumps(report, indent=2))"}

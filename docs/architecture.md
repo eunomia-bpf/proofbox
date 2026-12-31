@@ -85,16 +85,36 @@ path, even when a checker approves the request.
   argument is always the program. Options, assignment operands and extra
   actions are opaque.
 
+  A print action with an explicit condition can also output one or two
+  record measurements. Choose from the field count (`NF`), record number
+  across all files (`NR`), record number within a file (`FNR`) and record
+  length (`length`).
+  A `length > N` condition on a print takes a decimal integer. For example,
+  the first command below counts fields on lines with at least one field.
+  The second gives the location and length of each line over 80 characters.
+
+  ```sh
+  awk 'NF {print NF}' src/bridge.rs >> out/fields
+  awk 'length > 80 {print FNR, length}' README.md >> out/wrap
+  ```
+
+  Both reports depend on the input file even though neither prints the
+  original text. The checker must account for that dependency and the
+  append to the output file or return OPAQUE. An unconditional measurement
+  like `awk '{print NF}' data` remains opaque.
+
 ### Line reports with sed and awk
 
 Both commands support a small [pattern grammar](../src/frontend/specs/lines.rs).
 A pattern can match plain text, a closing brace or a section name in
 escaped square brackets. Plain text allows ASCII letters, digits, spaces
-and the characters `_ - : =`. Optional `^` and `$` anchor the match.
+and the characters `_ - : =`. A pattern can start with literal `#` markers
+to select Markdown headings. Optional `^` and `$` anchor the match.
 `/^$/` selects an empty line.
 
 ```sh
 sed -n '1,20p' src/main.rs
+sed -n '/^#/p' README.md
 sed -n '/^\[dependencies\]/,/^$/p' Cargo.toml > out/deps
 grep 'run:' .github/workflows/ci.yml | sed 's/^ *- run: //'
 awk '/pub struct Report/,/^}/' src/bridge.rs

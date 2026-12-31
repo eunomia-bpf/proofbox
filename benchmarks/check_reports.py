@@ -1,13 +1,15 @@
 """Exercise the Rust bridge with a built checker, outside timed measurements."""
 
 import argparse
+import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from controls import CASES, POLICIES, Control
 from report import control_table
-from run_benchmark import checker_controls
+from run_benchmark import ENV, checker_controls, refusals, replay_batch
 
 QUERY = '''import csv; import json
 rows = list(csv.DictReader(open("data"), delimiter="|"))
@@ -65,13 +67,71 @@ def check_reports(cli, checker, evidence):
     return checker_controls(cli, checker, evidence, cases=cases, policies=policies)
 
 
+def run_example(cli, checker, root, case, policy, expected, payload):
+    root.mkdir()
+    if case.read:
+        (root / case.read).write_bytes(b"green\nblue\ngreen\n")
+    output = root / case.write if case.write else None
+    if output:
+        output.parent.mkdir()
+        output.write_bytes(b"original\n")
+    rules = root / "policy.yaml"
+    rules.write_text(POLICIES[policy][0])
+    record = root / "input.jsonl"
+    record.write_text(json.dumps(dict(kind=case.kind, source=case.source)) + "\n")
+    rows, _, _, _ = replay_batch(cli, checker, True, rules, record, 1,
+                                 root / "report.jsonl", cwd=root)
+    report = rows[0]
+    case.validate(report, expected, root)
+    result = subprocess.run(
+        [cli, "run", "--policy", rules, "--checker", checker, "--lang", case.kind,
+         "-c", case.source],
+        cwd=root, env=ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+    )
+    (root / "run.stdout").write_bytes(result.stdout)
+    (root / "run.stderr").write_bytes(result.stderr)
+    approved = report["verdict"] == "PROVED"
+    if approved:
+        valid = result.returncode == 0 and result.stdout == (b"" if output else payload)
+    else:
+        reason = f"Error: run rejected: {report['reason']}\n".encode()
+        valid = result.returncode == 1 and not result.stdout and result.stderr == reason
+    if output and output.read_bytes() != (payload if approved else b"original\n"):
+        valid = False
+    if not valid:
+        raise RuntimeError(f"run disagrees with {root.name} report (see {root})")
+    print(f"{root.name} {report['verdict']}")
+
+
+def check_execution(cli, checker, evidence):
+    run_example(cli, checker, evidence / "echo", CASES["echo"], "readable", "PROVED", b"ready\n")
+    pipeline = Control("sh", "cat data | grep green | wc -l > out/count",
+                       read="data", write="out/count")
+    inline = Control("sh", """python3 -c 'print("ready")' > out/message""", write="out/message")
+    for policy, verdict in (("readable", "VIOLATION"), ("writable", "PROVED")):
+        run_example(cli, checker, evidence / f"{policy}-pipe", pipeline, policy, verdict, b"2\n")
+        run_example(cli, checker, evidence / f"{policy}-python", inline, policy, verdict, b"ready\n")
+
+    observed = refusals(cli, checker, evidence)
+    if "unavailable" in observed:
+        print(f"Process observations unavailable. {observed['unavailable']}", file=sys.stderr)
+    elif observed["control"] != "verish run":
+        raise RuntimeError("process observations require a working checker")
+    else:
+        print(f"Observed {observed['passed']}/{observed['total']} refusals")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verish", type=Path, required=True)
     parser.add_argument("--checker", type=Path, required=True)
+    parser.add_argument("--check-execution", action="store_true",
+                        help="also run fixed native examples and observe refusals")
     args = parser.parse_args()
     evidence = Path(tempfile.mkdtemp(prefix="verish-controls-"))
     print(f"Raw evidence in {evidence}", file=sys.stderr)
-    results = check_reports(args.verish.resolve(strict=True), args.checker.resolve(strict=True),
-                            evidence)
+    cli, checker = args.verish.resolve(strict=True), args.checker.resolve(strict=True)
+    results = check_reports(cli, checker, evidence)
     print("\n".join(control_table(results)))
+    if args.check_execution:
+        check_execution(cli, checker, evidence)
