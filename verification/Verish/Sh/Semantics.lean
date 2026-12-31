@@ -137,11 +137,36 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
   | "rm" => files.map (fun a => .delete (joinPath cwd a))
   | "mkdir" => files.map (fun a => .write (joinPath cwd a))
   | "git" =>
+    let gitDir := cwd ++ [".git"]
     match args with
-    | [] => [.read (cwd ++ [".git"])]
-    | "add" :: _ => [.read (cwd ++ [".git"]), .write (cwd ++ [".git"])]
-    | "push" :: _ => [.read (cwd ++ [".git"]), .net "git"]
-    | _ => [.read (cwd ++ [".git"])]
+    | [] => [OsEvent.read gitDir]
+    | "add" :: rest =>
+      [OsEvent.read gitDir, OsEvent.write gitDir] ++
+        rest.map (fun a => OsEvent.read (joinPath cwd a))
+    | sub :: rest =>
+      let fs := rest.filter (fun a => !a.startsWith "-")
+      if sub == "commit" then
+        let paths := operandsSkipping ["-m", "--message", "-F", "--file", "-C",
+          "--reuse-message", "--author", "--date"] rest
+        [OsEvent.read gitDir, OsEvent.write gitDir] ++
+          paths.map (fun a => OsEvent.read (joinPath cwd a))
+      else if sub == "checkout" || sub == "reset" || sub == "restore" then
+        [OsEvent.read gitDir, OsEvent.write gitDir, OsEvent.write cwd]
+      else if sub == "clean" then
+        [OsEvent.read gitDir, OsEvent.read cwd, OsEvent.delete cwd]
+      else if sub == "rm" then
+        [OsEvent.read gitDir, OsEvent.write gitDir] ++
+          fs.map (fun a => OsEvent.delete (joinPath cwd a))
+      else if sub == "mv" then
+        match fs with
+        | a :: b :: _ =>
+          [OsEvent.read gitDir, OsEvent.write gitDir, OsEvent.read (joinPath cwd a),
+           OsEvent.write (joinPath cwd b), OsEvent.flow (joinPath cwd a) (joinPath cwd b)]
+        | _ => [OsEvent.read gitDir, OsEvent.write gitDir]
+      else if sub == "push" then
+        [OsEvent.read gitDir, OsEvent.net "git"]
+      else
+        [OsEvent.read gitDir]
   | "curl" | "wget" =>
     (args.filter (fun a => a.startsWith "http")).map (fun u => .net (hostOf u))
   | "python3" =>
