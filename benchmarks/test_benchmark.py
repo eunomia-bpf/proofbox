@@ -32,6 +32,16 @@ class Accounting(unittest.TestCase):
         self.assertIn("| test | py | 3 | 1 | 1 | 1 | 33.33% |", output)
         self.assertIn("| a&#124;b | 1 |", output)
 
+    def test_policy_totals_sum_categories(self):
+        first = dict(policy="a", category="sh", size=2,
+                     counts={"PROVED": 1, "VIOLATION": 1},
+                     reasons={"syntax": 1})
+        second = dict(policy="a", category="py", size=2,
+                      counts={"PROVED": 1, "OPAQUE": 1},
+                      reasons={"syntax": 1})
+        output = coverage([first, second], True)
+        self.assertIn("| a | 4 | 2 | 1 | 1 | 50.00% |", output)
+
     def test_invalid_replay(self):
         for rows in ([], [row("PROVED")] * 2, [row("unknown")]):
             with self.assertRaises(ValueError):

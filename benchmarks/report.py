@@ -28,9 +28,13 @@ def coverage(rows, live):
             "| --- | --- | ---: | ---: | ---: |",
         ]
     reasons = Counter()
+    totals = {}
     for row in rows:
         counts, size = Counter(row["counts"]), row["size"]
         reasons.update(row["reasons"])
+        entry = totals.setdefault(row["policy"], Counter())
+        entry.update(counts)
+        entry["size"] += size
         cells = [row["policy"], row["category"], size]
         if live:
             cells += [counts["PROVED"], counts["VIOLATION"], counts["OPAQUE"],
@@ -38,6 +42,19 @@ def coverage(rows, live):
         else:
             cells += [counts["OPAQUE"], counts["unavailable"]]
         lines.append("| " + " | ".join(map(str, cells)) + " |")
+
+    if live and len(rows) > 1:
+        lines += [
+            "", "Policy totals for every category together:", "",
+            "| Policy | Inputs | PROVED | VIOLATION | OPAQUE | PROVED % |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for policy, total in totals.items():
+            size = total["size"]
+            lines.append(
+                f'| {policy} | {size} | {total["PROVED"]} | {total["VIOLATION"]}'
+                f' | {total["OPAQUE"]} | {100 * total["PROVED"] / size:.2f}% |'
+            )
 
     lines += [
         "", "## Most frequent OPAQUE reasons", "",
