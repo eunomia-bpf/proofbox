@@ -357,3 +357,52 @@ fn observed_refusals_with_protocol_fixture() -> Result<()> {
     assert_eq!(result["passed"], result["total"]);
     Ok(())
 }
+
+#[test]
+fn git_history_queries_preserve_literals() -> Result<()> {
+    let f = Fixture::new()?;
+    let ast = f.ast(
+        "sh",
+        "git log --reverse -3 --format='%h %s' -- docs src/main.rs > out/log",
+    )?;
+    assert_eq!(
+        ast["args"],
+        json!([
+            {"lit":"log"}, {"lit":"--reverse"}, {"lit":"-3"}, {"lit":"--format=%h %s"},
+            {"lit":"--"}, {"lit":"docs"}, {"lit":"src/main.rs"}
+        ])
+    );
+    assert_eq!(ast["redirects"][0]["target"]["lit"], "out/log");
+    for code in [
+        "git log -1 --format=%cs -- docs/ir-schema.md",
+        "git log --oneline",
+        "git diff --numstat origin/main...HEAD",
+        "git diff --stat origin/main HEAD -- src/main.rs",
+        "git diff --cached --name-only",
+        "git show -s --format=%cs HEAD",
+        "git show --stat --oneline HEAD",
+        "git rev-parse --show-toplevel",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in [
+        "git log --stat",
+        "git log -0",
+        "git log --format=%x",
+        "git log --format=%s src",
+        "git log --format=%s --",
+        "git log --format=%cs -- ../docs",
+        "git log --format=%h -- $file",
+        "git diff --stat HEAD",
+        "git diff --numstat ...HEAD",
+        "git diff --numstat main...v1...HEAD",
+        "git diff --numstat main....HEAD",
+        "git diff --stat main..v1 HEAD",
+        "git diff --stat main HEAD extra",
+        "git diff --stat main HEAD -- 'src/*'",
+        "git show -s --format=%h HEAD extra",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

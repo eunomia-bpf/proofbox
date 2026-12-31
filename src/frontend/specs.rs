@@ -1,3 +1,5 @@
+mod git;
+
 use super::{
     py_parse::{self, Python},
     sh_parse::Word,
@@ -59,19 +61,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             );
         }
         "git" => {
-            ensure!(
-                matches!(
-                    args.as_slice(),
-                    ["status"]
-                        | ["status", "--short" | "--porcelain"]
-                        | ["diff"]
-                        | ["log"]
-                        | ["log", "--oneline"]
-                        | ["ls-files"]
-                        | ["rev-parse", "HEAD"]
-                ),
-                "unsupported git subcommand or flags"
-            );
+            ensure!(git::query(&args), "unsupported git subcommand or flags");
         }
         _ => bail!("unsupported command"),
     }
