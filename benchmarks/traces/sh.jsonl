@@ -1,0 +1,372 @@
+{"kind": "sh", "source": "git status --short"}
+{"kind": "sh", "source": "git status --porcelain"}
+{"kind": "sh", "source": "git log --oneline"}
+{"kind": "sh", "source": "git log --reverse --format='%h %s' > out/history"}
+{"kind": "sh", "source": "git rev-parse HEAD"}
+{"kind": "sh", "source": "git rev-parse --show-toplevel"}
+{"kind": "sh", "source": "git describe --always --dirty"}
+{"kind": "sh", "source": "git diff"}
+{"kind": "sh", "source": "git diff --stat"}
+{"kind": "sh", "source": "git diff --check"}
+{"kind": "sh", "source": "git diff --cached --name-only"}
+{"kind": "sh", "source": "git diff --numstat origin/main...HEAD > out/changes"}
+{"kind": "sh", "source": "git diff --shortstat origin/main...HEAD"}
+{"kind": "sh", "source": "git show -s --format=%cs HEAD"}
+{"kind": "sh", "source": "git show --stat --oneline HEAD"}
+{"kind": "sh", "source": "git rev-list --count HEAD"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src"}
+{"kind": "sh", "source": "git ls-tree -r --name-only HEAD"}
+{"kind": "sh", "source": "git ls-files"}
+{"kind": "sh", "source": "git ls-files | sort > out/files"}
+{"kind": "sh", "source": "git ls-files -s | cut -f1 | cut -d' ' -f1 | sort | uniq -c"}
+{"kind": "sh", "source": "git ls-files '*.rs' | xargs wc -l"}
+{"kind": "sh", "source": "git ls-files 'docs/*.md' | wc -l"}
+{"kind": "sh", "source": "git grep -n 'openat2' -- src"}
+{"kind": "sh", "source": "git grep -l 'read_allow'"}
+{"kind": "sh", "source": "git grep -c 'ensure!' -- src"}
+{"kind": "sh", "source": "git grep -n -F 'PROVED' -- tests"}
+{"kind": "sh", "source": "git grep -n 'fn main'"}
+{"kind": "sh", "source": "git grep -n 'pub enum'"}
+{"kind": "sh", "source": "git log --format=%s | cut -d: -f1 | sort | uniq -c"}
+{"kind": "sh", "source": "git ls-files | cut -d/ -f1 | sort | uniq -c | sort -rn"}
+{"kind": "sh", "source": "git ls-files | awk -F. '{print $NF}' | sort | uniq -c"}
+{"kind": "sh", "source": "wc -l out/files"}
+{"kind": "sh", "source": "head out/changes"}
+{"kind": "sh", "source": "sort -nr out/changes | head -5"}
+{"kind": "sh", "source": "awk '{print $1}' out/changes"}
+{"kind": "sh", "source": "awk '{print $2}' out/changes"}
+{"kind": "sh", "source": "awk '{n += $1} END {print n}' out/changes"}
+{"kind": "sh", "source": "tail -1 out/history"}
+{"kind": "sh", "source": "cut -c 1-7 out/history"}
+{"kind": "sh", "source": "ls"}
+{"kind": "sh", "source": "ls -lh src"}
+{"kind": "sh", "source": "ls -la .github"}
+{"kind": "sh", "source": "ls -1 docs | sort"}
+{"kind": "sh", "source": "pwd"}
+{"kind": "sh", "source": "du -sh src tests docs"}
+{"kind": "sh", "source": "find src"}
+{"kind": "sh", "source": "find src -type d"}
+{"kind": "sh", "source": "find src -name '*.rs'"}
+{"kind": "sh", "source": "find tests -name '*.py'"}
+{"kind": "sh", "source": "find .github -type f"}
+{"kind": "sh", "source": "find docs -type f | sort"}
+{"kind": "sh", "source": "find .github -name '*.yml' | wc -l"}
+{"kind": "sh", "source": "find src tests -type f -printf '%s %p\\n' | sort -nr > out/sizes"}
+{"kind": "sh", "source": "find src -type f | xargs wc -w"}
+{"kind": "sh", "source": "head -5 out/sizes"}
+{"kind": "sh", "source": "cat README.md"}
+{"kind": "sh", "source": "head -n 1 LICENSE"}
+{"kind": "sh", "source": "sed -n '1p' README.md"}
+{"kind": "sh", "source": "grep verish README.md"}
+{"kind": "sh", "source": "grep -n 'check' README.md"}
+{"kind": "sh", "source": "grep -c '^#' README.md"}
+{"kind": "sh", "source": "grep '^##' README.md | cut -c 4-"}
+{"kind": "sh", "source": "grep -h '^# ' docs/*.md | sort > out/titles"}
+{"kind": "sh", "source": "sort out/titles | uniq -c"}
+{"kind": "sh", "source": "grep -ril 'policy' docs"}
+{"kind": "sh", "source": "grep -R -n 'verish-check' docs"}
+{"kind": "sh", "source": "grep -n 'unsafe' Cargo.toml"}
+{"kind": "sh", "source": "grep 'edition' Cargo.toml | cut -d '\"' -f2"}
+{"kind": "sh", "source": "grep -A 5 '^\\[package\\]' Cargo.toml"}
+{"kind": "sh", "source": "sed -n '/^\\[dependencies\\]/,/^$/p' Cargo.toml > out/deps"}
+{"kind": "sh", "source": "sed '1d' out/deps | awk '{print $1}' | sort > out/packages"}
+{"kind": "sh", "source": "wc -l < out/packages"}
+{"kind": "sh", "source": "grep '^name = ' Cargo.lock | cut -d '\"' -f2 | sort | uniq > out/locked"}
+{"kind": "sh", "source": "comm -13 out/packages out/locked | head"}
+{"kind": "sh", "source": "wc -l out/locked"}
+{"kind": "sh", "source": "grep -c '^\\[\\[package\\]\\]' Cargo.lock"}
+{"kind": "sh", "source": "awk '/^version = / {print $3}' Cargo.lock | sort | uniq -c | sort -nr | head"}
+{"kind": "sh", "source": "cargo --version"}
+{"kind": "sh", "source": "rustc --version"}
+{"kind": "sh", "source": "rustup show active-toolchain"}
+{"kind": "sh", "source": "git --version"}
+{"kind": "sh", "source": "python3 --version"}
+{"kind": "sh", "source": "cargo metadata --locked --offline --no-deps --format-version 1 > out/meta.json"}
+{"kind": "sh", "source": "cargo tree --offline --locked --depth 1"}
+{"kind": "sh", "source": "cargo tree --offline --locked -e normal --prefix none > out/tree"}
+{"kind": "sh", "source": "cargo tree --offline --locked -d"}
+{"kind": "sh", "source": "cargo tree --offline --locked -i serde"}
+{"kind": "sh", "source": "cargo tree --offline --locked -e features --depth 2"}
+{"kind": "sh", "source": "cargo locate-project --workspace"}
+{"kind": "sh", "source": "cargo fmt --all -- --check"}
+{"kind": "sh", "source": "target/release/verish --version"}
+{"kind": "sh", "source": "target/release/verish --help > out/help"}
+{"kind": "sh", "source": "target/release/verish check --help"}
+{"kind": "sh", "source": "target/release/verish replay --help"}
+{"kind": "sh", "source": "target/release/verish run --help"}
+{"kind": "sh", "source": "wc -c target/release/verish"}
+{"kind": "sh", "source": "file target/release/verish"}
+{"kind": "sh", "source": "size target/release/verish"}
+{"kind": "sh", "source": "head out/help"}
+{"kind": "sh", "source": "grep -e '--policy' out/help"}
+{"kind": "sh", "source": "cat out/tree | sort | uniq -c | sort -nr | head"}
+{"kind": "sh", "source": "cut -d' ' -f1 out/tree | sort -u | wc -l"}
+{"kind": "sh", "source": "tr -s ' ' < out/tree | head -20"}
+{"kind": "sh", "source": "grep -rh '^use ' src | sort | uniq -c > out/imports"}
+{"kind": "sh", "source": "grep -rh '^pub ' src | wc -l"}
+{"kind": "sh", "source": "grep -r 'Command::new' src | sort"}
+{"kind": "sh", "source": "grep -n 'fn ' tests/cli.rs | cut -d: -f2"}
+{"kind": "sh", "source": "grep -c '#\\[test\\]' tests/cli.rs"}
+{"kind": "sh", "source": "sed -n '1,20p' src/main.rs"}
+{"kind": "sh", "source": "sed -n '/^enum Action/,/^}/p' src/main.rs"}
+{"kind": "sh", "source": "awk '/pub struct Report/,/^}/' src/bridge.rs"}
+{"kind": "sh", "source": "awk '/pub struct Policy/,/^}/' src/frontend/policy.rs"}
+{"kind": "sh", "source": "cat src/frontend/mod.rs | wc -l"}
+{"kind": "sh", "source": "wc -l src/*.rs src/*/*.rs"}
+{"kind": "sh", "source": "wc -w README.md CONTRIBUTING.md SECURITY.md"}
+{"kind": "sh", "source": "head -5 DECISIONS.md"}
+{"kind": "sh", "source": "grep '^##' DECISIONS.md"}
+{"kind": "sh", "source": "grep -n 'cargo' .github/workflows/ci.yml"}
+{"kind": "sh", "source": "grep 'run:' .github/workflows/ci.yml | sed 's/^ *- run: //'"}
+{"kind": "sh", "source": "cat .github/pull_request_template.md | grep '^##' > out/sections"}
+{"kind": "sh", "source": "grep -n 'rust' CONTRIBUTING.md"}
+{"kind": "sh", "source": "python3 tests/checks/check_lines.py"}
+{"kind": "sh", "source": "python3 .github/scripts/check_rust_style.py --self-test"}
+{"kind": "sh", "source": "echo 'read_allow: [.]' > out/read.yaml"}
+{"kind": "sh", "source": "echo 'write_allow: [out]' >> out/read.yaml"}
+{"kind": "sh", "source": "target/release/verish check --policy out/read.yaml --emit-ir -c 'cat README.md | wc -l' > out/shell.json"}
+{"kind": "sh", "source": "target/release/verish check --policy out/read.yaml --emit-ir --lang py -c 'print(1)' > out/python.json"}
+{"kind": "sh", "source": "python3 -m json.tool out/shell.json > out/request.txt"}
+{"kind": "sh", "source": "head -12 out/request.txt"}
+{"kind": "sh", "source": "sort -u out/files > out/index"}
+{"kind": "sh", "source": "diff -u out/files out/index"}
+{"kind": "sh", "source": "sed 's/src/source/g' out/files > out/display"}
+{"kind": "sh", "source": "sed -n '1,4p' out/display"}
+{"kind": "sh", "source": "paste out/files out/display | head"}
+{"kind": "sh", "source": "printf 'path\\tlines\\tbytes\\n' > out/metrics.tsv"}
+{"kind": "sh", "source": "printf 'module,functions\\n' > out/functions.csv"}
+{"kind": "sh", "source": "echo '# Source inventory' > out/summary.md"}
+{"kind": "sh", "source": "for dir in src tests docs; do find \"$dir\" -type f | wc -l; done"}
+{"kind": "sh", "source": "if test -s out/meta.json; then wc -c out/meta.json; else echo missing; fi"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/bridge.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/bridge.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/bridge.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/bridge.rs"}
+{"kind": "sh", "source": "wc -l src/bridge.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/bridge.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/bridge.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/bridge.rs \"$(grep -c 'fn ' src/bridge.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/bridge.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/frontend/mod.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/frontend/mod.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/mod.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/frontend/mod.rs"}
+{"kind": "sh", "source": "wc -l src/frontend/mod.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/frontend/mod.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/frontend/mod.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/frontend/mod.rs \"$(grep -c 'fn ' src/frontend/mod.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/frontend/mod.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/frontend/policy.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/frontend/policy.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/policy.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/frontend/policy.rs"}
+{"kind": "sh", "source": "wc -l src/frontend/policy.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/frontend/policy.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/frontend/policy.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/frontend/policy.rs \"$(grep -c 'fn ' src/frontend/policy.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/frontend/policy.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "wc -l src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/frontend/py_parse.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/frontend/py_parse.rs \"$(grep -c 'fn ' src/frontend/py_parse.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/frontend/py_parse.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/frontend/sh_lex.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/frontend/sh_lex.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/sh_lex.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/frontend/sh_lex.rs"}
+{"kind": "sh", "source": "wc -l src/frontend/sh_lex.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/frontend/sh_lex.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/frontend/sh_lex.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/frontend/sh_lex.rs \"$(grep -c 'fn ' src/frontend/sh_lex.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/frontend/sh_lex.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/frontend/sh_parse.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/frontend/sh_parse.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/sh_parse.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/frontend/sh_parse.rs"}
+{"kind": "sh", "source": "wc -l src/frontend/sh_parse.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/frontend/sh_parse.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/frontend/sh_parse.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/frontend/sh_parse.rs \"$(grep -c 'fn ' src/frontend/sh_parse.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/frontend/sh_parse.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/frontend/specs.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/frontend/specs.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/frontend/specs.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/frontend/specs.rs"}
+{"kind": "sh", "source": "wc -l src/frontend/specs.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/frontend/specs.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/frontend/specs.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/frontend/specs.rs \"$(grep -c 'fn ' src/frontend/specs.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/frontend/specs.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/main.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/main.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/main.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/main.rs"}
+{"kind": "sh", "source": "wc -l src/main.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/main.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/main.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/main.rs \"$(grep -c 'fn ' src/main.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/main.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- src/sys/exec.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- src/sys/exec.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' src/sys/exec.rs"}
+{"kind": "sh", "source": "sed -n '1p' src/sys/exec.rs"}
+{"kind": "sh", "source": "wc -l src/sys/exec.rs"}
+{"kind": "sh", "source": "grep -c '^$' src/sys/exec.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' src/sys/exec.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' src/sys/exec.rs \"$(grep -c 'fn ' src/sys/exec.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < src/sys/exec.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%h -- tests/cli.rs"}
+{"kind": "sh", "source": "git diff --stat origin/main HEAD -- tests/cli.rs"}
+{"kind": "sh", "source": "grep -n 'fn ' tests/cli.rs"}
+{"kind": "sh", "source": "sed -n '1p' tests/cli.rs"}
+{"kind": "sh", "source": "wc -l tests/cli.rs"}
+{"kind": "sh", "source": "grep -c '^$' tests/cli.rs"}
+{"kind": "sh", "source": "awk 'length > max {max=length} END {print max}' tests/cli.rs"}
+{"kind": "sh", "source": "printf '%s,%s\\n' tests/cli.rs \"$(grep -c 'fn ' tests/cli.rs)\" >> out/functions.csv"}
+{"kind": "sh", "source": "wc -c < tests/cli.rs >> out/bytes"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- CONTRIBUTING.md"}
+{"kind": "sh", "source": "head -n 1 CONTRIBUTING.md"}
+{"kind": "sh", "source": "wc -w CONTRIBUTING.md"}
+{"kind": "sh", "source": "grep -n '^#' CONTRIBUTING.md"}
+{"kind": "sh", "source": "sed -n '1p' CONTRIBUTING.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' CONTRIBUTING.md"}
+{"kind": "sh", "source": "cat CONTRIBUTING.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- DECISIONS.md"}
+{"kind": "sh", "source": "head -n 1 DECISIONS.md"}
+{"kind": "sh", "source": "wc -w DECISIONS.md"}
+{"kind": "sh", "source": "grep -n '^#' DECISIONS.md"}
+{"kind": "sh", "source": "sed -n '1p' DECISIONS.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' DECISIONS.md"}
+{"kind": "sh", "source": "cat DECISIONS.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- README.md"}
+{"kind": "sh", "source": "head -n 1 README.md"}
+{"kind": "sh", "source": "wc -w README.md"}
+{"kind": "sh", "source": "grep -n '^#' README.md"}
+{"kind": "sh", "source": "sed -n '1p' README.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' README.md"}
+{"kind": "sh", "source": "cat README.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- SECURITY.md"}
+{"kind": "sh", "source": "head -n 1 SECURITY.md"}
+{"kind": "sh", "source": "wc -w SECURITY.md"}
+{"kind": "sh", "source": "grep -n '^#' SECURITY.md"}
+{"kind": "sh", "source": "sed -n '1p' SECURITY.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' SECURITY.md"}
+{"kind": "sh", "source": "cat SECURITY.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/architecture.md"}
+{"kind": "sh", "source": "head -n 1 docs/architecture.md"}
+{"kind": "sh", "source": "wc -w docs/architecture.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/architecture.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/architecture.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/architecture.md"}
+{"kind": "sh", "source": "cat docs/architecture.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/benchmarks.md"}
+{"kind": "sh", "source": "head -n 1 docs/benchmarks.md"}
+{"kind": "sh", "source": "wc -w docs/benchmarks.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/benchmarks.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/benchmarks.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/benchmarks.md"}
+{"kind": "sh", "source": "cat docs/benchmarks.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/ir-schema.md"}
+{"kind": "sh", "source": "head -n 1 docs/ir-schema.md"}
+{"kind": "sh", "source": "wc -w docs/ir-schema.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/ir-schema.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/ir-schema.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/ir-schema.md"}
+{"kind": "sh", "source": "cat docs/ir-schema.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/policy.md"}
+{"kind": "sh", "source": "head -n 1 docs/policy.md"}
+{"kind": "sh", "source": "wc -w docs/policy.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/policy.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/policy.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/policy.md"}
+{"kind": "sh", "source": "cat docs/policy.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/reproducibility.md"}
+{"kind": "sh", "source": "head -n 1 docs/reproducibility.md"}
+{"kind": "sh", "source": "wc -w docs/reproducibility.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/reproducibility.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/reproducibility.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/reproducibility.md"}
+{"kind": "sh", "source": "cat docs/reproducibility.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/results.md"}
+{"kind": "sh", "source": "head -n 1 docs/results.md"}
+{"kind": "sh", "source": "wc -w docs/results.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/results.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/results.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/results.md"}
+{"kind": "sh", "source": "cat docs/results.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/threat-model.md"}
+{"kind": "sh", "source": "head -n 1 docs/threat-model.md"}
+{"kind": "sh", "source": "wc -w docs/threat-model.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/threat-model.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/threat-model.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/threat-model.md"}
+{"kind": "sh", "source": "cat docs/threat-model.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/trustbase.md"}
+{"kind": "sh", "source": "head -n 1 docs/trustbase.md"}
+{"kind": "sh", "source": "wc -w docs/trustbase.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/trustbase.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/trustbase.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/trustbase.md"}
+{"kind": "sh", "source": "cat docs/trustbase.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "git log -1 --format=%cs -- docs/verification.md"}
+{"kind": "sh", "source": "head -n 1 docs/verification.md"}
+{"kind": "sh", "source": "wc -w docs/verification.md"}
+{"kind": "sh", "source": "grep -n '^#' docs/verification.md"}
+{"kind": "sh", "source": "sed -n '1p' docs/verification.md >> out/summary.md"}
+{"kind": "sh", "source": "awk 'NF {n++} END {print n}' docs/verification.md"}
+{"kind": "sh", "source": "cat docs/verification.md | tr -s ' ' '\\n' | sort | uniq -c | sort -rn | head -5"}
+{"kind": "sh", "source": "cat out/metrics.tsv"}
+{"kind": "sh", "source": "sort -k2nr out/metrics.tsv | head -5"}
+{"kind": "sh", "source": "awk '{print $1}' out/metrics.tsv | tail -n +2 | sort > out/modules"}
+{"kind": "sh", "source": "awk 'NR>1 {n+=$2} END {print n}' out/metrics.tsv"}
+{"kind": "sh", "source": "cut -f3 out/metrics.tsv | tail -n +2 | sort -n"}
+{"kind": "sh", "source": "wc -l out/modules"}
+{"kind": "sh", "source": "cat out/functions.csv | sort -t, -k2nr | head"}
+{"kind": "sh", "source": "cut -d, -f1 out/functions.csv"}
+{"kind": "sh", "source": "awk -F, 'NR>1 {n+=$2} END {print n}' out/functions.csv"}
+{"kind": "sh", "source": "grep frontend out/metrics.tsv"}
+{"kind": "sh", "source": "grep -v frontend out/modules"}
+{"kind": "sh", "source": "head -n 3 out/summary.md"}
+{"kind": "sh", "source": "wc -l out/pages.jsonl"}
+{"kind": "sh", "source": "wc -c out/pages.jsonl"}
+{"kind": "sh", "source": "tail -n 3 out/summary.md"}
+{"kind": "sh", "source": "sort -n out/bytes"}
+{"kind": "sh", "source": "head -n 2 out/imports"}
+{"kind": "sh", "source": "sort -nr out/imports | head"}
+{"kind": "sh", "source": "find out -name '*.json'"}
+{"kind": "sh", "source": "find out -type f | wc -l"}
+{"kind": "sh", "source": "ls -lh out"}
+{"kind": "sh", "source": "du -sh out"}
+{"kind": "sh", "source": "python3 -m json.tool out/files.json > out/files.pretty"}
+{"kind": "sh", "source": "python3 -m json.tool out/label.json > out/label.pretty"}
+{"kind": "sh", "source": "python3 -m json.tool out/meta.json > out/meta.pretty"}
+{"kind": "sh", "source": "python3 -m json.tool out/python.json > out/python.pretty"}
+{"kind": "sh", "source": "python3 -m json.tool out/shell.json > out/shell.pretty"}
+{"kind": "sh", "source": "cat out/status"}
+{"kind": "sh", "source": "sort out/modules | uniq -d"}
+{"kind": "sh", "source": "wc -c out/*.pretty"}
+{"kind": "sh", "source": "head out/files.pretty"}
+{"kind": "sh", "source": "grep -n 'kind' out/meta.pretty"}
+{"kind": "sh", "source": "tail -5 out/shell.pretty"}
+{"kind": "sh", "source": "wc -l out/*.txt"}
+{"kind": "sh", "source": "cat out/title out/summary.md > out/overview.md"}
+{"kind": "sh", "source": "grep '^# ' out/overview.md | wc -l"}
+{"kind": "sh", "source": "ls -1 out | sort > out/artifacts"}
+{"kind": "sh", "source": "wc -l out/artifacts"}
+{"kind": "sh", "source": "rg --files src"}
+{"kind": "sh", "source": "rg -n 'fn parse' src"}
+{"kind": "sh", "source": "rg 'serde' src | cut -d: -f1 | sort -u"}
+{"kind": "sh", "source": "rg -n -F 'Command::new' src/sys"}
+{"kind": "sh", "source": "rg -l 'Policy' src"}
+{"kind": "sh", "source": "rg -c '^#' docs"}
+{"kind": "sh", "source": "rg 'verish run' README.md docs"}
+{"kind": "sh", "source": "rg -n 'version' Cargo.toml"}
+{"kind": "sh", "source": "rg --stats 'ensure!' src"}
+{"kind": "sh", "source": "rg -o 'fn \\w+' tests/cli.rs"}
+{"kind": "sh", "source": "rg -n 'enum (Word|Sh)' src"}
+{"kind": "sh", "source": "rg -l 'json' tests src | sort"}
+{"kind": "sh", "source": "cargo build --release --offline"}

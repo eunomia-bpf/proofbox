@@ -1,0 +1,101 @@
+# From source to processes
+
+1. The caller selects a language, source, working directory, policy, and
+   trusted checker installation. The CLI reads the source once.
+2. The frontend parses words and shell operators or lowers a RustPython
+   syntax tree. Unsupported input becomes an opaque program. Inline
+   `python3 -c` goes through the same Python frontend.
+3. The bridge serializes [one request](ir-schema.md) on the checker's stdin.
+   A locally opaque program stops here without spawning the checker.
+4. The checker evaluates effects against the policy. The bridge requires
+   a successful exit and a complete version 1 JSON response.
+5. For `run`, an affirmative report allows the executor to lower the same
+   in-memory program. Unsupported native operations stop before any command
+   starts. Each child receives a cleared environment and an absolute binary
+   path. Standard streams carry file data and pipeline traffic.
+
+## Analysis syntax
+
+The shell grammar orders pipelines above left-associative `&&` and `||`,
+then sequences separated by semicolons or newlines. It represents single
+and double quotes, simple escapes, named variables, concatenation, literal
+assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
+`if …; then …; else …; fi`. Variables remain symbolic. There is no runtime
+word splitting or pathname expansion.
+
+The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
+a single supported print, delete, or substitution script. `find` accepts a
+small set of predicates. Git and awk accept the queries described below.
+These forms still require checker support.
+Dynamic commands, command substitutions, unsupported options on these
+four utilities and unrecognized commands are opaque.
+
+Python covers single assignments and expressions, selected imports, simple
+names and literals, addition, printing, file operations, environment reads,
+and a few pure calls. It rejects general attribute access, reflection,
+dynamic code, unknown calls and unsupported control flow. Source inputs
+are limited to 64 KiB each. The parsers also bound tokens and nesting.
+
+### Python text and JSON reports
+
+The same parser handles standalone Python and literal `python3 -c` scripts.
+It accepts reports such as
+
+```python
+from pathlib import Path
+import json
+
+print(Path("README.md").read_text().splitlines()[0])
+body = open("notes.txt").read()
+print(len(body.split()))
+print(json.load(open("data.json"))["items"][0]["name"])
+```
+
+`splitlines()` takes no arguments. `split()` also accepts one nonempty
+literal string separator. Indexing requires a string or nonnegative
+integer literal. Slices and computed keys remain opaque. `json.load`
+requires a direct `open` with default mode, `"r"` or `"rb"`.
+
+These operations use [`call_pure`](ir-schema.md#python) to keep input
+effects visible to the checker. The frontend neither opens the named
+files nor evaluates the report. Native Python remains limited to a
+single literal print.
+
+### Git and awk reports
+
+Both parsers require literal arguments and preserve their order in the
+shell IR. The frontend never consults repository history or reads the
+awk input files to parse a query. Neither utility has a native execution
+path, even when a checker approves the request.
+
+- [Git](../src/frontend/specs/git.rs) accepts selected status, file list,
+  revision and history queries. For example, `git log -1 --format=%cs -- docs`
+  requests the last commit date for a path. Log formats support space-separated
+  fields drawn from `%h`, `%H`, `%cs` and `%s`. Diff summaries accept two
+  revision names or a three-dot range, with optional path filters after
+  `--`. The staged form is limited to `git diff --cached --name-only` and
+  optional path filters. The parser checks syntax only. It does not resolve
+  revisions, inspect Git configuration or authorize a host Git process.
+- [awk](../src/frontend/specs/awk.rs) accepts a record or numbered field
+  print, a count, a field sum or a maximum line length. An aggregate needs
+  a matching final print, as in `awk 'NF {n++} END {print n}' data`.
+  Counts, sums and prints may select nonempty records with `NF` or skip
+  initial records with a numeric `NR > 1` style condition. The first
+  argument is always the program. Options, assignment operands and extra
+  actions are opaque.
+
+## Native operations
+
+| Input | Supported execution |
+| --- | --- |
+| `echo text …`, `true`, `false` | Literal arguments for echo, no leading option. No arguments for true or false. |
+| `cat [file]`, `grep pattern [file]` | One optional relative input file, no options. |
+| `wc` | Zero or one of `-l`, `-c`, `-w`. |
+| `print("text")` | One literal string, standalone or embedded. Python runs fixed code with the value in argv. |
+| Pipeline | One input on the first stage and one optional output on the last. |
+
+A pipeline starts with empty stdin by default. `run` returns the last
+stage's exit code. Analysis covers more operations than native lowering,
+including control flow, variables, and environment assignments. There is
+no general shell invocation. The executor never evaluates the source text
+as a Python program.

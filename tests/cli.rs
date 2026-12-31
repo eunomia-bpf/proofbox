@@ -1,0 +1,588 @@
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    process::Command,
+};
+use tempfile::{TempDir, tempdir};
+
+struct Fixture(TempDir);
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let dir = tempdir()?;
+        fs::write(
+            dir.path().join("rules.yaml"),
+            "read_allow: [.]\nwrite_allow: [out]\nsecret_paths: [.env]\n",
+        )?;
+        fs::create_dir(dir.path().join("out"))?;
+        Ok(Self(dir))
+    }
+
+    fn cli(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_verish"));
+        cmd.current_dir(self.0.path())
+            .args(["--policy", "rules.yaml", "--checker"])
+            .arg(self.0.path().join("verish-check"));
+        cmd
+    }
+
+    fn ast(&self, kind: &str, code: &str) -> Result<Value> {
+        let output = self
+            .cli()
+            .args(["check", "--emit-ir", "--lang", kind, "-c", code])
+            .output()?;
+        ensure!(output.status.success(), "{:?}", output);
+        let request: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(request["version"], 1);
+        assert_eq!(request["program"]["kind"], kind);
+        Ok(request["program"]["ast"].clone())
+    }
+
+    // Test-only protocol peer. It exercises the process boundary without
+    // attributing any result to a proof.
+    fn peer(&self, response: &str, exit: i32) -> Result<()> {
+        let path = self.0.path().join("verish-check");
+        fs::write(
+            &path,
+            format!(
+                r#"#!/usr/bin/python3 -IS
+import json, os, sys
+request = json.load(sys.stdin)
+assert request["version"] == 1
+assert request["cwd"] == os.getcwd()
+assert request["policy"]["read_allow"] == [os.getcwd()]
+assert "TEST_INHERITED" not in os.environ
+print({response:?})
+sys.exit({exit})
+"#
+            ),
+        )?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+}
+
+fn report(verdict: &str) -> Value {
+    json!({"version": 1, "verdict": verdict, "reason": "fixture", "effects": {
+        "reads": [], "writes": [], "deletes": [], "net": [], "execs": [],
+        "tainted_flows": [], "opaque": verdict == "OPAQUE"
+    }})
+}
+
+#[test]
+fn precedence_quotes_and_redirects() -> Result<()> {
+    let f = Fixture::new()?;
+    let ast = f.ast(
+        "sh",
+        r#"cat < in | grep "two words" && echo '$x' >> out/log || false; true"#,
+    )?;
+    assert_eq!(ast["op"], "seq");
+    assert_eq!(ast["left"]["op"], "or");
+    let and = &ast["left"]["left"];
+    assert_eq!(and["op"], "and");
+    assert_eq!(and["left"]["op"], "pipe");
+    assert_eq!(and["left"]["left"]["redirects"][0]["kind"], "in");
+    assert_eq!(and["left"]["right"]["args"], json!([{"lit":"two words"}]));
+    assert_eq!(and["right"]["args"], json!([{"lit":"$x"}]));
+    assert_eq!(and["right"]["redirects"][0]["kind"], "append");
+    Ok(())
+}
+
+#[test]
+fn structured_shell_and_embedding() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast(
+        "sh",
+        r#"for x in a b; do
+if true; then echo "item:$x"; else echo no; fi
+done"#,
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["op"], "if_else");
+    assert_eq!(
+        tree["body"]["then_branch"]["args"][0],
+        json!({"concat":[{"lit":"item:"},{"var":"x"}]})
+    );
+    let py = f.ast("py", "print('ok')")?;
+    assert_eq!(py["stmts"][0]["expr"]["e"], "stdout");
+    assert_eq!(
+        f.ast("sh", r#"python3 -c "print('ok')""#)?["embedded_py"],
+        py
+    );
+    let ast = f.ast(
+        "py",
+        "from pathlib import Path\nx = Path('data').read_text()\nprint(x)",
+    )?;
+    assert_eq!(ast["stmts"][1]["expr"]["e"], "path_read");
+    Ok(())
+}
+
+#[test]
+fn unsupported_constructs_are_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "$cmd a",
+        "echo $(pwd)",
+        "echo `pwd`",
+        "eval x",
+        "echo a |",
+        "echo '",
+        "sed -i 's/a/b/' data",
+        "awk 'getline'",
+        "find . -delete",
+        "git push",
+        "python3 -c 'exec(x)'",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "import ctypes",
+        "exec(x)",
+        "eval(x)",
+        "compile(x)",
+        "getattr(x,y)",
+        "setattr(x,y,z)",
+        "x.__class__",
+        "'x'.format()",
+        "__import__(x)",
+    ] {
+        let tree = f.ast("py", &format!("a = 1\n{code}"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn untrusted_responses_cannot_authorize_writes() -> Result<()> {
+    let f = Fixture::new()?;
+    let run = || f.cli().args(["run", "-c", "echo ok > out/log"]).output();
+    assert!(!run()?.status.success());
+    let mut inconsistent = report("PROVED");
+    inconsistent["effects"]["opaque"] = json!(true);
+    let mut old = report("PROVED");
+    old["version"] = json!(0);
+    for (reply, exit) in [
+        ("invalid".to_string(), 0),
+        (json!({"verdict":"PROVED"}).to_string(), 0),
+        (report("PROVED").to_string(), 1),
+        (inconsistent.to_string(), 0),
+        (old.to_string(), 0),
+        (report("VIOLATION").to_string(), 0),
+        (report("OPAQUE").to_string(), 0),
+    ] {
+        f.peer(&reply, exit)?;
+        assert!(!run()?.status.success(), "{reply}");
+    }
+    assert!(!f.0.path().join("out/log").exists());
+    Ok(())
+}
+
+#[test]
+fn native_pipeline_and_python() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "green\nblue\ngreen\n")?;
+    let output = f
+        .cli()
+        .env("TEST_INHERITED", "present")
+        .env("PATH", "/missing")
+        .args(["run", "-c", "cat data | grep green | wc -l > out/count"])
+        .output()?;
+    ensure!(output.status.success(), "{:?}", output);
+    assert_eq!(fs::read_to_string(f.0.path().join("out/count"))?, "2\n");
+    let output = f
+        .cli()
+        .args(["run", "--lang", "py", "-c", r#"print("a 'quoted' string")"#])
+        .output()?;
+    ensure!(output.status.success(), "{:?}", output);
+    assert_eq!(output.stdout, b"a 'quoted' string\n");
+    Ok(())
+}
+
+#[test]
+fn native_guards_precede_truncation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let path = f.0.path();
+    fs::write(path.join("data"), "original")?;
+    fs::write(path.join(".env"), "private")?;
+    symlink("../data", path.join("out/link"))?;
+    for code in [
+        "echo new > out/link",
+        "echo new > data",
+        "cat .env > out/log",
+        "cat ../data > out/log",
+        "echo ok > out/log | wc",
+        "echo ok > out/log; false",
+        "echo $x > out/log",
+        "echo ok | git status > out/log",
+    ] {
+        let output = f.cli().args(["run", "-c", code]).output()?;
+        assert!(!output.status.success(), "{code}");
+        assert!(output.stdout.is_empty());
+        assert!(!path.join("out/log").exists());
+    }
+    assert_eq!(fs::read_to_string(path.join("data"))?, "original");
+    Ok(())
+}
+
+#[test]
+fn toml_replay_is_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let path = f.0.path();
+    fs::write(
+        path.join("rules.toml"),
+        "read_allow = ['.']\nwrite_allow = ['out']",
+    )?;
+    fs::write(
+        path.join("commands.jsonl"),
+        r#"{"kind":"sh","source":"echo ok > out/log"}
+{"kind":"py","source":"unknown()"}
+"#,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_verish"))
+        .current_dir(path)
+        .args([
+            "replay",
+            "commands.jsonl",
+            "--policy",
+            "rules.toml",
+            "--checker",
+        ])
+        .arg(path.join("verish-check"))
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    let lines = String::from_utf8(output.stdout)?
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(lines[0]["verdict"], "PROVED");
+    assert_eq!(lines[1]["verdict"], "OPAQUE");
+    assert!(!path.join("out/log").exists());
+    Ok(())
+}
+
+#[test]
+fn bounded_parsing_distinguishes_syntax_from_data() -> Result<()> {
+    let f = Fixture::new()?;
+    let literal = "/".repeat(500);
+    let tree = f.ast("py", &format!("print('{literal}')"))?;
+    assert_eq!(tree["stmts"][0]["expr"]["val"]["v"], literal);
+    assert_eq!(
+        f.ast("py", &"x = 1\n".repeat(100))?["stmts"][0]["op"],
+        "opaque"
+    );
+    assert_eq!(f.ast("sh", &"if ".repeat(50))?["op"], "opaque");
+    Ok(())
+}
+
+#[test]
+fn policy_errors_stop_before_checking() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for invalid in [
+        "write_alow: [out]",
+        "read_allow: [../]",
+        "write_allow: true",
+    ] {
+        fs::write(f.0.path().join("rules.yaml"), invalid)?;
+        let output = f.cli().args(["check", "-c", "true"]).output()?;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_replay_separates_opaque_syntax_from_checker_errors() -> Result<()> {
+    let f = Fixture::new()?;
+    fs::write(
+        f.0.path().join("records.jsonl"),
+        "{\"kind\":\"py\",\"source\":\"print(\"}\n{\"kind\":\"sh\",\"source\":\"echo ready\"}\n",
+    )?;
+    let replay = || {
+        f.cli()
+            .args(["replay", "--strict", "records.jsonl"])
+            .output()
+    };
+    for reply in [None, Some("invalid")] {
+        if let Some(body) = reply {
+            f.peer(body, 0)?;
+        }
+        let out = replay()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8(out.stderr)?.contains("checker error at record 2"));
+        let row: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(row["verdict"], "OPAQUE");
+    }
+    f.peer(&report("VIOLATION").to_string(), 0)?;
+    let out = replay()?;
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(String::from_utf8(out.stdout)?.lines().count(), 2);
+    Ok(())
+}
+
+#[test]
+fn observed_refusals_with_protocol_fixture() -> Result<()> {
+    if Command::new("strace").arg("-V").output().is_err() {
+        eprintln!("Skipping process observations because strace is unavailable");
+        return Ok(());
+    }
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let traces = tempfile::Builder::new()
+        .prefix("verish-observations-")
+        .tempdir()?
+        .keep();
+    eprintln!("Process traces in {}", traces.display());
+    let out = Command::new("python3")
+        .args([
+            "tests/redteam/refusals.py",
+            "--verish",
+            env!("CARGO_BIN_EXE_verish"),
+            "--checker",
+        ])
+        .arg(f.0.path().join("verish-check"))
+        .arg("--evidence")
+        .arg(traces.join("observations"))
+        .output()?;
+    ensure!(out.status.success(), "{out:?}");
+    let result: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(result["control"], "verish run");
+    assert_eq!(result["guarded"], 6);
+    assert_eq!(result["passed"], result["total"]);
+    Ok(())
+}
+
+#[test]
+fn git_history_queries_preserve_literals() -> Result<()> {
+    let f = Fixture::new()?;
+    let ast = f.ast(
+        "sh",
+        "git log --reverse -3 --format='%h %s' -- docs src/main.rs > out/log",
+    )?;
+    assert_eq!(
+        ast["args"],
+        json!([
+            {"lit":"log"}, {"lit":"--reverse"}, {"lit":"-3"}, {"lit":"--format=%h %s"},
+            {"lit":"--"}, {"lit":"docs"}, {"lit":"src/main.rs"}
+        ])
+    );
+    assert_eq!(ast["redirects"][0]["target"]["lit"], "out/log");
+    for code in [
+        "git log -1 --format=%cs -- docs/ir-schema.md",
+        "git log --oneline",
+        "git diff --numstat origin/main...HEAD",
+        "git diff --stat origin/main HEAD -- src/main.rs",
+        "git diff --cached --name-only",
+        "git show -s --format=%cs HEAD",
+        "git show --stat --oneline HEAD",
+        "git rev-parse --show-toplevel",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in [
+        "git log --stat",
+        "git log -0",
+        "git log --format=%x",
+        "git log --format=%s src",
+        "git log --format=%s --",
+        "git log --format=%cs -- ../docs",
+        "git log --format=%h -- $file",
+        "git diff --stat HEAD",
+        "git diff --numstat ...HEAD",
+        "git diff --numstat main...v1...HEAD",
+        "git diff --numstat main....HEAD",
+        "git diff --stat main..v1 HEAD",
+        "git diff --stat main HEAD extra",
+        "git diff --stat main HEAD -- 'src/*'",
+        "git show -s --format=%h HEAD extra",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn awk_reports_preserve_program_and_input_order() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = "NR > 1 { total += $3 } END { print total }";
+    let ast = f.ast("sh", &format!("awk '{source}' a b | wc -l"))?;
+    assert_eq!(
+        ast["left"]["args"],
+        json!([{"lit":source},{"lit":"a"},{"lit":"b"}])
+    );
+    for code in [
+        "awk '{print}'",
+        "awk 'NF {print $10}' data",
+        "awk '{n += $1} END {print n}' data",
+        "awk 'NF {n++} END {print n}' data",
+        "awk 'length > max {max=length} END {print max}' data",
+        "awk 'NR>1 {count++} END {print count}' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in [
+        "awk 'NF {n++}' data",
+        "awk 'NF {n++} END {print total}' data",
+        "awk 'NF {n++} END {print n} extra' data",
+        "awk '{print $2} {print $3}' data",
+        "awk '{print $1,$2}' data",
+        "awk 'NR> {print $3}' data",
+        "awk '{print $}' data",
+        "awk '{print $1}' n=3 data",
+        "awk -F, '{print $1}' data",
+        "awk '{print $3}' $data",
+        "awk 'length > n {max=length} END {print max}' data",
+        "awk '{print $1}\n' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [
+        "git log -1 --format=%h -- src > out/log",
+        "awk 'NF {count++} END {print count}' data > out/log",
+    ] {
+        let output = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(output.stderr)?.trim(),
+            "Error: unsupported native invocation"
+        );
+        assert!(output.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn python_text_reports_retain_receiver_effects() -> Result<()> {
+    let f = Fixture::new()?;
+    let ast = f.ast(
+        "py",
+        "from pathlib import Path\nprint(Path('data').read_text().splitlines()[0])",
+    )?;
+    let read = json!({"e":"path_read", "path":{"e":"lit_str", "v":"data"}});
+    assert_eq!(
+        ast["stmts"][1]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[read]}, {"e":"lit_other"}
+        ]}})
+    );
+    let ast = f.ast("py", "body = open('data').read()\nprint(len(body.split()))")?;
+    assert_eq!(
+        ast["stmts"][0]["expr"],
+        json!({
+            "e":"open","mode":"r","path":{"e":"lit_str","v":"data"}
+        })
+    );
+    assert_eq!(
+        ast["stmts"][1]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"call_pure","args":[{"e":"var","name":"body"}]}
+        ]})
+    );
+    let ast = f.ast("py", "import os\nprint(os.getenv('LABELS').split(','))")?;
+    assert_eq!(
+        ast["stmts"][1]["expr"]["val"]["args"],
+        json!([
+            {"e":"env_read","key":{"e":"lit_str","v":"LABELS"}},
+            {"e":"lit_str","v":","}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn python_json_reports_match_embedded_queries() -> Result<()> {
+    let f = Fixture::new()?;
+    let code = r#"import json; print(json.load(open("data", "rb"))["items"][0]["name"])"#;
+    let ast = f.ast("py", code)?;
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+        ast
+    );
+    let input = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"rb"});
+    let mut expected = json!({"e":"call_pure","args":[input]});
+    for key in [
+        json!({"e":"lit_str","v":"items"}),
+        json!({"e":"lit_other"}),
+        json!({"e":"lit_str","v":"name"}),
+    ] {
+        expected = json!({"e":"call_pure","args":[expected,key]});
+    }
+    assert_eq!(
+        ast["stmts"][1]["expr"],
+        json!({"e":"stdout","val":expected})
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "body.split(sep)",
+        "body.split('')",
+        "body.split(',', 1)",
+        "body.splitlines(True)",
+        "body.splitlines(keepends=True)",
+        "unknown().split()",
+        "items[key]",
+        "items[True]",
+        "items[-1]",
+        "items[:2]",
+        "items[0, 1]",
+        "unknown()[0]",
+        "json.load(stream)",
+        "json.load(open('data', 'w'))",
+        "json.load(open('data', 'a'))",
+        "json.load(open('data', mode='r'))",
+        "json.load(open('data').read())",
+        "json.load(open('data'), hook)",
+    ] {
+        let tree = f.ast("py", &format!("import json\nprint({expr})"))?;
+        let stmts = &tree["stmts"];
+        assert_eq!(stmts[0]["op"], "opaque", "{expr}");
+        assert_eq!(stmts[0]["line"], 2);
+        assert!(stmts.get(1).is_none());
+    }
+    assert_eq!(
+        f.ast("sh", "python3 -c 'print(items[key])'")?["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
+fn python_reports_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for (kind, code) in [
+        ("py", "print('first second'.split()[0])"),
+        (
+            "sh",
+            r#"python3 -c 'print("first".splitlines())' > out/log"#,
+        ),
+    ] {
+        let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr)?.trim(),
+            "Error: expected a literal print argument"
+        );
+        assert!(out.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
+    }
+    Ok(())
+}

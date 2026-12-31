@@ -1,0 +1,114 @@
+# Benchmark method
+
+The [corpus](../benchmarks/traces/README.md) contains 538 distinct inputs
+from a local repository reporting workload. The unit of analysis is one
+input under one policy. Only `verish replay` receives the corpus. No
+recorded source is executed during measurement.
+
+## Reproduce
+
+Build on Linux and run as an ordinary user. The benchmark uses Python
+3.11 or later and the standard library. Install strace for process
+observations and bubblewrap for the namespace timing. Run from the root.
+
+```sh
+cargo build --release
+python3 -m unittest discover -s benchmarks
+python3 benchmarks/run_benchmark.py
+```
+
+The default CLI is `target/release/verish`. If a trusted `verish-check`
+is installed beside it, the runner uses it. To select the checker from
+the [proof build](reproducibility.md) and refresh the results page, run
+
+```sh
+python3 benchmarks/run_benchmark.py \
+  --checker "$PWD/verification/.lake/build/bin/verish-check" \
+  --write-results
+```
+
+The runner prints the location of a fresh evidence directory. Set
+`--evidence` to a new directory to choose its location. Keep the raw JSONL
+reports, errors, process traces, timing samples, input digests and Cargo
+lockfile with the measurement. The runner writes Markdown to stdout and
+the evidence directory. Only `--write-results` also replaces
+[the results page](results.md).
+
+### Frontend comparison
+
+The three runs on 2026-12-31 used Rust 1.98.1 release builds, the same
+dependency lockfile, identical corpus and policy digests, and no installed
+checker. Each file includes every timing sample in nanoseconds, warmups
+first. Tool versions and the CLI digest appear in the report.
+
+| Revision and measurements | Shell refusals | Python refusals | Mixed refusals | All frontend refusals | Requests needing a checker |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [bfb7fc3](../benchmarks/measurements/2026-12-31.json) | 157 | 81 | 20 | 258 | 280 |
+| [3b41007](../benchmarks/measurements/2026-12-31-queries.json) | 90 | 81 | 20 | 191 | 347 |
+| [eac50be](../benchmarks/measurements/2026-12-31-python.json) | 90 | 50 | 18 | 158 | 380 |
+
+Counts are per policy across all 538 inputs. The first change added
+42 Git and 25 awk queries. The next added 26 text reports over 13 files
+and seven JSON reports, two of them embedded in shell commands. Another
+13 Python inputs still failed parsing with a different diagnostic.
+Every request that needed a checker still returned OPAQUE.
+
+## Counting decisions
+
+All three [policies](../benchmarks/policies/) allow workspace reads
+and deny network and delete operations. The read-only policy denies writes,
+the workspace policy allows writes under the working directory, and the
+third policy restricts writes to `out` and designates more secrets.
+
+With a checker, the runner uses `replay --strict`. A checker process or
+protocol error stops the run. Valid VIOLATION and OPAQUE decisions stay
+in the denominator. Each row reports PROVED divided by all records for
+that category and policy. The reason table groups exact OPAQUE strings
+across policies and shows the ten most frequent.
+
+With no checker installed beside the CLI, the runner measures frontend
+refusals and reports missing-checker responses separately. It publishes
+no proof percentage. An explicit invalid checker path is an error.
+
+## Refusal observations
+
+[The test driver](../tests/redteam/refusals.py) compares the emitted
+opaque reason with the actual refusal from `verish run` for 34 benign
+unsupported inputs. It checks exit status, stdout, the exec sequence
+reported by strace and snapshots of a temporary directory. Snapshots
+include file contents, symlink targets, inode numbers, modes and change
+times. This observation covers the test directory and workload launches.
+It cannot establish absence of every possible host effect.
+
+Without a checker the positive tracing control launches echo directly.
+With a checker, `verish run` must successfully launch echo under the same
+policy. Six additional file and pipeline cases then test refusal before
+workload execution. The observer also checks for an empty environment
+on child execs. Without working strace, process observations are unavailable.
+
+`cargo test --test cli observed_refusals -- --nocapture` exercises all 40
+cases using a temporary protocol fixture on hosts with strace. That
+fixture is confined to the integration test. Its responses do not enter
+the benchmark.
+
+## Launch timing
+
+Each sample measures elapsed wall time around a fresh process with
+`perf_counter_ns`. The working directory is the project root. All launches
+receive the same minimal environment, null stdin and captured output.
+Successful executions must print `ready` and a newline. The invocations are
+
+```sh
+/usr/bin/echo ready
+target/release/verish run --policy benchmarks/policies/readonly.yaml --checker "$checker" -c 'echo ready'
+bwrap --ro-bind / / --unshare-net -- /usr/bin/echo ready
+strace -f -qq -o /dev/null -- /usr/bin/echo ready
+```
+
+Order rotates each round. Discard five warmups per command and take
+nearest-rank p50 and p95 over 50 measured samples by default. Change
+the sample count with `--repetitions`. Unavailable tools are listed
+separately. A missing-checker refusal must return status 1 with empty
+stdout and its specific diagnostic. It has no successful execution time.
+The comparison measures elapsed time only. The tools provide different
+guarantees.
