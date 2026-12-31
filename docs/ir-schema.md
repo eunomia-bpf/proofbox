@@ -154,8 +154,9 @@ and constants and adds no effects. For example,
 `[json.loads(line) for line in open("data")]` both retain the file
 as the sole argument. The local item never becomes a free `var`.
 
-Nested operations such as `list(csv.reader(open("data")))` and
-`sum(map(int, open("data")))` retain both levels of `call_pure`.
+Nested operations such as `list(csv.reader(open("data")))`,
+`sorted(set(open("data")))` and `sum(map(int, open("data")))` retain
+both levels of `call_pure`.
 Even a lazy map includes the effects of constructing the iterable.
 If a later statement consumes a `var`, the checker must carry the
 dependencies through the assignment. This includes the taint of the

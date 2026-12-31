@@ -56,9 +56,10 @@ single value. Per-file reports repeat this pattern.
 
 The [later replay](results.md#replay) used the same inputs, policy files
 and dependency lockfile. Shell line reports added 49 parses per policy.
-Python report support added another 103, including 35 standalone and 68
-embedded programs. All 1,614 responses for the original inputs remained
-byte-identical. The counts below refer to the earlier, smaller corpus.
+Python report support added another 108, including 40 standalone and 68
+embedded programs. Of the original 538 inputs, only the report that sorts
+unique lines from `out/modules` changed. It now reaches the checker boundary
+under all three policies. The other 1,611 responses remained byte-identical.
 
 ## Frontend comparison on the original 538 inputs
 

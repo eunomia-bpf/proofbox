@@ -282,16 +282,20 @@ data = list(map(int, open("counts")))
 print(statistics.median(data))
 print(statistics.stdev(data))
 print(max(open("names"), key=len))
+print(sorted(set(open("names"))))
 print(sorted(open("counts"), key=int))
 ```
 
 The input can be a name, a direct text `open` in default or `"r"` mode,
 or a nested `map` or `list`. A map takes one iterable and a fixed
 function chosen from `int`, `len` and `json.loads`. The keyed forms of
-`max` and `sorted` accept `key=int` or `key=len`. For a named input,
-`max` also accepts a [numeric field selector](#csv-and-tsv-reports).
-The other operations shown take a single data argument. Arbitrary
-callbacks and extra arguments are opaque.
+`min`, `max` and `sorted` accept `key=int` or `key=len`. For a named input,
+`min` and `max` also accept a [numeric field selector](#csv-and-tsv-reports).
+Arbitrary callbacks and extra arguments are opaque.
+
+To report distinct lines in order, `sorted(set(lines))` takes a name
+or a direct text `open` as the input to `set`. Neither call takes keywords
+in this form. Both transformations retain the dependency on the input.
 
 To omit warmup measurements, `statistics.median` and `statistics.stdev`
 can take a suffix of a named sequence.
@@ -345,7 +349,8 @@ import statistics
 
 rows = csv.DictReader(open("out/metrics.tsv"), delimiter="\t")
 print(sum(int(row["bytes"]) for row in rows))
-times = csv.DictReader(open("out/launch.csv"))
+times = list(csv.DictReader(open("out/launch.csv")))
+print(min(times, key=lambda r: float(r["native"])))
 print(statistics.median(float(r["native"]) for r in times))
 changes = csv.reader(open("out/churn.tsv"), delimiter="\t")
 print(max(changes, key=lambda r: int(r[0])))
@@ -353,7 +358,7 @@ print(max(changes, key=lambda r: int(r[0])))
 
 The frontend records the file read, the tab delimiter and the assignment.
 The sum depends on `rows`. The same rule applies to `statistics.median`,
-`statistics.stdev` and a `max` key selector. Each selector applies
+`statistics.stdev` and the key selectors for `min` and `max`. Each applies
 `int`, `float` or `len` to one field of its own row, using a literal
 string key or a nonnegative integer column number. A filter, another
 iterator, a default parameter or a reference to another variable makes
