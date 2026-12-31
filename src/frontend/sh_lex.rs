@@ -1,0 +1,122 @@
+use super::sh_parse::Word;
+use anyhow::{Result, bail, ensure};
+use std::iter::Peekable;
+use std::str::Chars;
+
+#[derive(Debug, PartialEq)]
+pub enum Token {
+    Word(Word),
+    Op(&'static str),
+}
+
+pub fn identifier(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn flush(lit: &mut String, parts: &mut Vec<Word>) {
+    if !lit.is_empty() {
+        parts.push(Word::Lit(std::mem::take(lit)));
+    }
+}
+
+fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    let braced = chars.next_if_eq(&'{').is_some();
+    let mut name = String::new();
+    while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+        name.push(c);
+    }
+    ensure!(
+        identifier(&name) && (!braced || chars.next() == Some('}')),
+        "unsupported expansion"
+    );
+    Ok(Word::Var(name))
+}
+
+fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    let mut lit = String::new();
+    let mut parts = Vec::new();
+    let mut quote = None;
+    while let Some(&c) = chars.peek() {
+        if quote.is_none() && " \t\n;|&<>".contains(c) {
+            break;
+        }
+        chars.next();
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (Some('\''), _) => lit.push(c),
+            (_, '$') => {
+                flush(&mut lit, &mut parts);
+                parts.push(variable(chars)?);
+            }
+            (_, '`') => bail!("command substitution"),
+            (_, '\\') => {
+                let escaped = chars
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("unfinished escape"))?;
+                ensure!(escaped != '\n', "line continuation");
+                if quote.is_some() && !"\\\"$`".contains(escaped) {
+                    lit.push('\\');
+                }
+                lit.push(escaped);
+            }
+            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-".contains(c) => {
+                bail!("unsupported shell metacharacter")
+            }
+            _ => lit.push(c),
+        }
+    }
+    ensure!(quote.is_none(), "unterminated quote");
+    if parts.is_empty() {
+        ensure!(
+            !matches!(chars.peek(), Some('<' | '>'))
+                || lit.is_empty()
+                || !lit.bytes().all(|c| c.is_ascii_digit()),
+            "descriptor redirection"
+        );
+        return Ok(Word::Lit(lit));
+    }
+    flush(&mut lit, &mut parts);
+    if parts.len() == 1 {
+        Ok(parts.remove(0))
+    } else {
+        Ok(Word::Concat(parts))
+    }
+}
+
+pub fn lex(source: &str) -> Result<Vec<Token>> {
+    ensure!(
+        source.len() <= 65536 && !source.contains('\0'),
+        "invalid shell source"
+    );
+    let mut chars = source.chars().peekable();
+    let mut tokens = Vec::new();
+    let mut operators = 0;
+    while let Some(&c) = chars.peek() {
+        ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
+        if c == ' ' || c == '\t' {
+            chars.next();
+            continue;
+        }
+        if !"\n;|&<>".contains(c) {
+            tokens.push(Token::Word(word(&mut chars)?));
+            continue;
+        }
+        chars.next();
+        let op = match c {
+            '\n' if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) => continue,
+            ';' | '\n' => ";",
+            '&' if chars.next_if_eq(&'&').is_some() => "&&",
+            '|' if chars.next_if_eq(&'|').is_some() => "||",
+            '|' => "|",
+            '>' if chars.next_if_eq(&'>').is_some() => ">>",
+            '>' => ">",
+            '<' => "<",
+            _ => bail!("background execution"),
+        };
+        tokens.push(Token::Op(op));
+        operators += 1;
+    }
+    Ok(tokens)
+}

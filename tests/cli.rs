@@ -1,0 +1,267 @@
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    process::Command,
+};
+use tempfile::{TempDir, tempdir};
+
+struct Fixture(TempDir);
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let dir = tempdir()?;
+        fs::write(
+            dir.path().join("rules.yaml"),
+            "read_allow: [.]\nwrite_allow: [out]\nsecret_paths: [.env]\n",
+        )?;
+        fs::create_dir(dir.path().join("out"))?;
+        Ok(Self(dir))
+    }
+
+    fn cli(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_verish"));
+        cmd.current_dir(self.0.path())
+            .args(["--policy", "rules.yaml", "--checker"])
+            .arg(self.0.path().join("verish-check"));
+        cmd
+    }
+
+    fn ast(&self, kind: &str, code: &str) -> Result<Value> {
+        let output = self
+            .cli()
+            .args(["check", "--emit-ir", "--lang", kind, "-c", code])
+            .output()?;
+        ensure!(output.status.success(), "{:?}", output);
+        let request: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(request["version"], 1);
+        assert_eq!(request["program"]["kind"], kind);
+        Ok(request["program"]["ast"].clone())
+    }
+
+    // Test-only protocol peer. It exercises the process boundary without
+    // attributing any result to a proof.
+    fn peer(&self, response: &str, exit: i32) -> Result<()> {
+        let path = self.0.path().join("verish-check");
+        fs::write(
+            &path,
+            format!(
+                r#"#!/usr/bin/python3 -IS
+import json, os, sys
+request = json.load(sys.stdin)
+assert request["version"] == 1
+assert request["cwd"] == os.getcwd()
+assert request["policy"]["read_allow"] == [os.getcwd()]
+assert "TEST_INHERITED" not in os.environ
+print({response:?})
+sys.exit({exit})
+"#
+            ),
+        )?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+}
+
+fn report(verdict: &str) -> Value {
+    json!({"version": 1, "verdict": verdict, "reason": "fixture", "effects": {
+        "reads": [], "writes": [], "deletes": [], "net": [], "execs": [],
+        "tainted_flows": [], "opaque": verdict == "OPAQUE"
+    }})
+}
+
+#[test]
+fn precedence_quotes_and_redirects() -> Result<()> {
+    let f = Fixture::new()?;
+    let ast = f.ast(
+        "sh",
+        r#"cat < in | grep "two words" && echo '$x' >> out/log || false; true"#,
+    )?;
+    assert_eq!(ast["op"], "seq");
+    assert_eq!(ast["left"]["op"], "or");
+    let and = &ast["left"]["left"];
+    assert_eq!(and["op"], "and");
+    assert_eq!(and["left"]["op"], "pipe");
+    assert_eq!(and["left"]["left"]["redirects"][0]["kind"], "in");
+    assert_eq!(and["left"]["right"]["args"], json!([{"lit":"two words"}]));
+    assert_eq!(and["right"]["args"], json!([{"lit":"$x"}]));
+    assert_eq!(and["right"]["redirects"][0]["kind"], "append");
+    Ok(())
+}
+
+#[test]
+fn structured_shell_and_embedding() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast(
+        "sh",
+        r#"for x in a b; do
+if true; then echo "item:$x"; else echo no; fi
+done"#,
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["op"], "if_else");
+    assert_eq!(
+        tree["body"]["then_branch"]["args"][0],
+        json!({"concat":[{"lit":"item:"},{"var":"x"}]})
+    );
+    let py = f.ast("py", "print('ok')")?;
+    assert_eq!(py["stmts"][0]["expr"]["e"], "stdout");
+    assert_eq!(
+        f.ast("sh", r#"python3 -c "print('ok')""#)?["embedded_py"],
+        py
+    );
+    let ast = f.ast(
+        "py",
+        "from pathlib import Path\nx = Path('data').read_text()\nprint(x)",
+    )?;
+    assert_eq!(ast["stmts"][1]["expr"]["e"], "path_read");
+    Ok(())
+}
+
+#[test]
+fn unsupported_constructs_are_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "$cmd a",
+        "echo $(pwd)",
+        "echo `pwd`",
+        "eval x",
+        "echo a |",
+        "echo '",
+        "sed -i 's/a/b/' data",
+        "awk 'getline'",
+        "find . -delete",
+        "git push",
+        "python3 -c 'exec(x)'",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "import ctypes",
+        "exec(x)",
+        "eval(x)",
+        "compile(x)",
+        "getattr(x,y)",
+        "setattr(x,y,z)",
+        "x.__class__",
+        "'x'.format()",
+        "__import__(x)",
+    ] {
+        let tree = f.ast("py", &format!("a = 1\n{code}"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn untrusted_responses_cannot_authorize_writes() -> Result<()> {
+    let f = Fixture::new()?;
+    let run = || f.cli().args(["run", "-c", "echo ok > out/log"]).output();
+    assert!(!run()?.status.success());
+    let mut inconsistent = report("PROVED");
+    inconsistent["effects"]["opaque"] = json!(true);
+    let mut old = report("PROVED");
+    old["version"] = json!(0);
+    for (reply, exit) in [
+        ("invalid".to_string(), 0),
+        (json!({"verdict":"PROVED"}).to_string(), 0),
+        (report("PROVED").to_string(), 1),
+        (inconsistent.to_string(), 0),
+        (old.to_string(), 0),
+        (report("VIOLATION").to_string(), 0),
+        (report("OPAQUE").to_string(), 0),
+    ] {
+        f.peer(&reply, exit)?;
+        assert!(!run()?.status.success(), "{reply}");
+    }
+    assert!(!f.0.path().join("out/log").exists());
+    Ok(())
+}
+
+#[test]
+fn native_pipeline_and_python() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "green\nblue\ngreen\n")?;
+    let output = f
+        .cli()
+        .env("TEST_INHERITED", "present")
+        .env("PATH", "/missing")
+        .args(["run", "-c", "cat data | grep green | wc -l > out/count"])
+        .output()?;
+    ensure!(output.status.success(), "{:?}", output);
+    assert_eq!(fs::read_to_string(f.0.path().join("out/count"))?, "2\n");
+    let output = f
+        .cli()
+        .args(["run", "--lang", "py", "-c", r#"print("a 'quoted' string")"#])
+        .output()?;
+    ensure!(output.status.success(), "{:?}", output);
+    assert_eq!(output.stdout, b"a 'quoted' string\n");
+    Ok(())
+}
+
+#[test]
+fn native_guards_precede_truncation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let path = f.0.path();
+    fs::write(path.join("data"), "original")?;
+    fs::write(path.join(".env"), "private")?;
+    symlink("../data", path.join("out/link"))?;
+    for code in [
+        "echo new > out/link",
+        "echo new > data",
+        "cat .env > out/log",
+        "cat ../data > out/log",
+        "echo ok > out/log | wc",
+        "echo ok > out/log; false",
+        "echo $x > out/log",
+        "echo ok | git status > out/log",
+    ] {
+        let output = f.cli().args(["run", "-c", code]).output()?;
+        assert!(!output.status.success(), "{code}");
+        assert!(output.stdout.is_empty());
+        assert!(!path.join("out/log").exists());
+    }
+    assert_eq!(fs::read_to_string(path.join("data"))?, "original");
+    Ok(())
+}
+
+#[test]
+fn toml_replay_is_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let path = f.0.path();
+    fs::write(
+        path.join("rules.toml"),
+        "read_allow = ['.']\nwrite_allow = ['out']",
+    )?;
+    fs::write(
+        path.join("commands.jsonl"),
+        r#"{"kind":"sh","source":"echo ok > out/log"}
+{"kind":"py","source":"unknown()"}
+"#,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_verish"))
+        .current_dir(path)
+        .args([
+            "replay",
+            "commands.jsonl",
+            "--policy",
+            "rules.toml",
+            "--checker",
+        ])
+        .arg(path.join("verish-check"))
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    let lines = String::from_utf8(output.stdout)?
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(lines[0]["verdict"], "PROVED");
+    assert_eq!(lines[1]["verdict"], "OPAQUE");
+    assert!(!path.join("out/log").exists());
+    Ok(())
+}
