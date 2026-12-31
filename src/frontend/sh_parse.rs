@@ -74,9 +74,12 @@ pub enum Sh {
 
 pub fn parse(source: &str) -> Sh {
     fn program(source: &str) -> Result<Sh> {
-        let mut parser = Parser(lex(source)?.into_iter().peekable());
+        let mut parser = Parser {
+            tokens: lex(source)?.into_iter().peekable(),
+            depth: 0,
+        };
         let tree = parser.sequence(&[])?;
-        ensure!(parser.0.next().is_none(), "unexpected trailing syntax");
+        ensure!(parser.tokens.next().is_none(), "unexpected trailing syntax");
         Ok(tree)
     }
     program(source).unwrap_or_else(|e| Sh::Opaque {
@@ -84,33 +87,38 @@ pub fn parse(source: &str) -> Sh {
     })
 }
 
-struct Parser(Peekable<IntoIter<Token>>);
+struct Parser {
+    tokens: Peekable<IntoIter<Token>>,
+    depth: usize,
+}
 
 impl Parser {
     fn take(&mut self, op: &str) -> bool {
-        self.0
+        self.tokens
             .next_if(|t| matches!(t, Token::Op(s) if *s == op))
             .is_some()
     }
 
     fn keyword(&mut self, name: &str) -> bool {
-        self.0
+        self.tokens
             .next_if(|t| matches!(t, Token::Word(Word::Lit(s)) if s == name))
             .is_some()
     }
 
     fn word(&mut self) -> Result<Word> {
-        match self.0.next() {
+        match self.tokens.next() {
             Some(Token::Word(word)) => Ok(word),
             _ => bail!("expected shell word"),
         }
     }
 
     fn sequence(&mut self, stops: &[&str]) -> Result<Sh> {
+        ensure!(self.depth < 16, "shell nesting too deep");
+        self.depth += 1;
         let mut tree = self.logical()?;
         while self.take(";") {
-            if self.0.peek().is_none()
-                || matches!(self.0.peek(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
+            if self.tokens.peek().is_none()
+                || matches!(self.tokens.peek(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
             {
                 break;
             }
@@ -119,6 +127,7 @@ impl Parser {
                 right: Box::new(self.logical()?),
             };
         }
+        self.depth -= 1;
         Ok(tree)
     }
 
@@ -194,7 +203,7 @@ impl Parser {
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
-        while let Some(token) = self.0.peek() {
+        while let Some(token) = self.tokens.peek() {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -205,7 +214,7 @@ impl Parser {
                     continue;
                 }
             };
-            self.0.next();
+            self.tokens.next();
             redirects.push(Redir {
                 kind,
                 target: self.word()?,

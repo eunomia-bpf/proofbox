@@ -1,7 +1,8 @@
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::{
-    Parse,
+    Mode, Parse, Tok,
     ast::{self, Constant, Expr, Ranged, Stmt},
+    lexer,
 };
 use serde::Serialize;
 
@@ -54,14 +55,8 @@ impl Python {
 }
 
 pub fn parse(source: &str) -> Python {
-    // Bound nesting before constructing a recursive syntax tree.
-    if source.len() > 65536
-        || source
-            .matches(['(', '[', '{', '.', '+', '-', '*', '/'])
-            .count()
-            > 128
-    {
-        return Python::opaque(1, "Python source too complex");
+    if source.len() > 65536 || source.contains('\0') {
+        return Python::opaque(1, "invalid Python source");
     }
     let line = |offset: usize| {
         1 + source.as_bytes()[..offset]
@@ -69,7 +64,20 @@ pub fn parse(source: &str) -> Python {
             .filter(|b| **b == b'\n')
             .count()
     };
-    let suite = match ast::Suite::parse(source, "<input>") {
+    // Bound the tree before parsing. Punctuation in string data is one token.
+    let mut tokens = Vec::new();
+    for token in lexer::lex(source, Mode::Module) {
+        if tokens.len() >= 256 {
+            return Python::opaque(1, "Python source too complex");
+        }
+        if let Ok((Tok::String { kind, .. }, span)) = &token
+            && kind.is_any_fstring()
+        {
+            return Python::opaque(line(span.start().to_usize()), "formatted string");
+        }
+        tokens.push(token);
+    }
+    let suite = match ast::Suite::parse_tokens(tokens, "<input>") {
         Ok(suite) => suite,
         Err(err) => {
             return Python::opaque(
@@ -92,6 +100,10 @@ fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr
         && !n.id.contains("__")
         && n.id.is_ascii()
+        && !matches!(
+            n.id.as_str(),
+            "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
+        )
     {
         return Ok(n.id.as_str());
     }

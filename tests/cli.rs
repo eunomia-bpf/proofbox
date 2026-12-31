@@ -265,3 +265,34 @@ fn toml_replay_is_analysis_only() -> Result<()> {
     assert!(!path.join("out/log").exists());
     Ok(())
 }
+
+#[test]
+fn bounded_parsing_distinguishes_syntax_from_data() -> Result<()> {
+    let f = Fixture::new()?;
+    let literal = "/".repeat(500);
+    let tree = f.ast("py", &format!("print('{literal}')"))?;
+    assert_eq!(tree["stmts"][0]["expr"]["val"]["v"], literal);
+    assert_eq!(
+        f.ast("py", &"x = 1\n".repeat(100))?["stmts"][0]["op"],
+        "opaque"
+    );
+    assert_eq!(f.ast("sh", &"if ".repeat(50))?["op"], "opaque");
+    Ok(())
+}
+
+#[test]
+fn policy_errors_stop_before_checking() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for invalid in [
+        "write_alow: [out]",
+        "read_allow: [../]",
+        "write_allow: true",
+    ] {
+        fs::write(f.0.path().join("rules.yaml"), invalid)?;
+        let output = f.cli().args(["check", "-c", "true"]).output()?;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+    Ok(())
+}
