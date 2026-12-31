@@ -139,13 +139,22 @@ fn statement(stmt: &Stmt) -> Result<Statement> {
         Stmt::Expr(s) => Ok(Statement::Expr {
             expr: value(&s.value)?,
         }),
+        Stmt::Import(s)
+            if let [module] = s.names.as_slice()
+                && module.asname.is_none()
+                && module.name.as_str() == "statistics" =>
+        {
+            Ok(Statement::Import {
+                module: module.name.to_string(),
+                names: vec![],
+            })
+        }
         Stmt::Import(s) => {
             let [alias] = s.names.as_slice() else {
                 bail!("multiple imports")
             };
             ensure!(
-                alias.asname.is_none()
-                    && matches!(alias.name.as_str(), "json" | "os" | "statistics"),
+                alias.asname.is_none() && matches!(alias.name.as_str(), "json" | "os"),
                 "unsupported module"
             );
             Ok(Statement::Import {
