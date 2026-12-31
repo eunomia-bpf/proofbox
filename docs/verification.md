@@ -42,11 +42,56 @@ python3 benchmarks/check_reports.py --verish target/debug/verish \
 ```
 
 Strict replay checks the [nine policy controls](benchmarks.md#checker-controls)
-and ten additional records. Four records compare standalone Python with
+and additional reports. Four records compare standalone Python with
 the same source inside `python3 -c`. The CSV report reads `data`, selects
-the count column, sorts it numerically and prints JSON. Each form must
-report the read when proved and reject the flow to stdout when `data`
-is classified as secret.
+the count column, sorts it numerically and prints JSON.
+
+Five more Python reports use the same four comparisons each. The
+first places the read in the third print argument.
+
+```python
+print("report", "rows", len(open("data").read().splitlines()), sep=",")
+```
+
+In the next report, only the starting position depends on the file.
+Changing that position can change the median even when every sample
+is public.
+
+```python
+import json
+import statistics
+samples = json.loads("[2, 3, 7]")
+settings = json.load(open("data"))
+print("median", statistics.median(samples[settings["warmups"]:]))
+```
+
+The marker report prints the number of pairs. Its output still
+depends on the file after counting and floor division.
+
+```python
+print(open("data").read().count("~~~") // 2)
+```
+
+The distinct count reads JSON Lines through a lazy map. Its result
+depends on the file even though the output contains only a number.
+
+```python
+import json
+rows = map(json.loads, open("data"))
+print(len(set(row["source"] for row in rows)))
+```
+
+The function list depends on the source text through the assigned syntax
+tree. Even the names alone can disclose information about the source.
+
+```python
+import ast
+tree = ast.parse(open("data").read())
+print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])
+```
+
+Each form must report the read when proved and reject the flow to stdout
+when `data` is classified as secret.
 
 Six records check these two reports under three policies each.
 

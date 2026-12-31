@@ -137,7 +137,7 @@ and separate redirects. Neither utility runs through `verish run`.
 
 Standalone Python and literal `python3 -c` scripts share a parser. It
 recognizes simple assignments, expressions, file operations, environment
-reads and printing. Use one unaliased import per statement from `csv`,
+reads and printing. Use one unaliased import per statement from `ast`, `csv`,
 `json`, `os`, `re`, `statistics` or `tomllib`, or use
 `from pathlib import Path`. Assignments, loop variables and selector
 parameters cannot shadow these names or the builtins used by the grammar.
@@ -149,6 +149,41 @@ effects or return OPAQUE. General attribute access, reflection, dynamic
 code, unknown calls and unsupported control flow make the whole script
 opaque. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.
+
+A report can print a literal string label followed by one or more
+supported expressions. The only optional keyword is a literal string
+`sep`. For example, these reports count lines and print two fields
+from a table.
+
+```python
+import json
+
+print("lines", len(open("data").read().splitlines()))
+row = json.load(open("timings.json"))
+print("launch", row["native"], row["strace"], sep=",")
+```
+
+The frontend keeps every column in a single [stdout expression](ir-schema.md#pure-transformations-and-dependencies).
+A computed label, argument unpacking, a variable separator or a `file`
+keyword makes a multi-value print opaque. Even a report containing
+only literal columns has no native lowering.
+
+### Python function names
+
+This report lists synchronous function definitions, including nested ones.
+
+```python
+import ast
+tree = ast.parse(open("benchmarks/report.py").read())
+print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])
+```
+
+`ast.parse` takes one text input. The traversal takes one named tree.
+The list comprehension must have one synchronous clause and exactly the
+type test shown above. The projection and test must refer to the same
+local item. Other filters, independent attribute lookups and standalone
+`ast.walk` or `isinstance` calls remain opaque. The frontend records the
+input dependency without reading the source file or executing Python.
 
 ### Python TOML and text search reports
 
@@ -162,17 +197,23 @@ print(sorted(tomllib.load(open("Cargo.toml", "rb"))["dependencies"]))
 data = tomllib.loads(open("Cargo.toml").read())
 print(data["package"])
 print(re.findall(r"^## (.+)", open("README.md").read(), re.M))
+print(open("README.md").read().count("~~~") // 2)
 ```
 
 - `tomllib.load` requires a direct `open` in binary read mode.
   A plain `sorted` takes one positional argument. See
   [data reductions](#python-data-reductions) for the supported sort keys.
-- `tomllib.loads` and `re.findall` accept a text input in the form of a
-  string literal, a name, `os.getenv(...)`, `Path(...).read_text()` or
+- `tomllib.loads`, `re.findall` and `count` accept text from a string
+  literal, a name, `os.getenv(...)`, `Path(...).read_text()` or
   `open(...).read()` with default or `"r"` mode.
-- The search pattern must be a string literal. The only optional argument
+- The `re.findall` pattern must be a string literal. The only optional argument
   is a positional `re.M` or `re.MULTILINE`. Flags outside this position,
   aliases and rebinding `re`, `tomllib` or `sorted` are opaque.
+- `text.count("~~~")` counts nonoverlapping occurrences of a nonempty
+  literal substring. The count can be divided into groups with `//` and
+  a positive integer literal. The example counts pairs of markers without
+  checking whether they delimit Markdown blocks. Bounds on the search,
+  computed divisors and floor division of other expressions are opaque.
 
 ### Python text and JSON reports
 
@@ -204,8 +245,27 @@ with a nonnegative integer literal.
 
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
 literal string separator. Indexing requires a string or nonnegative
-integer literal. Slices and computed keys remain opaque. `json.load`
-requires a direct `open` with default mode, `"r"` or `"rb"`.
+integer literal. Computed keys remain opaque. Only the statistics calls
+below accept a slice. `json.load` requires a direct `open` with default
+mode, `"r"` or `"rb"`.
+
+For JSON Lines input, a report can inspect the first record or summarize
+a field across the file.
+
+```python
+import json
+
+print(json.loads(open("pages.jsonl").readline())["source"])
+pages = list(map(json.loads, open("pages.jsonl")))
+print(len(set(p["source"] for p in pages)))
+print(sum("\n" in p["source"] for p in pages))
+```
+
+`readline()` takes no arguments and requires a direct text `open` in
+default or `"r"` mode. Both field reductions require a named iterable,
+one synchronous generator clause and a literal string key on its local
+row. The membership test also requires a literal string on the left.
+Filters, computed keys and rebinding `set` make the program opaque.
 
 ### Python data reductions
 
@@ -222,16 +282,38 @@ data = list(map(int, open("counts")))
 print(statistics.median(data))
 print(statistics.stdev(data))
 print(max(open("names"), key=len))
+print(sorted(set(open("names"))))
 print(sorted(open("counts"), key=int))
 ```
 
 The input can be a name, a direct text `open` in default or `"r"` mode,
 or a nested `map` or `list`. A map takes one iterable and a fixed
 function chosen from `int`, `len` and `json.loads`. The keyed forms of
-`max` and `sorted` accept `key=int` or `key=len`. For a named input,
-`max` also accepts a [numeric field selector](#csv-and-tsv-reports).
-The other operations shown take a single data argument. Arbitrary
-callbacks and extra arguments are opaque.
+`min`, `max` and `sorted` accept `key=int` or `key=len`. For a named input,
+`min` and `max` also accept a [numeric field selector](#csv-and-tsv-reports).
+Arbitrary callbacks and extra arguments are opaque.
+
+To report distinct lines in order, `sorted(set(lines))` takes a name
+or a direct text `open` as the input to `set`. Neither call takes keywords
+in this form. Both transformations retain the dependency on the input.
+
+To omit warmup measurements, `statistics.median` and `statistics.stdev`
+can take a suffix of a named sequence.
+
+```python
+import json
+import statistics
+
+results = json.load(open("timings.json"))
+samples = results["latency"]["samples_ns"]["native"]
+print(statistics.median(samples[results["latency"]["warmups"]:]))
+```
+
+The start must be a nonnegative integer literal or a name with zero or
+more literal field lookups. An omitted start, an upper bound, a stride or
+a call in the offset makes the report opaque. The checker must track
+[both inputs](ir-schema.md#pure-transformations-and-dependencies) even
+when the offset comes from a different file.
 
 ### Python line counts and predicates
 
@@ -259,19 +341,28 @@ There is no native lowering for these reports.
 
 ### CSV and TSV reports
 
-Consider a script that computes a total from a table.
+Consider these reports over named rows.
 
 ```python
 import csv
+import statistics
+
 rows = csv.DictReader(open("out/metrics.tsv"), delimiter="\t")
 print(sum(int(row["bytes"]) for row in rows))
+times = list(csv.DictReader(open("out/launch.csv")))
+print(min(times, key=lambda r: float(r["native"])))
+print(statistics.median(float(r["native"]) for r in times))
+changes = csv.reader(open("out/churn.tsv"), delimiter="\t")
+print(max(changes, key=lambda r: int(r[0])))
 ```
 
 The frontend records the file read, the tab delimiter and the assignment.
-The sum depends on `rows`. The same rule applies to
-`max(rows, key=lambda row: int(row["bytes"]))`. Both selectors require a
-literal string key on their own row. A filter, another iterator, a default
-parameter or a reference to another variable makes the program opaque.
+The sum depends on `rows`. The same rule applies to `statistics.median`,
+`statistics.stdev` and the key selectors for `min` and `max`. Each applies
+`int`, `float` or `len` to one field of its own row, using a literal
+string key or a nonnegative integer column number. A filter, another
+iterator, a default parameter or a reference to another variable makes
+the program opaque.
 
 `csv.reader` and `csv.DictReader` take a direct `open` in default mode or
 `"r"` with an optional single-character literal `delimiter` on the reader.

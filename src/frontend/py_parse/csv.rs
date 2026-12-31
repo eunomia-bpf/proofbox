@@ -25,16 +25,15 @@ pub(super) fn reader(input: &Expr, keywords: &[ast::Keyword]) -> Result<Value> {
     Ok(Value::CallPure { args })
 }
 
-// Only int(row["field"]) is closed over the local row. Neither the
-// conversion nor the literal field selection adds another dependency.
+// These fixed operations on a literal field depend only on the local row.
 pub(super) fn numeric_field(body: &Expr, row: &str, rows: &Expr) -> Result<Value> {
     if let Expr::Call(convert) = body
-        && name(&convert.func)? == "int"
+        && matches!(name(&convert.func)?, "int" | "float" | "len")
         && convert.keywords.is_empty()
         && let [Expr::Subscript(field)] = convert.args.as_slice()
         && name(&field.value)? == row
         && let Expr::Constant(key) = field.slice.as_ref()
-        && matches!(key.value, ast::Constant::Str(_))
+        && matches!(key.value, ast::Constant::Str(_) | ast::Constant::Int(_))
     {
         let input = Value::Var {
             name: name(rows)?.to_owned(),
@@ -44,7 +43,7 @@ pub(super) fn numeric_field(body: &Expr, row: &str, rows: &Expr) -> Result<Value
     bail!("expected a numeric field of the local row")
 }
 
-pub(super) fn maximum(rows: &Expr, key: &ast::ExprLambda) -> Result<Value> {
+pub(super) fn extremum(rows: &Expr, key: &ast::ExprLambda) -> Result<Value> {
     let args = &key.args;
     let [param] = args.args.as_slice() else {
         bail!("expected a single row parameter")

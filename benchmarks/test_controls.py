@@ -138,11 +138,23 @@ class Controls(unittest.TestCase):
             rows = [report(verdict, reads=["data"], writes=["out/report"])
                     for verdict in expected.values()]
             if policy.stem in ("readable", "classified"):
-                self.assertEqual(records[len(rows):len(rows) + 2], [
-                    {"kind": "py", "source": QUERY},
-                    {"kind": "sh", "source": f"python3 -c '{QUERY}'"},
-                ])
-                rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
+                columns = 'print("report", "rows", len(open("data").read().splitlines()), sep=",")'
+                offset = ('import json; import statistics\n'
+                          'samples = json.loads("[2, 3, 7]")\n'
+                          'settings = json.load(open("data"))\n'
+                          'print("median", statistics.median(samples[settings["warmups"]:]))')
+                pairs = 'print(open("data").read().count("~~~") // 2)'
+                distinct = ('import json\nrows = map(json.loads, open("data"))\n'
+                            'print(len(set(row["source"] for row in rows)))')
+                functions = ('import ast\ntree = ast.parse(open("data").read())\n'
+                             'print([node.name for node in ast.walk(tree) '
+                             'if isinstance(node, ast.FunctionDef)])')
+                for source in (QUERY, columns, offset, pairs, distinct, functions):
+                    self.assertEqual(records[len(rows):len(rows) + 2], [
+                        {"kind": "py", "source": source},
+                        {"kind": "sh", "source": f"python3 -c '{source}'"},
+                    ])
+                    rows.extend([report(expected["python"], reads=["data"]), report("OPAQUE")])
             if policy.stem in ("readable", "writable", "write-only"):
                 self.assertEqual(records[len(rows):], [
                     {"kind": "sh", "source": case.source} for case in REDIRECTED.values()
@@ -155,7 +167,7 @@ class Controls(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
             results = check_reports("verish", "checker", Path(tmp))
-            self.assertEqual(sum(map(len, results.values())), 19)
+            self.assertEqual(set(results), {*POLICIES, "write-only"})
             self.assertEqual(results["readable"]["csv"], "PROVED")
             self.assertEqual(results["classified"]["csv"], "VIOLATION")
             self.assertEqual(results["classified"]["embedded-csv"], "OPAQUE")
@@ -165,6 +177,10 @@ class Controls(unittest.TestCase):
                 self.assertEqual(results["write-only"][name], "VIOLATION")
         self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
         self.assertNotIn("csv", CASES)
+        for name in ("columns", "offset", "pairs", "distinct", "functions"):
+            self.assertEqual(results["readable"][name], "PROVED")
+            self.assertEqual(results["classified"][name], "VIOLATION")
+            self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")
 
     def test_unconditional_approval_stops_the_run(self):
         approved = report("PROVED", reads=["data"], writes=["out/report"])

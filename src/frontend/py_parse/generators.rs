@@ -12,14 +12,20 @@ pub(super) fn reduction(op: &str, generator: &ast::ExprGeneratorExp) -> Result<V
     let item = name(&clause.target)?;
     let elt = generator.elt.as_ref();
     let supported = match (op, elt, clause.ifs.as_slice()) {
-        ("all" | "any", test, []) => predicate(test, item),
-        ("sum", Expr::Call(call), []) if name(&call.func)? == "int" => {
-            return csv::numeric_field(elt, item, &clause.iter);
+        ("set", field, []) => return field_reduction(field, item, &clause.iter),
+        ("sum", Expr::Compare(cmp), []) => {
+            let Some(field) = membership_target(cmp) else {
+                bail!("expected literal field membership")
+            };
+            return field_reduction(field, item, &clause.iter);
         }
-        ("sum", Expr::Call(call), []) => {
+        ("all" | "any", test, []) => predicate(test, item),
+        ("sum", Expr::Call(call), []) if name(&call.func)? == "bool" => {
             call.keywords.is_empty()
-                && name(&call.func)? == "bool"
                 && matches!(call.args.as_slice(), [test] if predicate(test, item))
+        }
+        ("sum" | "median" | "stdev", Expr::Call(_), []) => {
+            return csv::numeric_field(elt, item, &clause.iter);
         }
         ("sum", Expr::Constant(c), filters) => {
             matches!(&c.value, Constant::Int(n) if *n == 1.into())
@@ -32,6 +38,42 @@ pub(super) fn reduction(op: &str, generator: &ast::ExprGeneratorExp) -> Result<V
     Ok(Value::CallPure {
         args: vec![lines(&clause.iter)?],
     })
+}
+
+fn field_reduction(field: &Expr, item: &str, rows: &Expr) -> Result<Value> {
+    ensure!(
+        name(string_field_owner(field)?)? == item,
+        "expected a literal string field of the local row"
+    );
+    Ok(Value::CallPure {
+        args: vec![Value::Var {
+            name: name(rows)?.to_owned(),
+        }],
+    })
+}
+
+fn string_field_owner(expr: &Expr) -> Result<&Expr> {
+    match expr {
+        Expr::Subscript(field)
+            if let Expr::Constant(key) = field.slice.as_ref()
+                && matches!(key.value, Constant::Str(_)) =>
+        {
+            Ok(&field.value)
+        }
+        _ => bail!("unsupported projection body"),
+    }
+}
+
+fn membership_target(cmp: &ast::ExprCompare) -> Option<&Expr> {
+    match cmp.comparators.as_slice() {
+        [target]
+            if cmp.ops == [ast::CmpOp::In]
+                && matches!(cmp.left.as_ref(), Expr::Constant(c) if matches!(c.value, Constant::Str(_))) =>
+        {
+            Some(target)
+        }
+        _ => None,
+    }
 }
 
 fn lines(expr: &Expr) -> Result<Value> {
@@ -55,9 +97,7 @@ fn predicate(expr: &Expr, item: &str) -> bool {
                     if attr.attr.as_str() == "strip" && name(&attr.value).ok() == Some(item))
         }
         Expr::Compare(cmp) => {
-            matches!(cmp.left.as_ref(), Expr::Constant(c) if matches!(c.value, Constant::Str(_)))
-                && cmp.ops == [ast::CmpOp::In]
-                && matches!(cmp.comparators.as_slice(), [target] if name(target).ok() == Some(item))
+            membership_target(cmp).and_then(|target| name(target).ok()) == Some(item)
         }
         _ => false,
     }
@@ -69,18 +109,12 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
     let [clause] = list.generators.as_slice() else {
         bail!("expected one projection clause")
     };
-    ensure!(
-        !clause.is_async && clause.ifs.is_empty(),
-        "unsupported projection clause"
-    );
+    ensure!(!clause.is_async, "unsupported projection clause");
     let item = name(&clause.target)?;
+    if !clause.ifs.is_empty() {
+        return function_names(item, &list.elt, clause);
+    }
     let subject = match list.elt.as_ref() {
-        Expr::Subscript(field)
-            if let Expr::Constant(key) = field.slice.as_ref()
-                && matches!(key.value, Constant::Str(_)) =>
-        {
-            field.value.as_ref()
-        }
         Expr::Call(call)
             if let Expr::Attribute(attr) = call.func.as_ref()
                 && name(&attr.value)? == "json"
@@ -90,7 +124,7 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
         {
             line
         }
-        _ => bail!("unsupported projection body"),
+        expr => string_field_owner(expr)?,
     };
     ensure!(name(subject)? == item, "expected the local projection item");
     let input = value(&clause.iter)?;
@@ -100,4 +134,40 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
         "unsupported projection input"
     );
     Ok(Value::CallPure { args: vec![input] })
+}
+
+fn attribute(expr: &Expr, owner: &str, field: &str) -> bool {
+    matches!(expr, Expr::Attribute(attr)
+        if attr.attr.as_str() == field && name(&attr.value).ok() == Some(owner))
+}
+
+// Only this closed projection may discard its filter. Both uses of the
+// node must refer to the comprehension target, leaving one tree dependency.
+fn function_names(item: &str, body: &Expr, clause: &ast::Comprehension) -> Result<Value> {
+    let [Expr::Call(test)] = clause.ifs.as_slice() else {
+        bail!("unsupported projection clause")
+    };
+    ensure!(
+        attribute(body, item, "name")
+            && name(&test.func)? == "isinstance"
+            && test.keywords.is_empty()
+            && matches!(test.args.as_slice(), [node, class]
+                if name(node)? == item && attribute(class, "ast", "FunctionDef")),
+        "expected a local function name and type test"
+    );
+    let Expr::Call(walk) = &clause.iter else {
+        bail!("expected a syntax tree traversal")
+    };
+    let [tree] = walk.args.as_slice() else {
+        bail!("expected one syntax tree")
+    };
+    ensure!(
+        attribute(&walk.func, "ast", "walk") && walk.keywords.is_empty(),
+        "unsupported syntax tree traversal"
+    );
+    Ok(Value::CallPure {
+        args: vec![Value::Var {
+            name: name(tree)?.to_owned(),
+        }],
+    })
 }

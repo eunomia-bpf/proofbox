@@ -591,6 +591,17 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
     f.peer(&report("PROVED").to_string(), 0)?;
     for source in [
         r#"print("first second".split()[0])"#,
+        r#"print("label", "literal")"#,
+        r#"print(set(row["source"] for row in rows))"#,
+        r#"print(sorted(set(open("data"))))"#,
+        r#"import csv; rows = csv.DictReader(open("data")); print(min(rows, key=lambda r: float(r["native"])))"#,
+        r#"print(sum("x" in r["source"] for r in rows))"#,
+        r#"print(open("data").readline())"#,
+        r#"print(open("data").read().count("~~~") // 2)"#,
+        r#"import ast; tree = ast.parse(open("data").read()); print([n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)])"#,
+        r#"import statistics; print(statistics.median(samples[settings["warmups"]:]))"#,
+        r#"import statistics; print(statistics.median(float(r[0]) for r in rows))"#,
+        r#"print("rows", len(open("data").read()), sep=",")"#,
         r#"print(sum(1 for x in open("data")))"#,
         r#"print(all(x.strip() for x in open("data")))"#,
         r#"print("first".splitlines())"#,

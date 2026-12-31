@@ -129,7 +129,7 @@ pub fn parse(source: &str) -> Python {
     Python { stmts }
 }
 
-const MODULES: &[&str] = &["csv", "json", "os", "re", "statistics", "tomllib"];
+const MODULES: &[&str] = &["ast", "csv", "json", "os", "re", "statistics", "tomllib"];
 
 fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr {
@@ -151,8 +151,24 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     // Keep fixed calls unambiguous in every binding context, including
     // comprehension targets and selector parameters.
     const RESERVED: &[&str] = &[
-        "Path", "all", "any", "bool", "int", "len", "list", "map", "max", "open", "print",
-        "sorted", "str", "sum",
+        "Path",
+        "all",
+        "any",
+        "bool",
+        "float",
+        "int",
+        "isinstance",
+        "len",
+        "list",
+        "map",
+        "max",
+        "min",
+        "open",
+        "print",
+        "set",
+        "sorted",
+        "str",
+        "sum",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -218,6 +234,19 @@ fn value(expr: &Expr) -> Result<Value> {
             left: boxed(&b.left)?,
             right: boxed(&b.right)?,
         }),
+        // Check the numerator before lowering erases the method name.
+        Expr::BinOp(b)
+            if b.op == ast::Operator::FloorDiv
+                && let Expr::Call(call) = b.left.as_ref()
+                && let Expr::Attribute(attr) = call.func.as_ref()
+                && attr.attr.as_str() == "count"
+                && let Expr::Constant(c) = b.right.as_ref()
+                && matches!(&c.value, Constant::Int(n) if *n > 0.into()) =>
+        {
+            Ok(Value::CallPure {
+                args: vec![value(&b.left)?, Value::LitOther],
+            })
+        }
         Expr::Subscript(s) => {
             let Expr::Constant(index) = s.slice.as_ref() else {
                 bail!("expected literal Python index")
@@ -248,6 +277,9 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
     }
     match (name(&call.func)?, args, keywords) {
         ("print", [v], []) => Ok(Value::Stdout { val: boxed(v)? }),
+        ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
+            labelled_print(args, keywords)
+        }
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(path)?,
             mode: "r".into(),
@@ -265,10 +297,24 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
                 mode: v,
             })
         }
+        ("sorted", [Expr::Call(inner)], [])
+            if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")
+                && inner.keywords.is_empty()
+                && let [source @ (Expr::Name(_) | Expr::Call(_))] = inner.args.as_slice() =>
+        {
+            // Preserve both transformations and the input to deduplication.
+            let input = match source {
+                Expr::Name(_) => value(source)?,
+                _ => read_open(source, &["r"])?,
+            };
+            Ok(Value::CallPure {
+                args: vec![Value::CallPure { args: vec![input] }],
+            })
+        }
         ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
             args: vec![value(v)?],
         }),
-        (op @ ("sum" | "all" | "any"), [Expr::GeneratorExp(generator)], []) => {
+        (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
         }
         ("map", [callback, input], []) => reductions::mapped(callback, input),
@@ -278,11 +324,31 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
             })
         }
         ("list" | "sum", [input], []) => reductions::transform(input),
-        (op @ ("max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
+        (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
             reductions::keyed(op, input, &kw.value)
         }
         _ => bail!("unsupported Python call"),
     }
+}
+
+fn labelled_print(columns: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
+    // Only joining the columns is pure. Each value can carry its own reads.
+    let mut args = columns.iter().map(value).collect::<Result<Vec<_>>>()?;
+    match keywords {
+        [] => (),
+        [kw] if kw.arg.as_deref() == Some("sep") => {
+            let separator = value(&kw.value)?;
+            ensure!(
+                matches!(separator, Value::LitStr { .. }),
+                "expected a literal print separator"
+            );
+            args.push(separator);
+        }
+        _ => bail!("unsupported print keyword"),
+    }
+    Ok(Value::Stdout {
+        val: Box::new(Value::CallPure { args }),
+    })
 }
 
 // Check the source shape before lowering. A subsequent .read() would
@@ -369,6 +435,20 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
     }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
+    if method == "count" {
+        let [needle] = args else {
+            bail!("expected one substring")
+        };
+        let text = report_text(&attr.value)?;
+        let needle = value(needle)?;
+        ensure!(
+            matches!(&needle, Value::LitStr { v } if !v.is_empty()),
+            "expected a nonempty literal substring"
+        );
+        return Ok(Value::CallPure {
+            args: vec![text, needle],
+        });
+    }
     if matches!(method, "split" | "splitlines") {
         let mut inputs = vec![value(&attr.value)?];
         match (method, args) {
@@ -390,6 +470,9 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         if name(&call.func)? == "open" && method == "read" && args.is_empty() {
             return value(&attr.value);
         }
+        if method == "readline" && args.is_empty() {
+            return read_open(&attr.value, &["r"]);
+        }
         let [path] = call.args.as_slice() else {
             bail!("unsupported path")
         };
@@ -406,7 +489,10 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         };
     }
     match (name(&attr.value)?, method, args) {
-        ("statistics", "median" | "stdev", [input]) => reductions::transform(input),
+        ("statistics", "median" | "stdev", [Expr::GeneratorExp(generator)]) => {
+            generators::reduction(method, generator)
+        }
+        ("statistics", "median" | "stdev", [input]) => reductions::statistic(input),
         ("os", "getenv", [key]) => Ok(Value::EnvRead { key: boxed(key)? }),
         ("json", "load", [input]) => Ok(Value::CallPure {
             args: vec![read_open(input, &["r", "rb"])?],
@@ -414,7 +500,7 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         ("tomllib", "load", [input]) => Ok(Value::CallPure {
             args: vec![read_open(input, &["rb"])?],
         }),
-        ("tomllib", "loads", [text]) => Ok(Value::CallPure {
+        ("ast", "parse", [text]) | ("tomllib", "loads", [text]) => Ok(Value::CallPure {
             args: vec![report_text(text)?],
         }),
         ("re", "findall", [pattern, text, flags @ ..]) => findall(pattern, text, flags),

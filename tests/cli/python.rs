@@ -45,7 +45,7 @@ fn python_data_reductions_preserve_reads_through_assignments() -> Result<()> {
 #[test]
 fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
     let f = Fixture::new()?;
-    for op in ["max", "sorted"] {
+    for op in ["min", "max", "sorted"] {
         for key in ["len", "int"] {
             let source = format!("import os; print({op}(open(os.getenv('INPUT')), key={key}))");
             let tree = f.ast("py", &source)?;
@@ -63,6 +63,31 @@ fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
 }
 
 #[test]
+fn sorted_distinct_lines_keep_the_read_or_named_input() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    for (input, dependency) in [
+        (r#"open("data")"#, file.clone()),
+        (r#"open("data", "r")"#, file.clone()),
+        ("lines", json!({"e":"var","name":"lines"})),
+        (r#"r["id"] for r in rows"#, json!({"e":"var","name":"rows"})),
+    ] {
+        let source = format!("print(sorted(set({input})))");
+        let tree = f.ast("py", &source)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":pure(pure(dependency))})
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
@@ -75,6 +100,8 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "list(map(int, open('data', 'rb')))",
         "sum(map(int, open('data').read()))",
         "sum(map(int, rows), other)",
+        "min(rows, key=other)",
+        "min(rows, key=len, default=other)",
         "max(rows, key=other)",
         "max(rows, key=len, default=other)",
         "sorted(rows, key=lambda x: len(x))",
@@ -99,6 +126,7 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "list",
         "sum",
         "max",
+        "min",
         "sorted",
         "statistics",
         "json",
@@ -558,6 +586,417 @@ fn keywords_and_bindings_stay_local_to_supported_forms() -> Result<()> {
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
         assert_eq!(tree["stmts"][0]["line"], 2);
         assert!(tree["stmts"].get(1).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn substring_counts_preserve_text_dependencies_through_floor_division() -> Result<()> {
+    let f = Fixture::new()?;
+    for (text, receiver) in [
+        (
+            r#"open("data").read()"#,
+            json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"Path("data").read_text()"#,
+            json!({"e":"path_read","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"os.getenv("LABEL")"#,
+            json!({"e":"env_read","key":{"e":"lit_str","v":"LABEL"}}),
+        ),
+        ("body", json!({"e":"var","name":"body"})),
+        (r#""~~~""#, json!({"e":"lit_str","v":"~~~"})),
+    ] {
+        let count = json!({"e":"call_pure","args":[receiver,{"e":"lit_str","v":"~~~"}]});
+        let pairs = json!({"e":"call_pure","args":[count,{"e":"lit_other"}]});
+        for (suffix, expected) in [("", count), (" // 2", pairs)] {
+            let source = format!(r#"print({text}.count("~~~"){suffix})"#);
+            let py = f.ast("py", &source)?;
+            assert_eq!(py["stmts"][0]["expr"], json!({"e":"stdout","val":expected}));
+            let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/report"))?;
+            assert_eq!(shell["embedded_py"], py);
+            assert_eq!(
+                shell["redirects"],
+                json!([{"kind":"append","target":{"lit":"out/report"}}])
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_substring_counts_reject_the_whole_report() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        r#"open("data").count("x")"#,
+        r#"open("data", "rb").read().count("x")"#,
+        r#"open("data", "w").read().count("x")"#,
+        r#"Path("data").read_bytes().count("x")"#,
+        r#"body.count("")"#,
+        "body.count(needle)",
+        r#"body.count("x", 1)"#,
+        r#"body.count(sub="x")"#,
+        r#"body.count("x") // 0"#,
+        r#"body.count("x") // -2"#,
+        r#"body.count("x") // True"#,
+        r#"body.count("x") // n"#,
+        r#"body.count("x") // len(body)"#,
+        r#"body.count("x") / 2"#,
+        "len(body) // 2",
+    ] {
+        let source = format!("body = open(\"data\").read()\nprint({expr})");
+        let py = f.ast("py", &source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2);
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/report"))?;
+        assert_eq!(shell["op"], "opaque", "{expr}");
+    }
+    Ok(())
+}
+
+#[test]
+fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = r#"import os; n = len(open("data").read()); print("row", n, os.getenv("LABEL"), open("notes").read(), sep=",")"#;
+    let py = f.ast("py", source)?;
+    assert_eq!(
+        py["stmts"][2]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_str","v":"row"},
+            {"e":"var","name":"n"},
+            {"e":"env_read","key":{"e":"lit_str","v":"LABEL"}},
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"notes"}},
+            {"e":"lit_str","v":","}
+        ]}})
+    );
+    let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/table"))?;
+    assert_eq!(shell["embedded_py"], py);
+    assert_eq!(
+        shell["redirects"],
+        json!([{"kind":"append","target":{"lit":"out/table"}}])
+    );
+    let count = f.ast("py", r#"print("bytes", len(open("data", "rb").read()))"#)?;
+    assert_eq!(
+        count["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_str","v":"bytes"},
+            {"e":"call_pure","args":[{"e":"open","mode":"rb","path":{"e":"lit_str","v":"data"}}]}
+        ]}})
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()> {
+    let f = Fixture::new()?;
+    for arguments in [
+        "label, n",
+        "1, 2",
+        r#""rows", *items"#,
+        r#""rows", n, unknown()"#,
+        r#""rows", n, sep=label"#,
+        r#""rows", n, sep=None"#,
+        r#""rows", n, sep=",", end="""#,
+        r#""rows", n, file=stream"#,
+        r#""rows", n, **options"#,
+    ] {
+        let code = format!("n = 1\nprint({arguments})");
+        let py = f.ast("py", &code)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(py["stmts"][0]["line"], 2);
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{code}' >> out/table"))?;
+        assert_eq!(shell["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn statistics_keep_the_sample_and_offset_dependencies_separate() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = r#"import json; import statistics
+samples = json.load(open("times"))
+settings = json.load(open("data"))
+print(statistics.median(samples[settings["latency"]["warmups"]:]))"#;
+    let py = f.ast("py", source)?;
+    assert_eq!(
+        py,
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"]
+    );
+    for (i, var, path) in [(2, "samples", "times"), (3, "settings", "data")] {
+        assert_eq!(
+            py["stmts"][i],
+            json!({"op":"assign","var":var,"expr":{
+                "e":"call_pure","args":[{"e":"open","mode":"r","path":{"e":"lit_str","v":path}}]
+            }})
+        );
+    }
+    let latency = json!({"e":"call_pure","args":[
+        {"e":"var","name":"settings"}, {"e":"lit_str","v":"latency"}
+    ]});
+    let offset = json!({"e":"call_pure","args":[latency,{"e":"lit_str","v":"warmups"}]});
+    let statistic = |start: Value| {
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[{"e":"var","name":"samples"},start]}
+        ]}})
+    };
+    assert_eq!(py["stmts"][4]["expr"], statistic(offset));
+    for (start, arg) in [
+        ("2", json!({"e":"lit_other"})),
+        ("n", json!({"e":"var","name":"n"})),
+    ] {
+        let code = format!("import statistics; print(statistics.stdev(samples[{start}:]))");
+        assert_eq!(f.ast("py", &code)?["stmts"][1]["expr"], statistic(arg));
+    }
+    Ok(())
+}
+
+#[test]
+fn numeric_table_reports_depend_only_on_the_named_rows() -> Result<()> {
+    let f = Fixture::new()?;
+    for reduction in [
+        r#"statistics.median(float(r["native"]) for r in rows)"#,
+        "statistics.stdev(int(r[0]) for r in rows)",
+        "sum(int(r[1]) for r in rows)",
+        r#"min(rows, key=lambda r: float(r["native"]))"#,
+        r#"max(rows, key=lambda r: len(r["source"]))"#,
+        "max(rows, key=lambda r: float(r[0]))",
+    ] {
+        let code = format!(
+            r#"import json; import statistics; rows = json.load(open("data")); print({reduction})"#
+        );
+        let py = f.ast("py", &code)?;
+        assert_eq!(
+            py,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+        );
+        assert_eq!(
+            py["stmts"][3]["expr"],
+            json!({"e":"stdout","val":{
+                "e":"call_pure","args":[{"e":"var","name":"rows"}]
+            }}),
+            "{reduction}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "statistics.median(xs[:])",
+        "statistics.median(xs[:n])",
+        "statistics.median(xs[n:m])",
+        "statistics.median(xs[n::stride])",
+        "statistics.median(xs[offset():])",
+        "statistics.median(xs[config[key]:])",
+        "statistics.median(xs[config()[0]:])",
+        "statistics.median(xs[True:])",
+        "statistics.median(xs[-1:])",
+        "statistics.stdev(load()[1:])",
+        "sum(xs[n:])",
+        "statistics.median(float(other[0]) for r in rows)",
+        "statistics.median(float(r[key]) for r in rows)",
+        "statistics.median(float(r[0]) for r in rows if flag)",
+        "statistics.stdev(float(r[0]) for r in rows for s in extra)",
+        "statistics.stdev(float(r[0], extra) for r in rows)",
+        "statistics.median(float(r[0]) for r in source())",
+        "statistics.median(float(float[0]) for float in rows)",
+        "min(rows, key=lambda r: float(other[0]))",
+        "min(rows, key=lambda r: float(r[key]))",
+        "min(rows, key=lambda min: float(min[0]))",
+        "min(rows, key=lambda r=other: float(r[0]))",
+        "max(rows, key=lambda float: float(float[0]))",
+        "max(rows, key=lambda r: len(r[True]))",
+        "sum(int(r[-1]) for r in rows)",
+        "float = other",
+    ] {
+        let source = format!("import statistics\n{expr}");
+        let py = f.ast("py", &source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2, "{expr}");
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
+        assert_eq!(shell["op"], "opaque", "{expr}");
+    }
+    Ok(())
+}
+
+#[test]
+fn json_field_reductions_preserve_the_assigned_input() -> Result<()> {
+    let f = Fixture::new()?;
+    let rows = json!({"e":"call_pure","args":[{"e":"var","name":"rows"}]});
+    for (query, expected) in [
+        (
+            r#"len(set(r["source"] for r in rows))"#,
+            json!({"e":"call_pure","args":[rows]}),
+        ),
+        (r#"sum("\n" in row["source"] for row in rows)"#, rows),
+    ] {
+        let source =
+            format!(r#"import json; rows = map(json.loads, open("data")); print({query})"#);
+        let tree = f.ast("py", &source)?;
+        assert_eq!(
+            tree["stmts"][1],
+            json!({"op":"assign","var":"rows","expr":{
+                "e":"call_pure","args":[{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}]
+            }})
+        );
+        assert_eq!(
+            tree["stmts"][2]["expr"],
+            json!({"e":"stdout","val":expected})
+        );
+        let shell = f.ast("sh", &format!("python3 -c '{source}' >> out/log"))?;
+        assert_eq!(shell["embedded_py"], tree);
+        assert_eq!(
+            shell["redirects"],
+            json!([{"kind":"append","target":{"lit":"out/log"}}])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn first_record_decoding_retains_the_file_read() -> Result<()> {
+    let f = Fixture::new()?;
+    for file in [r#"open("data")"#, r#"open("data", "r")"#] {
+        let source = format!(r#"import json; print(json.loads({file}.readline())["source"])"#);
+        let tree = f.ast("py", &source)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"],
+            json!({"e":"stdout","val":{"e":"call_pure","args":[
+                {"e":"call_pure","args":[{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}]},
+                {"e":"lit_str","v":"source"}
+            ]}})
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{source}' > out/log"))?["embedded_py"],
+            tree
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "set = rows",
+        "set(rows)",
+        "sorted(set())",
+        "sorted(set(rows, other))",
+        "sorted(set(rows, key=other))",
+        "sorted(set(rows), reverse=True)",
+        "sorted(set(load()))",
+        r#"sorted(set(open("data", "w")))"#,
+        r#"sorted(set(open("data", "rb")))"#,
+        r#"sorted(set(open("data").read()))"#,
+        "set(row[key] for row in rows)",
+        "set(row[0] for row in rows)",
+        r#"set(other["x"] for row in rows)"#,
+        r#"set(row["x"] for row in rows if flag)"#,
+        r#"set(row["x"] for row in rows for key in keys)"#,
+        r#"set(set["x"] for set in rows)"#,
+        r#"set(row["x"] for row in load())"#,
+        r#"sum(key in row["x"] for row in rows)"#,
+        r#"sum("a" in other["x"] for row in rows)"#,
+        r#"sum("a" in row[key] for row in rows)"#,
+        r#"sum("a" in row["x"] in more for row in rows)"#,
+        r#"sum("a" not in row["x"] for row in rows)"#,
+        r#"sum("a" in row["x"] for row in rows if flag)"#,
+        r#"open("data", "rb").readline()"#,
+        r#"open("data", "w").readline()"#,
+        r#"open("data").readline(1)"#,
+        r#"open("data").readline(size=1)"#,
+        "stream.readline()",
+    ] {
+        let source = format!("rows = open(\"data\")\n{expr}");
+        let tree = f.ast("py", &source)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"][0]["line"], 2);
+        assert!(tree["stmts"].get(1).is_none());
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{source}' > out/log"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn function_name_reports_retain_source_and_tree_dependencies() -> Result<()> {
+    let f = Fixture::new()?;
+    for (input, dependency) in [
+        (
+            r#"open("data").read()"#,
+            json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}),
+        ),
+        ("source", json!({"e":"var","name":"source"})),
+    ] {
+        let code = format!(
+            "import ast\nmodule = ast.parse({input})\nprint([n.name for n in ast.walk(module) if isinstance(n, ast.FunctionDef)])"
+        );
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree,
+            json!({"stmts":[
+                {"op":"import","module":"ast","names":[]},
+                {"op":"assign","var":"module","expr":{"e":"call_pure","args":[dependency]}},
+                {"op":"expr","expr":{"e":"stdout","val":{
+                    "e":"call_pure","args":[{"e":"var","name":"module"}]
+                }}}
+            ]})
+        );
+        let shell = f.ast("sh", &format!("python3 -c '{code}' > out/names"))?;
+        assert_eq!(shell["embedded_py"], tree);
+        assert_eq!(
+            shell["redirects"],
+            json!([{"kind":"out","target":{"lit":"out/names"}}])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
+    let f = Fixture::new()?;
+    for expr in [
+        "ast = other",
+        "isinstance = other",
+        "ast.parse(text, mode=mode)",
+        "ast.parse(text, filename)",
+        r#"ast.parse(open("data", "rb").read())"#,
+        "ast.walk(tree)",
+        "node.name",
+        "isinstance(node, ast.FunctionDef)",
+        "[n.name for n in ast.walk(t)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) if flag]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) for x in other]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef, extra)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef, x=arg)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, other.FunctionDef)]",
+        "[n.name for n in ast.walk(t) if isinstance(n, ast.ClassDef)]",
+        "[n.name for n in ast.walk(t) if isinstance(other, ast.FunctionDef)]",
+        "[other.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef)]",
+        "[n.body for n in ast.walk(t) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in other.walk(t) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in ast.walk(t, extra) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in ast.walk(t, x=arg) if isinstance(n, ast.FunctionDef)]",
+        "[n.name for n in ast.walk(load()) if isinstance(n, ast.FunctionDef)]",
+        "[ast.name for ast in ast.walk(t) if isinstance(ast, ast.FunctionDef)]",
+    ] {
+        let source = format!("import ast\n{expr}");
+        let py = f.ast("py", &source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(py["stmts"][0]["line"], 2, "{expr}");
+        assert!(py["stmts"].get(1).is_none());
+        let shell = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
+        assert_eq!(shell["op"], "opaque", "{expr}");
     }
     Ok(())
 }

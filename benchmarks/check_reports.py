@@ -16,6 +16,25 @@ rows = list(csv.DictReader(open("data"), delimiter="|"))
 counts = [row["count"] for row in rows]
 print(json.dumps(sorted(counts, key=int), indent=2))'''
 
+COLUMNS = 'print("report", "rows", len(open("data").read().splitlines()), sep=",")'
+
+# Only the offset depends on the file. Losing that dependency would
+# incorrectly allow the classified report.
+OFFSET = '''import json; import statistics
+samples = json.loads("[2, 3, 7]")
+settings = json.load(open("data"))
+print("median", statistics.median(samples[settings["warmups"]:]))'''
+
+PAIRS = 'print(open("data").read().count("~~~") // 2)'
+
+DISTINCT = '''import json
+rows = map(json.loads, open("data"))
+print(len(set(row["source"] for row in rows)))'''
+
+FUNCTIONS = '''import ast
+tree = ast.parse(open("data").read())
+print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])'''
+
 REDIRECTED = {
     "line-range": Control("sh", "sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report",
                           read="data", write="out/report"),
@@ -25,18 +44,20 @@ REDIRECTED = {
 
 
 def check_reports(cli, checker, evidence):
-    cases = {
-        **CASES,
-        "csv": Control("py", QUERY, read="data"),
-        "embedded-csv": Control("sh", f"python3 -c '{QUERY}'", read="data"),
-        **REDIRECTED,
-    }
+    cases = {**CASES, **REDIRECTED}
+    queries = {"csv": QUERY, "columns": COLUMNS, "offset": OFFSET, "pairs": PAIRS,
+               "distinct": DISTINCT, "functions": FUNCTIONS}
+    for key, source in queries.items():
+        cases[key] = Control("py", source, read="data")
+        cases[f"embedded-{key}"] = Control("sh", f"python3 -c '{source}'", read="data")
     policies = POLICIES.copy()
     for name in ("readable", "classified"):
         rules, expected = POLICIES[name]
-        policies[name] = (rules, {
-            **expected, "csv": expected["python"], "embedded-csv": expected["embedded"],
-        })
+        decisions = expected.copy()
+        for key in queries:
+            decisions[key] = expected["python"]
+            decisions[f"embedded-{key}"] = expected["embedded"]
+        policies[name] = (rules, decisions)
     # Remove each permission independently from the read/write policy.
     policies["write-only"] = ("read_allow: []\nwrite_allow: [out]\n", {})
     for name in ("readable", "writable", "write-only"):
