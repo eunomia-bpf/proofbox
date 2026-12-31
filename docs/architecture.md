@@ -343,6 +343,23 @@ when the offset comes from a different file.
 
 ### Python file comparisons and summaries
 
+A size or identity query can disclose information even when it never
+reads file contents. The frontend records a [read](ir-schema.md#file-metadata)
+for each path, without looking up the files on the host.
+
+```python
+import os
+from pathlib import Path
+
+print(os.path.getsize("Cargo.lock"))
+print(Path("out/summary.md").samefile("out/summary.txt"))
+```
+
+Each path must be a nonempty string literal without a NUL character.
+The calls take only the positional arguments shown. Computed paths,
+file descriptors, directory walks and `Path.resolve()` remain opaque.
+Neither query has a native execution plan.
+
 A comparison can reveal information about either file. The frontend
 keeps both operands in order, even when the output is a boolean or
 a count.

@@ -80,6 +80,16 @@ another type is given.
 | `stdout`, `call_pure` | `val`, or `args` array |
 | `opaque` | numeric `line` and string `reason` |
 
+### File metadata
+
+The [metadata queries](architecture.md#python-file-comparisons-and-summaries)
+use the same read permission and taint as file contents.
+`os.path.getsize("data")` emits `path_read(lit_str("data"))`.
+`Path("data").samefile("reference")` emits a `call_pure` whose arguments
+are `path_read(lit_str("data"))` and `path_read(lit_str("reference"))`
+in that order. Both reads contribute to the result even if the paths
+are identical.
+
 ### File contexts
 
 A [final file context](architecture.md#python-file-contexts) contributes

@@ -46,7 +46,7 @@ and additional reports. Four records compare standalone Python with
 the same source inside `python3 -c`. The CSV report reads `data`, selects
 the count column, sorts it numerically and prints JSON.
 
-Seven more Python reports use the same four comparisons each. The
+Eight more Python reports use the same four comparisons each. The
 first places the read in the third print argument.
 
 ```python
@@ -103,14 +103,27 @@ The first line of a file opened in a `with` block also depends on `data`.
 with open("data") as f: print(f.readline())
 ```
 
+The file size alone depends on the input.
+
+```python
+import os
+print(os.path.getsize("data"))
+```
+
 Each form must report the read when proved and reject the flow to stdout
 when `data` is classified as secret.
 
-Eight more records compare two files in both operand orders, standalone
-and embedded, with public inputs and with only `data` classified.
+Sixteen more records compare file contents or identity in both operand
+orders, standalone and embedded, with public inputs and with only `data`
+classified.
 
 ```python
 print(open("data", "rb").read() == open("reference", "rb").read())
+```
+
+```python
+from pathlib import Path
+print(Path("data").samefile("reference"))
 ```
 
 A proof must report reads of both `data` and `reference`. When `data`

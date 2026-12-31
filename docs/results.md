@@ -5,23 +5,24 @@ bubblewrap 0.12.0, strace 6.13.
 See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).
 
 Replay and refusal observations used the Rust 1.98.1 release build
-at `6a73c7b` as an unprivileged user.
+at `0b59457` as an unprivileged user.
 
-CLI SHA-256 `7b450af43c3d89f3ede3fdb442a0f90745bc3dcc6b1ab86aaab08350876b3a67`
+CLI SHA-256 `da58d6341433b95c3988c3feb49ba2229567a90372ac821c5be4ecc6e7e7c59a`
 
 ## Replay
 
-The frontend parsed **855 of 1,044** inputs per policy. The
-[earlier inventory](benchmarks.md#expanded-corpus) parsed 676. The 179
-additional inputs comprise 61 shell, 50 Python and 68 mixed reports.
-Across all 3,132 input-policy pairs, 567 stopped in the frontend and
-2,565 needed the checker.
+The frontend parsed **857 of 1,044** inputs per policy. The
+[earlier inventory](benchmarks.md#expanded-corpus) parsed 676. The 181
+additional inputs comprise 61 shell, 52 Python and 68 mixed reports.
+Across all 3,132 input-policy pairs, 561 stopped in the frontend and
+2,571 needed the checker.
 
-The base `fc0e0ec` parsed 852 inputs per policy. Three additional
-Python reports now reach the checker. They [print the first line or
-append a log entry](../benchmarks/traces/py.jsonl#L111-L112) and
+The base `fc0e0ec` parsed 852 inputs per policy. Five additional
+Python reports now reach the checker. They [compare file identity](../benchmarks/traces/py.jsonl#L78),
+[read a file size](../benchmarks/traces/py.jsonl#L80), [print the first line
+or append a log entry](../benchmarks/traces/py.jsonl#L111-L112) and
 [write a CSV table as JSON](../benchmarks/traces/py.jsonl#L229).
-The other 3,123 responses matched the base byte for byte.
+The other 3,117 responses matched the base byte for byte.
 
 **Proof coverage unavailable.** No checker was installed. The CLI returned
 OPAQUE for every input. The table separates frontend refusals from
@@ -31,18 +32,18 @@ are unavailable for all three policies.
 | Policy | Category | Inputs | Frontend OPAQUE | Missing checker |
 | --- | --- | ---: | ---: | ---: |
 | readonly | sh | 654 | 153 | 501 |
-| readonly | py | 253 | 13 | 240 |
+| readonly | py | 253 | 11 | 242 |
 | readonly | mixed | 137 | 23 | 114 |
 | workspace-write | sh | 654 | 153 | 501 |
-| workspace-write | py | 253 | 13 | 240 |
+| workspace-write | py | 253 | 11 | 242 |
 | workspace-write | mixed | 137 | 23 | 114 |
 | no-net-no-secrets | sh | 654 | 153 | 501 |
-| no-net-no-secrets | py | 253 | 13 | 240 |
+| no-net-no-secrets | py | 253 | 11 | 242 |
 | no-net-no-secrets | mixed | 137 | 23 | 114 |
 
 ## Most frequent OPAQUE reasons
 
-Up to ten exact reasons across all policies (567 decisions).
+Up to ten exact reasons across all policies (561 decisions).
 Each input contributes once per policy. Missing checker errors are excluded.
 
 | Reason | Count |
@@ -55,8 +56,8 @@ Each input contributes once per policy. Missing checker errors are excluded.
 | unsupported python3 arguments | 18 |
 | embedded Python: multiple imports | 15 |
 | unsupported awk program or flags | 9 |
-| unsupported path method | 9 |
 | unsupported find action | 6 |
+| unsupported path method | 6 |
 
 ## Refusal observations
 
