@@ -51,6 +51,23 @@ are unavailable for all three policies.
 | no-net-no-secrets | py | 119 | 38 | 81 |
 | no-net-no-secrets | mixed | 47 | 18 | 29 |
 
+### Git metadata queries
+
+An [isolated replay at 0719c58](../benchmarks/measurements/2026-12-31-git.json)
+used the same lockfile, inputs and policies as the
+[text and JSON baseline](../benchmarks/measurements/2026-12-31-python.json).
+The frontend parsed **287 of 372 shell inputs** per policy, up from 282.
+The five additions count commits, list tree paths, summarize index modes,
+count Markdown files in the index and report the Git version. One more
+pipeline passed the Git parser but remained opaque at `xargs`. All other
+reports matched the baseline.
+
+Across all categories, 385 of 538 inputs per policy reached the checker
+boundary. The checker was absent, so all 1,614 decisions were OPAQUE.
+All 34 benign refusal observations passed. Median echo launch times were
+1.829 ms native, 5.044 ms under bubblewrap and 6.799 ms under strace.
+Proof coverage and successful checked execution latency remain unmeasured.
+
 ## Most frequent OPAQUE reasons
 
 Up to ten exact reasons across all policies (438 decisions).

@@ -552,6 +552,68 @@ fn git_history_queries_preserve_literals() -> Result<()> {
 }
 
 #[test]
+fn git_metadata_queries_preserve_filters_and_pipeline() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast(
+        "sh",
+        "git ls-files -s -- 'docs/*.md' '*.rs' | wc -l > out/log",
+    )?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["cmd"], json!({"lit":"git"}));
+    assert_eq!(
+        tree["left"]["args"],
+        json!([
+            {"lit":"ls-files"}, {"lit":"-s"}, {"lit":"--"},
+            {"lit":"docs/*.md"}, {"lit":"*.rs"}
+        ])
+    );
+    assert_eq!(tree["right"]["args"], json!([{"lit":"-l"}]));
+    assert_eq!(tree["right"]["redirects"][0]["target"]["lit"], "out/log");
+    for code in [
+        "git --version",
+        "git rev-list --count HEAD",
+        "git rev-list --count origin/main -- src",
+        "git ls-tree -r --name-only HEAD",
+        "git ls-tree -r --name-only v1.0 -- docs",
+        "git ls-files -s",
+        "git ls-files --stage src/main.rs",
+        "git ls-files 'docs/*.md'",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_git_filters_reject_the_whole_report() -> Result<()> {
+    let f = Fixture::new()?;
+    for args in [
+        "--version extra",
+        "rev-list --count",
+        "rev-list --count --all",
+        "rev-list --count HEAD main",
+        "rev-list --count main..HEAD",
+        "ls-tree -r --name-only $rev",
+        "ls-tree -r --name-only HEAD -- '*.rs'",
+        "ls-files --",
+        "ls-files -s --stage",
+        "ls-files --others",
+        "ls-files $file",
+        "ls-files docs/*.md",
+        "ls-files '../*.rs'",
+        "ls-files '/src/*.rs'",
+        "ls-files 'src/**/*.rs'",
+        "ls-files 'src/*.'",
+        "ls-files '*.rs' --stage",
+        "ls-files ':(glob)*.rs'",
+    ] {
+        let code = format!("git {args} | wc -l > out/log");
+        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn awk_reports_preserve_program_and_input_order() -> Result<()> {
     let f = Fixture::new()?;
     let source = "NR > 1 { total += $3 } END { print total }";
@@ -668,6 +730,10 @@ fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
         "awk '/start/,/end/' data > out/log",
         "echo sample | sed 's/^ *sample//' > out/log",
         "awk 'NF {count++} END {print count}' data > out/log",
+        "git rev-list --count HEAD > out/log",
+        "git ls-tree -r --name-only HEAD > out/log",
+        "git ls-files 'docs/*.md' | wc -l > out/log",
+        "git --version > out/log",
     ] {
         let output = f.cli().args(["run", "-c", code]).output()?;
         assert_eq!(output.status.code(), Some(1));

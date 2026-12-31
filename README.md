@@ -22,6 +22,17 @@ target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
   -c 'cat README.md | grep verish | wc -l'
 ```
 
+For a Git index query, quote the filter to preserve it as one literal
+argument in the request. Git queries are analysis-only. A
+[separate replay](docs/results.md#git-metadata-queries) with Git metadata
+queries enabled raised shell coverage from 282 to 287 inputs parsed out
+of 372 per policy.
+
+```sh
+target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
+  -c "git ls-files 'docs/*.md' | wc -l"
+```
+
 `--emit-ir` prints the request without invoking the checker. Treat it as
 sensitive if the source contains private data.
 
