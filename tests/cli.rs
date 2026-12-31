@@ -1,10 +1,6 @@
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-    process::Command,
-};
+use std::{fs, os::unix::fs::symlink, process::Command};
 use tempfile::{TempDir, tempdir};
 
 struct Fixture(TempDir);
@@ -43,9 +39,9 @@ impl Fixture {
     // Test-only protocol peer. It exercises the process boundary without
     // attributing any result to a proof.
     fn peer(&self, response: &str, exit: i32) -> Result<()> {
-        let path = self.0.path().join("verish-check");
+        let source = self.0.path().join("peer.py");
         fs::write(
-            &path,
+            &source,
             format!(
                 r#"#!/usr/bin/python3 -IS
 import json, os, sys
@@ -59,7 +55,15 @@ sys.exit({exit})
 "#
             ),
         )?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        // Only the installer opens the executable for writing. Parallel
+        // tests can otherwise inherit a writable descriptor during fork,
+        // causing the next exec to fail with ETXTBSY.
+        let status = Command::new("/usr/bin/install")
+            .args(["-m", "700"])
+            .arg(source)
+            .arg(self.0.path().join("verish-check"))
+            .status()?;
+        ensure!(status.success(), "could not install test peer");
         Ok(())
     }
 }
