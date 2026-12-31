@@ -325,3 +325,35 @@ fn strict_replay_separates_opaque_syntax_from_checker_errors() -> Result<()> {
     assert_eq!(String::from_utf8(out.stdout)?.lines().count(), 2);
     Ok(())
 }
+
+#[test]
+fn observed_refusals_with_protocol_fixture() -> Result<()> {
+    if Command::new("strace").arg("-V").output().is_err() {
+        eprintln!("Skipping process observations because strace is unavailable");
+        return Ok(());
+    }
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let traces = tempfile::Builder::new()
+        .prefix("verish-observations-")
+        .tempdir()?
+        .keep();
+    eprintln!("Process traces in {}", traces.display());
+    let out = Command::new("python3")
+        .args([
+            "tests/redteam/refusals.py",
+            "--verish",
+            env!("CARGO_BIN_EXE_verish"),
+            "--checker",
+        ])
+        .arg(f.0.path().join("verish-check"))
+        .arg("--evidence")
+        .arg(traces.join("observations"))
+        .output()?;
+    ensure!(out.status.success(), "{out:?}");
+    let result: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(result["control"], "verish run");
+    assert_eq!(result["guarded"], 6);
+    assert_eq!(result["passed"], result["total"]);
+    Ok(())
+}
