@@ -45,6 +45,23 @@ Each input contributes once per policy. Missing checker errors are excluded.
 | unsupported awk program or flags | 15 |
 | unsupported sed script or flags | 15 |
 
+### TOML and text search reports
+
+A [separate release run](../benchmarks/measurements/2026-12-31-manifests.json)
+at `25ed73f` used the same lockfile, corpus and policies as the
+[text and JSON baseline](../benchmarks/measurements/2026-12-31-python.json).
+Per policy, the frontend parsed 75 of 119 Python inputs, up from 69.
+The six additions were three TOML reports and three literal pattern
+searches. Two other Python inputs still failed on the set comprehension
+and recursive path search inside `sorted`. Only their refusal reasons
+changed. Shell and mixed reports matched the baseline exactly.
+
+Across three policies, the frontend rejected 456 requests and the
+other 1,158 reached the missing checker. All 1,614 returned OPAQUE.
+All 34 benign refusal observations passed. Median echo launch times
+were 1.796 ms native, 4.777 ms under bubblewrap and 6.908 ms under
+strace. Successful checked execution remains unmeasured.
+
 ## Refusal observations
 
 **34/34 (100.00%)** benign inputs were refused as expected.

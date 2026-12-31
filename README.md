@@ -50,6 +50,12 @@ With Python text and JSON reports included, the frontend now parses
 returned `OPAQUE`. Proof coverage and successful checked execution
 latency remain unmeasured.
 
+In a [separate replay](docs/results.md#toml-and-text-search-reports),
+the frontend parsed 75 of 119 Python inputs per policy, up from 69
+with text and JSON support alone. The six additional reports
+read TOML metadata or search text with a literal pattern. They remain
+[analysis-only](docs/architecture.md#python-toml-and-text-search-reports).
+
 ## References
 
 - [Architecture and supported operations](docs/architecture.md)
