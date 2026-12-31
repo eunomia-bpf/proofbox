@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check_reports import OFFSET, QUERY, REDIRECTED, check_reports
+from check_reports import QUERY, REDIRECTED, check_reports
 from controls import CASES, POLICIES
 from report import control_table
 from run_benchmark import ROOT, checker_controls
@@ -100,7 +100,11 @@ class Controls(unittest.TestCase):
                     for verdict in expected.values()]
             if policy.stem in ("readable", "classified"):
                 columns = 'print("report", "rows", len(open("data").read().splitlines()), sep=",")'
-                for source in (QUERY, columns, OFFSET):
+                offset = ('import json; import statistics\n'
+                          'samples = json.loads("[2, 3, 7]")\n'
+                          'settings = json.load(open("data"))\n'
+                          'print("median", statistics.median(samples[settings["warmups"]:]))')
+                for source in (QUERY, columns, offset):
                     self.assertEqual(records[len(rows):len(rows) + 2], [
                         {"kind": "py", "source": source},
                         {"kind": "sh", "source": f"python3 -c '{source}'"},
