@@ -93,17 +93,19 @@ print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
 Each form must report the read when proved and reject the flow to stdout
 when `data` is classified as secret.
 
-Six records check these two reports under three policies each.
+Three policies exercise each redirected report.
 
 ```sh
 sed -n '1,20p' < data | awk '/^item/ {print $1}' >> out/report
 python3 -m json.tool data > out/report
+git log --first-parent --format='%h %cs %s' > out/report
 ```
 
-With read and write permission, a proved report must include both the
-read of `data` and the write to `out/report`. Removing either permission
-must prevent approval. Unsupported file operations may return `OPAQUE`
-and appear as unresolved in the table.
+With read and write permission, a proved report must include the read
+of `data` (or `.git` for history) and the write to `out/report`. The
+history query reads repository metadata even without a file operand.
+Removing either permission must prevent approval. Unsupported file
+operations may return `OPAQUE` and appear as unresolved in the table.
 
 The command prints the evidence directory before replay. Inspect the
 inputs, policies, reports and stderr there if a comparison fails. No

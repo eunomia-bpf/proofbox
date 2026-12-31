@@ -21,6 +21,12 @@ fn revision(value: &str) -> bool {
             .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
+fn revision_range(value: &str, separator: &str) -> bool {
+    value
+        .split_once(separator)
+        .is_some_and(|(from, to)| revision(from) && revision(to))
+}
+
 fn paths(args: &[&str]) -> bool {
     match args {
         [] => true,
@@ -70,13 +76,23 @@ fn count(arg: &str) -> bool {
 }
 
 fn log(args: &[&str]) -> bool {
-    let args = args.strip_prefix(&["--reverse"]).unwrap_or(args);
+    let args = match args {
+        [
+            "--reverse" | "--first-parent" | "--merges" | "--no-merges",
+            rest @ ..,
+        ] => rest,
+        _ => args,
+    };
     let args = match args {
         [limit, rest @ ..] if count(limit) => rest,
         _ => args,
     };
+    let args = match args {
+        [format, rest @ ..] if format_arg(format) => rest,
+        _ => args,
+    };
     match args {
-        [format, rest @ ..] if format_arg(format) => paths(rest),
+        ["--follow", "--", path] => name(path),
         _ => paths(args),
     }
 }
@@ -88,10 +104,9 @@ fn diff(args: &[&str]) -> bool {
     };
     match *mode {
         "--cached" => matches!(rest, ["--name-only", more @ ..] if paths(more)),
-        "--stat" | "--shortstat" | "--numstat" | "--name-only" => match rest {
-            [range, more @ ..] if range.contains("...") => range
-                .split_once("...")
-                .is_some_and(|(a, b)| revision(a) && revision(b) && paths(more)),
+        "--stat" | "--shortstat" | "--numstat" | "--name-only" | "--name-status" | "--check"
+        | "--dirstat=files,0" => match rest {
+            [range, more @ ..] if revision_range(range, "...") => paths(more),
             [a, b, more @ ..] => revision(a) && revision(b) && paths(more),
             _ => false,
         },
@@ -104,10 +119,13 @@ pub(super) fn query(args: &[&str]) -> bool {
         ["--version"]
         | ["status"]
         | ["status", "--short" | "--porcelain"]
+        | ["rev-parse", "--short", "HEAD"]
         | ["rev-parse", "HEAD" | "--show-toplevel"] => true,
         ["ls-files", rest @ ..] => ls_files(rest),
-        ["rev-list", "--count", rev, rest @ ..]
-        | ["ls-tree", "-r", "--name-only", rev, rest @ ..] => revision(rev) && paths(rest),
+        ["rev-list", "--count", rev, rest @ ..] => {
+            (revision(rev) || revision_range(rev, "..")) && paths(rest)
+        }
+        ["ls-tree", "-r", "--name-only" | "-l", rev, rest @ ..] => revision(rev) && paths(rest),
         ["log", rest @ ..] => log(rest),
         ["diff", rest @ ..] => diff(rest),
         ["show", "-s", format, "HEAD"] => format_arg(format),

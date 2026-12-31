@@ -51,22 +51,31 @@ path, even when a checker approves the request.
 - [Git](../src/frontend/specs/git.rs) accepts selected status, file list,
   revision and history queries. For example, `git log -1 --format=%cs -- docs`
   requests the last commit date for a path. Log formats support space-separated
-  fields drawn from `%h`, `%H`, `%cs` and `%s`. Diff summaries accept two
-  revision names or a three-dot range, with optional path filters after
-  `--`. The staged diff form is limited to `git diff --cached --name-only` and
+  fields drawn from `%h`, `%H`, `%cs` and `%s`. A log query can start with
+  one of `--reverse`, `--first-parent`, `--merges` or `--no-merges`, then
+  an optional count and format. Use `--follow --` with one literal path
+  to track a file across renames.
+
+  Diff summaries accept two revision names or a three-dot range, with
+  optional path filters after `--`. This includes `--name-status`, `--check`
+  and `--dirstat=files,0`. The staged form accepts `git diff --cached --name-only` and
   optional path filters. The parser checks syntax only. It does not resolve
   revisions, inspect Git configuration or authorize a host Git process.
   It also accepts `git --version` and the metadata queries below.
 
   ```sh
   git rev-list --count HEAD
+  git rev-list --count main..HEAD
+  git rev-parse --short HEAD
+  git ls-tree -r -l HEAD
   git ls-tree -r --name-only HEAD -- src
   git ls-files -s
   git ls-files -- 'docs/*.md' | wc -l
   ```
 
   The count and tree forms take one revision name, optionally followed by
-  `--` and plain relative paths. The index form accepts an optional `-s` or
+  `--` and plain relative paths. Counts also accept a two-dot range with
+  both endpoints present. The index form accepts an optional `-s` or
   `--stage`, then optional path filters with or without `--`. A separator
   requires at least one filter. Only the index form accepts a literal
   `*.ext` as the final path component, with an ASCII alphanumeric extension.
