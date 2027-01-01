@@ -84,9 +84,6 @@ private def condCat : ShAst := .ifElse
   (.simple (.lit "echo") [.lit "yes"] [] [] none)
   (.simple (.lit "echo") [.lit "no"] [] [] none)
 
-private def onlyData : Policy := { reads := .single ["work", "data"] }
-private def classified : Policy := { onlyData with secretReads := .single ["work", "private"] }
-
 #guard PathSet.mem ["work", "private"] (analyzeSh [] ["work"] condCat).reads
 #guard (analyzeSh [] ["work"] condCat).taintFlows == [(["work", "private"], stdoutPath)]
 #guard !checkPolicy (analyzeSh [] ["work"] condCat) onlyData

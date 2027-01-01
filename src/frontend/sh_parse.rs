@@ -195,11 +195,33 @@ impl Parser {
             return Ok(Sh::ForIn { var, items, body });
         }
         if self.keyword("if") {
-            let cond = Box::new(self.sequence(&["then"])?);
-            ensure!(self.keyword("then"), "expected then");
-            self.take(";");
-            let then_branch = Box::new(self.sequence(&["else"])?);
-            ensure!(self.keyword("else"), "expected else");
+            return self.if_else();
+        }
+        self.command_body()
+    }
+
+    // `if COND; then THEN; [elif C2; then T2; ...] [else ELSE;] fi`, with
+    // POSIX `elif` nesting into the else branch. An omitted `else` is an
+    // inert `true`, which the checker already models as effect-free, so
+    // the missing branch cannot hide or invent effects.
+    fn if_else(&mut self) -> Result<Sh> {
+        let cond = Box::new(self.sequence(&["then"])?);
+        ensure!(self.keyword("then"), "expected then");
+        self.take(";");
+        // `elif` is the separator inside the then-branch scan: collecting
+        // it as a stop word lets one scan serve both the plain and the
+        // chained forms, and the branch is then re-dispatched below.
+        let then_branch = Box::new(self.sequence(&["else", "elif", "fi"])?);
+        if self.keyword("elif") {
+            // An `elif` chain is an `if` nested in the else branch.
+            let else_branch = Box::new(self.if_else_tail()?);
+            return Ok(Sh::IfElse {
+                cond,
+                then_branch,
+                else_branch,
+            });
+        }
+        if self.keyword("else") {
             self.take(";");
             let else_branch = Box::new(self.sequence(&["fi"])?);
             ensure!(self.keyword("fi"), "expected fi");
@@ -209,7 +231,59 @@ impl Parser {
                 else_branch,
             });
         }
+        ensure!(self.keyword("fi"), "expected fi");
+        Ok(Sh::IfElse {
+            cond,
+            then_branch,
+            else_branch: Box::new(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            }),
+        })
+    }
 
+    // The remainder of an `elif` chain, entered just after `elif`: its
+    // condition, `then` branch, and any further `elif`/`else`/`fi`.
+    fn if_else_tail(&mut self) -> Result<Sh> {
+        let cond = Box::new(self.sequence(&["then"])?);
+        ensure!(self.keyword("then"), "expected then");
+        self.take(";");
+        let then_branch = Box::new(self.sequence(&["else", "elif", "fi"])?);
+        if self.keyword("elif") {
+            return Ok(Sh::IfElse {
+                cond,
+                then_branch,
+                else_branch: Box::new(self.if_else_tail()?),
+            });
+        }
+        if self.keyword("else") {
+            self.take(";");
+            let else_branch = Box::new(self.sequence(&["fi"])?);
+            ensure!(self.keyword("fi"), "expected fi");
+            return Ok(Sh::IfElse {
+                cond,
+                then_branch,
+                else_branch,
+            });
+        }
+        ensure!(self.keyword("fi"), "expected fi");
+        Ok(Sh::IfElse {
+            cond,
+            then_branch,
+            else_branch: Box::new(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            }),
+        })
+    }
+
+    fn command_body(&mut self) -> Result<Sh> {
         let mut env_assigns = Vec::new();
         let mut cmd = self.word()?;
         while let Some((name, val)) = cmd.literal()?.split_once('=') {
