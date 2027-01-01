@@ -20,6 +20,23 @@ The Rust protocol tests use a fixture to exercise input, responses and process
 handling. They establish no Lean theorem. A checkout without the proof
 package supports IR inspection, and `run` still requires the trusted binary.
 
+## Startup injection
+
+`OS/Eval.lean` defines an explicit world and a run, `evalOS`, that records
+code injected through `LD_PRELOAD`, `/etc/ld.so.preload`, `BASH_ENV`,
+`PYTHONPATH` (`sitecustomize.py`) and Git hooks before the program's events.
+`Ready` says the policy permits every injected event. A snapshot that
+reports these points faithfully (`Captures`) and passes the precondition
+establishes `Ready`, and every prefix of an accepted run is then safe.
+`OS/Witness.lean` pairs a rejected dirty world with an accepted clean one for
+`LD_PRELOAD`, `BASH_ENV`, `PYTHONPATH` and Git hooks.
+
+The theorems do not show that a collector is faithful. In particular, the
+snapshot field `git.hooks` must list the hook files in the effective hooks
+directory; the checker reads an absent field as empty, and the native front
+end does not report it yet. Other startup mechanisms, `PATH` resolution and
+the behavior of injected code are outside this model.
+
 ## External tools and project C code
 
 External programs rely on tool-specific contracts for the exact binary,

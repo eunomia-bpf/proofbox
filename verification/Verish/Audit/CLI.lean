@@ -282,6 +282,7 @@ def parseSnapshot (j : Json) : OS.LiveEnvSnapshot :=
       pager := J.str? g "pager"
       diffExternal := J.str? g "diff_external"
       hooksPath := J.str? g "hooks_path"
+      hooks := J.strs g "hooks"
       filters := J.strs g "filters"
       attributesPresent := J.bool? g "attributes_present" false }
   { path := entries.filterMap parsePathEntry
