@@ -44,7 +44,24 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
-        "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
+        // A `find` root may be the loop variable: the parser has
+        // already bound every variable word to an enclosing loop,
+        // and the checker evaluates the root per item. The
+        // structural report therefore sees a non-flag placeholder
+        // for such a word; the checker re-checks the evaluated
+        // arguments, including refusing `-exec` and friends.
+        "find" => {
+            let words: Vec<&str> = args
+                .iter()
+                .map(|a| match a {
+                    Word::Lit(s) => s.as_str(),
+                    _ => "\u{1}",
+                })
+                .collect();
+            ensure!(find::report(&words), "unsupported find action");
+            return Ok(None);
+        }
+        "python3" | "sed" | "awk" | "git" | "test" | "[" => (),
         _ => bail!("unsupported command"),
     }
     let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
@@ -95,9 +112,6 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "awk" => {
             ensure!(awk::report(&args), "unsupported awk program or flags");
-        }
-        "find" => {
-            ensure!(find::report(&args), "unsupported find action");
         }
         "git" => {
             ensure!(git::query(&args), "unsupported git subcommand or flags");

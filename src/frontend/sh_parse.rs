@@ -83,6 +83,7 @@ pub fn parse(source: &str) -> Sh {
         let mut parser = Parser {
             tokens: lex(source)?.into_iter().peekable(),
             depth: 0,
+            loop_vars: Vec::new(),
         };
         let tree = parser.sequence(&[])?;
         ensure!(parser.tokens.next().is_none(), "unexpected trailing syntax");
@@ -96,6 +97,11 @@ pub fn parse(source: &str) -> Sh {
 struct Parser {
     tokens: Peekable<IntoIter<Token>>,
     depth: usize,
+    /// Loop variables whose current value is one of the literal items
+    /// of an enclosing `for ... in` list. A word naming such a variable
+    /// (or concatenating it with literals) is concrete once the item
+    /// list is fixed, so the checker can evaluate it per item.
+    loop_vars: Vec<String>,
 }
 
 impl Parser {
@@ -191,9 +197,19 @@ impl Parser {
             while !self.take(";") {
                 items.push(self.word()?);
             }
+            ensure!(
+                items.iter().all(|w| matches!(w, Word::Lit(_))),
+                "for items must be literal"
+            );
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
-            let body = Box::new(self.sequence(&["done"])?);
+            // While the body is parsed, `var` may name an item, so
+            // its words are concrete; a `cd` in the body is refused
+            // by the checker's existing loop rule, not here.
+            self.loop_vars.push(var.clone());
+            let body = self.sequence(&["done"]);
+            self.loop_vars.pop();
+            let body = Box::new(body?);
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::ForIn { var, items, body });
         }
@@ -345,6 +361,20 @@ impl Parser {
             env_assigns.push((name.to_owned(), Word::Lit(val.to_owned())));
             cmd = self.word()?;
         }
+        // A word that is exactly, or concatenates, an enclosing loop
+        // variable with literals is concrete once the item list is
+        // fixed; the checker binds the variable per item. Any other
+        // variable, or a glob, stays dynamic. (A command name that
+        // is not literal is refused by the `cmd.literal()` below.)
+        fn bound_word(word: &Word, loop_vars: &[String]) -> bool {
+            match word {
+                Word::Lit(_) => true,
+                Word::Var(name) => loop_vars.contains(name),
+                Word::Concat(parts) => parts.iter().all(|p| bound_word(p, loop_vars)),
+                Word::Glob(_) => false,
+            }
+        }
+        ensure!(bound_word(&cmd, &self.loop_vars), "dynamic word");
         let mut args = Vec::new();
         let mut redirects = Vec::new();
         while let Some(token) = self.tokens.peek() {
@@ -395,7 +425,20 @@ impl Parser {
             !args.iter().any(|a| matches!(a, Word::Glob(_))),
             "glob argument"
         );
-        let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+        // Args may name the loop variable, but no other variable.
+        ensure!(
+            args.iter().all(|a| bound_word(a, &self.loop_vars)),
+            "dynamic word"
+        );
+        // A command name naming the loop variable resolves per item
+        // in the checker, so it is not passed to the specs, which
+        // require a literal command name. `cmd` is a loop variable
+        // here only when `bound_word` above admitted it.
+        let embedded_py = if matches!(&cmd, Word::Var(_)) {
+            None
+        } else {
+            specs::inspect(cmd.literal()?, &args)?
+        };
         Ok(Sh::Simple {
             cmd,
             args,

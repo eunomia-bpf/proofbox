@@ -291,4 +291,23 @@ private def classified : Policy := { allowed with secretReads := allowed.reads }
 #guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] []
     [("FOO", .var "UNBOUND")] none)).opaq
 
+-- A `for` loop binds the loop variable to each literal item in turn,
+-- so `cat "$f"` reads each item, `cat "$f"` with an unbound variable
+-- stays opaque, and a loop whose item list is empty reads nothing.
+#guard (analyzeSh [] ["work"]
+    (.forIn "f" [.lit "a", .lit "b"]
+      (.simple (.lit "cat") [.var "f"] [] [] none))).reads.mem ["work", "a"]
+#guard (analyzeSh [] ["work"]
+    (.forIn "f" [.lit "a", .lit "b"]
+      (.simple (.lit "cat") [.var "f"] [] [] none))).reads.mem ["work", "b"]
+#guard (analyzeSh [] ["work"]
+    (.forIn "f" [.var "g"]
+      (.simple (.lit "cat") [.var "f"] [] [] none))).opaq
+#guard !(analyzeSh [] ["work"]
+    (.forIn "f" []
+      (.simple (.lit "cat") [.var "f"] [] [] none))).reads.mem ["work", "a"]
+#guard (analyzeSh [] ["work"]
+    (.forIn "f" [.lit "src"]
+      (.simple (.lit "find") [.var "f", .lit "-type", .lit "f"] [] [] none))).reads.mem ["work", "src"]
+
 end Verish.Sh

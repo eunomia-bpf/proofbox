@@ -33,8 +33,12 @@ inert `true` else branch) and `elif` chains (nested `ifElse` nodes), and
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
 modeled by the same nesting, and no arm is dropped).
-Variables remain symbolic. There is no runtime
-word splitting or pathname expansion.
+A `for` item list must be literal words. Inside the body, the loop
+variable may appear as a whole word or concatenated with literals
+(as an operand or redirect target); the checker binds it to each
+item in turn. Any other variable, a dynamic item list, or a glob
+stays opaque. Variables other than a loop variable remain symbolic.
+There is no runtime word splitting or pathname expansion.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
