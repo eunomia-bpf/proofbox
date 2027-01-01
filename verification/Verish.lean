@@ -10,6 +10,7 @@ import Verish.Sh.Semantics
 import Verish.Sh.ToolSpec
 import Verish.Sh.Analyzer
 import Verish.Sh.Pipeline
+import Verish.Sh.EmbeddedRedirect
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
@@ -41,6 +42,11 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.analyzeSh_eventMem
   , `Verish.Sh.analyzeSh_pipe_flow
   , `Verish.Sh.pipe_secret_rejected
+  , `Verish.Sh.retargetFlows_mem
+  , `Verish.Sh.evalSh_redirectedPython
+  , `Verish.Sh.redirectedPython_summary
+  , `Verish.Sh.redirectedPython_rejected
+  , `Verish.Sh.redirectedPython_open_rejected
   , `Verish.Py.analyzePy_sound
   , `Verish.Py.analyzePy_safe
   , `Verish.Py.analyzePy_stuck_rejected
