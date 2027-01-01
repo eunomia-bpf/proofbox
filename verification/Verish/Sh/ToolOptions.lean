@@ -90,7 +90,11 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("wc", ["--files0-from=list"]), ("grep", ["-f", "list", "data"]),
     ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
     ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
-    ("head", ["--", "-data"]), ("rg", ["a"]), ("rg", ["--pre=sh", "a", "data"])].all
+    ("head", ["--", "-data"]), ("rg", ["a"]), ("rg", ["--pre=sh", "a", "data"]),
+    ("base64", ["--decode", "data"]), ("base64", ["-x", "data"]),
+    ("od", ["-z", "data"]), ("od", ["--address-radix=x", "data"]),
+    ("xxd", ["--seek", "4", "data"]), ("xxd", ["-z", "data"]),
+    ("nl", ["--body-numbering=a", "data"]), ("nl", ["-q", "data"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
 #guard [("find", [".", "-name", "-exec"]), ("find", [".", "-type", "f", "-print"]),
@@ -128,8 +132,27 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("awk", ["-F,", "NR>1 {n+=$2} END {print n}", "out/functions.csv"]),
     ("awk", ["-F", ".", "{print $NF}", "data"]),
     ("awk", ["{print $NF}", "data"]),
-    ("awk", ["{print $1}", "data"])].all
+    ("awk", ["{print $1}", "data"]),
+    ("base64", ["-w", "0", "data"]), ("base64", ["-d", "data"]), ("base64", ["data"]),
+    ("base64", ["-"]), ("od", ["-An", "-tx1", "data"]), ("od", ["-j", "4", "-N", "8", "data"]),
+    ("xxd", ["-s", "16", "-l", "32", "data"]), ("xxd", ["-i", "data"]),
+    ("nl", ["-ba", "data"]), ("nl", ["-v", "5", "data"]), ("nl", ["-n", "rz", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
+
+-- Stdin filters read only their file operands; a bare `-` names no file.
+#guard [(["-w", "0", "data"], [OsEvent.read ["w", "data"]]),
+    (["-d", "data"], [OsEvent.read ["w", "data"]]),
+    (["-"], [])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "base64" args) == reprStr evs
+#guard [(["-An", "-tx1", "data"], [OsEvent.read ["w", "data"]]),
+    (["-j", "4", "-N", "8", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "od" args) == reprStr evs
+#guard [(["-s", "16", "-l", "32", "data"], [OsEvent.read ["w", "data"]]),
+    (["-i", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "xxd" args) == reprStr evs
+#guard [(["-ba", "data"], [OsEvent.read ["w", "data"]]),
+    (["-v", "5", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "nl" args) == reprStr evs
 
 -- `du` reads only its path operands, and `diff` reads exactly one or two
 -- operands, so their events are the reads of those operands.

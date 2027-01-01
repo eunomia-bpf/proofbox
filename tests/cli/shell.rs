@@ -406,6 +406,87 @@ fn tee_and_touch_have_no_native_lowering() -> Result<()> {
 }
 
 #[test]
+fn stdin_filters_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "base64 -w 0 data",
+            "base64",
+            json!([{"lit": "-w"}, {"lit": "0"}, {"lit": "data"}]),
+        ),
+        (
+            "base64 -d data",
+            "base64",
+            json!([{"lit": "-d"}, {"lit": "data"}]),
+        ),
+        (
+            "od -j 4 -N 8 data",
+            "od",
+            json!([{"lit": "-j"}, {"lit": "4"}, {"lit": "-N"}, {"lit": "8"}, {"lit": "data"}]),
+        ),
+        (
+            "od -An -tx1 data",
+            "od",
+            json!([{"lit": "-An"}, {"lit": "-tx1"}, {"lit": "data"}]),
+        ),
+        (
+            "xxd -s 16 -l 32 data",
+            "xxd",
+            json!([{"lit": "-s"}, {"lit": "16"}, {"lit": "-l"}, {"lit": "32"}, {"lit": "data"}]),
+        ),
+        (
+            "xxd -i data",
+            "xxd",
+            json!([{"lit": "-i"}, {"lit": "data"}]),
+        ),
+        (
+            "nl -v 5 data",
+            "nl",
+            json!([{"lit": "-v"}, {"lit": "5"}, {"lit": "data"}]),
+        ),
+        (
+            "nl -ba data",
+            "nl",
+            json!([{"lit": "-ba"}, {"lit": "data"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic words stay opaque in the frontend; flag-level refusals
+    // (long options, unknown short options) reach the checker gate.
+    for code in ["base64 $file", "od $file", "xxd $file", "nl $file"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "base64 --decode data",
+        "od --address-radix=x data",
+        "xxd --seek 4 data",
+        "nl --body-numbering=a data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn stdin_filters_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["base64 data", "od data", "xxd data", "nl data"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn file_report_tools_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
