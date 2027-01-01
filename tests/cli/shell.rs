@@ -1146,3 +1146,50 @@ fn subshells_and_brace_groups_desugar_to_the_inner_sequence() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
+    let f = Fixture::new()?;
+    // `time`, `command` and `builtin` only change how the wrapped
+    // pipeline is launched or timed, never what it does, so the IR
+    // is the wrapped pipeline itself.
+    for (code, cmd) in [
+        ("time cat data", "cat"),
+        ("time -p cat data", "cat"),
+        ("time -v cat data", "cat"),
+        ("command cat data", "cat"),
+        ("builtin echo hi", "echo"),
+        ("time time cat data", "cat"),
+        ("time command cat data", "cat"),
+        ("command builtin echo hi", "echo"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+    }
+    let tree = f.ast("sh", "time cat data | grep needle")?;
+    assert_eq!(tree["op"], "pipe");
+    // A wrapper composes with `!` in either order.
+    let tree = f.ast("sh", "time ! cat data")?;
+    assert_eq!(tree["op"], "neg");
+    let tree = f.ast("sh", "! time cat data")?;
+    assert_eq!(tree["op"], "neg");
+    let tree = f.ast("sh", "time command cat data")?;
+    assert_eq!(tree["op"], "simple");
+    // Bare wrappers, a `-p` PATH override, an unknown `time` flag,
+    // a wrapper after a pipe, and `exec` stay opaque.
+    for code in [
+        "time",
+        "command",
+        "builtin",
+        "command -p cat data",
+        "builtin -p echo hi",
+        "time -x cat data",
+        "cat a | time cat b",
+        "exec cat data",
+        "exec -a name cat data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
