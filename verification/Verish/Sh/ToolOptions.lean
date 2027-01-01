@@ -63,11 +63,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("curl", ["--output=out", "http://h/f"]), ("curl", ["-c", "cookies", "http://h"]),
     ("curl", ["http://h", "-o", "out"]), ("wget", ["-O", "out", "http://h/f"]),
     ("wget", ["http://h", "-q"]), ("wget", ["http://h/f"]),
-    ("curl", ["localhost:8080/x"]),
+    ("curl", ["localhost:8080/x"]), ("curl", ["-L", "http://h/f"]), ("curl", ["-sSL", "http://h/f"]),
     ("sort", ["data", "-o"]), ("sed", ["-i", "s/a/b/", "data"]),
     ("sed", ["--in-place", "s/a/b/", "data"]), ("sed", ["-i.bak", "s/a/b/", "data"]),
     ("sed", ["-f", "script", "data"]), ("sed", ["-fscript", "data"]),
-    ("sed", ["-e"]), ("sed", ["--", "-n"]), ("sed", ["-ne", "34p", "data"]),
+    ("sed", ["-e"]), ("sed", ["-es/a/b/", "data"]), ("sed", ["-n", "-ep", "data"]),
+    ("sed", ["--", "-n"]), ("sed", ["-ne", "34p", "data"]),
     ("wc", ["--files0-from=list"]), ("grep", ["-f", "list", "data"]),
     ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
     ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
@@ -84,7 +85,7 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
     ("curl", ["http://h/f"]), ("curl", ["-sS", "http://h/f"]),
-    ("curl", ["-s", "-L", "https://h/f"]), ("curl", ["--", "http://h/f"]),
+    ("curl", ["-s", "-S", "https://h/f"]), ("curl", ["--", "http://h/f"]),
     ("cut", ["-d:", "-f1", "data"]),
     ("cut", ["-d", " ", "-f2-", "data"]), ("ls", ["-la"]), ("cat", ["-n", "-", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
