@@ -141,6 +141,51 @@ done"#,
 }
 
 #[test]
+fn for_loop_variable_words_are_bound_to_items() -> Result<()> {
+    let f = Fixture::new()?;
+    // The loop variable may name an item as an operand, as a redirect
+    // target, or inside a concatenation; other variables stay opaque.
+    let tree = f.ast(
+        "sh",
+        "for dir in src tests docs; do find \"$dir\" -type f; done",
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "src"}, {"lit": "tests"}, {"lit": "docs"}])
+    );
+    assert_eq!(tree["body"]["args"][0], json!({"var": "dir"}));
+    let tree = f.ast(
+        "sh",
+        "for f in a.txt b.txt; do cat \"$f\" > \"$f.out\"; done",
+    )?;
+    assert_eq!(
+        tree["body"]["redirects"][0]["target"],
+        json!({"concat": [{"var": "f"}, {"lit": ".out"}]})
+    );
+    let tree = f.ast("sh", "for d in a b; do wc -l \"$d/data\"; done")?;
+    assert_eq!(
+        tree["body"]["args"][1],
+        json!({"concat": [{"var": "d"}, {"lit": "/data"}]})
+    );
+    for code in [
+        "for f in $list; do cat \"$f\"; done",
+        "for f in a; do cat \"$other\"; done",
+        "for f in a; do cat \"$f$other\"; done",
+        "for f in a; do cat *.txt; done",
+    ] {
+        // Dynamic items, unbound variables and globs stay opaque.
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A quoted item with a space is one literal item, not two.
+    assert_eq!(
+        f.ast("sh", "for f in 'a b'; do cat \"$f\"; done")?["items"],
+        json!([{"lit": "a b"}])
+    );
+    Ok(())
+}
+
+#[test]
 fn unsupported_constructs_are_opaque() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
