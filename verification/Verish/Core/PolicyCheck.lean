@@ -431,4 +431,45 @@ theorem checkPolicy_secret_net (E : EffectSummary) (P : Policy) (a : NormPath) (
     (hs : P.secretReads.Mem a) : P.allowSecretToNet = true :=
   netFlowOk_sound P a (list_all_sound _ _ (checkPolicy_taintNet E P h) (a, hst) hm) hs
 
+/-- Component projections of a passing policy check. -/
+theorem checkPolicy_reads (E : EffectSummary) (P : Policy)
+    (h : checkPolicy E P = true) : PathSet.covers E.reads P.reads = true := by
+  unfold checkPolicy at h
+  split at h
+  · simp at h
+  · simp only [Bool.and_eq_true] at h
+    exact h.1.1.1.1.1.1
+
+theorem checkPolicy_writes (E : EffectSummary) (P : Policy)
+    (h : checkPolicy E P = true) : PathSet.covers E.writes P.writes = true := by
+  unfold checkPolicy at h
+  split at h
+  · simp at h
+  · simp only [Bool.and_eq_true] at h
+    exact h.1.1.1.1.1.2
+
+theorem checkPolicy_deletes (E : EffectSummary) (P : Policy)
+    (h : checkPolicy E P = true) : PathSet.covers E.deletes P.deletes = true := by
+  unfold checkPolicy at h
+  split at h
+  · simp at h
+  · simp only [Bool.and_eq_true] at h
+    exact h.1.1.1.1.2
+
+theorem checkPolicy_net (E : EffectSummary) (P : Policy)
+    (h : checkPolicy E P = true) : E.net.all (fun x => inList x P.net) = true := by
+  unfold checkPolicy at h
+  split at h
+  · simp at h
+  · simp only [Bool.and_eq_true] at h
+    exact h.1.1.1.2
+
+theorem checkPolicy_execs (E : EffectSummary) (P : Policy)
+    (h : checkPolicy E P = true) : E.execs.all (fun x => inList x P.execs) = true := by
+  unfold checkPolicy at h
+  split at h
+  · simp at h
+  · simp only [Bool.and_eq_true] at h
+    exact h.1.1.2
+
 end Verish
