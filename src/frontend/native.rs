@@ -39,6 +39,15 @@ pub struct Invocation<'a> {
     pub name: &'a str,
     pub args: Vec<&'a str>,
     pub input: Option<&'a str>,
+    /// `2>`/`2>>` target for this stage, with its append flag.
+    pub stderr_file: Option<(&'a str, bool)>,
+}
+
+impl<'a> Invocation<'a> {
+    pub fn with_stderr(mut self, file: Option<(&'a str, bool)>) -> Self {
+        self.stderr_file = file;
+        self
+    }
 }
 
 impl<'a> Invocation<'a> {
@@ -72,7 +81,12 @@ impl<'a> Invocation<'a> {
             }
             _ => bail!("unsupported native invocation"),
         };
-        Ok(Self { name, args, input })
+        Ok(Self {
+            name,
+            args,
+            input,
+            stderr_file: None,
+        })
     }
 
     pub fn python(py: &'a Python) -> Result<Self> {
@@ -92,6 +106,7 @@ impl<'a> Invocation<'a> {
             name: "python3",
             args: vec!["-I", "-S", "-c", "import sys; print(sys.argv[1])", v],
             input: None,
+            stderr_file: None,
         })
     }
 }

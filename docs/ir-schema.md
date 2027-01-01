@@ -66,7 +66,9 @@ the snapshot. Their reports cannot authorize a subsequent launch. Each
 
 A word has one key, `lit` for literal text, `var` for a name, `concat` for
 a list of words or `opaque_word` for a reason. A redirect has a `kind`
-of `in`, `out` or `append` and a `target` word.
+of `in`, `out`, `append`, `err_out`, `err_append` or `err_merge` and a
+`target` word. `2>` and `2>>` name a stderr file; `2>&1` is `err_merge`
+with target `1`. A command takes at most one stderr redirection.
 
 | Node tag in `op` | Other fields |
 | --- | --- |

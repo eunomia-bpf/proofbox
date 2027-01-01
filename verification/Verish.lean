@@ -14,6 +14,7 @@ import Verish.Sh.Compose
 import Verish.Sh.EmbeddedRedirect
 import Verish.Sh.ToolOptions
 import Verish.Sh.IfElse
+import Verish.Sh.RedirectAssign
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
@@ -74,6 +75,20 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.analyzeSh_ifElse_then_eventMem
   , `Verish.Sh.analyzeSh_ifElse_else_eventMem
   , `Verish.Sh.ifElse_secret_condition_rejected
+  , `Verish.Sh.simpleEvents_errOut
+  , `Verish.Sh.simpleEvents_errAppend
+  , `Verish.Sh.simpleEvents_errMerge
+  , `Verish.Sh.simpleEvents_outRedir_eq_append
+  , `Verish.Sh.evalSh_simple_literal
+  , `Verish.Sh.evalSh_assignPrefix
+  , `Verish.Sh.evalSh_assignPrefix_unbound
+  , `Verish.Sh.evalSh_pipe3
+  , `Verish.Sh.analyzeSh_pipe3_flow
+  , `Verish.Sh.analyzeSh_pipe3_first_flow
+  , `Verish.Sh.analyzeSh_pipe3_second_flow
+  , `Verish.Sh.analyzeSh_errOut_write
+  , `Verish.Sh.analyzeSh_errOut_flow
+  , `Verish.Sh.analyzeSh_errMerge_flow
   , `Verish.Py.analyzePy_sound
   , `Verish.Py.analyzePy_safe
   , `Verish.Py.analyzePy_stuck_rejected
