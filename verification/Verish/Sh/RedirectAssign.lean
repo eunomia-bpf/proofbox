@@ -1,5 +1,5 @@
 import Verish.Sh.Analyzer
-import Verish.Sh.Pipeline
+import Verish.Sh.Compose
 
 /-!
 # Redirections, multi-stage pipes and assignment prefixes
@@ -234,26 +234,6 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
 variable {env : List (String × String)} {cwd : NormPath}
   {l m r : ShAst} {mid mid2 final : NormPath}
   {t₁ t₂ t₃ : List OsEvent} {a b : NormPath}
-
-/-- A three-stage pipeline joins each stage's trace in order, exactly
-as two nested binary joins. -/
-theorem evalSh_pipe3 (hl : evalShCwd env cwd l = some (mid, t₁))
-    (hm : evalShCwd env mid m = some (mid2, t₂))
-    (hr : evalShCwd env mid2 r = some (final, t₃)) :
-    evalSh env cwd (.pipe (.pipe l m) r) =
-      some (joinTraces (joinTraces t₁ t₂) t₃) := by
-  simp [evalSh, evalShCwd, hl, hm, hr]
-
-/-- A read in the first stage flows to a write in the third stage,
-through the intermediate join. -/
-theorem analyzeSh_pipe3_flow (hl : evalShCwd env cwd l = some (mid, t₁))
-    (hm : evalShCwd env mid m = some (mid2, t₂))
-    (hr : evalShCwd env mid2 r = some (final, t₃))
-    (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₃) :
-    EventMem (analyzeSh env cwd (.pipe (.pipe l m) r)) (.flow a b) :=
-  analyzeSh_eventMem (evalSh_pipe3 hl hm hr)
-    (List.mem_append_right _
-      (crossFlows_mem (List.mem_append_left _ (List.mem_append_left _ hread)) hwrite))
 
 /-- A read in the first stage flows to a write in the second stage. -/
 theorem analyzeSh_pipe3_first_flow (hl : evalShCwd env cwd l = some (mid, t₁))

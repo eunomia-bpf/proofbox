@@ -360,24 +360,41 @@ fn stderr_redirections_preserve_kinds_and_refuse_duplicates() -> Result<()> {
 fn stderr_file_runs_through_native_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
-    fs::write(f.0.path().join("data"), "one\ntwo\n")?;
-    let out = f
-        .cli()
-        .args(["run", "-c", "cat data 2> out/err > out/log"])
-        .output()?;
-    assert!(out.status.success(), "{:?}", out);
-    assert_eq!(
-        fs::read_to_string(f.0.path().join("out/log"))?,
-        "one\ntwo\n"
-    );
-    assert_eq!(fs::read_to_string(f.0.path().join("out/err"))?, "");
-    // Append preserves previous stderr content.
-    let out = f
-        .cli()
-        .args(["run", "-c", "cat data 2>> out/err > out/log"])
-        .output()?;
-    assert!(out.status.success(), "{:?}", out);
-    assert_eq!(fs::read_to_string(f.0.path().join("out/err"))?, "");
+    fs::write(f.0.path().join("data"), "one\n")?;
+    let read = |name: &str| fs::read_to_string(f.0.path().join("out").join(name));
+    // An invalid pattern makes grep write one line to stderr.
+    for (redirect, lines) in [("2>", 1), ("2>>", 2), ("2>", 1)] {
+        let code = format!("grep '\\(' data {redirect} out/err > out/log");
+        let out = f.cli().args(["run", "-c", &code]).output()?;
+        assert!(!out.status.success(), "{code}: {out:?}");
+        assert_eq!(read("log")?, "", "{code}");
+        assert_eq!(read("err")?.lines().count(), lines, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn plain_two_is_an_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let two = json!([{"lit": "2"}]);
+    for code in ["echo 2", "echo 2 > out/log", "echo '2' > out/log"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["args"], two, "{code}");
+        assert!(
+            tree["redirects"]
+                .as_array()
+                .is_none_or(|r| r.iter().all(|r| r["kind"] == "out")),
+            "{code}"
+        );
+    }
+    assert_eq!(f.ast("sh", "head -n 2 data")?["op"], "simple");
+    for code in ["echo hi 2> &1", "echo hi 2>&1x", "echo hi 2>>&1"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let out = f.cli().args(["run", "-c", "echo 2 > out/log"]).output()?;
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(f.0.path().join("out/log"))?, "2\n");
     Ok(())
 }
 

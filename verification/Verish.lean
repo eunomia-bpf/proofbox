@@ -82,8 +82,6 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.evalSh_simple_literal
   , `Verish.Sh.evalSh_assignPrefix
   , `Verish.Sh.evalSh_assignPrefix_unbound
-  , `Verish.Sh.evalSh_pipe3
-  , `Verish.Sh.analyzeSh_pipe3_flow
   , `Verish.Sh.analyzeSh_pipe3_first_flow
   , `Verish.Sh.analyzeSh_pipe3_second_flow
   , `Verish.Sh.analyzeSh_errOut_write

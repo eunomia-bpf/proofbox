@@ -72,8 +72,7 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(
             !matches!(chars.peek(), Some('<' | '>'))
                 || lit.is_empty()
-                || !lit.bytes().all(|c| c.is_ascii_digit())
-                || lit == "2",
+                || !lit.bytes().all(|c| c.is_ascii_digit()),
             "descriptor redirection"
         );
         return Ok(Word::Lit(lit));
@@ -84,6 +83,29 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     } else {
         Ok(Word::Concat(parts))
     }
+}
+
+/// Read a stderr redirection at the start of a token. The `2` is a descriptor
+/// only when it is unquoted and touches the operator, so this is decided here:
+/// the parser no longer sees quotes or spaces.
+fn stderr_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<&'static str>> {
+    let mut rest = chars.clone();
+    if rest.next() != Some('2') || rest.next() != Some('>') {
+        return Ok(None);
+    }
+    let op = if rest.next_if_eq(&'>').is_some() {
+        "2>>"
+    } else if rest.next_if_eq(&'&').is_some() {
+        ensure!(
+            rest.next() == Some('1') && rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
+            "descriptor redirection"
+        );
+        "2>&1"
+    } else {
+        "2>"
+    };
+    *chars = rest;
+    Ok(Some(op))
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>> {
@@ -100,6 +122,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             chars.next();
             continue;
         }
+        if let Some(op) = stderr_operator(&mut chars)? {
+            tokens.push(Token::Op(op));
+            operators += 1;
+            continue;
+        }
         if !"\n;|&<>".contains(c) {
             tokens.push(Token::Word(word(&mut chars)?));
             continue;
@@ -114,8 +141,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             '>' if chars.next_if_eq(&'>').is_some() => ">>",
             '>' => ">",
             '<' => "<",
-            // A lone `&` is only the `2>&1` merge after a `2>` operator.
-            '&' if matches!(tokens.last(), Some(Token::Op(">"))) => "&",
             _ => bail!("background execution"),
         };
         tokens.push(Token::Op(op));
