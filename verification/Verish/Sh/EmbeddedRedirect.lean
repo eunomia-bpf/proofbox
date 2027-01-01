@@ -37,7 +37,7 @@ theorem evalSh_redirectedPython (src : String)
   have he : simpleEvents cwd "python3" ["-c", src] [(k, path)] =
       some [.write (joinPath cwd path)] := by
     rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn]
-  simp [redirectedPython, evalSh, evalShCwd, evalWord, embeddedEvents, hp, ht, he]
+  simp [redirectedPython, evalSh, cdOk, evalShCwd, evalWord, embeddedEvents, hp, ht, he]
 
 /-- Both the original stdout dependency and its file destination occur
 in the actual summary returned by the decoded shell checker. -/

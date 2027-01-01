@@ -18,47 +18,54 @@ namespace Verish.Sh
 variable {env : List (String × String)} {cwd mid final : NormPath}
 variable {l r : ShAst} {t₁ t₂ : List OsEvent}
 
-theorem evalSh_seq (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem evalSh_seq (ok : cdOk (.seq l r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hr : evalShCwd env mid r = some (final, t₂)) :
     evalSh env cwd (.seq l r) = some (joinTraces t₁ t₂) := by
-  simp [evalSh, evalShCwd, hl, hr]
+  simp [evalSh, evalShCwd, ok, hl, hr]
 
-theorem evalSh_and (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem evalSh_and (ok : cdOk (.and l r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hr : evalShCwd env mid r = some (final, t₂)) :
     evalSh env cwd (.and l r) = some (joinTraces t₁ t₂) := by
-  simp [evalSh, evalShCwd, hl, hr]
+  simp [evalSh, evalShCwd, ok, hl, hr]
 
-theorem evalSh_or (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem evalSh_or (ok : cdOk (.or l r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hr : evalShCwd env mid r = some (final, t₂)) :
     evalSh env cwd (.or l r) = some (joinTraces t₁ t₂) := by
-  simp [evalSh, evalShCwd, hl, hr]
+  simp [evalSh, evalShCwd, ok, hl, hr]
 
 /-- A read in the left trace survives the join into a later stage. -/
 theorem read_mem_joinTraces_left {a : NormPath} (hr : .read a ∈ t₁) :
     .read a ∈ joinTraces t₁ t₂ := List.mem_append_left _ (List.mem_append_left _ hr)
 
-theorem analyzeSh_seq_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem analyzeSh_seq_flow (ok : cdOk (.seq l r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hr : evalShCwd env mid r = some (final, t₂))
     {a b : NormPath} (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₂) :
     EventMem (analyzeSh env cwd (.seq l r)) (.flow a b) :=
-  analyzeSh_eventMem (evalSh_seq hl hr) (joinTraces_flow hread hwrite)
+  analyzeSh_eventMem (evalSh_seq ok hl hr) (joinTraces_flow hread hwrite)
 
-theorem analyzeSh_and_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem analyzeSh_and_flow (ok : cdOk (.and l r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hr : evalShCwd env mid r = some (final, t₂))
     {a b : NormPath} (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₂) :
     EventMem (analyzeSh env cwd (.and l r)) (.flow a b) :=
-  analyzeSh_eventMem (evalSh_and hl hr) (joinTraces_flow hread hwrite)
+  analyzeSh_eventMem (evalSh_and ok hl hr) (joinTraces_flow hread hwrite)
 
-theorem analyzeSh_or_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem analyzeSh_or_flow (ok : cdOk (.or l r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hr : evalShCwd env mid r = some (final, t₂))
     {a b : NormPath} (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₂) :
     EventMem (analyzeSh env cwd (.or l r)) (.flow a b) :=
-  analyzeSh_eventMem (evalSh_or hl hr) (joinTraces_flow hread hwrite)
+  analyzeSh_eventMem (evalSh_or ok hl hr) (joinTraces_flow hread hwrite)
 
 /-- Three stages, left-associated as the frontend parses `a | b | c`.
 The outer join pairs the joined first two stages with the third. -/
 theorem evalSh_pipe3 {a b c : ShAst} {c1 c2 c3 : NormPath}
     {t1 t2 t3 : List OsEvent}
+    (ok : cdOk (.pipe (.pipe a b) c) = true)
     (h1 : evalShCwd env cwd a = some (c1, t1))
     (h2 : evalShCwd env c1 b = some (c2, t2))
     (h3 : evalShCwd env c2 c = some (c3, t3)) :
@@ -66,18 +73,19 @@ theorem evalSh_pipe3 {a b c : ShAst} {c1 c2 c3 : NormPath}
       some (joinTraces (joinTraces t1 t2) t3) := by
   have h12 : evalShCwd env cwd (.pipe a b) = some (c2, joinTraces t1 t2) := by
     simp [evalShCwd, h1, h2]
-  simp [evalSh, evalShCwd, h12, h3]
+  simp [evalSh, evalShCwd, ok, h12, h3]
 
 /-- A read in the first stage flows to a write in the third: the join
 keeps the read visible, and the outer join pairs it with the write. -/
 theorem analyzeSh_pipe3_flow {a b c : ShAst} {c1 c2 c3 : NormPath}
     {t1 t2 t3 : List OsEvent} {x y : NormPath}
+    (ok : cdOk (.pipe (.pipe a b) c) = true)
     (h1 : evalShCwd env cwd a = some (c1, t1))
     (h2 : evalShCwd env c1 b = some (c2, t2))
     (h3 : evalShCwd env c2 c = some (c3, t3))
     (hread : .read x ∈ t1) (hwrite : .write y ∈ t3) :
     EventMem (analyzeSh env cwd (.pipe (.pipe a b) c)) (.flow x y) :=
-  analyzeSh_eventMem (evalSh_pipe3 h1 h2 h3)
+  analyzeSh_eventMem (evalSh_pipe3 ok h1 h2 h3)
     (joinTraces_flow (read_mem_joinTraces_left hread) hwrite)
 
 /-- A secret read in the first stage of a three-stage pipeline that
@@ -85,6 +93,7 @@ reaches a write in the third is rejected by a policy denying secret
 output, even though the middle stage writes nothing. -/
 theorem pipe3_secret_rejected (P : Policy) {a b c : ShAst}
     {c1 c2 c3 : NormPath} {t1 t2 t3 : List OsEvent} {x y : NormPath}
+    (ok : cdOk (.pipe (.pipe a b) c) = true)
     (h1 : evalShCwd env cwd a = some (c1, t1))
     (h2 : evalShCwd env c1 b = some (c2, t2))
     (h3 : evalShCwd env c2 c = some (c3, t3))
@@ -95,7 +104,7 @@ theorem pipe3_secret_rejected (P : Policy) {a b c : ShAst}
   | false => rfl
   | true =>
     have allow := analyzeSh_secret_stdout _ _ _ P x y hc
-      (analyzeSh_pipe3_flow h1 h2 h3 hread hwrite) hs
+      (analyzeSh_pipe3_flow ok h1 h2 h3 hread hwrite) hs
     exact Bool.noConfusion (deny.symm.trans allow)
 
 theorem mapM_lit_args : ∀ (args : List String),
@@ -152,7 +161,7 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
         have hbeq : (cmd == "cd") = false := by simp [hcd]
         rw [hbeq]
         rfl
-  simp [evalSh, hcwd]
+  simp [evalSh, cdOk, hcd, hcwd]
 
 /-- Truncating (`>`), appending (`>>`) and stderr (`2>`, `2>>`)
 redirections all record a write of the resolved target, provided the

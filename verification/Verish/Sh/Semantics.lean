@@ -488,7 +488,9 @@ namespace Verish.Sh
 
 /-- Concrete evaluation carrying the working directory across commands:
 `cd DIR` updates it, sequential/pipe/and/or threads the left result into
-the right, and a loop threads each iteration's cwd. -/
+the right, and a loop threads each iteration's cwd. This assumes that every
+`cd` succeeds and runs in the main shell. `evalSh` refuses programs where
+that matters, see `cdOk`. -/
 def evalShCwd (env : List (String × String)) (cwd : NormPath) :
     ShAst → Option (NormPath × List OsEvent)
   | .opaque _ => none
@@ -549,10 +551,47 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         if ct == ce then some (ct, tc ++ tt ++ te) else none
       | _, _ => none
 
-/-- Concrete word evaluation over a string environment, resolving redirects. -/
+/-- May this program run `cd`? A command name that is not literal may be `cd`. -/
+def usesCd : ShAst → Bool
+  | .opaque _ => false
+  | .simple cmd _ _ _ _ => match cmd with
+    | .lit c => c == "cd"
+    | _ => true
+  | .pipe l r | .seq l r | .and l r | .or l r => usesCd l || usesCd r
+  | .forIn _ _ body => usesCd body
+  | .ifElse c t e => usesCd c || usesCd t || usesCd e
+
+/-- Is the working directory of every command known? A failed `cd` leaves the
+directory unchanged, so only commands joined by `&&` may follow one. Pipeline
+stages run in subshells, where `cd` does not affect the next command, so it is
+refused there. So are `cd -`, options, which select `$OLDPWD` or `$HOME`, and
+assignments, which may set `CDPATH`. An inherited `CDPATH` is assumed unset. -/
+def cdOk : ShAst → Bool
+  | .opaque _ => true
+  | .simple cmd args _ envs _ => match cmd with
+    | .lit c => c != "cd" || (envs.isEmpty && args.all fun a => match a with
+      | .lit d => !d.startsWith "-"
+      | _ => false)
+    | _ => true
+  | .and l r => cdOk l && cdOk r
+  | .seq l r => !usesCd l && cdOk r
+  | .pipe l r | .or l r => !usesCd l && !usesCd r
+  | .forIn _ _ body => !usesCd body
+  | .ifElse c t e => !usesCd c && !usesCd t && !usesCd e
+
+/-- Concrete word evaluation over a string environment, resolving redirects.
+A program whose working directory is not known has no evaluation. -/
 def evalSh (env : List (String × String)) (cwd : NormPath) (ast : ShAst) :
     Option (List OsEvent) :=
-  (evalShCwd env cwd ast).map (fun p => p.2)
+  if cdOk ast then (evalShCwd env cwd ast).map (fun p => p.2) else none
+
+theorem evalSh_of_cdOk {env : List (String × String)} {cwd : NormPath} {ast : ShAst}
+    (h : cdOk ast = true) : evalSh env cwd ast = (evalShCwd env cwd ast).map (·.2) := by
+  simp [evalSh, h]
+
+theorem evalSh_cd_refused {env : List (String × String)} {cwd : NormPath} {ast : ShAst}
+    (h : cdOk ast = false) : evalSh env cwd ast = none := by
+  simp [evalSh, h]
 
 -- `cd` accepts one nonempty directory and threads it into the next
 -- command; extra arguments, no argument and an empty directory are
@@ -579,7 +618,7 @@ theorem evalShCwd_cd_two_args (cwd : NormPath) (a b : String) :
   simp [evalWord]
 
 -- A single redirection evaluates to either `none` or a one-element list,
--- so the `cd` refusal arm (`[d], []`) can never be reached.
+-- so the accepting `cd` arm (`[d], []`) is never reached.
 theorem mapM_single_redir (env : List (String × String)) (r : Redir) :
     ([r].mapM (fun (r : Redir) => match evalWord env r.target with
       | some t => some (r.kind, t) | none => none))
@@ -596,5 +635,20 @@ theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
   cases h : evalWord [] r.target with
   | none => simp
   | some t => simp
+
+private def cd (d : String) : ShAst := .simple (.lit "cd") [.lit d] [] [] none
+private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
+
+#guard [cd "sub", .and (cd "sub") catData, .and (.and (cd "a") (cd "..")) catData,
+    .seq catData (.and (cd "sub") catData), .or catData catData, .pipe catData catData].all cdOk
+-- A failed `cd`, a subshell, another branch, `cd -`, `cd -P`, `CDPATH=/ cd sub`
+-- and a command name that may be `cd`.
+#guard [.seq (cd "sub") catData, .seq (.and (cd "sub") (cd "..")) catData, .or (cd "sub") catData,
+    .and (.or catData (cd "sub")) catData, .pipe (cd "sub") catData, .pipe catData (cd "sub"),
+    .ifElse (cd "sub") catData catData, .ifElse catData (cd "sub") catData,
+    .forIn "d" [.lit "a"] (cd "sub"), .and (cd "-") catData, .and (cd "-P") catData,
+    .and (.simple (.lit "cd") [.var "d"] [] [] none) catData,
+    .simple (.lit "cd") [.lit "sub"] [] [("CDPATH", .lit "/")] none,
+    .seq (.simple (.var "c") [.lit "sub"] [] [] none) catData].all (!cdOk ·)
 
 end Verish.Sh

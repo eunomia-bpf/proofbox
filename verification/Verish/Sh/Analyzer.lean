@@ -59,7 +59,7 @@ theorem analyzeSh_opaque (env : List (String × String)) (cwd : NormPath) (r : S
     analyzeSh env cwd (.opaque r) = topSummary := by
   unfold analyzeSh
   unfold evalSh
-  simp only [ShAst.opaque, Option.map, evalShCwd.eq_1]
+  simp [evalShCwd]
 
 theorem topSummary_checked_fails (P : Policy) : checkPolicy topSummary P = false :=
   opaque_rejected topSummary P (by simp [topSummary, EffectSummary.top])
