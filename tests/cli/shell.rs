@@ -317,6 +317,71 @@ fn awk_field_reports_stop_before_native_output() -> Result<()> {
 }
 
 #[test]
+fn stderr_redirections_preserve_kinds_and_refuse_duplicates() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "echo hi 2> out/err | wc -l 2>> out/err2 > out/log")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(
+        tree["left"]["redirects"],
+        json!([{"kind": "err_out", "target": {"lit": "out/err"}}])
+    );
+    assert_eq!(
+        tree["right"]["redirects"],
+        json!([
+            {"kind": "err_append", "target": {"lit": "out/err2"}},
+            {"kind": "out", "target": {"lit": "out/log"}}
+        ])
+    );
+    let merged = f.ast("sh", "echo hi 2>&1 > out/log")?;
+    assert_eq!(
+        merged["redirects"],
+        json!([
+            {"kind": "err_merge", "target": {"lit": "1"}},
+            {"kind": "out", "target": {"lit": "out/log"}}
+        ])
+    );
+    for code in [
+        "echo hi 2> out/err 2> out/other",
+        "echo hi 2> out/err 2>&1",
+        "echo hi 2>&1 2> out/err",
+        "echo hi 2>&2",
+        "echo hi 2>&out",
+        "echo hi 2> ",
+        "echo hi 1> out/log",
+        "echo hi 3> out/log",
+        "echo hi 2>>",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn stderr_file_runs_through_native_pipeline() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "one\ntwo\n")?;
+    let out = f
+        .cli()
+        .args(["run", "-c", "cat data 2> out/err > out/log"])
+        .output()?;
+    assert!(out.status.success(), "{:?}", out);
+    assert_eq!(
+        fs::read_to_string(f.0.path().join("out/log"))?,
+        "one\ntwo\n"
+    );
+    assert_eq!(fs::read_to_string(f.0.path().join("out/err"))?, "");
+    // Append preserves previous stderr content.
+    let out = f
+        .cli()
+        .args(["run", "-c", "cat data 2>> out/err > out/log"])
+        .output()?;
+    assert!(out.status.success(), "{:?}", out);
+    assert_eq!(fs::read_to_string(f.0.path().join("out/err"))?, "");
+    Ok(())
+}
+
+#[test]
 fn line_metrics_preserve_programs_files_and_streams() -> Result<()> {
     let f = Fixture::new()?;
     let program = "length > 80 {print FNR, length}";

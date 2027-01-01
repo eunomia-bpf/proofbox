@@ -1,0 +1,319 @@
+import Verish.Sh.Analyzer
+import Verish.Sh.Pipeline
+
+/-!
+# Redirections, multi-stage pipes and assignment prefixes
+
+The checker already models `2>FILE`, `2>>FILE` and `2>&1`, records
+append and truncate redirections as the same write effect, threads
+assignment prefixes through a simple command without changing its
+effects, and joins every stage of a pipeline.  These theorems pin
+those behaviours so a later edit cannot drop an err-redirection
+write, a flow from an early stage, or the fail-closed treatment of
+an unbound assignment value.
+-/
+namespace Verish.Sh
+
+/-- Paths read by a trace, in order. -/
+def readsOf (τ : List OsEvent) : List NormPath :=
+  τ.filterMap fun ev => match ev with | .read p => some p | _ => none
+
+/-- `2>FILE` writes the file and flows every command read to the file
+and to stdout, exactly as the checker records it. -/
+theorem simpleEvents_errOut {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.errOut, path)] =
+      some ((.write (joinPath cwd path) :: cevs) ++
+        (readsOf cevs).flatMap fun src =>
+          [.flow src stdoutPath, .flow src (joinPath cwd path)]) := by
+  simp [simpleEvents, hc, hn, readsOf]
+  rfl
+
+/-- `2>>FILE` has the same effect model as `2>FILE`: the checker
+records a write, not whether the file was truncated or appended. -/
+theorem simpleEvents_errAppend {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.errAppend, path)] =
+      some ((.write (joinPath cwd path) :: cevs) ++
+        (readsOf cevs).flatMap fun src =>
+          [.flow src stdoutPath, .flow src (joinPath cwd path)]) := by
+  simp [simpleEvents, hc, hn, readsOf]
+  rfl
+
+/-- `2>&1` adds no file event; every read flows to stdout twice,
+once for the command's own output and once for the merged stderr. -/
+theorem simpleEvents_errMerge {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.errMerge, "1")] =
+      some (cevs ++ (readsOf cevs).flatMap fun src =>
+        [.flow src stdoutPath, .flow src stdoutPath]) := by
+  simp [simpleEvents, hc, readsOf]
+  rfl
+
+/-- Truncate and append redirections are indistinguishable in the
+effect model: both are a write of the same target. -/
+theorem simpleEvents_outRedir_eq_append {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.outRedir, path)] =
+      simpleEvents cwd cmd args [(.append, path)] := by
+  simp [simpleEvents, hc, hn]
+
+theorem mapM_evalWord_lit (e : List (String × String)) (xs : List String) :
+    List.mapM (evalWord e) (xs.map Word.lit) = some xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [evalWord, ih]
+
+theorem mapM_evalRedir_lit (e : List (String × String))
+    (rs : List (RedirKind × String)) :
+    List.mapM
+      ((fun (r : Redir) => match evalWord e r.target with
+        | some t => some (r.kind, t) | none => none) ∘
+        fun (r : RedirKind × String) =>
+          ({ kind := r.fst, target := Word.lit r.snd } : Redir)) rs = some rs := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih => simp [evalWord, ih]
+
+theorem mapM_evalRedir_lit_map (e : List (String × String))
+    (rs : List (RedirKind × String)) :
+    List.mapM
+      (fun (r : Redir) => match evalWord e r.target with
+        | some t => some (r.kind, t) | none => none)
+      (rs.map fun (r : RedirKind × String) =>
+        ({ kind := r.fst, target := Word.lit r.snd } : Redir)) = some rs := by
+  have h := mapM_evalRedir_lit e rs
+  simpa [Function.comp_def] using h
+
+/-- A literal simple command evaluates to exactly its `simpleEvents`
+trace, provided it is not `cd` (whose effect is a directory change,
+not an event list). -/
+theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
+    {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
+    {se : List OsEvent} (hcd : cmd ≠ "cd")
+    (he : simpleEvents cwd cmd args redirs = some se) :
+    evalSh env cwd (.simple (.lit cmd) (args.map .lit)
+        (redirs.map fun r => ⟨r.1, .lit r.2⟩) [] none) = some se := by
+  have hred : List.mapM
+      (fun (r : Redir) => match evalWord (env ++ env) r.target with
+        | some t => some (r.kind, t) | none => none)
+      (redirs.map fun (r : RedirKind × String) =>
+        ({ kind := r.fst, target := Word.lit r.snd } : Redir)) = some redirs :=
+    mapM_evalRedir_lit_map (env ++ env) redirs
+  have hargs : List.mapM (evalWord (env ++ env)) (args.map Word.lit) = some args :=
+    mapM_evalWord_lit (env ++ env) args
+  unfold evalSh evalShCwd
+  simp only [List.mapM_nil]
+  show Option.map (fun p => p.2)
+    (match (pure ([] : List (String × String))) with
+    | none => none
+    | some newEnv =>
+      match evalWord (newEnv ++ env) (.lit cmd),
+        List.mapM (evalWord (newEnv ++ env)) (args.map .lit),
+        (redirs.map fun (r : RedirKind × String) =>
+          (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
+          match evalWord (newEnv ++ env) r.target with
+          | some t => some (r.kind, t) | none => none),
+        (none : Option Py.PyAst) with
+      | some c, some as, some rs, x =>
+        if (c == "cd") = true then
+          match as with
+          | [d] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+          | x => none
+        else
+          match embeddedEvents cwd
+              (.simple (.lit cmd) (args.map .lit)
+                (redirs.map fun (r : RedirKind × String) =>
+                  (⟨r.1, .lit r.2⟩ : Redir)) [] none) rs with
+          | some pe =>
+            match simpleEvents cwd c as rs with
+            | some se => some (cwd, se ++ pe)
+            | none => none
+          | none => none
+      | x, x_1, x_2, x_3 => none) = some se
+  simp only [mapM_evalWord_lit, mapM_evalRedir_lit_map,
+    evalWord, embeddedEvents, he, beq_iff_eq]
+  rw [ite_eq_right hcd]
+  simp
+
+/-- A literal assignment prefix does not change a simple command's
+trace: the checker evaluates the prefix words and then runs the
+command with the same events. -/
+theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
+    {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
+    {se : List OsEvent} {name val : String} (hcd : cmd ≠ "cd")
+    (he : simpleEvents cwd cmd args redirs = some se) :
+    evalSh env cwd (.simple (.lit cmd) (args.map .lit)
+        (redirs.map fun r => ⟨r.1, .lit r.2⟩) [(name, .lit val)] none) =
+      some se := by
+  have henv : List.mapM (fun (kv : String × Word) =>
+      match evalWord env kv.snd with
+      | some v => some (kv.fst, v) | none => none)
+      [(name, .lit val)] = some [(name, val)] := by
+    simp [evalWord]
+  unfold evalSh evalShCwd
+  show Option.map (fun p => p.2)
+    (match List.mapM (fun (kv : String × Word) =>
+        match evalWord env kv.snd with
+        | some v => some (kv.fst, v) | none => none)
+        ([(name, .lit val)] : List (String × Word)) with
+    | none => none
+    | some _ =>
+      match evalWord env (.lit cmd),
+        List.mapM (evalWord env) (args.map .lit),
+        (redirs.map fun (r : RedirKind × String) =>
+          (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
+          match evalWord env r.target with
+          | some t => some (r.kind, t) | none => none),
+        (none : Option Py.PyAst) with
+      | some c, some as, some rs, x =>
+        if (c == "cd") = true then
+          match as with
+          | [d] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+          | x => none
+        else
+          match embeddedEvents cwd
+              (.simple (.lit cmd) (args.map .lit)
+                (redirs.map fun (r : RedirKind × String) =>
+                  (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] none) rs with
+          | some pe =>
+            match simpleEvents cwd c as rs with
+            | some se => some (cwd, se ++ pe)
+            | none => none
+          | none => none
+      | x, x_1, x_2, x_3 => none) = some se
+  simp only [henv, mapM_evalWord_lit, mapM_evalRedir_lit_map,
+    evalWord, embeddedEvents, he, beq_iff_eq]
+  rw [ite_eq_right hcd]
+  simp
+
+/-- An assignment prefix whose value does not resolve is opaque:
+the command never runs, so no effect is assumed. -/
+theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormPath}
+    {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
+    {name v : String} (hv : evalWord env (.var v) = none) :
+    evalSh env cwd (.simple (.lit cmd) (args.map .lit)
+        (redirs.map fun r => ⟨r.1, .lit r.2⟩) [(name, .var v)] none) = none := by
+  unfold evalSh evalShCwd
+  show Option.map (fun p => p.2)
+    (match List.mapM (fun (kv : String × Word) =>
+        match evalWord env kv.snd with
+        | some v => some (kv.fst, v) | none => none)
+        ([(name, .var v)] : List (String × Word)) with
+    | none => none
+    | some _ =>
+      match evalWord env (.lit cmd),
+        List.mapM (evalWord env) (args.map .lit),
+        (redirs.map fun (r : RedirKind × String) =>
+          (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
+          match evalWord env r.target with
+          | some t => some (r.kind, t) | none => none),
+        (none : Option Py.PyAst) with
+      | some c, some as, some rs, x =>
+        if (c == "cd") = true then
+          match as with
+          | [d] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+          | x => none
+        else
+          match embeddedEvents cwd
+              (.simple (.lit cmd) (args.map .lit)
+                (redirs.map fun (r : RedirKind × String) =>
+                  (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] none) rs with
+          | some pe =>
+            match simpleEvents cwd c as rs with
+            | some se => some (cwd, se ++ pe)
+            | none => none
+          | none => none
+      | x, x_1, x_2, x_3 => none) = none
+  simp [hv]
+
+variable {env : List (String × String)} {cwd : NormPath}
+  {l m r : ShAst} {mid mid2 final : NormPath}
+  {t₁ t₂ t₃ : List OsEvent} {a b : NormPath}
+
+/-- A three-stage pipeline joins each stage's trace in order, exactly
+as two nested binary joins. -/
+theorem evalSh_pipe3 (hl : evalShCwd env cwd l = some (mid, t₁))
+    (hm : evalShCwd env mid m = some (mid2, t₂))
+    (hr : evalShCwd env mid2 r = some (final, t₃)) :
+    evalSh env cwd (.pipe (.pipe l m) r) =
+      some (joinTraces (joinTraces t₁ t₂) t₃) := by
+  simp [evalSh, evalShCwd, hl, hm, hr]
+
+/-- A read in the first stage flows to a write in the third stage,
+through the intermediate join. -/
+theorem analyzeSh_pipe3_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+    (hm : evalShCwd env mid m = some (mid2, t₂))
+    (hr : evalShCwd env mid2 r = some (final, t₃))
+    (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₃) :
+    EventMem (analyzeSh env cwd (.pipe (.pipe l m) r)) (.flow a b) :=
+  analyzeSh_eventMem (evalSh_pipe3 hl hm hr)
+    (List.mem_append_right _
+      (crossFlows_mem (List.mem_append_left _ (List.mem_append_left _ hread)) hwrite))
+
+/-- A read in the first stage flows to a write in the second stage. -/
+theorem analyzeSh_pipe3_first_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+    (hm : evalShCwd env mid m = some (mid2, t₂))
+    (hr : evalShCwd env mid2 r = some (final, t₃))
+    (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₂) :
+    EventMem (analyzeSh env cwd (.pipe (.pipe l m) r)) (.flow a b) :=
+  analyzeSh_eventMem (evalSh_pipe3 hl hm hr)
+    (List.mem_append_left _
+      (List.mem_append_left _
+        (List.mem_append_right _ (crossFlows_mem hread hwrite))))
+
+/-- A read in the second stage flows to a write in the third stage. -/
+theorem analyzeSh_pipe3_second_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+    (hm : evalShCwd env mid m = some (mid2, t₂))
+    (hr : evalShCwd env mid2 r = some (final, t₃))
+    (hread : .read a ∈ t₂) (hwrite : .write b ∈ t₃) :
+    EventMem (analyzeSh env cwd (.pipe (.pipe l m) r)) (.flow a b) :=
+  analyzeSh_eventMem (evalSh_pipe3 hl hm hr)
+    (List.mem_append_right _
+      (crossFlows_mem
+        (List.mem_append_left _ (List.mem_append_right _ hread)) hwrite))
+
+/-- The `2>FILE` write of a literal command appears in its summary,
+whatever its other effects. -/
+theorem analyzeSh_errOut_write {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
+      [⟨.errOut, .lit path⟩] [] none)) (.write (joinPath cwd path)) :=
+  analyzeSh_eventMem
+    (evalSh_simple_literal hcd (simpleEvents_errOut hc hn)) List.mem_cons_self
+
+/-- A command read flows to the `2>FILE` target in the summary. -/
+theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
+    (hread : .read a ∈ cevs) :
+    EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
+      [⟨.errOut, .lit path⟩] [] none)) (.flow a (joinPath cwd path)) := by
+  apply analyzeSh_eventMem
+    (evalSh_simple_literal hcd (simpleEvents_errOut hc hn)) _
+  apply List.mem_append_right
+  apply List.mem_flatMap.mpr
+  refine ⟨a, ?_, by simp⟩
+  simp only [readsOf, List.mem_filterMap]
+  exact ⟨.read a, hread, rfl⟩
+
+/-- A command read flows to stdout under `2>&1`. -/
+theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} (hcd : cmd ≠ "cd")
+    (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs) :
+    EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
+      [⟨.errMerge, .lit "1"⟩] [] none)) (.flow a stdoutPath) := by
+  apply analyzeSh_eventMem
+    (evalSh_simple_literal hcd (simpleEvents_errMerge hc)) _
+  apply List.mem_append_right
+  apply List.mem_flatMap.mpr
+  refine ⟨a, ?_, by simp⟩
+  simp only [readsOf, List.mem_filterMap]
+  exact ⟨.read a, hread, rfl⟩
+
+end Verish.Sh

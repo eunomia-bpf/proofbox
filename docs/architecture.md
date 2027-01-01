@@ -27,6 +27,15 @@ assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
 `if …; then …; else …; fi`. Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
+Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
+same redirect list as stdout ones, one per command. The checker models
+each as a write of the named file (or a flow to stdout for `2>&1`);
+the native pipeline opens a `2>`/`2>>` file per stage and keeps `2>&1`
+checker-only, since joining a pipe into the stage's stdout would
+change what the next stage reads. A literal assignment prefix such as
+`FOO=bar cmd` is recorded in `env_assigns`; the checker evaluates the
+prefix words and then runs the command with the same events.
+
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts a
 small set of predicates. Git and awk accept the queries described below.

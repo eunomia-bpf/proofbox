@@ -72,7 +72,8 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(
             !matches!(chars.peek(), Some('<' | '>'))
                 || lit.is_empty()
-                || !lit.bytes().all(|c| c.is_ascii_digit()),
+                || !lit.bytes().all(|c| c.is_ascii_digit())
+                || lit == "2",
             "descriptor redirection"
         );
         return Ok(Word::Lit(lit));
@@ -113,6 +114,8 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             '>' if chars.next_if_eq(&'>').is_some() => ">>",
             '>' => ">",
             '<' => "<",
+            // A lone `&` is only the `2>&1` merge after a `2>` operator.
+            '&' if matches!(tokens.last(), Some(Token::Op(">"))) => "&",
             _ => bail!("background execution"),
         };
         tokens.push(Token::Op(op));

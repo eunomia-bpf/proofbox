@@ -64,7 +64,12 @@ impl<'a> Pipeline<'a> {
             self.commands.iter().map(|stage| stage.name),
             self.input
                 .into_iter()
-                .chain(self.output.map(|(path, _)| path)),
+                .chain(self.output.map(|(path, _)| path))
+                .chain(
+                    self.commands
+                        .iter()
+                        .filter_map(|stage| stage.stderr_file.map(|(path, _)| path)),
+                ),
         )
     }
 
@@ -96,12 +101,19 @@ impl<'a> Pipeline<'a> {
             env_assigns.is_empty() && self.output.is_none(),
             "assignment or non-final output"
         );
+        // Stderr files are a property of the stage itself. `2>&1` stays
+        // checker-only: joining a pipe into the stage's stdout would
+        // change what the next stage reads.
+        let mut stderr_file: Option<(&str, bool)> = None;
         for redir in redirects {
             let path = redir.target.literal()?;
             match redir.kind {
                 "in" => self.input(path)?,
                 "out" | "append" if self.output.is_none() => {
                     self.output = Some((path, redir.kind == "append"))
+                }
+                "err_out" | "err_append" if stderr_file.is_none() => {
+                    stderr_file = Some((path, redir.kind == "err_append"));
                 }
                 _ => bail!("unsupported redirection"),
             }
@@ -113,23 +125,34 @@ impl<'a> Pipeline<'a> {
         if let Some(path) = command.input {
             self.input(path)?;
         }
-        self.commands.push(command);
+        self.commands.push(command.with_stderr(stderr_file));
         Ok(())
     }
 
     fn spawn(
         commands: &mut [Command],
+        mut stderr_files: Vec<Option<Stdio>>,
         children: &mut Vec<Child>,
         mut input: Stdio,
         output: Stdio,
     ) -> Result<()> {
         let (last, rest) = commands.split_last_mut().context("empty pipeline")?;
-        for cmd in rest {
-            let mut child = cmd.stdin(input).stdout(Stdio::piped()).spawn()?;
+        let (last_err, rest_err) = stderr_files.split_last_mut().context("empty pipeline")?;
+        for (cmd, err) in rest.iter_mut().zip(rest_err.iter_mut()) {
+            let mut child = cmd
+                .stdin(input)
+                .stdout(Stdio::piped())
+                .stderr(err.take().unwrap_or_else(Stdio::inherit))
+                .spawn()?;
             input = Stdio::from(child.stdout.take().context("missing pipe")?);
             children.push(child);
         }
-        children.push(last.stdin(input).stdout(output).spawn()?);
+        children.push(
+            last.stdin(input)
+                .stdout(output)
+                .stderr(last_err.take().unwrap_or_else(Stdio::inherit))
+                .spawn()?,
+        );
         Ok(())
     }
 
@@ -140,11 +163,22 @@ impl<'a> Pipeline<'a> {
             "environment changed after approval"
         );
         let mut commands = Vec::new();
-        for stage in self.commands {
+        let mut stderr_files: Vec<Option<Stdio>> = Vec::new();
+        for stage in &self.commands {
             let mut command = Command::new(env.launch_path(cwd, stage.name)?);
             // Scripts see the launch path, while binaries receive the original argv[0].
-            command.arg0(stage.name).current_dir(cwd).args(stage.args);
+            command
+                .arg0(stage.name)
+                .current_dir(cwd)
+                .args(stage.args.clone());
             commands.push(command);
+            if let Some((path, append)) = stage.stderr_file {
+                let path = policy.authorize(cwd, path, true)?;
+                let root = File::open(cwd)?;
+                stderr_files.push(Some(Stdio::from(open_file(&root, &path, true, append)?)));
+            } else {
+                stderr_files.push(None);
+            }
         }
         let root = File::open(cwd)?;
         let input = if let Some(path) = self.input {
@@ -167,7 +201,7 @@ impl<'a> Pipeline<'a> {
         };
 
         let mut children = Vec::new();
-        let started = Pipeline::spawn(&mut commands, &mut children, input, output);
+        let started = Pipeline::spawn(&mut commands, stderr_files, &mut children, input, output);
         drop(commands);
         if started.is_err() {
             for child in &mut children {
