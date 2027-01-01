@@ -10,6 +10,7 @@ import Verish.Sh.Semantics
 import Verish.Sh.ToolSpec
 import Verish.Sh.Analyzer
 import Verish.Sh.Pipeline
+import Verish.Sh.Compose
 import Verish.Sh.EmbeddedRedirect
 import Verish.Sh.ToolOptions
 import Verish.Sh.IfElse
@@ -45,6 +46,21 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.analyzeSh_eventMem
   , `Verish.Sh.analyzeSh_pipe_flow
   , `Verish.Sh.pipe_secret_rejected
+  , `Verish.Sh.evalSh_seq
+  , `Verish.Sh.evalSh_and
+  , `Verish.Sh.evalSh_or
+  , `Verish.Sh.analyzeSh_seq_flow
+  , `Verish.Sh.analyzeSh_and_flow
+  , `Verish.Sh.analyzeSh_or_flow
+  , `Verish.Sh.evalSh_pipe3
+  , `Verish.Sh.analyzeSh_pipe3_flow
+  , `Verish.Sh.pipe3_secret_rejected
+  , `Verish.Sh.evalSh_simple
+  , `Verish.Sh.simpleEvents_write_mem
+  , `Verish.Sh.simpleEvents_flow_mem
+  , `Verish.Sh.evalSh_simple_write
+  , `Verish.Sh.analyzeSh_simple_write
+  , `Verish.Sh.analyzeSh_simple_write_rejected
   , `Verish.Sh.retargetFlows_mem
   , `Verish.Sh.evalSh_redirectedPython
   , `Verish.Sh.redirectedPython_summary
