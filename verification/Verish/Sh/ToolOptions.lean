@@ -70,7 +70,10 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("cp", ["--", "-a", "b"]), ("cp", ["--target-directory=dest", "a"]),
     ("mv", ["-t", "dest"]), ("rm", []), ("rm", ["-f"]),
     ("rm", ["--", "-file"]), ("mkdir", ["-m"]), ("mkdir", ["-m", "755"]),
-    ("mkdir", ["--", "-d"]), ("mkdir", ["-z", "d"]),
+    ("mkdir", ["--", "-d"]), ("mkdir", ["-z", "d"]), ("mkdir", ["-p", "new/../d"]),
+    ("cp", ["-tdest", "a", "b"]), ("mv", ["-tdest", "a", "b"]), ("cp", ["-vt", "dest", "a"]),
+    ("cp", ["-l", "a", "b"]), ("cp", ["-rs", "a", "b"]), ("cp", ["-S.bak", "a", "b"]),
+    ("cp", ["-S", ".bak", "a"]), ("mv", ["-b", "a", "b"]),
     ("sed", ["--in-place", "s/a/b/", "data"]), ("sed", ["-i.bak", "s/a/b/", "data"]),
     ("sed", ["-f", "script", "data"]), ("sed", ["-fscript", "data"]),
     ("sed", ["-e"]), ("sed", ["-es/a/b/", "data"]), ("sed", ["-n", "-ep", "data"]),
@@ -113,6 +116,10 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-rv", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.write ["w", "b"],
       OsEvent.flow ["w", "a"] ["w", "b"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "cp" args) == reprStr evs
+-- `mv` also deletes its source.
+#guard [["-v", "a", "b"], ["-t", "b", "a"], ["a", "-t", "b"]].all fun args =>
+  reprStr (cmdEventsList ["w"] "mv" args) == reprStr [OsEvent.read ["w", "a"],
+    OsEvent.write ["w", "b"], OsEvent.flow ["w", "a"] ["w", "b"], OsEvent.delete ["w", "a"]]
 #guard [(["-m", "755", "d"], [OsEvent.write ["w", "d"]]),
     (["-p", "a/b"], [OsEvent.write ["w", "a", "b"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "mkdir" args) == reprStr evs
