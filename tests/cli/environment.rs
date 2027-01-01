@@ -264,6 +264,7 @@ s = request["env_snapshot"]
 assert s["interp"]["bash_env"] == "startup"
 assert s["interp"]["python_path"] == ["lib", "", "other"]
 assert s["loader"]["library_path"] == ["lib"]
+assert s["loader"]["output"] == ["LD_DEBUG_OUTPUT", "LD_PROFILE"]
 assert s["git"]["hooks_path"] == "custom" and s["git"]["filters"]
 assert s["git"]["hooks"] == ["custom/post-checkout"]
 assert any(e["resolved_secret"] and not e["secret_source"] for e in s["symlinks"])
@@ -274,6 +275,8 @@ assert any(e["resolved_secret"] and not e["secret_source"] for e in s["symlinks"
         .env("BASH_ENV", "startup")
         .env("PYTHONPATH", "lib::other")
         .env("LD_LIBRARY_PATH", "lib")
+        .env("LD_DEBUG_OUTPUT", root.join("trace"))
+        .env("LD_PROFILE", "")
         .args(["run", "-c", "cat link > out/log"])
         .output()?;
     ensure!(!out.status.success());

@@ -24,7 +24,9 @@ host assumptions.
 
 The caller must trust the startup environment of the CLI and checker.
 Both processes start before the checker can return a decision. In particular,
-loader hooks can already have run. Deploy a matching checker that enforces
+loader hooks can already have run, and `LD_DEBUG_OUTPUT` or `LD_PROFILE`
+can already have created files for these two processes. The precondition
+keeps the approved command from starting with them. Deploy a matching checker that enforces
 `env_snapshot`. The version 1 response alone cannot distinguish older
 checkers that ignore the field.
 

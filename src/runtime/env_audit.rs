@@ -235,6 +235,17 @@ fn loader() -> Result<Value> {
         .map(|line| line.split('#').next().unwrap_or_default())
         .flat_map(str::split_whitespace)
         .collect();
+    // The loader itself acts on these before main. Even an empty value is a
+    // setting, and LD_PROFILE alone writes to a default directory.
+    let output: Vec<_> = [
+        "LD_DEBUG",
+        "LD_DEBUG_OUTPUT",
+        "LD_PROFILE",
+        "LD_PROFILE_OUTPUT",
+    ]
+    .into_iter()
+    .filter(|key| env::var_os(key).is_some())
+    .collect();
     Ok(json!({
         "preload": inherited.split([':', ' ']).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
         "audit": list("LD_AUDIT")?,
@@ -242,7 +253,7 @@ fn loader() -> Result<Value> {
         "gconv_path": list("GCONV_PATH")?, "loc_path": list("LOCPATH")?,
         "tzdir": variable("TZDIR")?.unwrap_or_default(),
         "hostaliases": variable("HOSTALIASES")?.unwrap_or_default(),
-        "rpath": list("LD_RUN_PATH")?,
+        "rpath": list("LD_RUN_PATH")?, "output": output,
     }))
 }
 
