@@ -296,15 +296,17 @@ def assign (Γ : Scope) (n : Nat) (x : String) (v : Ast) : Option (Scope × List
 branches of an `if` and one iteration of a loop, so an effect nested in
 the test or iterable would be dropped. A call to `open` or `print`, a
 method that reads or writes, or any subscript (including an environment
-read) is rejected; pure builtins and string methods stay. -/
+read) is rejected; pure builtins and string methods with pure arguments
+stay. An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
-  | 0, _ => true
-  | n + 1, .node .Call [.node .Name (.ident f :: _) _, _, _] _ =>
-    ["len", "str", "int", "repr", "bool"].contains (text f)
-  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, _, _] _ =>
+  | 0, _ => false
+  | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
+    ["len", "str", "int", "repr", "bool"].contains (text f) &&
+      pureTest n args && pureTest n kws
+  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
-      pureTest n recv
-  | _, .node .Subscript _ _ => false
+      pureTest n recv && pureTest n args && pureTest n kws
+  | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
@@ -330,10 +332,11 @@ def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
         if !pureTest n test then none else do
         let (_, bodyOut) ← stmts n Γ (body ++ orelse)
         pure (Γ, [.loop bodyOut])
-      | .node .For [_, iter, .seq body, .seq orelse, _] _ =>
-        if !pureTest n iter then none else do
+      | .node .For [.node .Name (.ident x :: _) _, iter, .seq body, .seq orelse, _] _ =>
         -- The target binds nothing: the body is decided against the
-        -- outer scope, so a use of the target inside stays unbound.
+        -- outer scope, so a use of the target inside stays unbound. An
+        -- earlier binding of the same name would be used instead.
+        if !pureTest n iter || reserved (text x) || (Γ.lookup (text x)).isSome then none else do
         let (_, bodyOut) ← stmts n Γ (body ++ orelse)
         pure (Γ, [.loop bodyOut])
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],

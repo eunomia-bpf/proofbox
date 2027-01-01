@@ -270,6 +270,18 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
     ] {
         assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
     }
+    // A loop must not change a name that an earlier statement assigned.
+    for source in [
+        "p = 'a'\nfor p in 'b':\n    print(open(p).read())",
+        "p = 'a'\nfor p in 'b':\n    print('x')\nprint(open(p).read())",
+        "p = Path('a')\nfor p in 'b':\n    print('x')",
+        "p = open('a')\nfor p in 'b':\n    print('x')",
+        "d = 'a'\np = Path(d)\nd = 'c'\nfor p in 'b':\n    print('x')",
+        "p = 'a'\nfor i in 'xy':\n    print(open(p).read())\n    for p in 'b':\n        print('x')",
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{source}");
+    }
     Ok(())
 }
 
