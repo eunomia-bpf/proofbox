@@ -1,4 +1,4 @@
-use super::{Expr, Value, ast, identifier, name, read_open, value};
+use super::{Expr, Value, ast, empty_bindings, identifier, name, read_open, value};
 use anyhow::{Result, bail, ensure};
 
 pub(super) fn is_reader(func: &Expr) -> bool {
@@ -8,12 +8,12 @@ pub(super) fn is_reader(func: &Expr) -> bool {
 }
 
 pub(super) fn reader(input: &Expr, keywords: &[ast::Keyword]) -> Result<Value> {
-    let file = read_open(input, &["r"])?;
+    let file = read_open(&empty_bindings(), input, &["r"])?;
     let mut args = vec![file];
     match keywords {
         [] => (),
         [kw] if kw.arg.as_deref() == Some("delimiter") => {
-            let sep = value(&kw.value)?;
+            let sep = value(&empty_bindings(), &kw.value)?;
             ensure!(
                 matches!(&sep, Value::LitStr { v } if v.chars().count() == 1),
                 "expected one literal delimiter character"

@@ -1,4 +1,7 @@
-use super::{Value, generators, name, positive_integer, read_open, report_text, value};
+use super::{
+    Bindings, Value, empty_bindings, generators, name, positive_integer, read_open, report_text,
+    value,
+};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{self, Constant, Expr};
 
@@ -18,8 +21,8 @@ pub(super) fn line_set(expr: &Expr) -> Result<Value> {
 
 fn line_reduction(source: &Expr) -> Result<Value> {
     let input = match source {
-        Expr::Name(_) => value(source)?,
-        _ => read_open(source, &["r"])?,
+        Expr::Name(_) => value(&empty_bindings(), source)?,
+        _ => read_open(&empty_bindings(), source, &["r"])?,
     };
     Ok(Value::CallPure { args: vec![input] })
 }
@@ -50,7 +53,7 @@ pub(super) fn line_prefix(input: &Expr, slice: &ast::ExprSlice) -> Result<Value>
         "expected a positive line limit"
     );
     let lines = Value::CallPure {
-        args: vec![report_text(text)?],
+        args: vec![report_text(&empty_bindings(), text)?],
     };
     Ok(Value::CallPure {
         args: vec![lines, Value::LitOther],
@@ -71,7 +74,7 @@ pub(super) fn counter(input: &Expr) -> Result<Value> {
         bail!("expected a prefix generator or lowercased words")
     };
     let pure = |arg| Value::CallPure { args: vec![arg] };
-    let lower = pure(read_open(file, &["r"])?);
+    let lower = pure(read_open(&empty_bindings(), file, &["r"])?);
     let words = pure(lower);
     Ok(pure(words))
 }
@@ -80,7 +83,7 @@ fn bytes(expr: &Expr) -> Result<Value> {
     let Some(file) = receiver(expr, "read") else {
         bail!("expected a full binary file read")
     };
-    read_open(file, &["rb"])
+    read_open(&empty_bindings(), file, &["rb"])
 }
 
 pub(super) fn byte_equality(cmp: &ast::ExprCompare) -> Result<Value> {
@@ -99,7 +102,7 @@ fn text_field(expr: &Expr) -> Result<Value> {
         receiver(source, "read_text").is_some(),
         "expected a text file field"
     );
-    let read = value(source)?;
+    let read = value(&empty_bindings(), source)?;
     ensure!(
         matches!(read, Value::PathRead { .. }),
         "expected a path read"
@@ -194,7 +197,7 @@ fn written_value(bindings: &Bindings, handle: &str, call: &ast::ExprCall) -> Res
 }
 
 pub(super) fn json_format(data: &Expr, keywords: &[ast::Keyword]) -> Result<Value> {
-    let mut args = vec![value(data)?];
+    let mut args = vec![value(&empty_bindings(), data)?];
     match keywords {
         [] => (),
         [kw] if kw.arg.as_deref() == Some("indent")

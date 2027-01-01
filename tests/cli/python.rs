@@ -1634,3 +1634,76 @@ fn python_f_strings_bound_their_expressions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_bound_handles_and_paths_reach_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let read = |path: Value| json!({"e": "path_read", "path": path});
+    let joined = |parts: Vec<Value>| json!({"e": "join_path", "parts": parts});
+    // A bound handle reads through the path it was opened on, in both
+    // `read` and `readline` form, exactly as a direct call would.
+    for source in [
+        "f = open('in.txt'); print(f.read())",
+        "f = open('in.txt', 'r'); print(f.readline())",
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"]["val"],
+            read(lit("in.txt")),
+            "{source}"
+        );
+    }
+    // A bound `Path` value reads, writes and deletes through its join.
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; p = Path('a') / 'b'; print(p.read_text())",
+    )?;
+    assert_eq!(
+        tree["stmts"][2]["expr"]["val"],
+        read(joined(vec![lit("a"), lit("b")]))
+    );
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; p = Path('a'); print(p.read_text())",
+    )?;
+    assert_eq!(tree["stmts"][2]["expr"]["val"], read(lit("a")));
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; p = Path('a') / 'b'; p.write_text('done')",
+    )?;
+    assert_eq!(
+        tree["stmts"][2]["expr"],
+        json!({"e": "path_write", "path": joined(vec![lit("a"), lit("b")]), "val": lit("done")})
+    );
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; p = Path('a') / 'b'; p.unlink()",
+    )?;
+    assert_eq!(
+        tree["stmts"][2]["expr"],
+        json!({"e": "path_delete", "path": joined(vec![lit("a"), lit("b")])})
+    );
+    // A writable handle writes with its payload kept, so taint flows
+    // through it as in a direct call.
+    let tree = f.ast("py", "f = open('out.txt', 'w'); f.write('done')")?;
+    assert_eq!(
+        tree["stmts"][1]["expr"],
+        json!({"e": "path_write", "path": lit("out.txt"), "val": lit("done")})
+    );
+    // Rebinding replaces the binding; a read handle never becomes a write.
+    let tree = f.ast(
+        "py",
+        "f = open('in.txt'); f = open('other.txt'); print(f.read())",
+    )?;
+    assert_eq!(tree["stmts"][2]["expr"]["val"], read(lit("other.txt")));
+    for code in [
+        "f = open('in.txt'); f.write('x')",
+        "f = open('in.txt'); f = 1; print(f.read())",
+        "from pathlib import Path; p = Path('a'); p.write_text()",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

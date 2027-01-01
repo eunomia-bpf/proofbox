@@ -1,4 +1,4 @@
-use super::{Value, csv, name, read_open, value};
+use super::{Value, csv, empty_bindings, name, read_open, value};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{Constant, Expr};
 
@@ -28,7 +28,10 @@ pub(super) fn statistic(source: &Expr) -> Result<Value> {
         name(root)?;
     }
     let suffix = Value::CallPure {
-        args: vec![value(&samples.value)?, value(start)?],
+        args: vec![
+            value(&empty_bindings(), &samples.value)?,
+            value(&empty_bindings(), start)?,
+        ],
     };
     Ok(Value::CallPure { args: vec![suffix] })
 }
@@ -43,10 +46,14 @@ pub(super) fn transform(source: &Expr) -> Result<Value> {
 
 pub(super) fn data_source(source: &Expr) -> Result<Value> {
     match source {
-        Expr::Name(_) => value(source),
+        Expr::Name(_) => value(&empty_bindings(), source),
         Expr::Call(call) => match call.func.as_ref() {
-            Expr::Name(n) if n.id.as_str() == "open" => read_open(source, &["r"]),
-            Expr::Name(n) if matches!(n.id.as_str(), "map" | "list") => value(source),
+            Expr::Name(n) if n.id.as_str() == "open" => {
+                read_open(&empty_bindings(), source, &["r"])
+            }
+            Expr::Name(n) if matches!(n.id.as_str(), "map" | "list") => {
+                value(&empty_bindings(), source)
+            }
             _ => bail!("unsupported data source"),
         },
         _ => bail!("unsupported data source"),
