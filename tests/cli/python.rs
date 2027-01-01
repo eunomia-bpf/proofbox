@@ -1727,3 +1727,102 @@ fn python_bound_handles_and_paths_reach_the_checker() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_directory_enumeration_reports_a_directory_read() -> Result<()> {
+    let f = Fixture::new()?;
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let read = |path: Value| json!({"e": "path_read", "path": path});
+    // `os.listdir` and `os.scandir` read the named directory, and no
+    // argument reads the current directory.
+    for (source, path) in [
+        ("import os; print(os.listdir('docs'))", lit("docs")),
+        ("import os; print(os.scandir('src'))", lit("src")),
+        ("import os; print(os.listdir())", lit(".")),
+        ("import os; print(os.scandir())", lit(".")),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(tree["stmts"][1]["expr"]["val"], read(path), "{source}");
+    }
+    // `iterdir`, `glob` and `rglob` read the directory they enumerate,
+    // whether the `Path` is direct or bound. `sorted` keeps the read
+    // as its `call_pure` argument.
+    for (source, index) in [
+        ("from pathlib import Path; print(Path('src').iterdir())", 1),
+        (
+            "from pathlib import Path; print(Path('src').glob('*.rs'))",
+            1,
+        ),
+        (
+            "from pathlib import Path; d = Path('src'); print(d.iterdir())",
+            2,
+        ),
+        (
+            "from pathlib import Path; d = Path('src'); print(d.glob('sub/*.rs'))",
+            2,
+        ),
+        (
+            "from pathlib import Path; d = Path('src'); print(d.rglob('**/*.rs'))",
+            2,
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"][index]["expr"]["val"],
+            read(lit("src")),
+            "{source}"
+        );
+    }
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; print(sorted(Path('tests').rglob('*.rs')))",
+    )?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"],
+        json!({"e": "call_pure", "args": [read(lit("tests"))]})
+    );
+    // A bound `Path` join enumerates through the joined path.
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; p = Path('a') / 'b'; print(p.iterdir())",
+    )?;
+    assert_eq!(
+        tree["stmts"][2]["expr"]["val"],
+        read(json!({"e": "join_path", "parts": [lit("a"), lit("b")]}))
+    );
+    // The shell-embedded form lowers identically.
+    let code = r#"from pathlib import Path
+print(sorted(Path("tests").rglob("*.rs")))"#;
+    assert_eq!(
+        f.ast("py", code)?,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    // Dynamic paths, keywords, extra arguments, escaping patterns and
+    // symlink resolution stay opaque.
+    for code in [
+        "import os; print(os.listdir(dir))",
+        "import os; print(os.listdir('docs', 'extra'))",
+        "import os; print(os.listdir(path='docs'))",
+        "import os; print(os.listdir(''))",
+        "import os; print(os.listdir('d/../x'))",
+        "import os; print(os.cpu_count())",
+        "from pathlib import Path; print(Path('src').iterdir('extra'))",
+        "from pathlib import Path; print(Path('src').glob())",
+        "from pathlib import Path; print(Path('src').glob(pattern))",
+        "from pathlib import Path; print(Path('src').glob('..'))",
+        "from pathlib import Path; print(Path('src').glob('../x'))",
+        "from pathlib import Path; print(Path('src').glob('/abs'))",
+        "from pathlib import Path; print(Path('src').glob(''))",
+        "from pathlib import Path; print(Path('src').glob(pattern='*.rs'))",
+        "from pathlib import Path; print(Path('src').resolve())",
+        "from pathlib import Path; print(Path('src').stat())",
+        "import os; print(os.stat('data'))",
+        "from pathlib import Path; d = Path('src'); print(d.glob('..'))",
+        "from pathlib import Path; print(Path('src').rglob('a/../../b'))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].get(1), None, "{code}");
+    }
+    Ok(())
+}

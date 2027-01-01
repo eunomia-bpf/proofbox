@@ -54,6 +54,26 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "import os\nprint(os.path.isdir('d'))" ["read w/d", "flow w/d __stdout__"]
 #guard accepts "from pathlib import Path\nprint(Path('data').is_file())" ["read w/data", "flow w/data __stdout__"]
 #guard accepts "from pathlib import Path\np = Path('d') / 'f'\nprint(p.exists())" ["read w/d/f", "flow w/d/f __stdout__"]
+-- Directory enumeration reads the directory it enumerates, as `ls`
+-- does; a glob pattern must stay inside it.
+#guard accepts "import os\nprint(os.listdir('docs'))" ["read w/docs", "flow w/docs __stdout__"]
+#guard accepts "import os\nprint(os.scandir('src'))" ["read w/src", "flow w/src __stdout__"]
+#guard accepts "import os\nprint(os.listdir())" ["read w", "flow w __stdout__"]
+#guard accepts "from pathlib import Path\nprint(Path('src').iterdir())" ["read w/src", "flow w/src __stdout__"]
+#guard accepts "from pathlib import Path\nprint(Path('src').glob('*.rs'))" ["read w/src", "flow w/src __stdout__"]
+#guard accepts "from pathlib import Path\nprint(Path('tests').rglob('*.rs'))" ["read w/tests", "flow w/tests __stdout__"]
+#guard accepts "from pathlib import Path\np = Path('a') / 'b'\nprint(p.iterdir())" ["read w/a/b", "flow w/a/b __stdout__"]
+#guard rejects "from pathlib import Path\nprint(sorted(Path('tests').rglob('*.rs')))"
+#guard rejects "import os\nprint(os.listdir(path))"
+#guard rejects "import os\nprint(os.listdir(''))"
+#guard rejects "import os\nprint(os.listdir('d/../x'))"
+#guard rejects "from pathlib import Path\nprint(Path('src').glob('..'))"
+#guard rejects "from pathlib import Path\nprint(Path('src').glob('../x'))"
+#guard rejects "from pathlib import Path\nprint(Path('src').glob('/abs'))"
+#guard rejects "from pathlib import Path\nprint(Path('src').glob(''))"
+#guard rejects "from pathlib import Path\nprint(Path('src').resolve())"
+#guard rejects "from pathlib import Path\nprint(Path('src').stat())"
+#guard rejects "import os\nprint(os.stat('data'))"
 #guard rejects "import os\nprint(os.path.exists(path))"
 #guard rejects "import os\nprint(os.path.exists('d/../x'))"
 #guard rejects "from pathlib import Path\nprint(Path(path).is_file())"

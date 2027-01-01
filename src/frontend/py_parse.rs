@@ -637,6 +637,24 @@ fn bound_method(
                 path: Box::new(value.clone()),
             })
         }
+        // Enumerating a directory discloses its entry names, and nothing
+        // else; a read of the directory is the same gate `ls` uses.
+        // A pattern may not leave the directory (`..`, absolute, NUL).
+        (Binding::Path { value }, "iterdir", []) => Ok(Value::PathRead {
+            path: Box::new(value.clone()),
+        }),
+        (Binding::Path { value: bound }, "glob" | "rglob", [pattern]) => {
+            let pattern = value(bindings, pattern)?;
+            ensure!(
+                matches!(&pattern, Value::LitStr { v }
+                    if !v.is_empty() && !v.starts_with('/') && !v.contains('\0')
+                        && !v.split('/').any(|part| part == "..")),
+                "expected a safe literal glob pattern"
+            );
+            Ok(Value::PathRead {
+                path: Box::new(bound.clone()),
+            })
+        }
         (Binding::Path { value }, "read_text" | "read_bytes", []) => Ok(Value::PathRead {
             path: Box::new(value.clone()),
         }),
@@ -664,7 +682,9 @@ fn bound_method(
 fn metadata_read(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     let path = boxed(bindings, expr)?;
     ensure!(
-        matches!(&*path, Value::LitStr { v } if !v.is_empty() && !v.contains('\0')),
+        matches!(&*path, Value::LitStr { v }
+            if !v.is_empty() && !v.contains('\0')
+                && !v.split('/').any(|part| part == "..")),
         "expected a literal metadata path"
     );
     Ok(Value::PathRead { path })
@@ -805,6 +825,17 @@ fn method(
         let path = boxed(bindings, path)?;
         return match (method, args) {
             ("exists" | "is_file" | "is_dir" | "is_symlink", []) => Ok(Value::PathRead { path }),
+            ("iterdir", []) => Ok(Value::PathRead { path }),
+            ("glob" | "rglob", [pattern]) => {
+                let pattern = value(bindings, pattern)?;
+                ensure!(
+                    matches!(&pattern, Value::LitStr { v }
+                        if !v.is_empty() && !v.starts_with('/') && !v.contains('\0')
+                            && !v.split('/').any(|part| part == "..")),
+                    "expected a safe literal glob pattern"
+                );
+                Ok(Value::PathRead { path })
+            }
             ("read_text" | "read_bytes", []) => Ok(Value::PathRead { path }),
             ("write_text" | "write_bytes", [v]) => Ok(Value::PathWrite {
                 path,
@@ -819,6 +850,13 @@ fn method(
             generators::reduction(method, generator)
         }
         ("statistics", "median" | "stdev", [input]) => reductions::statistic(input),
+        // Listing a directory discloses its entry names only; a read of
+        // the directory is the same gate `ls` uses. No argument reads
+        // the current directory, which the checker joins to its cwd.
+        ("os", "listdir" | "scandir", []) => Ok(Value::PathRead {
+            path: Box::new(Value::LitStr { v: ".".into() }),
+        }),
+        ("os", "listdir" | "scandir", [dir]) => metadata_read(bindings, dir),
         ("os", "getenv", [key]) => Ok(Value::EnvRead {
             key: boxed(bindings, key)?,
         }),

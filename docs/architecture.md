@@ -341,6 +341,14 @@ shadow `json`. The parser checks syntax without inferring runtime types.
 pure expression. For `json.dumps`, the only optional keyword is `indent`
 with a nonnegative integer literal.
 
+Directory enumeration reads the directory it enumerates, the same gate
+as `ls` and as `Path(...).is_file()`. `os.listdir` and `os.scandir`
+take no argument (the current directory) or one literal path; a bound
+or direct `Path` takes `.iterdir()`, or `.glob(pattern)` / `.rglob(pattern)`
+with a nonempty literal pattern that is not absolute and has no `..`
+segment. `Path(...).resolve()` and `.stat()` stay opaque: symlink
+resolution and metadata detail are not modeled.
+
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
 literal string separator. Indexing requires a string or nonnegative
 integer literal. A text report can select the first few lines with

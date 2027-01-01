@@ -168,8 +168,39 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => none
       | "exists", [] | "is_file", [] | "is_dir", [] | "is_symlink", [] =>
         ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
+      -- Enumerating a directory discloses its entry names, and nothing
+      -- else: a read of the directory, as `exists` above. A glob
+      -- pattern must stay inside the directory, so a `..` segment or an
+      -- absolute pattern is refused.
+      | "iterdir", [] =>
+        ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
+      | "glob", [pat] | "rglob", [pat] =>
+        match (constPath Γ n recv).bind plainPath, constStr Γ n pat with
+        | some p, some pat =>
+          if pat.isEmpty || pat.startsWith "/" || (pat.splitOn "/").contains ".." then none
+          else some (.pathRead (.litStr p))
+        | _, _ => none
       | "read_text", [] | "read_bytes", [] =>
         ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
+      -- Listing a directory discloses its entry names only: a read of
+      -- the directory, as `getsize` above. No argument reads the
+      -- current directory.
+      | "listdir", [] | "scandir", [] =>
+        match recv with
+        | .node .Name (.ident m :: _) _ =>
+          match Γ.lookup (text m) with
+          | some .osMod => some (.pathRead (.litStr "."))
+          | _ => none
+        | _ => none
+      | "listdir", [a] | "scandir", [a] =>
+        match recv with
+        | .node .Name (.ident m :: _) _ =>
+          match Γ.lookup (text m) with
+          | some .osMod =>
+            ((constStr Γ n a).bind plainPath).bind fun p =>
+              if p.isEmpty then none else some (.pathRead (.litStr p))
+          | _ => none
+        | _ => none
       | "getenv", [key] =>
         match recv with
         | .node .Name (.ident m :: _) _ =>
