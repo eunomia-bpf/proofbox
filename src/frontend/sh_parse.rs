@@ -171,6 +171,23 @@ impl Parser {
                 child: Box::new(self.pipeline()?),
             });
         }
+        // `time`, `command` and `builtin` only change how the pipeline
+        // that follows is launched or timed, never what it does, so
+        // they desugar to the wrapped pipeline and the checker decides
+        // its effects unchanged. `time` takes only its `-p` and `-v`
+        // format flags here; `command` and `builtin` take none, so a
+        // `-p` PATH override (which can resolve a different binary)
+        // stays opaque. The wrappers repeat and compose with `!`,
+        // and a bare wrapper falls through to `command`, which finds
+        // no word and fails. `exec` is not a wrapper in this sense: it
+        // replaces the shell process, so it stays opaque.
+        if self.keyword("time") {
+            while self.keyword("-p") || self.keyword("-v") {}
+            return self.pipeline();
+        }
+        if self.keyword("command") || self.keyword("builtin") {
+            return self.pipeline();
+        }
         let mut tree = self.command()?;
         while self.take("|") {
             tree = Sh::Pipe {
