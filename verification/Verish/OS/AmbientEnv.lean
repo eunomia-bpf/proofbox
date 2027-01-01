@@ -110,6 +110,10 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
             | some v => rw [word hv]; simpa [hv] using hk) rs rs' hr]
         exact he
       · simp at he
+  | neg inner ih =>
+    intro e e' cwd r h he
+    simp only [evalShCwd] at he ⊢
+    exact ih h he
   | pipe l r ihl ihr | seq l r ihl ihr | and l r ihl ihr | or l r ihl ihr =>
     intro e e' cwd res h he
     simp only [evalShCwd] at he ⊢

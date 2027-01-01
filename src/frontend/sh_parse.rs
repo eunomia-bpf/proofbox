@@ -49,6 +49,9 @@ pub enum Sh {
         left: Box<Sh>,
         right: Box<Sh>,
     },
+    Neg {
+        child: Box<Sh>,
+    },
     Or {
         left: Box<Sh>,
         right: Box<Sh>,
@@ -151,6 +154,19 @@ impl Parser {
     }
 
     fn pipeline(&mut self) -> Result<Sh> {
+        // A leading whole-word `!` negates the pipeline that follows it
+        // (POSIX). It changes only the exit status, never the effects,
+        // so the checker evaluates the operand unchanged. A lone `!`
+        // falls through to `command`, which finds no word and fails.
+        if self
+            .tokens
+            .next_if(|t| matches!(t, Token::Word(Word::Lit(s)) if s == "!"))
+            .is_some()
+        {
+            return Ok(Sh::Neg {
+                child: Box::new(self.pipeline()?),
+            });
+        }
         let mut tree = self.command()?;
         while self.take("|") {
             tree = Sh::Pipe {

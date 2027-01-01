@@ -21,7 +21,10 @@
 ## Analysis syntax
 
 The shell grammar orders pipelines above left-associative `&&` and `||`,
-then sequences separated by semicolons or newlines. It represents single
+then sequences separated by semicolons or newlines. A leading whole-word
+`!` negates the following pipeline; it changes only the exit status, so
+the checker evaluates the operand unchanged and `run` has no native plan
+for it. It represents single
 and double quotes, simple escapes, named variables, concatenation, literal
 assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
 `if …; then …; else …; fi`. Variables remain symbolic. There is no runtime
