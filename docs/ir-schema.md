@@ -45,6 +45,17 @@ when `PATH` is the empty string. The snapshot records its absolute path
 and applies the same directory checks as for other entries. Children
 inherit the original string. An unset `PATH` stops native execution.
 
+The collector keeps the launch spelling locally so that scripts see the
+same relative path and separators in `$0`. For example, `PATH=bin` selects
+`bin/cat` while the checker sees the absolute path under `cwd`. Outside
+POSIX mode, a leading `~` component uses `HOME`. Named-user expansion and
+account lookup when `HOME` is missing are outside this lookup procedure.
+
+`git.git_dir` identifies the common repository directory. `git.hooks`
+contains executable client hook paths in the order used by
+[`activeGitHooks`](../verification/Verish/OS/Eval.lean). A relative
+`core.hooksPath` is inspected from the repository root.
+
 `check`, `check --emit-ir` and `replay` describe static analysis and omit
 the snapshot. Their reports cannot authorize a subsequent launch. Each
 `run` requires a fresh decision.

@@ -141,8 +141,8 @@ impl<'a> Pipeline<'a> {
         );
         let mut commands = Vec::new();
         for stage in self.commands {
-            let mut command = Command::new(env.resolve(stage.name)?);
-            // PATH lookup selects the executable, but the shell leaves argv[0] intact.
+            let mut command = Command::new(env.launch_path(cwd, stage.name)?);
+            // Scripts see the launch path, while binaries receive the original argv[0].
             command.arg0(stage.name).current_dir(cwd).args(stage.args);
             commands.push(command);
         }

@@ -42,6 +42,55 @@ assert tool["path"] == os.path.join(os.getcwd(), "cat")
 }
 
 #[test]
+fn script_sees_the_selected_path_while_checker_sees_absolute_paths() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.0.path();
+    fs::create_dir(root.join("bin"))?;
+    let body = r#"printf '%s\n%s\n' "$0" "$PATH""#;
+    install_script(root, "cat", body)?;
+    install_script(root, "bin/cat", body)?;
+    fs::create_dir_all(root.join("~/bin"))?;
+    install_script(root, "~/bin/cat", body)?;
+    f.peer_with(
+        &report("PROVED").to_string(),
+        0,
+        r#"
+tool, = request["env_snapshot"]["tools"]
+assert os.path.isabs(tool["path"])
+assert os.path.samefile(tool["path"], os.environ["EXPECTED_TOOL"])
+"#,
+    )?;
+    let home_tool = root.join("bin/cat");
+    let home_tool = home_tool.to_str().context("expected UTF-8")?;
+    for (path, expected, opts) in [
+        ("bin", "bin/cat", ""),
+        ("./bin//:.", "./bin//cat", ""),
+        ("bin/../bin", "bin/../bin/cat", ""),
+        (":bin", "./cat", ""),
+        ("", "cat", ""),
+        ("~/bin", home_tool, ""),
+        ("~/bin", "~/bin/cat", "hashall:posix"),
+    ] {
+        let out = f
+            .cli()
+            .env("HOME", root)
+            .env("PATH", path)
+            .env_remove("POSIXLY_CORRECT")
+            .env_remove("POSIX_PEDANTIC")
+            .env("SHELLOPTS", opts)
+            .env("EXPECTED_TOOL", expected)
+            .args(["run", "-c", "cat"])
+            .output()?;
+        ensure!(out.status.success(), "{path:?} {out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout)?,
+            format!("{expected}\n{path}\n")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn audited_launch_preserves_command_name_in_diagnostics() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
@@ -139,10 +188,68 @@ with open(tool["path"], "a") as f: f.write("changed\n")
 }
 
 #[test]
+fn new_hook_during_approval_stops_launch_before_output() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.0.path();
+    fs::create_dir_all(root.join(".git/hooks"))?;
+    install_script(root, ".git/hooks/pre-commit.sample", "exit 0")?;
+    f.peer_with(
+        &report("PROVED").to_string(),
+        0,
+        r#"
+assert request["env_snapshot"]["git"]["hooks"] == []
+os.symlink("pre-commit.sample", ".git/hooks/pre-commit")
+"#,
+    )?;
+    let out = f.cli().args(["run", "-c", "echo hi > out/log"]).output()?;
+    ensure!(!out.status.success());
+    assert!(String::from_utf8(out.stderr)?.contains("environment changed"));
+    assert!(!root.join("out/log").exists());
+    Ok(())
+}
+
+#[test]
+fn linked_repository_reports_executable_hooks_in_checker_order() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.0.path();
+    fs::write(root.join(".git"), "gitdir: admin\n")?;
+    fs::create_dir(root.join("admin"))?;
+    let common = root.join("common");
+    fs::write(
+        root.join("admin/commondir"),
+        common.as_os_str().as_encoded_bytes(),
+    )?;
+    fs::create_dir_all(common.join("hooks"))?;
+    install_script(root, "common/hooks/pre-push", "exit 0")?;
+    install_script(root, "common/hooks/pre-commit.sample", "exit 0")?;
+    fs::write(common.join("hooks/post-merge"), "inactive")?;
+    symlink("pre-commit.sample", common.join("hooks/pre-commit"))?;
+    f.peer_with(
+        &report("OPAQUE").to_string(),
+        0,
+        r#"
+git = request["env_snapshot"]["git"]
+common = os.path.join(os.getcwd(), "common")
+assert git["git_dir"] == common
+assert git["hooks"] == [os.path.join(common, "hooks", name) for name in ("pre-commit", "pre-push")]
+"#,
+    )?;
+    let out = f.cli().args(["run", "-c", "echo hi > out/log"]).output()?;
+    assert_eq!(
+        String::from_utf8(out.stderr)?.trim(),
+        "Error: run rejected: fixture"
+    );
+    assert!(!root.join("out/log").exists());
+    Ok(())
+}
+
+#[test]
 fn hooks_and_secret_link_are_reported_before_execution() -> Result<()> {
     let f = Fixture::new()?;
     let root = f.0.path();
     fs::create_dir(root.join(".git"))?;
+    fs::create_dir(root.join("custom"))?;
+    install_script(root, "custom/post-checkout", "exit 0")?;
     fs::write(
         root.join(".git/config"),
         "[core]\n hooksPath = custom\n[filter \"x\"]\n process = filter\n",
@@ -158,6 +265,7 @@ assert s["interp"]["bash_env"] == "startup"
 assert s["interp"]["python_path"] == ["lib", "", "other"]
 assert s["loader"]["library_path"] == ["lib"]
 assert s["git"]["hooks_path"] == "custom" and s["git"]["filters"]
+assert s["git"]["hooks"] == ["custom/post-checkout"]
 assert any(e["resolved_secret"] and not e["secret_source"] for e in s["symlinks"])
 "#,
     )?;

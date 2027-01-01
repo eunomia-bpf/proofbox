@@ -7,7 +7,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fs, io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
@@ -16,6 +18,9 @@ use std::{
 struct Tool {
     name: String,
     path: PathBuf,
+    // A script sees the exec filename as $0. Compare the exact bytes on recheck.
+    #[serde(skip)]
+    launch: OsString,
     sha: String,
     in_certified_dir: bool,
 }
@@ -41,13 +46,50 @@ fn writable_by_others(meta: &fs::Metadata) -> bool {
     meta.mode() & 0o022 != 0
 }
 
-fn resolve_tool(name: &str, dirs: &[PathBuf]) -> Result<Tool> {
+struct SearchDir {
+    absolute: PathBuf,
+    spelling: PathBuf,
+}
+
+fn search_dirs(cwd: &Path) -> Result<Vec<SearchDir>> {
+    let path = env::var("PATH").context("missing or invalid PATH")?;
+    let posix = env::var_os("POSIXLY_CORRECT").is_some()
+        || env::var_os("POSIX_PEDANTIC").is_some()
+        || env::var("SHELLOPTS").is_ok_and(|opts| opts.split(':').any(|opt| opt == "posix"));
+    let mut dirs = Vec::new();
+    for item in path.split(':') {
+        let mut spelling = if !posix && (item == "~" || item.starts_with("~/")) {
+            let mut home = env::var_os("HOME").context("missing HOME for PATH expansion")?;
+            home.push(&item[1..]);
+            PathBuf::from(home)
+        } else {
+            PathBuf::from(item)
+        };
+        // toolOk appends a slash to each absolute directory. Trim only
+        // trailing separators, keeping symlink and .. traversal intact.
+        let dir = cwd.join(&spelling);
+        let dir = dir
+            .to_str()
+            .context("non-UTF-8 PATH entry")?
+            .trim_end_matches('/');
+        let absolute = PathBuf::from(if dir.is_empty() { "/." } else { dir });
+        // Only a wholly empty PATH launches a bare name (cwd is the sole
+        // candidate). Empty fields within a search list launch ./name.
+        if spelling.as_os_str().is_empty() && !path.is_empty() {
+            spelling.push(".");
+        }
+        dirs.push(SearchDir { absolute, spelling });
+    }
+    Ok(dirs)
+}
+
+fn resolve_tool(name: &str, dirs: &[SearchDir]) -> Result<Tool> {
     ensure!(
         !name.is_empty() && !name.contains(['/', '\0']),
         "expected a bare command name"
     );
     for dir in dirs {
-        let path = dir.join(name);
+        let path = dir.absolute.join(name);
         if !path.is_file() || accessat(CWD, &path, Access::EXEC_OK, AtFlags::EACCESS).is_err() {
             continue;
         }
@@ -56,10 +98,11 @@ fn resolve_tool(name: &str, dirs: &[PathBuf]) -> Result<Tool> {
         ensure!(meta.is_file(), "expected regular executable");
         let mut digest = Sha256::new();
         io::copy(&mut file, &mut digest)?;
-        let parent = dir.metadata()?;
+        let parent = dir.absolute.metadata()?;
         return Ok(Tool {
             name: name.to_owned(),
             path,
+            launch: dir.spelling.join(name).into_os_string(),
             sha: format!("{:x}", digest.finalize()),
             in_certified_dir: owner_ok(&parent)
                 && !writable_by_others(&parent)
@@ -78,20 +121,9 @@ impl LiveEnvSnapshot {
         files: impl Iterator<Item = &'a str>,
     ) -> Result<Self> {
         ensure!(cwd.to_str().is_some(), "non-UTF-8 working directory");
-        let path = env::var("PATH").context("missing or invalid PATH")?;
-        let mut dirs = Vec::new();
+        let dirs = search_dirs(cwd)?;
         let mut entries = Vec::new();
-        // An empty PATH is one empty component, which selects cwd.
-        for item in env::split_paths(&path) {
-            // toolOk appends a literal slash to each directory. Trim only
-            // trailing separators, keeping symlink and .. traversal intact.
-            // Use `/.` for root so the checked prefix matches the launch path.
-            let dir = cwd.join(item);
-            let dir = dir
-                .to_str()
-                .context("non-UTF-8 PATH entry")?
-                .trim_end_matches('/');
-            let dir = PathBuf::from(if dir.is_empty() { "/." } else { dir });
+        for dir in dirs.iter().map(|entry| &entry.absolute) {
             let meta = dir.metadata().ok().filter(fs::Metadata::is_dir);
             // Keep unavailable entries in order and uncertified. Never turn
             // a missing or inaccessible directory into a trusted search path.
@@ -99,7 +131,6 @@ impl LiveEnvSnapshot {
                 "dir": dir, "owner_ok": meta.as_ref().is_some_and(owner_ok),
                 "writable_by_others": meta.as_ref().is_some_and(writable_by_others),
             }));
-            dirs.push(dir);
         }
 
         let mut tools: Vec<Tool> = Vec::new();
@@ -115,6 +146,7 @@ impl LiveEnvSnapshot {
         let interp = interpreter(python)?;
         let watched = dirs
             .into_iter()
+            .map(|dir| dir.absolute)
             .chain(tools.iter().map(|tool| tool.path.clone()))
             .chain(files.map(|name| cwd.join(name)));
         let symlinks = symlink_edges(policy, watched)?;
@@ -133,12 +165,18 @@ impl LiveEnvSnapshot {
         })
     }
 
-    pub fn resolve(&self, name: &str) -> Result<&Path> {
-        self.tools
+    pub fn launch_path(&self, cwd: &Path, name: &str) -> Result<&Path> {
+        let tool = self
+            .tools
             .iter()
             .find(|t| t.name == name)
-            .map(|t| t.path.as_path())
-            .context("tool absent from audited plan")
+            .context("tool absent from audited plan")?;
+        let launch = Path::new(&tool.launch);
+        ensure!(
+            cwd.join(launch) == tool.path,
+            "launch path differs from audited path"
+        );
+        Ok(launch)
     }
 
     pub fn check_output(&self, output: &Path) -> Result<()> {
@@ -239,9 +277,54 @@ fn interpreter(python: Option<&Path>) -> Result<Value> {
     }))
 }
 
+// Keep the order of gitHookNames in Verish/OS/Eval.lean. The snapshot
+// compares a list, and executable .sample files are not active hooks.
+const GIT_HOOKS: &[&str] = &[
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
+    "pre-commit",
+    "pre-merge-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-rebase",
+    "post-checkout",
+    "post-merge",
+    "pre-push",
+    "post-rewrite",
+    "pre-auto-gc",
+    "post-index-change",
+    "reference-transaction",
+    "sendemail-validate",
+    "fsmonitor-watchman",
+];
+
+fn git_hooks(root: &Path, directory: &str) -> Result<Vec<String>> {
+    use io::ErrorKind::{NotADirectory, NotFound};
+
+    let mut hooks = Vec::new();
+    for name in GIT_HOOKS {
+        let hook = format!("{directory}/{name}");
+        let path = root.join(&hook);
+        match path.metadata() {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => continue,
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
+            Err(e) => return Err(e.into()),
+        }
+        match accessat(CWD, path, Access::EXEC_OK, AtFlags::EACCESS) {
+            Ok(()) => hooks.push(hook),
+            Err(rustix::io::Errno::ACCESS) => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(hooks)
+}
+
 /// Read repository-local settings without starting Git or evaluating includes.
 fn git_snapshot(cwd: &Path) -> Result<Value> {
-    let mut git = json!({"filters": [], "attributes_present": false});
+    let mut git = json!({"hooks": [], "filters": [], "attributes_present": false});
     for root in cwd.ancestors() {
         let marker = root.join(".git");
         let dir = if marker.is_dir() {
@@ -260,7 +343,8 @@ fn git_snapshot(cwd: &Path) -> Result<Value> {
             Some(path) => dir.join(path.trim()),
             None => dir.clone(),
         };
-        git["git_dir"] = json!(dir);
+        // Linked worktrees share the default hooks directory.
+        git["git_dir"] = json!(common);
         git["attributes_present"] = json!(
             root.join(".gitattributes").try_exists()?
                 || common.join("info/attributes").try_exists()?
@@ -298,6 +382,9 @@ fn git_snapshot(cwd: &Path) -> Result<Value> {
                 }
             }
         }
+        let default = format!("{}/hooks", common.display());
+        let hooks = git["hooks_path"].as_str().unwrap_or(&default);
+        git["hooks"] = json!(git_hooks(root, hooks)?);
         break;
     }
     Ok(git)
