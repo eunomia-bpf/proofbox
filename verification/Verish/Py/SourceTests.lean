@@ -50,6 +50,13 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import os\nopen(os.environ['F'])"
 #guard rejects "open('d/../x')"
 #guard accepts "import os\nprint(open(os.path.join('a', 'b')))" ["read w/a/b", "flow w/a/b __stdout__"]
+#guard accepts "import os\nprint(os.path.exists('data'))" ["read w/data", "flow w/data __stdout__"]
+#guard accepts "import os\nprint(os.path.isdir('d'))" ["read w/d", "flow w/d __stdout__"]
+#guard accepts "from pathlib import Path\nprint(Path('data').is_file())" ["read w/data", "flow w/data __stdout__"]
+#guard accepts "from pathlib import Path\np = Path('d') / 'f'\nprint(p.exists())" ["read w/d/f", "flow w/d/f __stdout__"]
+#guard rejects "import os\nprint(os.path.exists(path))"
+#guard rejects "import os\nprint(os.path.exists('d/../x'))"
+#guard rejects "from pathlib import Path\nprint(Path(path).is_file())"
 -- A bound file handle lowers through the same gate as a `with` handle:
 -- opening emits the read, and `f.read()` re-reads through the binding.
 #guard accepts "f = open('a.txt')\nprint(f.read())"

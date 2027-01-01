@@ -119,7 +119,11 @@ another type is given.
 
 The [metadata queries](architecture.md#python-file-comparisons-and-summaries)
 use the same read permission and taint as file contents.
-`os.path.getsize("data")` emits `path_read(lit_str("data"))`.
+`os.path.getsize("data")` emits `path_read(lit_str("data"))`. The
+existence and type predicates `os.path.exists`, `os.path.isfile`,
+`os.path.isdir`, `os.path.lexists` and `os.path.islink`, and
+`Path("data").exists()`, `.is_file()`, `.is_dir()` and `.is_symlink()`,
+emit the same `path_read` of a literal or constant path.
 `Path("data").samefile("reference")` emits a `call_pure` whose arguments
 are `path_read(lit_str("data"))` and `path_read(lit_str("reference"))`
 in that order. Both reads contribute to the result even if the paths

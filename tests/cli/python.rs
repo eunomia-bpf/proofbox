@@ -1302,6 +1302,15 @@ fn file_metadata_reports_retain_each_read_in_order() -> Result<()> {
     let read = |path: &str| json!({"e":"path_read","path":{"e":"lit_str","v":path}});
     for (expr, expected) in [
         (r#"os.path.getsize("data")"#, read("data")),
+        (r#"os.path.exists("data")"#, read("data")),
+        (r#"os.path.isfile("data")"#, read("data")),
+        (r#"os.path.isdir("d")"#, read("d")),
+        (r#"os.path.lexists("data")"#, read("data")),
+        (r#"os.path.islink("data")"#, read("data")),
+        (r#"Path("data").exists()"#, read("data")),
+        (r#"Path("data").is_file()"#, read("data")),
+        (r#"Path("d").is_dir()"#, read("d")),
+        (r#"Path("data").is_symlink()"#, read("data")),
         (
             r#"Path("reference").samefile("data")"#,
             json!({"e":"call_pure","args":[read("reference"),read("data")]}),
@@ -1348,6 +1357,17 @@ fn file_metadata_reports_require_fixed_receivers_and_literal_paths() -> Result<(
         r#"Path("data", options=True).samefile("other")"#,
         r#"other("data").samefile("other")"#,
         r#"Path("data").resolve()"#,
+        r#"other.path.exists("data")"#,
+        r#"os.other.exists("data")"#,
+        r#"os.path.exists(filename="data")"#,
+        r#"os.path.exists("data", "other")"#,
+        r#"os.path.exists(3)"#,
+        "os.path.exists(path)",
+        r#"os.path.exists("")"#,
+        r#"os.path.exists("data\x00")"#,
+        r#"Path("data").exists("extra")"#,
+        r#"Path("data").is_file(force=True)"#,
+        r#"other("data").exists()"#,
     ] {
         let code = format!("import os\nfrom pathlib import Path\nprint({expr})");
         let tree = f.ast("py", &code)?;
