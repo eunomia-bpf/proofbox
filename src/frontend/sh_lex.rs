@@ -61,7 +61,7 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 }
                 lit.push(escaped);
             }
-            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-[]!".contains(c) => {
+            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
             _ => lit.push(c),
@@ -125,6 +125,17 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         if let Some(op) = stderr_operator(&mut chars)? {
             tokens.push(Token::Op(op));
             operators += 1;
+            continue;
+        }
+        // `[`, `]` and `!` are literal as whole words. Within a word they can
+        // form a pattern that the shell expands, such as `[s]ecret`.
+        let mut rest = chars.clone();
+        if "[]!".contains(c)
+            && rest.next().is_some()
+            && rest.peek().is_none_or(|c| " \t\n;|&<>".contains(*c))
+        {
+            chars = rest;
+            tokens.push(Token::Word(Word::Lit(c.to_string())));
             continue;
         }
         if !"\n;|&<>".contains(c) {

@@ -325,6 +325,18 @@ def check_joins(cli, checker, root):
     print("Path joins with an empty part are opaque")
 
 
+def check_brackets(cli, checker, root):
+    """A bracket is literal only as a whole word: Bash expands `[s]ecret`."""
+    check_sources(cli, checker, root, "read_allow: [.]\nsecret_paths: [secret]\n"
+                  "allow_secret_to_stdout: false\n", {
+        "PROVED": ["[ -f data ] && cat data", "test -f data", "cat '[s]ecret'"],
+        "VIOLATION": ["cat secret", "[ -f data ] && cat secret"],
+        "OPAQUE": ["cat [s]ecret", "grep a [s]ecret", "cat [!x]ecret", "cat secre[t]",
+                   "for f in [s]ecret; do cat $f; done", "[ -f [s]ecret ]", "cat [s'e]cret'"],
+    })
+    print("Bracket patterns are opaque")
+
+
 def check_sources(cli, checker, root, rules, cases, options=()):
     root.mkdir()
     policy = root / "policy.yaml"
@@ -455,5 +467,6 @@ if __name__ == "__main__":
     check_directories(cli, checker, evidence / "directories")
     check_copies(cli, checker, evidence / "copies")
     check_joins(cli, checker, evidence / "joins")
+    check_brackets(cli, checker, evidence / "brackets")
     if args.check_execution:
         check_execution(cli, checker, evidence)
