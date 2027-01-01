@@ -97,6 +97,14 @@ empty components, `.` or `..`. Stdin, a second positional output file,
 options and other module names are opaque. The executor never invokes
 Python with `-m`.
 
+A bare `python3 SCRIPT` (or `python SCRIPT`) accepts exactly one literal
+relative script path of the same shape and keeps it as a plain argument:
+the checker records one read of the script path and models nothing of
+its contents, so a classified script is a `VIOLATION` under a secret
+policy, not a proof of what the script does. Options, extra operands,
+`--`, absolute paths and escaping components stay opaque. A bare script
+has no native execution plan either.
+
 ### Git and awk reports
 
 Both parsers require literal arguments and preserve their order in the

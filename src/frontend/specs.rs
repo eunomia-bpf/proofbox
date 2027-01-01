@@ -45,12 +45,12 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
-        "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
+        "python3" | "python" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
         _ => bail!("unsupported command"),
     }
     let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
     match cmd {
-        "python3" => match args.as_slice() {
+        "python3" | "python" => match args.as_slice() {
             ["-c", source] => {
                 let py = py_parse::parse(source);
                 if let Some(reason) = py.rejection() {
@@ -59,7 +59,23 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
                 return Ok(Some(py));
             }
             ["-m", "json.tool", file] => return Python::json_tool(file).map(Some),
-            _ => bail!("unsupported python3 arguments"),
+            // A bare script file: the checker records one read of the
+            // script path and models nothing of its contents, so the
+            // path must be a single literal relative name of the same
+            // shape `json.tool` accepts. The contents are never opened
+            // or parsed, and arguments after the script stay opaque.
+            [script] => {
+                ensure!(
+                    !script.starts_with('-')
+                        && !script.chars().any(char::is_control)
+                        && script
+                            .split('/')
+                            .all(|part| !matches!(part, "" | "." | "..")),
+                    "unsupported {cmd} arguments"
+                );
+                return Ok(None);
+            }
+            _ => bail!("unsupported {cmd} arguments"),
         },
         "sed" => {
             // Repeated `-n` / `-e` pairs before the file operands: each

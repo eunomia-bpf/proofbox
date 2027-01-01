@@ -63,6 +63,8 @@ FILE_REPORTS = {
                           reads=("data",), write="out/report"),
     "json-tool": Control("sh", "python3 -m json.tool data > out/report",
                          reads=("data",), write="out/report"),
+    "python-script": Control("sh", "python3 tools/report.py > out/report",
+                         reads=("tools/report.py",), write="out/report"),
     "history": Control("sh", "git log --first-parent --format='%h %cs %s' > out/report",
                        reads=(".git",), write="out/report"),
     "json-output": Control("py", JSON_OUTPUT, reads=("data",), write="out/report"),
