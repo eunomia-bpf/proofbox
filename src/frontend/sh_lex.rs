@@ -61,7 +61,7 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 }
                 lit.push(escaped);
             }
-            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-".contains(c) => {
+            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-[]!".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
             _ => lit.push(c),

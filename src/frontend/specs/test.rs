@@ -1,0 +1,114 @@
+//! `test` / `[` expressions.  File primaries name operands the checker
+//! records as reads; string, numeric and `-t` primaries name no file.
+//! Logical operators and parentheses pass through.  Dangling primaries,
+//! unknown primaries, non-numeric `-t` operands and `[` without a
+//! closing `]` stay opaque.  Neither form has a native lowering.
+
+const FILE_PRIMS: &[&str] = &[
+    "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-O", "-G", "-N", "-b", "-c", "-p", "-S",
+];
+const FILE_BINARY_PRIMS: &[&str] = &["-nt", "-ot", "-ef"];
+const INT_PRIMS: &[&str] = &["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
+const STRING_PRIMS: &[&str] = &["=", "!=", "<", ">", "=="];
+
+fn is_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_int(s: &str) -> bool {
+    match s.strip_prefix(['+', '-']) {
+        Some(rest) => is_digits(rest),
+        None => is_digits(s),
+    }
+}
+
+fn operand(args: &[&str], i: &mut usize) -> bool {
+    if args.get(*i).is_some() {
+        *i += 1;
+        true
+    } else {
+        false
+    }
+}
+
+fn primary(args: &[&str], i: &mut usize) -> bool {
+    let Some(p) = args.get(*i).copied() else {
+        return false;
+    };
+    if p == "!" {
+        *i += 1;
+        return primary(args, i);
+    }
+    if p == "(" {
+        *i += 1;
+        return expr(args, i) && operand(args, i) && args[*i - 1] == ")";
+    }
+    *i += 1; // consume the primary itself
+    if FILE_PRIMS.contains(&p) {
+        return operand(args, i);
+    }
+    if FILE_BINARY_PRIMS.contains(&p) {
+        return operand(args, i) && operand(args, i);
+    }
+    if INT_PRIMS.contains(&p) {
+        let first = operand(args, i);
+        let second = operand(args, i);
+        return first && second && is_int(args[*i - 2]) && is_int(args[*i - 1]);
+    }
+    if STRING_PRIMS.contains(&p) {
+        return operand(args, i) && operand(args, i);
+    }
+    if p == "-t" {
+        return operand(args, i) && is_digits(args[*i - 1]);
+    }
+    if p == "-z" || p == "-n" {
+        return operand(args, i);
+    }
+    if p == "-" || !p.starts_with('-') {
+        // A bare operand followed by a binary primary forms that primary:
+        // `a -nt b`, `1 -eq 2`, `x = y`.  The primary itself is already
+        // consumed above, so the next token is the primary.
+        if let Some(next) = args.get(*i).copied()
+            && (FILE_BINARY_PRIMS.contains(&next)
+                || INT_PRIMS.contains(&next)
+                || STRING_PRIMS.contains(&next))
+        {
+            let first = p;
+            *i += 1; // consume the primary
+            let second = operand(args, i);
+            if INT_PRIMS.contains(&next) {
+                return second && is_int(first) && is_int(args[*i - 1]);
+            }
+            return second;
+        }
+        return true;
+    }
+    false
+}
+
+fn expr(args: &[&str], i: &mut usize) -> bool {
+    if !primary(args, i) {
+        return false;
+    }
+    while matches!(args.get(*i).copied(), Some("-a") | Some("-o")) {
+        *i += 1;
+        if !primary(args, i) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `cmd args` is a supported `test` or `[` expression.
+pub fn report(cmd: &str, args: &[&str]) -> bool {
+    let body: &[&str] = match cmd {
+        "test" => args,
+        "[" => match args.split_last() {
+            Some((last, rest)) if *last == "]" => rest,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let mut i = 0;
+    expr(body, &mut i) && i == body.len()
+}

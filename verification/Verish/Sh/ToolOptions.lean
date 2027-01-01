@@ -159,9 +159,28 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["a", "--cached"], ["."]), (["a", "--", "src", "*.rs"], ["."]), (["a", "--", ":/"], ["."]),
     (["a", "--", "src", "data"], ["src", "data"]), (["-n", "--cached", "a", "--", "src"], [])].all
   fun (args, paths) => gitGrepPaths args == paths
-#guard [(["grep", "a", "--", "data"], [OsEvent.read ["w", ".git"], .read ["w", "data"]]),
-    (["describe", "--always", "--dirty"], [.read ["w", ".git"], .write ["w", ".git"], .read ["w"]]),
-    (["describe", "--always"], [.read ["w", ".git"]])].all
+#guard [(["grep", "a", "--", "data"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "data"]]),
+    (["describe", "--always", "--dirty"], [OsEvent.read ["w", ".git"], .write ["w", ".git"], OsEvent.read ["w"]]),
+    (["describe", "--always"], [OsEvent.read ["w", ".git"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
+
+-- `test` / `[` file primaries report reads of their operands, in order;
+-- string, integer and `-t` primaries report none.  Negation, parentheses
+-- and `-a` / `-o` joins pass through.
+#guard [(("test", ["-f", "data"]), [OsEvent.read ["w", "data"]]),
+    (("test", ["-s", "out/meta.json"]), [OsEvent.read ["w", "out", "meta.json"]]),
+    (("[", ["-d", "src", "]"]), [OsEvent.read ["w", "src"]]),
+    (("test", ["a", "-nt", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (("test", ["-f", "a", "-a", "-d", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (("test", ["!", "-f", "a", "-o", "1", "-eq", "1"]), [OsEvent.read ["w", "a"]]),
+    (("test", ["(", "-e", "a", ")", "-a", "-t", "1"]), [OsEvent.read ["w", "a"]]),
+    (("test", ["-n", "x", "-a", "a", "=", "b"]), [])].all
+  fun ((cmd, args), evs) => reprStr (cmdEventsList ["w"] cmd args) == reprStr evs
+#guard testExprOk "test" ["-f", "data"] && testExprOk "[" ["-s", "f", "]"] &&
+  testExprOk "test" ["!"] = false
+#guard [("test", []), ("test", ["-f"]), ("test", ["-Q", "a"]), ("test", ["1", "-eq", "x"]),
+    ("test", ["-t", "fd"]), ("test", ["-f", "a", "-f", "b"]), ("test", ["-f", "a", "-a"]),
+    ("[", ["-f", "a"]), ("[", ["-f", "a", "x"]), ("[", ["-f", "a", "]", "extra"])].all
+  fun (cmd, args) => !testExprOk cmd args
 
 end Verish.Sh

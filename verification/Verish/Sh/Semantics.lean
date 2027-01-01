@@ -129,6 +129,133 @@ def gitGrepPaths (args : List String) : List String :=
     if paths.isEmpty || paths.any (fun p => p.toList.any (":*?[\\".toList.contains ·)) then ["."]
     else paths
 
+/-- File primaries of `test` / `[`: each names one operand to stat. -/
+def testFilePrimaries : List String :=
+  ["-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-O", "-G", "-N",
+   "-b", "-c", "-p", "-S"]
+
+/-- Two-operand file primaries of `test` / `[`: each names two operands. -/
+def testFileBinaryPrimaries : List String := ["-nt", "-ot", "-ef"]
+
+/-- Integer primaries of `test` / `[`: both operands must be integers. -/
+def testIntPrimaries : List String := ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]
+
+/-- String primaries of `test` / `[`: two arbitrary operands. -/
+def testStringPrimaries : List String := ["=", "!=", "<", ">", "=="]
+
+def isDigitsStr (s : String) : Bool :=
+  !s.isEmpty && s.toList.all Char.isDigit
+
+def isIntStr (s : String) : Bool :=
+  match s.toList with
+  | '+' :: rest | '-' :: rest => !rest.isEmpty && rest.all Char.isDigit
+  | _ => isDigitsStr s
+
+mutual
+  /-- Parse one `test` / `[` primary, collecting the file operands of file
+  primaries in order.  String, integer and `-t` primaries name no file.  A bare
+  operand is a string test.  Dangling primaries, unknown primaries and
+  non-numeric operands fail.  Fuel bounds the descent, so a deep body is
+  refused. -/
+  def testPrimary : Nat → List String → Option (List String × List String)
+    | 0, _ => none
+    | fuel + 1, [] => none
+    | fuel + 1, a :: rest =>
+      if a == "!" then
+        testPrimary fuel rest
+      else if a == "(" then
+        match testExpr fuel rest with
+        | some (ops, ")" :: tail) => some (ops, tail)
+        | _ => none
+      else if testFilePrimaries.contains a then
+        match rest with
+        | op :: tail => some ([op], tail)
+        | [] => none
+      else if testFileBinaryPrimaries.contains a then
+        match rest with
+        | op1 :: op2 :: tail => some ([op1, op2], tail)
+        | _ => none
+      else if testIntPrimaries.contains a then
+        match rest with
+        | op1 :: op2 :: tail =>
+          if isIntStr op1 && isIntStr op2 then some ([], tail) else none
+        | _ => none
+      else if testStringPrimaries.contains a then
+        match rest with
+        | _ :: _ :: tail => some ([], tail)
+        | _ => none
+      else if a == "-t" then
+        match rest with
+        | fd :: tail => if isDigitsStr fd then some ([], tail) else none
+        | [] => none
+      else if a == "-z" || a == "-n" then
+        match rest with
+        | _ :: tail => some ([], tail)
+        | [] => none
+      else if !a.startsWith "-" then
+        -- A bare operand followed by a binary primary forms that primary:
+        -- `a -nt b`, `1 -eq 2`, `x = y`.
+        match rest with
+        | p :: op2 :: tail =>
+          if testFileBinaryPrimaries.contains p then
+            some ([a, op2], tail)
+          else if testIntPrimaries.contains p then
+            if isIntStr a && isIntStr op2 then some ([], tail) else none
+          else if testStringPrimaries.contains p then
+            some ([], tail)
+          else some ([], rest)
+        | _ => some ([], rest)
+      else none
+
+  /-- Parse a `test` / `[` expression: one primary, then any number of `-a` /
+  `-o` joins each followed by another primary.  File operands are collected in
+  order; an empty body or a dangling operator fails. -/
+  def testExpr : Nat → List String → Option (List String × List String)
+    | 0, _ => none
+    | fuel + 1, args =>
+      match testPrimary fuel args with
+      | none => none
+      | some (ops, "-a" :: tail) | some (ops, "-o" :: tail) =>
+        match testExpr fuel tail with
+        | none => none
+        | some (ops2, rest) => some (ops ++ ops2, rest)
+      | some (ops, rest) => some (ops, rest)
+end
+
+/-- Fuel for a `test` / `[` body: twice the token count plus two, enough for
+one descent step per token and one join step per operator. -/
+def testFuel (args : List String) : Nat := 2 * args.length + 2
+
+/-- Whether a `test` body parses as one complete expression. -/
+def testBodyOk (args : List String) : Bool :=
+  match testExpr (testFuel args) args with
+  | some (_, []) => true
+  | _ => false
+
+/-- Whether `cmd args` is a supported `test` / `[` expression.  `[` requires
+a closing `]`; the body must parse as a complete expression. -/
+def testExprOk (cmd : String) (args : List String) : Bool :=
+  match cmd with
+  | "test" => testBodyOk args
+  | "[" =>
+    match args.reverse with
+    | "]" :: rest => testBodyOk rest.reverse
+    | _ => false
+  | _ => false
+
+/-- File operands of a `test` / `[` expression, in order.  Only file primaries
+name files.  An invalid shape yields no operands, but `testExprOk` refuses
+it before any event is built. -/
+def testFiles (cmd : String) (args : List String) : List String :=
+  let body := match cmd with
+    | "[" => match args.reverse with
+      | "]" :: rest => rest.reverse
+      | _ => []
+    | _ => args
+  match testExpr (testFuel body) body with
+  | some (ops, []) => ops
+  | _ => []
+
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
@@ -249,6 +376,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
+  | "test" | "[" =>
+    (testFiles cmd args).map (fun a => .read (joinPath cwd a))
   | "c_filter" =>
     -- The project's own verified filter utility
     -- (`tools/c-filter/verification/Cfilter/FilterProof.lean`): it filters a
@@ -372,6 +501,7 @@ def sedScripts (args : List String) : List String :=
     | [] => []
   if args.contains "-e" then values args else (args.filter (!·.startsWith "-")).take 1
 
+
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
 Recursive `grep`, and `rg`, search the working directory without an operand. -/
@@ -404,6 +534,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       let dirs := operandsSkipping ["-m"] args
       optionsOk "pv" "m" "m" false args && !dirs.isEmpty &&
         dirs.all fun d => !(d.splitOn "/").contains ".."
+  | "test" | "[" => testExprOk cmd args
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and
@@ -413,7 +544,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
-  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" => true
+  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

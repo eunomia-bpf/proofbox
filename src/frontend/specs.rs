@@ -2,6 +2,7 @@ mod awk;
 mod find;
 mod git;
 mod lines;
+mod test;
 
 use super::{
     py_parse::{self, Python},
@@ -34,7 +35,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
-        "python3" | "sed" | "awk" | "find" | "git" => (),
+        "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
         _ => bail!("unsupported command"),
     }
     let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
@@ -67,6 +68,9 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "git" => {
             ensure!(git::query(&args), "unsupported git subcommand or flags");
+        }
+        "test" | "[" => {
+            ensure!(test::report(cmd, &args), "unsupported test expression");
         }
         _ => bail!("unsupported command"),
     }

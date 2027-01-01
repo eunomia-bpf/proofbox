@@ -36,6 +36,14 @@ change what the next stage reads. A literal assignment prefix such as
 `FOO=bar cmd` is recorded in `env_assigns`; the checker evaluates the
 prefix words and then runs the command with the same events.
 
+The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
+`-d`, `-s`, `-r`, `-w`, `-x`, `-L`, `-h`, `-O`, `-G`, `-N`, `-b`, `-c`, `-p`,
+`-S`, `-nt`, `-ot`, `-ef`), which report reads of their literal operands, and
+string, integer and `-t` primaries, which report no file reads. Logical
+operators and parentheses pass through; dangling primaries, unknown primaries,
+non-numeric `-t` operands and `[` without a closing `]` stay opaque. Neither
+form has a native execution plan.
+
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
 one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …),
