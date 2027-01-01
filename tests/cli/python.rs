@@ -1473,3 +1473,94 @@ fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn python_path_joins_emit_join_path_and_refuse_dynamic_parts() -> Result<()> {
+    let f = Fixture::new()?;
+    let joined = |parts: Vec<Value>| json!({"e": "join_path", "parts": parts});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // `os.path.join` and `Path(...) / ...` lower to the same `join_path`
+    // the checker folds, so both reach the checker instead of going opaque.
+    for (source, parts) in [
+        (
+            "import os; print(open(os.path.join('data', 'f.txt')))",
+            vec![lit("data"), lit("f.txt")],
+        ),
+        (
+            "import os; print(open(os.path.join('a', 'b', 'c')))",
+            vec![lit("a"), lit("b"), lit("c")],
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"]["val"]["path"],
+            joined(parts),
+            "{source}"
+        );
+    }
+    let tree = f.ast("py", "from pathlib import Path; print(Path('d') / 'f')")?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"],
+        joined(vec![lit("d"), lit("f")])
+    );
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; print(Path('d') / 'sub' / 'f')",
+    )?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"],
+        joined(vec![lit("d"), lit("sub"), lit("f")])
+    );
+    // `(Path('d') / 'f')` is not a `Path(...)` call receiver, so the
+    // existing `read_text` lowering still refuses it.
+    let tree = f.ast(
+        "py",
+        "from pathlib import Path; (Path('d') / 'f').read_text()",
+    )?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    // Structurally malformed joins stay opaque at the frontend. The
+    // checker refuses an absolute later part, so the frontend keeps
+    // the shape and the checker decides.
+    for code in [
+        "import os; print(open(os.path.join()))",
+        "import os; print(open(os.path.join('a', sep='/')))",
+        "print('d' / 'f')",
+        "print(base / 'f')",
+        "print(Path('d', 'e') / 'f')",
+        "print(name / 'f')",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // An undetermined part is still emitted as `join_path`; the
+    // checker refuses it because `joinStrs` has no determined value,
+    // the same as `open(name)`.
+    let tree = f.ast("py", "import os; print(open(os.path.join('a', name)))")?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"]["path"],
+        joined(vec![lit("a"), json!({"e": "var", "name": "name"})])
+    );
+    let tree = f.ast("py", "from pathlib import Path; print(Path('d') / name)")?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"],
+        joined(vec![lit("d"), json!({"e": "var", "name": "name"})])
+    );
+    // A non-string part is likewise emitted and refused by the checker.
+    let tree = f.ast("py", "from pathlib import Path; print(Path('d') / 2)")?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"],
+        joined(vec![lit("d"), json!({"e": "lit_other"})])
+    );
+    // An absolute later part is still emitted as `join_path`; the
+    // checker refuses it (see `runPy_join_read_absolute`), not the
+    // frontend.
+    let tree = f.ast(
+        "py",
+        "import os; print(open(os.path.join('a', '/etc/passwd')))",
+    )?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"]["path"],
+        joined(vec![lit("a"), lit("/etc/passwd")])
+    );
+    Ok(())
+}

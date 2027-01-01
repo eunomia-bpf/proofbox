@@ -147,9 +147,11 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match Γ.lookup (text m), text a with
       | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
       | _, _ => none
-    | .node .Call [.node .Name (.ident f :: _) _, .seq [a], .seq []] _ =>
-      if ["len", "str", "int", "repr"].contains (text f) then
-        (expr Γ n a).map fun a => .callPure [a]
+    | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
+      if text f == "open" then
+        (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
+      else if args.length == 1 && ["len", "str", "int", "repr"].contains (text f) then
+        (expr Γ n args.head!).map fun a => .callPure [a]
       else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
