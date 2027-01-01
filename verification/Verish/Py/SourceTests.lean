@@ -50,6 +50,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import os\nopen(os.environ['F'])"
 #guard rejects "open('d/../x')"
 #guard accepts "import os\nprint(open(os.path.join('a', 'b')))" ["read w/a/b", "flow w/a/b __stdout__"]
+-- A bound file handle lowers through the same gate as a `with` handle:
+-- opening emits the read, and `f.read()` re-reads through the binding.
+#guard accepts "f = open('a.txt')\nprint(f.read())"
+  ["read w/a.txt", "read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "f = open('a.txt')\nd = f.readline()\nprint(d)"
+  ["read w/a.txt", "read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "g = open('out.txt', 'w')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
+-- A read handle never becomes a write, and a rebound handle loses its path.
+#guard rejects "f = open('a.txt')\nf.write('x')"
+#guard rejects "f = open('a.txt')\nf = 1\nprint(f.read())"
 #guard rejects "import os\nos.path.join('a', '/etc/passwd')\nopen(os.path.join('a', '/etc/passwd'))"
 #guard rejects "import os\nprint(open(os.path.join('a', 'b')))\nprint(open(os.path.join('a', '/etc/passwd')))"
 -- Control flow is outside the subset.

@@ -1,4 +1,4 @@
-use super::{Value, csv, name, read_open, value};
+use super::{Value, csv, empty_bindings, name, read_open, value};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{self, Constant, Expr};
 
@@ -78,10 +78,12 @@ fn membership_target(cmp: &ast::ExprCompare) -> Option<&Expr> {
 
 fn lines(expr: &Expr) -> Result<Value> {
     match expr {
-        Expr::Name(_) => value(expr),
+        Expr::Name(_) => value(&empty_bindings(), expr),
         Expr::Call(call) => match call.func.as_ref() {
-            Expr::Attribute(attr) if attr.attr.as_str() == "splitlines" => value(expr),
-            Expr::Name(_) => read_open(expr, &["r"]),
+            Expr::Attribute(attr) if attr.attr.as_str() == "splitlines" => {
+                value(&empty_bindings(), expr)
+            }
+            Expr::Name(_) => read_open(&empty_bindings(), expr, &["r"]),
             _ => bail!("unsupported line source"),
         },
         _ => bail!("unsupported line source"),
@@ -127,7 +129,7 @@ pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
         expr => string_field_owner(expr)?,
     };
     ensure!(name(subject)? == item, "expected the local projection item");
-    let input = value(&clause.iter)?;
+    let input = value(&empty_bindings(), &clause.iter)?;
     ensure!(
         matches!(input, Value::Var { .. } | Value::CallPure { .. })
             || matches!(&input, Value::Open { mode, .. } if matches!(mode.as_str(), "r" | "rb")),

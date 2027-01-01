@@ -1,4 +1,7 @@
-use super::{Value, generators, name, positive_integer, read_open, report_text, value};
+use super::{
+    Bindings, Value, empty_bindings, generators, name, positive_integer, read_open, report_text,
+    value,
+};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{self, Constant, Expr};
 
@@ -18,8 +21,8 @@ pub(super) fn line_set(expr: &Expr) -> Result<Value> {
 
 fn line_reduction(source: &Expr) -> Result<Value> {
     let input = match source {
-        Expr::Name(_) => value(source)?,
-        _ => read_open(source, &["r"])?,
+        Expr::Name(_) => value(&empty_bindings(), source)?,
+        _ => read_open(&empty_bindings(), source, &["r"])?,
     };
     Ok(Value::CallPure { args: vec![input] })
 }
@@ -50,7 +53,7 @@ pub(super) fn line_prefix(input: &Expr, slice: &ast::ExprSlice) -> Result<Value>
         "expected a positive line limit"
     );
     let lines = Value::CallPure {
-        args: vec![report_text(text)?],
+        args: vec![report_text(&empty_bindings(), text)?],
     };
     Ok(Value::CallPure {
         args: vec![lines, Value::LitOther],
@@ -71,7 +74,7 @@ pub(super) fn counter(input: &Expr) -> Result<Value> {
         bail!("expected a prefix generator or lowercased words")
     };
     let pure = |arg| Value::CallPure { args: vec![arg] };
-    let lower = pure(read_open(file, &["r"])?);
+    let lower = pure(read_open(&empty_bindings(), file, &["r"])?);
     let words = pure(lower);
     Ok(pure(words))
 }
@@ -80,7 +83,7 @@ fn bytes(expr: &Expr) -> Result<Value> {
     let Some(file) = receiver(expr, "read") else {
         bail!("expected a full binary file read")
     };
-    read_open(file, &["rb"])
+    read_open(&empty_bindings(), file, &["rb"])
 }
 
 pub(super) fn byte_equality(cmp: &ast::ExprCompare) -> Result<Value> {
@@ -99,7 +102,7 @@ fn text_field(expr: &Expr) -> Result<Value> {
         receiver(source, "read_text").is_some(),
         "expected a text file field"
     );
-    let read = value(source)?;
+    let read = value(&empty_bindings(), source)?;
     ensure!(
         matches!(read, Value::PathRead { .. }),
         "expected a path read"
@@ -130,7 +133,7 @@ pub(super) fn text_fields(dict: &ast::ExprDict) -> Result<Value> {
 
 // The only use of the handle must be the operation on the opened file.
 // A literal path and a named or literal payload have no nested effects.
-pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
+pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result<Value> {
     let ([item], [ast::Stmt::Expr(body)]) = (block.items.as_slice(), block.body.as_slice()) else {
         bail!("expected one file and one operation")
     };
@@ -141,7 +144,7 @@ pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
     };
     let handle = name(target)?;
     ensure!(name(&file.func)? == "open", "expected a direct file open");
-    let Value::Open { path, mode } = super::function(file)? else {
+    let Value::Open { path, mode } = super::function(bindings, file)? else {
         bail!("expected a direct file open")
     };
     ensure!(
@@ -166,17 +169,17 @@ pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
     ensure!(matches!(mode.as_str(), "w" | "a"), "expected a text output");
     Ok(Value::PathWrite {
         path,
-        val: Box::new(written_value(handle, call)?),
+        val: Box::new(written_value(bindings, handle, call)?),
     })
 }
 
-fn written_value(handle: &str, call: &ast::ExprCall) -> Result<Value> {
+fn written_value(bindings: &Bindings, handle: &str, call: &ast::ExprCall) -> Result<Value> {
     let Expr::Attribute(attr) = call.func.as_ref() else {
         bail!("expected a file write")
     };
     match (attr.attr.as_str(), call.args.as_slice()) {
         ("write", [text]) if name(&attr.value)? == handle && call.keywords.is_empty() => {
-            let text = value(text)?;
+            let text = value(bindings, text)?;
             ensure!(
                 matches!(&text, Value::LitStr { .. })
                     || matches!(&text, Value::Var { name } if name != handle),
@@ -194,7 +197,7 @@ fn written_value(handle: &str, call: &ast::ExprCall) -> Result<Value> {
 }
 
 pub(super) fn json_format(data: &Expr, keywords: &[ast::Keyword]) -> Result<Value> {
-    let mut args = vec![value(data)?];
+    let mut args = vec![value(&empty_bindings(), data)?];
     match keywords {
         [] => (),
         [kw] if kw.arg.as_deref() == Some("indent")
