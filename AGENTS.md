@@ -28,6 +28,13 @@ Use the counts to review growth and split unrelated responsibilities.
 The report sets no numerical cap. Workspace lints deny unsafe code and
 unchecked unwraps. Keep build products and local evidence out of commits.
 
+## Task granularity
+
+Reminder, not a hard gate: keep tasks cohesive and deliver complete
+vertical slices — frontend, semantics, proofs and tests together in
+one PR — rather than over-splitting work into one-flag-at-a-time
+patches. Split only where responsibilities genuinely differ.
+
 ## Proof and execution boundaries
 
 Treat unsupported behavior as opaque. Changes to the frontend, checker or

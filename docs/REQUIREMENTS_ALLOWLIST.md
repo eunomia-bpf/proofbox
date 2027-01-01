@@ -4,7 +4,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 
 ## Explicit Allowlist Policy
 
-- **Allowlisted (generated directly from conversation history, `46` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
+- **Allowlisted (generated directly from conversation history, `47` entries below)**: Every entry is extracted verbatim by script and byte-checked against the source transcript with zero paraphrasing.
 - **Excluded from public Git by policy**: Operational chatter, internal development-tooling references, cluster/account administration, and unrelated topics. Where a message mixes an operational clause with a core technical directive, only the exact verbatim technical clauses are included (`clause-allowlisted`).
 - **Automated verification**: Every entry is machine-checked to be a literal substring of the original human request and free of internal tooling, host, credential, or personal-account identifiers.
 
@@ -58,6 +58,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 | `V-097` | `2027-01-01T05:39:02Z` | `3fee7e5c77cf17b2` | `full-verbatim` | Direct Vendoring of License-Compatible Open-Source Lean Proof Code (Bash, OS Environment, Syscall, Python) With Upstream License Headers |
 | `V-098` | `2027-01-01T05:39:13Z` | `5a60c7437ff2d467` | `full-verbatim` | No External Third-Party Dependencies: Copy Compatible Upstream Code Directly In-Tree |
 | `V-100` | `2027-01-01T05:51:12Z` | `257373e70ca9bbf2` | `full-verbatim` | Complete Open-Source Community Governance: LICENSE, NOTICE, CONTRIBUTING, AGENTS.md, and README |
+| `V-118` | `2027-01-01T21:01:17Z` | `b817a87d2b30b13a` | `full-verbatim` | Cohesive Task Granularity: Avoid Over-Splitting Into Micro-PRs |
 
 ## Verbatim Entries
 
@@ -246,3 +247,7 @@ This document records the project sponsor's verbatim technical, architectural, v
 ### V-100 — Complete Open-Source Community Governance: LICENSE, NOTICE, CONTRIBUTING, AGENTS.md, and README (`2027-01-01T05:51:12Z`, `full-verbatim`)
 
 > 包括让社区贡献的主管的 LICENSE 也要写好，包括 AGENT.md，包括各种 LICENSE，各种 README 什么的都要写好。 
+
+### V-118 — Cohesive Task Granularity: Avoid Over-Splitting Into Micro-PRs (`2027-01-01T21:01:17Z`, `full-verbatim`)
+
+> 任务是不是不要切分太细碎。提醒注意？
