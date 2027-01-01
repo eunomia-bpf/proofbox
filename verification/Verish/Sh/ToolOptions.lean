@@ -47,8 +47,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     checkPolicy (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit) rs envs emb)) P = false :=
   analyzeSh_stuck_rejected _ _ _ _ (evalSh_options env cwd rs envs emb hcd h)
 
--- Options that name a file, and operands the events would misread.
-#guard [("sort", ["-oout", "data"]), ("sort", ["-ro", "out", "data"]),
+-- Options that name a file, and operands the events would misread.  For
+-- `find`, the values of predicates are consumed, so `-name -exec` is a
+-- pattern, while a bare `-exec` runs a command the model does not describe.
+#guard [("find", [".", "-exec", "rm", "{}", ";"]), ("find", [".", "-execdir", "rm", "{}", ";"]),
+    ("find", [".", "-ok", "rm", "{}", "+"]), ("find", [".", "-fprintf", "out", "%p"]),
+    ("find", [".", "-fls", "out"]), ("find", [".", "-fprint0", "out"]),
+    ("find", [".", "-name"]),
+    ("sort", ["-oout", "data"]), ("sort", ["-ro", "out", "data"]),
     ("sort", ["--output=out", "data"]), ("sort", ["-o", "-5", "data"]),
     ("sort", ["-t", "-o", "-o", "out", "data"]), ("sort", ["--files0-from=list"]),
     ("sort", ["-T", "dir", "data"]), ("sort", ["data", "-o"]),
@@ -58,7 +64,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("head", ["--", "-data"]), ("rg", ["a"]), ("rg", ["--pre=sh", "a", "data"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
-#guard [("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
+#guard [("find", [".", "-name", "-exec"]), ("find", [".", "-type", "f", "-print"]),
+    ("find", [".", "-name", "*.log", "-delete"]), ("find", ["--", "-exec"]),
+    ("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
     ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
