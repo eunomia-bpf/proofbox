@@ -169,10 +169,18 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
         [OsEvent.read gitDir]
   | "curl" | "wget" =>
     (args.filter (fun a => a.startsWith "http")).map (fun u => .net (hostOf u))
-  | "python3" =>
+  | "python3" | "python" =>
     match args with
     | "-m" :: "json.tool" :: files => files.map (fun a => .read (joinPath cwd a))
+    | [script] =>
+      if script.startsWith "-" then []
+      else [.read (joinPath cwd script)]
     | _ => []
+  | "diff" | "cmp" =>
+    let fs := filesOf args
+    match fs with
+    | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
+    | fs => fs.map (fun a => .read (joinPath cwd a))
   | "c_filter" =>
     -- The project's own ProofCert-verified filter utility
     -- (`tools/c-filter/verification/Cfilter/FilterProof.lean`): it filters a
