@@ -93,12 +93,22 @@ structure LiveEnvSnapshot where
 def toolOk (_s : LiveEnvSnapshot) (t : ResolvedTool) : Bool :=
   t.path.startsWith "/" && t.inCertifiedDir
 
-/-- Executable environment precondition check. -/
+/-- Executable environment precondition check.  It also checks the required
+per-tool integrity: nonempty tools, certified directories, no duplicate
+tool names, resolved symlinks, and `noToctou`. -/
+def watchlistOk (s : LiveEnvSnapshot) : Bool :=
+  s.tools.all (fun t => t.sha != "" && t.inCertifiedDir) &&
+  (s.tools.map (fun t => t.name)).eraseDups.length == s.tools.length &&
+  s.symlinks.all (fun e => e.resolved && (e.secretSource == e.resolvedSecret)) &&
+  s.homeOk
+
 def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
   s.path.all (fun pe => pe.ownerOk && !pe.writableByOthers) &&
   !s.tools.isEmpty &&
   s.tools.all (toolOk s) &&
   s.uniqueTools &&
+  watchlistOk s &&
+  s.noToctou &&
   s.loader.preload.isEmpty && s.loader.audit.isEmpty && s.loader.libraryPath.isEmpty &&
   s.loader.etcPreload.isEmpty && s.loader.gconvPath.isEmpty && s.loader.locPath.isEmpty &&
   s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
@@ -107,9 +117,7 @@ def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
   s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
   !s.interp.pyvenvModified &&
   s.git.fsmonitor.isNone && s.git.pager.isNone && s.git.diffExternal.isNone &&
-  s.git.hooksPath.isNone && s.git.filters.isEmpty && !s.git.attributesPresent &&
-  s.symlinks.all (fun e => e.resolved) &&
-  s.homeOk && s.noToctou
+  s.git.hooksPath.isNone && s.git.filters.isEmpty && !s.git.attributesPresent
 
 /-- Well-formedness predicate: the decidable precondition. -/
 def EnvWellFormed (s : LiveEnvSnapshot) (_P : Policy) : Prop :=
@@ -134,5 +142,50 @@ theorem checkEnv_false_of_gitfilter (s : LiveEnvSnapshot)
 theorem checkEnv_false_of_toctou (s : LiveEnvSnapshot) (h : s.noToctou = false) :
     checkEnvPrecondition s = false := by
   simp [checkEnvPrecondition, h]
+
+/-- A resolved symlink that secretly changes the path fails the precondition:
+the watchlist conjunct is false. -/
+theorem watchlistOk_false_of_symlink (s : LiveEnvSnapshot) (e : FsEdge)
+    (hm : e ∈ s.symlinks) (h : e.resolvedSecret = false) (hs : e.secretSource = true) :
+    watchlistOk s = false := by
+  cases hw : watchlistOk s with
+  | false => rfl
+  | true =>
+    exfalso
+    unfold watchlistOk at hw
+    simp [List.all_eq_true] at hw
+    have h2 := hw.1.2 e hm
+    simp [h, hs] at h2
+
+/-- A missing tool digest makes the watchlist fail. -/
+theorem watchlistOk_false_of_sha (s : LiveEnvSnapshot) (t : ResolvedTool)
+    (hm : t ∈ s.tools) (h : t.sha = "") : watchlistOk s = false := by
+  cases hw : watchlistOk s with
+  | false => rfl
+  | true =>
+    exfalso
+    unfold watchlistOk at hw
+    simp [List.all_eq_true] at hw
+    have h2 := hw.1.1.1 t hm
+    simp [h] at h2
+
+/-- `checkEnvPrecondition` is the conjunction of `watchlistOk s` with the
+remaining atoms, so a false watchlist rejects the snapshot. -/
+theorem checkEnv_eq_watchlist (s : LiveEnvSnapshot) :
+    checkEnvPrecondition s =
+      ((s.path.all (fun pe => pe.ownerOk && !pe.writableByOthers) &&
+        !s.tools.isEmpty && s.tools.all (toolOk s) && s.uniqueTools &&
+        watchlistOk s && s.noToctou &&
+        s.loader.preload.isEmpty && s.loader.audit.isEmpty && s.loader.libraryPath.isEmpty &&
+        s.loader.etcPreload.isEmpty && s.loader.gconvPath.isEmpty && s.loader.locPath.isEmpty &&
+        s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
+        s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.bashFuncs.isEmpty &&
+        s.interp.pythonPath.isEmpty && !s.interp.pythonWritesSysPath &&
+        s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
+        !s.interp.pyvenvModified &&
+        s.git.fsmonitor.isNone && s.git.pager.isNone && s.git.diffExternal.isNone &&
+        s.git.hooksPath.isNone && s.git.filters.isEmpty && !s.git.attributesPresent)) := by
+  unfold checkEnvPrecondition
+  rfl
 
 end Verish.OS
