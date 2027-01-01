@@ -465,6 +465,41 @@ fn git_history_queries_preserve_literals() -> Result<()> {
 }
 
 #[test]
+fn awk_field_separator_keeps_program_and_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, args) in [
+        (
+            "awk -F, 'NR>1 {n+=$2} END {print n}' out/functions.csv",
+            json!([{"lit": "-F,"}, {"lit": "NR>1 {n+=$2} END {print n}"},
+                   {"lit": "out/functions.csv"}]),
+        ),
+        (
+            "awk -F . '{print $1}' out/names",
+            json!([{"lit": "-F"}, {"lit": "."}, {"lit": "{print $1}"},
+                   {"lit": "out/names"}]),
+        ),
+    ] {
+        let ast = f.ast("sh", code)?;
+        assert_eq!(ast["op"], "simple", "{code}");
+        assert_eq!(ast["args"], args, "{code}");
+    }
+    for code in [
+        "awk -F,, '{print $1}' data",
+        "awk -F ' ' '{print $1}' data",
+        "awk -F",
+        "awk -F,",
+        "awk '{print $1}' -F, data",
+        "awk -v x=1 '{print $1}' data",
+        "awk -f script data",
+        "awk --field-separator=, '{print $1}' data",
+        "awk -- '{print $1}' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn awk_reports_preserve_program_and_input_order() -> Result<()> {
     let f = Fixture::new()?;
     let source = "NR > 1 { total += $3 } END { print total }";
@@ -492,7 +527,6 @@ fn awk_reports_preserve_program_and_input_order() -> Result<()> {
         "awk 'NR> {print $3}' data",
         "awk '{print $}' data",
         "awk '{print $1}' n=3 data",
-        "awk -F, '{print $1}' data",
         "awk '{print $3}' $data",
         "awk 'length > n {max=length} END {print max}' data",
         "awk '{print $1}\n' data",

@@ -132,6 +132,26 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard ["w out", "wp", "/a/w p", "1,2w p", "r secret", "R p", "e id", "ep", "s/a/b/w out", "s/a/b/e",
     "s/a/b/;w p", "p;w p", "p\nw p", "s/a/b\nw p/", "s/a\\/b/w p/", "/[/]w p", "s,a,b,", "1,", "",
     "{w p", "$!p"].all (!sedScriptOk ·)
+-- `awk` accepts one leading `-F` separator, attached or separate, and
+-- `awkFiles` skips it so the program is never read as a file.
+#guard [("awk", ["-F,", "NR>1 {n+=$2} END {print n}", "out/functions.csv"]),
+    ("awk", ["-F", ".", "{print $1}", "out/names"]),
+    ("awk", ["{print $1}", "data"])].all fun (cmd, args) => toolOptionsOk cmd args
+#guard [("awk", ["-F,,", "{print $1}", "data"]),
+    ("awk", ["-F", " ", "{print $1}", "data"]),
+    ("awk", ["-F"]), ("awk", ["-F", ","]),
+    ("awk", ["{print $1}", "-F,", "data"]),
+    ("awk", ["-v", "x=1", "{print $1}", "data"]),
+    ("awk", ["-f", "script", "data"]),
+    ("awk", ["--field-separator=,", "{print $1}", "data"]),
+    ("awk", ["--", "{print $1}", "data"]), ("awk", []),
+    ("awk", ["-F,", "-n", "data"])].all fun (cmd, args) => !toolOptionsOk cmd args
+#guard [(["-F,", "NR>1 {n+=$2} END {print n}", "out/functions.csv"], [["w", "out", "functions.csv"]]),
+    (["-F", ".", "{print $1}", "out/names"], [["w", "out", "names"]]),
+    (["{print $1}", "data"], [["w", "data"]])].all
+  fun (args, paths) => reprStr (cmdEventsList ["w"] "awk" args) ==
+    reprStr (paths.map OsEvent.read)
+
 #guard !toolOptionsOk "sed" ["-e", "p", "-e", "w out", "data"]
 #guard !toolOptionsOk "sed" ["-n"]
 -- The frontend scan and the checker's predicate scan agree on what a

@@ -1,7 +1,31 @@
 use super::lines;
 
+// A leading `-F` separator, attached (`-F,`) or separate (`-F ,`),
+// takes exactly one non-whitespace character. The separator text is
+// never interpreted; only the program grammar and file reads matter.
+fn separator<'a>(args: &'a [&'a str]) -> Option<(&'a str, &'a [&'a str])> {
+    match args.first() {
+        Some(flag) if flag.len() > 2 && flag.starts_with("-F") => {
+            let value = &flag[2..];
+            (value.chars().count() == 1 && !value.chars().next().is_some_and(char::is_whitespace))
+                .then_some((value, &args[1..]))
+        }
+        Some(&"-F") => match args.get(1) {
+            Some(value)
+                if value.chars().count() == 1
+                    && !value.chars().next().is_some_and(char::is_whitespace) =>
+            {
+                Some((value, &args[2..]))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 // Parse a single record action and, for aggregates, one final print.
-// No options precede the program, so every subsequent word is an input.
+// One `-F` separator may precede the program; every subsequent word
+// after the program is an input.
 fn block(source: &str) -> Option<(&str, &str, &str)> {
     let (guard, rest) = source.split_once('{')?;
     let (action, rest) = rest.split_once('}')?;
@@ -140,6 +164,12 @@ fn program(source: &str) -> bool {
 }
 
 pub(super) fn report(args: &[&str]) -> bool {
+    // A `-F` separator may precede the program, but no other option may.
+    let args = match separator(args) {
+        Some((_, rest)) => rest,
+        None if args.first().is_some_and(|a| a.starts_with('-')) => return false,
+        None => args,
+    };
     matches!(args, [source, paths @ ..] if program(source) &&
         paths.iter().all(|p| !p.is_empty() && !p.starts_with('-') && !p.contains('=')))
 }

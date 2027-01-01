@@ -90,9 +90,28 @@ def sedFiles (args : List String) : List String :=
     skip args)
   else rest.drop 1
 
-/-- Awk file operands (after program). -/
+/-- Awk file operands (after the optional `-F` separator and program). -/
 def awkFiles (args : List String) : List String :=
+  let args := match args with
+    | [] => []
+    | "-F" :: _ :: rest => rest
+    | a :: rest => if a.startsWith "-F" && a.length > 2 then rest else args
   (args.drop 1).filter (fun a => !a.startsWith "-")
+
+/-- An `awk` call with at most one leading `-F` separator: attached
+(`-F,`) or separate (`-F ,`), one non-whitespace character. The
+separator text is never interpreted; the remaining arguments must
+start with the program, and no option may follow it. -/
+def awkOptionsOk (args : List String) : Bool :=
+  let okSep (v : String) (rest : List String) : Bool :=
+    v.length == 1 && !(v.toList.headD ' ').isWhitespace &&
+      !rest.isEmpty && !(rest.headD "").startsWith "-"
+  match args with
+  | "-F" :: value :: rest => okSep value rest
+  | a :: rest =>
+      if a.startsWith "-F" && a.length > 2 then okSep ((a.drop 2).toString) rest
+      else !a.startsWith "-" && rest.all fun b => !b.startsWith "-"
+  | [] => false
 
 /-- Host of an http(s) URL. -/
 def hostOf (u : String) : String :=
@@ -520,6 +539,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       "eABCm" "ABCm" false args
   | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | "find" => findActionOk args
+  | "awk" => awkOptionsOk args
   | "sed" => optionsOk "n" "e" "" true args && !(sedScripts args).isEmpty &&
       (sedScripts args).all sedScriptOk
   | "curl" => fetchOptionsOk args
