@@ -502,10 +502,49 @@ fn awk_reports_preserve_program_and_input_order() -> Result<()> {
         "awk 'NR> {print $3}' data",
         "awk '{print $}' data",
         "awk '{print $1}' n=3 data",
-        "awk -F, '{print $1}' data",
         "awk '{print $3}' $data",
         "awk 'length > n {max=length} END {print max}' data",
         "awk '{print $1}\n' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn awk_field_separator_and_last_field_preserve_order() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, args) in [
+        (
+            "awk -F, 'NR>1 {n+=$2} END {print n}' out/functions.csv",
+            json!([{"lit": "-F,"}, {"lit": "NR>1 {n+=$2} END {print n}"},
+                   {"lit": "out/functions.csv"}]),
+        ),
+        (
+            "awk -F . '{print $NF}' data",
+            json!([{"lit": "-F"}, {"lit": "."}, {"lit": "{print $NF}"},
+                   {"lit": "data"}]),
+        ),
+        (
+            "awk -F. '{print $NF}' data",
+            json!([{"lit": "-F."}, {"lit": "{print $NF}"}, {"lit": "data"}]),
+        ),
+    ] {
+        let ast = f.ast("sh", code)?;
+        assert_eq!(ast["op"], "simple", "{code}");
+        assert_eq!(ast["args"], args, "{code}");
+    }
+    for code in [
+        "awk -F,, '{print $1}' data",
+        "awk -F ' ' '{print $1}' data",
+        "awk -F",
+        "awk -F,",
+        "awk '{print $1}' -F, data",
+        "awk -v x=1 '{print $1}' data",
+        "awk -f script data",
+        "awk --field-separator=, '{print $1}' data",
+        "awk '{print $1,$NF}' data",
+        "awk '{print $1} END {print $NF}' data",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

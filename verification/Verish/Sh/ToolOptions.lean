@@ -84,6 +84,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sed", ["-f", "script", "data"]), ("sed", ["-fscript", "data"]),
     ("sed", ["-e"]), ("sed", ["-es/a/b/", "data"]), ("sed", ["-n", "-ep", "data"]),
     ("sed", ["--", "-n"]), ("sed", ["-ne", "34p", "data"]),
+    ("awk", ["-F,,", "{print $1}", "data"]), ("awk", ["-F", " ", "{print $1}", "data"]),
+    ("awk", ["-F"]), ("awk", ["-v", "x=1", "{print $1}", "data"]),
+    ("awk", ["-f", "script", "data"]), ("awk", ["{print $1}", "-F,", "data"]),
     ("wc", ["--files0-from=list"]), ("grep", ["-f", "list", "data"]),
     ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
     ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
@@ -120,8 +123,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("cp", ["-t", "dest", "a", "-v"]), ("cp", ["--", "a", "b"]),
     ("mv", ["-v", "a", "b"]), ("mv", ["-t", "dest", "a"]),
     ("rm", ["-rf", "dir"]), ("rm", ["--", "file"]), ("rm", ["-f", "a", "b"]),
-    ("mkdir", ["-p", "a/b"]), ("mkdir", ["-m", "755", "d"]),
-    ("mkdir", ["-m755", "d"])].all
+    ("mkdir", ["-p", "a/b"]),     ("mkdir", ["-m", "755", "d"]),
+    ("mkdir", ["-m755", "d"]),
+    ("awk", ["-F,", "NR>1 {n+=$2} END {print n}", "out/functions.csv"]),
+    ("awk", ["-F", ".", "{print $NF}", "data"]),
+    ("awk", ["{print $NF}", "data"]),
+    ("awk", ["{print $1}", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
 
 -- `du` reads only its path operands, and `diff` reads exactly one or two
