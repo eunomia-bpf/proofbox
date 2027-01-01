@@ -312,7 +312,7 @@ def check_directories(cli, checker, root):
         "PROVED": ["cd pub && cat secret", "echo x; cd pub && cat secret | wc -l",
                    "cd pub && cd sub && cat ../secret"],
         "VIOLATION": ["cat secret", "cd pub && cat ../secret"],
-        "OPAQUE": ["cd pub; cat secret", "cd pub || cat secret", "cd pub | cat secret",
+        "OPAQUE": ["! cd none && cat secret", "! ! cd pub && cat secret", "cd pub; cat secret", "cd pub || cat secret", "cd pub | cat secret",
                    "echo x | cd pub; cat secret", "cd - && cat secret", "cd -P && cat secret",
                    "if cd pub; then echo a; else cat secret; fi",
                    "CDPATH=/ cd pub && cat secret"],
