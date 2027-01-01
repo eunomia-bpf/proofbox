@@ -114,6 +114,11 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
     intro e e' cwd r h he
     simp only [evalShCwd] at he ⊢
     exact ih h he
+  | subshell inner ih =>
+    intro e e' cwd r h he
+    simp only [evalShCwd, Option.map_eq_some_iff] at he ⊢
+    obtain ⟨a, ha, rfl⟩ := he
+    exact ⟨a, ih h ha, rfl⟩
   | pipe l r ihl ihr | seq l r ihl ihr | and l r ihl ihr | or l r ihl ihr =>
     intro e e' cwd res h he
     simp only [evalShCwd] at he ⊢

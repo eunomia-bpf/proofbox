@@ -52,6 +52,9 @@ pub enum Sh {
         left: Box<Sh>,
         right: Box<Sh>,
     },
+    Subshell {
+        child: Box<Sh>,
+    },
     Neg {
         child: Box<Sh>,
     },
@@ -111,7 +114,15 @@ impl Parser {
             .is_some()
     }
 
+    /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
+    /// there to file names, which the checker does not model.
     fn word(&mut self) -> Result<Word> {
+        let word = self.pattern_or_word()?;
+        ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
+        Ok(word)
+    }
+
+    fn pattern_or_word(&mut self) -> Result<Word> {
         match self.tokens.next() {
             Some(Token::Word(word)) => Ok(word),
             _ => bail!("expected shell word"),
@@ -199,18 +210,16 @@ impl Parser {
     }
 
     fn command(&mut self) -> Result<Sh> {
-        // `( … )` runs its commands in a subshell and `{ …; }` groups
-        // them in the current shell. Both desugar to the inner
-        // sequence: no new IR node is needed, and the checker's
-        // `cdOk` rule already refuses a `cd` under any compound node,
-        // so a `cd` inside a group cannot leak into the commands that
-        // follow. A redirection on the group itself is not modeled:
+        // `{ …; }` runs in the current shell, so it is the inner
+        // sequence. `( … )` needs a node, because a `cd` in a subshell
+        // must not move the commands that follow it.
+        // A redirection on the group itself is not modeled:
         // the next token after the closing delimiter is left to the
         // enclosing context, which refuses a stray operator.
         if self.take("(") {
-            let tree = self.sequence(&[")"])?;
+            let child = Box::new(self.sequence(&[")"])?);
             ensure!(self.take(")"), "expected )");
-            return Ok(tree);
+            return Ok(Sh::Subshell { child });
         }
         if self.take("{") {
             let tree = self.sequence(&["}"])?;
@@ -256,7 +265,7 @@ impl Parser {
             // optionally with unquoted `*`/`?` glob characters; a
             // variable or concatenation pattern stays opaque.
             fn pattern_word(parser: &mut Parser) -> Result<Word> {
-                match parser.word()? {
+                match parser.pattern_or_word()? {
                     Word::Lit(s) => Ok(Word::Lit(s)),
                     Word::Glob(s) => Ok(Word::Glob(s)),
                     _ => bail!("unsupported case pattern"),
@@ -406,14 +415,7 @@ impl Parser {
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
             } else {
-                let target = self.word()?;
-                // A glob in a redirect target is pathname expansion,
-                // which the checker does not model.
-                ensure!(
-                    !matches!(target, Word::Glob(_)),
-                    "glob in redirection target"
-                );
-                target
+                self.word()?
             };
             redirects.push(Redir { kind, target });
         }
@@ -422,14 +424,6 @@ impl Parser {
         ensure!(
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
-        );
-        // A glob in a command argument is pathname expansion, which
-        // the checker does not model; `case` patterns are the only
-        // place a `Glob` word may survive, and they are converted
-        // before this point.
-        ensure!(
-            !args.iter().any(|a| matches!(a, Word::Glob(_))),
-            "glob argument"
         );
         let embedded_py = specs::inspect(cmd.literal()?, &args)?;
         Ok(Sh::Simple {
