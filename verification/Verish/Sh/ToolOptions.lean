@@ -57,7 +57,10 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sort", ["-oout", "data"]), ("sort", ["-ro", "out", "data"]),
     ("sort", ["--output=out", "data"]), ("sort", ["-o", "-5", "data"]),
     ("sort", ["-t", "-o", "-o", "out", "data"]), ("sort", ["--files0-from=list"]),
-    ("sort", ["-T", "dir", "data"]), ("sort", ["data", "-o"]),
+    ("sort", ["-T", "dir", "data"]),     ("sort", ["data", "-o"]), ("sed", ["-i", "s/a/b/", "data"]),
+    ("sed", ["--in-place", "s/a/b/", "data"]), ("sed", ["-i.bak", "s/a/b/", "data"]),
+    ("sed", ["-f", "script", "data"]), ("sed", ["-fscript", "data"]),
+    ("sed", ["-e"]), ("sed", ["--", "-n"]), ("sed", ["-ne", "34p", "data"]),
     ("wc", ["--files0-from=list"]), ("grep", ["-f", "list", "data"]),
     ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
     ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
@@ -71,7 +74,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
     ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
-    ("tail", ["-n", "+2", "--", "data", "-"]), ("cut", ["-d:", "-f1", "data"]),
+    ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
+    ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
+    ("cut", ["-d:", "-f1", "data"]),
     ("cut", ["-d", " ", "-f2-", "data"]), ("ls", ["-la"]), ("cat", ["-n", "-", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
 
