@@ -58,6 +58,15 @@ and rejected programs during the build. To compare reported file effects with
 those observed by a CPython audit hook, run
 `python3 verification/check_py_source.py` after building `proofbox-check`.
 
+## Undetermined strings in Python
+
+`Py/Semantics.lean` determines string contents only for literals, concatenation
+and path joining. Every other value, including file contents, environment values
+and unbound names, is undetermined. Using one as a path, host, environment key
+or program name makes the program opaque, and every policy rejects it. A branch
+or loop body that binds a name is also opaque. The theorems are relative to
+these Lean semantics and do not relate them to CPython.
+
 ## External tools and project C code
 
 External programs rely on tool-specific contracts for the exact binary,

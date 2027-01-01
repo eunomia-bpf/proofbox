@@ -40,6 +40,9 @@ def auditedTheorems : List Name :=
   , `Verish.Py.Source.analyzeSource_sound
   , `Verish.Py.Source.analyzeSource_rejected
   , `Verish.Py.Source.analyzeSource_safe
+  , `Verish.Py.open_undetermined
+  , `Verish.Py.analyzePy_undetermined_read_rejected
+  , `Verish.Py.runPy_concat_read
   , `Verish.checkPolicy_reads
   , `Verish.checkPolicy_writes
   , `Verish.checkPolicy_deletes

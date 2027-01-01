@@ -49,6 +49,27 @@ theorem callPure_taint (cwd : NormPath) (env : PEnv) (args : List PyExpr)
   rw [h]
   exact ⟨_, rfl, rfl⟩
 
+/-- Opening a path whose contents are undetermined has no run. -/
+theorem open_undetermined (cwd : NormPath) (env : PEnv) (path : PyExpr) (mode : String)
+    (v : PVal) (ev : List OsEvent) (h : evalExpr cwd env path = some (v, ev))
+    (hu : v.str = none) : evalExpr cwd env (.open path mode) = none := by
+  simp [evalExpr, h, hu]
+
+/-- A program that reads through an undetermined path is rejected by every
+policy. -/
+theorem analyzePy_undetermined_read_rejected (cwd : NormPath) (path : PyExpr)
+    (P : Policy) (v : PVal) (ev : List OsEvent)
+    (h : evalExpr cwd [] path = some (v, ev)) (hu : v.str = none) :
+    checkPolicy (analyzePy cwd ⟨[.expr (.pathRead path)]⟩) P = false := by
+  apply analyzePy_opaque_rejected
+  simp [runPy, execStmts, evalExpr, h, hu]
+
+/-- Concatenated literals are audited as the concatenated path. -/
+theorem runPy_concat_read (cwd : NormPath) (a b : String) :
+    runPy cwd ⟨[.expr (.pathRead (.binop (.litStr a) (.litStr b)))]⟩
+      = some [.read (joinPath cwd (a ++ b))] := by
+  simp [runPy, execStmts, evalExpr, concatStr]
+
 /-- A successful audit of a Python run: if the executable check passes and
 the concrete run produces `τ`, every event of `τ` satisfies the policy. -/
 theorem analyzePy_safe (cwd : NormPath) (p : PyAst) (P : Policy) (τ : List OsEvent)
