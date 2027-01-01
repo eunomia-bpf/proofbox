@@ -36,6 +36,11 @@ def auditedTheorems : List Name :=
   , `Verish.Py.analyzePy_stuck_rejected
   , `Verish.Py.analyzePy_secret_flow
   , `Verish.Py.analyzePy_secret_net
+  , `Verish.checkPolicy_reads
+  , `Verish.checkPolicy_writes
+  , `Verish.checkPolicy_deletes
+  , `Verish.checkPolicy_net
+  , `Verish.checkPolicy_execs
   , `Verish.checkPolicy_secret_flow
   , `Verish.checkPolicy_secret_net
   , `Verish.OS.native_execution_sound
