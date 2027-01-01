@@ -23,6 +23,63 @@ fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "cp -rv a b",
+            "cp",
+            json!([{"lit": "-rv"}, {"lit": "a"}, {"lit": "b"}]),
+        ),
+        (
+            "cp -t dest a",
+            "cp",
+            json!([{"lit": "-t"}, {"lit": "dest"}, {"lit": "a"}]),
+        ),
+        (
+            "mv -v a b",
+            "mv",
+            json!([{"lit": "-v"}, {"lit": "a"}, {"lit": "b"}]),
+        ),
+        ("rm -rf dir", "rm", json!([{"lit": "-rf"}, {"lit": "dir"}])),
+        (
+            "mkdir -p a/b",
+            "mkdir",
+            json!([{"lit": "-p"}, {"lit": "a/b"}]),
+        ),
+        (
+            "mkdir -m 755 d",
+            "mkdir",
+            json!([{"lit": "-m"}, {"lit": "755"}, {"lit": "d"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    for code in ["cp $src b", "mv a $dst", "rm $file", "mkdir $dir"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn copy_move_remove_and_mkdir_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["cp a b", "mv a b", "rm file", "mkdir d"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn cd_has_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;

@@ -65,6 +65,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("wget", ["http://h", "-q"]), ("wget", ["http://h/f"]),
     ("curl", ["localhost:8080/x"]), ("curl", ["-L", "http://h/f"]), ("curl", ["-sSL", "http://h/f"]),
     ("sort", ["data", "-o"]), ("sed", ["-i", "s/a/b/", "data"]),
+    ("cp", ["-t", "dest", "a", "b"]), ("cp", ["-t"]), ("cp", ["a"]),
+    ("cp", ["a", "b", "c"]), ("cp", ["-t", "-x", "a"]),
+    ("cp", ["--", "-a", "b"]), ("cp", ["--target-directory=dest", "a"]),
+    ("mv", ["-t", "dest"]), ("rm", []), ("rm", ["-f"]),
+    ("rm", ["--", "-file"]), ("mkdir", ["-m"]), ("mkdir", ["-m", "755"]),
+    ("mkdir", ["--", "-d"]), ("mkdir", ["-z", "d"]),
     ("sed", ["--in-place", "s/a/b/", "data"]), ("sed", ["-i.bak", "s/a/b/", "data"]),
     ("sed", ["-f", "script", "data"]), ("sed", ["-fscript", "data"]),
     ("sed", ["-e"]), ("sed", ["-es/a/b/", "data"]), ("sed", ["-n", "-ep", "data"]),
@@ -91,8 +97,25 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("curl", ["http://h/f"]), ("curl", ["-sS", "http://h/f"]),
     ("curl", ["-s", "-S", "https://h/f"]), ("curl", ["--", "http://h/f"]),
     ("cut", ["-d:", "-f1", "data"]),
-    ("cut", ["-d", " ", "-f2-", "data"]), ("ls", ["-la"]), ("cat", ["-n", "-", "data"])].all
+    ("cut", ["-d", " ", "-f2-", "data"]), ("ls", ["-la"]), ("cat", ["-n", "-", "data"]),
+    ("cp", ["-rv", "a", "b"]), ("cp", ["-t", "dest", "a"]),
+    ("cp", ["-t", "dest", "a", "-v"]), ("cp", ["--", "a", "b"]),
+    ("mv", ["-v", "a", "b"]), ("mv", ["-t", "dest", "a"]),
+    ("rm", ["-rf", "dir"]), ("rm", ["--", "file"]), ("rm", ["-f", "a", "b"]),
+    ("mkdir", ["-p", "a/b"]), ("mkdir", ["-m", "755", "d"]),
+    ("mkdir", ["-m755", "d"])].all
   fun (cmd, args) => toolOptionsOk cmd args
+
+-- `cp`/`mv` with `-t` read the one source and write the target directory;
+-- `mkdir -m` reads no mode file.
+#guard [(["-t", "dest", "a"], [OsEvent.read ["w", "a"], OsEvent.write ["w", "dest"],
+      OsEvent.flow ["w", "a"] ["w", "dest"]]),
+    (["-rv", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.write ["w", "b"],
+      OsEvent.flow ["w", "a"] ["w", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "cp" args) == reprStr evs
+#guard [(["-m", "755", "d"], [OsEvent.write ["w", "d"]]),
+    (["-p", "a/b"], [OsEvent.write ["w", "a", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "mkdir" args) == reprStr evs
 
 -- `sed` scripts that touch only the input and the output, and scripts that
 -- name a file, run a program or hide a second command.
