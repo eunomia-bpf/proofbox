@@ -98,6 +98,11 @@ fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
         "[ -f a x",
         "[ -f a ] extra",
         "test $file -f",
+        "test -f [s]ecret",
+        "cat [s]ecret",
+        "cat a[0]",
+        "cat [!x]",
+        "echo !x",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

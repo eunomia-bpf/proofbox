@@ -42,7 +42,8 @@ The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 string, integer and `-t` primaries, which report no file reads. Logical
 operators and parentheses pass through; dangling primaries, unknown primaries,
 non-numeric `-t` operands and `[` without a closing `]` stay opaque. Neither
-form has a native execution plan.
+form has a native execution plan. Unquoted `[`, `]` and `!` are accepted only as
+whole words, because the shell expands a pattern such as `[s]ecret`.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
