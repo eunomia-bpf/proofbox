@@ -449,6 +449,8 @@ fn git_history_queries_preserve_literals() -> Result<()> {
         "git grep -n 'fn ' -- ../src",
         "git grep -n 'fn ' src/*.rs",
         "git describe --dirty HEAD extra",
+        "git describe --dirty HEAD",
+        "git describe HEAD -- src",
         "git show HEAD extra",
         "git show HEAD:src/*.rs",
         "git show --stat HEAD extra",

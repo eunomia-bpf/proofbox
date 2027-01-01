@@ -81,6 +81,18 @@ def awkFiles (args : List String) : List String :=
 def hostOf (u : String) : String :=
   (u.splitOn "://").drop 1 |>.headD u |>.splitOn "/" |>.headD u
 
+/-- Working-tree paths read by `git grep`. Only a leading `--cached` keeps it
+in `.git`. A revision does too, but without `--` it looks like a path, so this
+is an over-approximation. Paths after `--` limit the search. Without them, or
+when one is a pattern or has `:` magic, every file below the working directory
+may be read. -/
+def gitGrepPaths (args : List String) : List String :=
+  if (args.takeWhile fun a => a.startsWith "-" && a != "-e" && a != "--").contains "--cached" then []
+  else
+    let paths := (args.dropWhile (· != "--")).drop 1
+    if paths.isEmpty || paths.any (fun p => p.toList.any (":*?[\\".toList.contains ·)) then ["."]
+    else paths
+
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
@@ -166,6 +178,11 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
         | _ => [OsEvent.read gitDir, OsEvent.write gitDir]
       else if sub == "push" then
         [OsEvent.read gitDir, OsEvent.net "git"]
+      else if sub == "grep" then
+        OsEvent.read gitDir :: (gitGrepPaths rest).map (fun a => OsEvent.read (joinPath cwd a))
+      else if sub == "describe" && rest.any (·.startsWith "--dirty") then
+        -- `--dirty` compares tracked files and refreshes the index.
+        [OsEvent.read gitDir, OsEvent.write gitDir, OsEvent.read cwd]
       else
         [OsEvent.read gitDir]
   | "curl" | "wget" =>

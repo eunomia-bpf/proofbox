@@ -100,4 +100,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard !toolOptionsOk "sed" ["-e", "p", "-e", "w out", "data"]
 #guard !toolOptionsOk "sed" ["-n"]
 
+-- `git grep` reads the working tree unless it searches the index.
+#guard [(["-n", "a"], ["."]), (["a", "secret"], ["."]), (["-e", "--cached"], ["."]),
+    (["a", "--cached"], ["."]), (["a", "--", "src", "*.rs"], ["."]), (["a", "--", ":/"], ["."]),
+    (["a", "--", "src", "data"], ["src", "data"]), (["-n", "--cached", "a", "--", "src"], [])].all
+  fun (args, paths) => gitGrepPaths args == paths
+#guard [(["grep", "a", "--", "data"], [OsEvent.read ["w", ".git"], .read ["w", "data"]]),
+    (["describe", "--always", "--dirty"], [.read ["w", ".git"], .write ["w", ".git"], .read ["w"]]),
+    (["describe", "--always"], [.read ["w", ".git"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
+
 end Verish.Sh

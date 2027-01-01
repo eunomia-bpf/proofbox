@@ -154,24 +154,19 @@ fn grep(args: &[&str]) -> bool {
     paths.is_empty() || paths.iter().all(|path| name(path))
 }
 
-// `git describe` names only revisions and reports the nearest tag.
-// `--tags`/`--long`/`--always`/`--dirty` do not widen the read set.
+// `git describe` reports the nearest tag. Git rejects a revision together
+// with `--dirty`, and has no path filter.
 fn describe(args: &[&str]) -> bool {
-    let mut rest = args;
-    while rest.first().is_some_and(|v| {
+    let options = args.iter().take_while(|v| v.starts_with("--")).count();
+    let (options, rest) = args.split_at(options);
+    options.iter().all(|v| {
         matches!(
             *v,
             "--tags" | "--long" | "--always" | "--dirty" | "--abbrev=0"
         )
-    }) {
-        rest = &rest[1..];
-    }
-    match rest {
+    }) && match rest {
         [] => true,
-        [rev] => revision(rev),
-        [rev, "--", paths @ ..] => {
-            revision(rev) && !paths.is_empty() && paths.iter().all(|path| name(path))
-        }
+        [rev] => revision(rev) && !options.contains(&"--dirty"),
         _ => false,
     }
 }
