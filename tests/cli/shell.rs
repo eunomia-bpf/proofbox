@@ -594,6 +594,51 @@ fn json_tool_preserves_the_file_read_and_shell_output() -> Result<()> {
 }
 
 #[test]
+fn bare_python_script_reads_only_the_script_path() -> Result<()> {
+    let f = Fixture::new()?;
+    // `python3` and `python` with one literal script file keep the
+    // argument in the IR and carry no embedded Python tree: the
+    // checker records one read of the script path.
+    for code in [
+        "python3 tools/report.py",
+        "python tools/report.py",
+        "python3 report.py > out/log",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert!(tree.get("embedded_py").is_none(), "{code}");
+    }
+    assert_eq!(
+        f.ast("sh", "python3 tools/report.py")?["args"],
+        json!([{"lit": "tools/report.py"}])
+    );
+    assert_eq!(
+        f.ast("sh", "python3 report.py > out/log")?["redirects"],
+        json!([{"kind": "out", "target": {"lit": "out/log"}}])
+    );
+    // Options, extra operands, `--`, absolute paths, escaping
+    // components, dynamic words and a missing script stay opaque.
+    for code in [
+        "python3 --version",
+        "python3 -u tools/report.py",
+        "python3 tools/report.py data",
+        "python3 -- tools/report.py",
+        "python3 /tools/report.py",
+        "python3 ../report.py",
+        "python3 dir/../report.py",
+        "python3 dir//report.py",
+        "python3 $script",
+        "python3",
+        "python3 ''",
+        "python3 tools/report.py arg1",
+        "python3 --input tools/report.py",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn json_tool_requires_one_literal_input_and_no_options() -> Result<()> {
     let f = Fixture::new()?;
     for args in [

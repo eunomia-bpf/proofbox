@@ -1084,6 +1084,22 @@ theorem cmdEvents_awk_option_after_program :
     cmdEvents ["w"] "awk" ["{print $1}", "-F,", "data"] = none := by
   simp [cmdEvents, awkOptionsOk, awkBodyOk, toolOptionsOk]
 
+-- A bare `python3`/`python` script file reads exactly the script path;
+-- the contents are never modeled, so options, extra operands and
+-- dash-leading names are refused.
+theorem cmdEvents_python_script_reads_script :
+    cmdEvents ["w"] "python3" ["tools/report.py"] =
+      some [OsEvent.read (joinPath ["w"] "tools/report.py")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+theorem cmdEvents_python_script_option :
+    cmdEvents ["w"] "python3" ["--version"] = none := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+theorem cmdEvents_python_script_two_operands :
+    cmdEvents ["w"] "python" ["tools/report.py", "data"] = none := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
