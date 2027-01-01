@@ -92,17 +92,27 @@ path, even when a checker approves the request.
   an optional count and format. Use `--follow --` with one literal path
   to track a file across renames.
 
-  Diff summaries accept two revision names or a three-dot range, with
-  optional path filters after `--`. This includes `--name-status`, `--check`
-  and `--dirstat=files,0`. The staged form accepts `git diff --cached --name-only` and
-  optional path filters. The parser checks syntax only. It does not resolve
+  Diff summaries accept two revision names or a two- or three-dot range, a
+  single revision compared with the working tree, or no revision for the
+  working tree against the index, with optional path filters after `--`.
+  This includes `--name-status`, `--check` and `--dirstat=files,0`. The
+  staged form accepts `git diff --cached` with any summary mode and optional
+  path filters. The parser checks syntax only. It does not resolve
   revisions, inspect Git configuration or authorize a host Git process.
-  It also accepts `git --version` and the metadata queries below.
+  Revisions may carry `~N` and `^` ancestry suffixes (`HEAD~1`, `HEAD^2`);
+  a leading `~` stays refused, as the shell expands it. A bare `git log`
+  revision must be `HEAD`, an ancestry form of it, or a hex hash, so a
+  plain word is never mistaken for a branch name. It also accepts
+  `git --version`, `git show --name-only` / `--name-status` with a
+  revision, and the metadata queries below.
 
   ```sh
   git rev-list --count HEAD
   git rev-list --count main..HEAD
   git rev-parse --short HEAD
+  git rev-parse --abbrev-ref HEAD
+  git rev-parse --git-dir
+  git rev-parse --show-prefix
   git ls-tree -r -l HEAD
   git ls-tree -r --name-only HEAD -- src
   git ls-files -s

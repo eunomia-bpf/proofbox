@@ -61,7 +61,13 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 }
                 lit.push(escaped);
             }
-            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-".contains(c) => {
+            // `~` and `^` are literal mid-word: a bare `~` would be a
+            // home-directory expansion, but `HEAD~1` and `v1^` name a
+            // revision, not a path. A leading `~` stays refused below.
+            (None, '~' | '^') if lit.is_empty() && parts.is_empty() => {
+                bail!("unsupported shell metacharacter")
+            }
+            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
             _ => lit.push(c),

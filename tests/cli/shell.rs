@@ -381,6 +381,7 @@ fn git_history_reports_keep_filters_ranges_and_output() -> Result<()> {
         "diff --name-status d02beb2 HEAD",
         "diff --check origin/main...HEAD -- src",
         "diff --dirstat=files,0 d02beb2 HEAD",
+        "diff --dirstat=files,0 main..HEAD",
     ] {
         assert_eq!(
             f.ast("sh", &format!("git {args}"))?["op"],
@@ -395,10 +396,81 @@ fn git_history_reports_keep_filters_ranges_and_output() -> Result<()> {
         "log --follow -- a b",
         "log --follow -- ../a",
         "log --follow -- $file",
-        "diff --check",
-        "diff --name-status HEAD",
-        "diff --dirstat=files,0 main..HEAD",
         "diff --dirstat=unknown main HEAD",
+        "diff --stat -U3 HEAD",
+        "diff --stat HEAD -- 'src/*.rs'",
+    ] {
+        let code = format!("git {args} | wc -l > out/report");
+        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn git_plain_report_forms_preserve_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    // The checker reports every `git` form as a `.git` read, so these
+    // report forms need only literal revisions and path filters here.
+    for args in [
+        "diff --stat",
+        "diff --stat HEAD",
+        "diff --stat HEAD~1 HEAD",
+        "diff --stat HEAD -- src",
+        "diff --check",
+        "diff --check HEAD",
+        "diff --numstat",
+        "diff --numstat HEAD",
+        "diff --shortstat",
+        "diff --name-status",
+        "diff --cached --stat",
+        "diff --cached",
+        "diff --cached --stat -- src",
+        "diff HEAD",
+        "diff HEAD -- src",
+        "diff HEAD~1",
+        "diff main..HEAD -- src",
+        "diff HEAD~1^ HEAD",
+        "log --oneline -3",
+        "log --oneline -3 HEAD",
+        "log --format=%h",
+        "log --format=%h -3",
+        "log --stat",
+        "log --oneline --stat",
+        "log HEAD~2",
+        "log -1 HEAD~2",
+        "show --name-only HEAD",
+        "show --name-status HEAD",
+        "show --name-only HEAD~1",
+        "show HEAD~1",
+        "rev-parse --abbrev-ref HEAD",
+        "rev-parse --git-dir",
+        "rev-parse --show-prefix",
+    ] {
+        assert_eq!(
+            f.ast("sh", &format!("git {args}"))?["op"],
+            "simple",
+            "{args}"
+        );
+    }
+    for args in [
+        "diff --stat -U3 HEAD",
+        "diff --stat HEAD -- ../x",
+        "diff --stat HEAD -- 'src/*.rs'",
+        "diff --cached HEAD",
+        "log --stat --name-only",
+        "log -1 HEAD HEAD",
+        "log --format=%x",
+        "log --merges --no-merges",
+        "log --merges --merges",
+        "log HEAD~",
+        "log HEAD~x",
+        "show --name-only",
+        "show --name-status",
+        "show --name-only HEAD extra",
+        "rev-parse --abbrev-ref",
+        "rev-parse --abbrev-ref main",
+        "rev-parse --git-dir extra",
+        "diff --stat HEAD~1 HEAD~",
     ] {
         let code = format!("git {args} | wc -l > out/report");
         assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");

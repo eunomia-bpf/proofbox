@@ -164,6 +164,23 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["describe", "--always"], [OsEvent.read ["w", ".git"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
 
+-- Every `git` report form the frontend admits reads only `.git` (the
+-- `--dirty` describe form above is the one working-tree exception).
+-- Summary diffs, log walks and show dumps differ only in their report.
+#guard [(["diff", "--stat"], [OsEvent.read ["w", ".git"]]),
+    (["diff", "--stat", "HEAD~1", "HEAD"], [OsEvent.read ["w", ".git"]]),
+    (["diff", "--cached", "--stat"], [OsEvent.read ["w", ".git"]]),
+    (["diff", "HEAD", "--", "src"], [OsEvent.read ["w", ".git"]]),
+    (["log", "--oneline", "-3"], [OsEvent.read ["w", ".git"]]),
+    (["log", "--format=%h", "-3"], [OsEvent.read ["w", ".git"]]),
+    (["log", "--stat"], [OsEvent.read ["w", ".git"]]),
+    (["log", "HEAD~2"], [OsEvent.read ["w", ".git"]]),
+    (["show", "--name-only", "HEAD"], [OsEvent.read ["w", ".git"]]),
+    (["rev-parse", "--abbrev-ref", "HEAD"], [OsEvent.read ["w", ".git"]]),
+    (["rev-parse", "--git-dir"], [OsEvent.read ["w", ".git"]]),
+    (["rev-parse", "--show-prefix"], [OsEvent.read ["w", ".git"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
+
 -- `test` / `[` file primaries report reads of their operands, in order;
 -- string, integer and `-t` primaries report none.  Negation, parentheses
 -- and `-a` / `-o` joins pass through.
