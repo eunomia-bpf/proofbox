@@ -166,47 +166,23 @@ def parsePyAst (j : Json) : Option Py.PyAst :=
 partial def parseShAst (j : Json) : Option Sh.ShAst :=
   match J.str? j "op" with
   | some "simple" =>
-    match J.field? j "cmd" >>= parseWord with
-    | none => none
-    | some cmd =>
-      let args := match J.field? j "args" with
-        | some (.arr as) => match as.toList.mapM parseWord with
-          | some ws => ws
-          | none => []
-        | _ => []
-      let redirs := match J.field? j "redirects" with
-        | some (.arr rs) => rs.toList.filterMap fun r =>
-          match J.field? r "target" >>= parseWord with
-          | some t => some { kind := parseRedirKind (J.str? r "kind" |>.getD "out"), target := t }
-          | none => none
-        | _ => []
-      let envs := match J.field? j "env_assigns" with
-        | some (.arr es) => es.toList.filterMap fun e =>
-          match e with
-          | .arr a =>
-            match a.toList with
-            | [nameJ, wordJ] =>
-              match nameJ.getStr?.toOption, parseWord wordJ with
-              | some nm, some w => some (nm, w)
-              | _, _ => none
-            | _ => none
-          | _ => none
-        | _ => []
-      let emb := J.field? j "embedded_py" >>= parsePyAst
-      some (.simple cmd args redirs envs emb)
+    -- A word that does not parse rejects the program. Dropping it would
+    -- also drop the effects it names.
+    match J.field? j "cmd" >>= parseWord, list j "args" parseWord,
+      list j "redirects" parseRedir, list j "env_assigns" parseAssign with
+    | some cmd, some args, some redirs, some envs =>
+      some (.simple cmd args redirs envs (J.field? j "embedded_py" >>= parsePyAst))
+    | _, _, _, _ => none
   | some "pipe" => bin j (fun l r => .pipe l r)
   | some "neg" => (J.field? j "child" >>= parseShAst).map .neg
+  | some "subshell" => (J.field? j "child" >>= parseShAst).map .subshell
   | some "seq" => bin j (fun l r => .seq l r)
   | some "and" => bin j (fun l r => .and l r)
   | some "or" => bin j (fun l r => .or l r)
   | some "for_in" =>
-    match J.str? j "var", J.field? j "body" >>= parseShAst with
-    | some v, some b =>
-      let items := match J.field? j "items" with
-        | some (.arr is) => (is.toList.mapM parseWord).getD []
-        | _ => []
-      some (.forIn v items b)
-    | _, _ => none
+    match J.str? j "var", list j "items" parseWord, J.field? j "body" >>= parseShAst with
+    | some v, some items, some b => some (.forIn v items b)
+    | _, _, _ => none
   | some "if_else" =>
     match J.field? j "cond" >>= parseShAst, J.field? j "then_branch" >>= parseShAst,
       J.field? j "else_branch" >>= parseShAst with
@@ -215,6 +191,20 @@ partial def parseShAst (j : Json) : Option Sh.ShAst :=
   | some "opaque" => some (.opaque "opaque")
   | _ => none
 where
+  list {α : Type} (j : Json) (key : String) (f : Json → Option α) : Option (List α) :=
+    match J.field? j key with
+    | none => some []
+    | some (.arr xs) => xs.toList.mapM f
+    | some _ => none
+  parseRedir (r : Json) : Option Sh.Redir :=
+    (J.field? r "target" >>= parseWord).map fun t =>
+      { kind := parseRedirKind (J.str? r "kind" |>.getD "out"), target := t }
+  parseAssign : Json → Option (String × Sh.Word)
+    | .arr #[name, word] =>
+      match name.getStr?.toOption, parseWord word with
+      | some n, some w => some (n, w)
+      | _, _ => none
+    | _ => none
   bin (j : Json) (f : Sh.ShAst → Sh.ShAst → Sh.ShAst) : Option Sh.ShAst :=
     match J.field? j "left" >>= parseShAst, J.field? j "right" >>= parseShAst with
     | some l, some r => some (f l r)

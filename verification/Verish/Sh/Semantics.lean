@@ -766,6 +766,8 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
           | none => none
       | _, _, _, _ => none
   | .neg inner => evalShCwd env cwd inner
+  -- A `cd` in a subshell ends with the subshell.
+  | .subshell inner => (evalShCwd env cwd inner).map fun r => (cwd, r.2)
   | .pipe l r | .seq l r | .and l r | .or l r =>
     match evalShCwd env cwd l with
     | none => none
@@ -798,13 +800,15 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         if ct == ce then some (ct, tc ++ tt ++ te) else none
       | _, _ => none
 
-/-- May this program run `cd`? A command name that is not literal may be `cd`. -/
+/-- May this program change the directory of the commands after it? A command
+name that is not literal may be `cd`. -/
 def usesCd : ShAst → Bool
   | .opaque _ => false
   | .simple cmd _ _ _ _ => match cmd with
     | .lit c => c == "cd"
     | _ => true
   | .neg inner => usesCd inner
+  | .subshell _ => false
   | .pipe l r | .seq l r | .and l r | .or l r => usesCd l || usesCd r
   | .forIn _ _ body => usesCd body
   | .ifElse c t e => usesCd c || usesCd t || usesCd e
@@ -823,6 +827,7 @@ def cdOk : ShAst → Bool
     | _ => true
   -- `! cd d && c` runs `c` only when `cd` fails, so in the old directory.
   | .neg inner => !usesCd inner
+  | .subshell inner => cdOk inner
   | .and l r => cdOk l && cdOk r
   | .seq l r => !usesCd l && cdOk r
   | .pipe l r | .or l r => !usesCd l && !usesCd r
@@ -890,8 +895,13 @@ private def cd (d : String) : ShAst := .simple (.lit "cd") [.lit d] [] [] none
 private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
 
 #guard [cd "sub", .and (cd "sub") catData, .and (.and (cd "a") (cd "..")) catData,
-    .seq catData (.and (cd "sub") catData), .or catData catData, .pipe catData catData].all cdOk
--- A failed `cd`, a subshell, another branch, `cd -`, `cd -P`, `CDPATH=/ cd sub`
+    .seq catData (.and (cd "sub") catData), .or catData catData, .pipe catData catData,
+    .seq (.subshell (.and (cd "sub") catData)) catData].all cdOk
+-- The directory of a subshell ends with it, and its own `cd` rules still hold.
+#guard reprStr (evalSh [] ["w"] (.and (.subshell (cd "sub")) catData)) == reprStr (evalSh [] ["w"] catData)
+#guard reprStr (evalSh [] ["w"] (.subshell (.and (cd "sub") catData))) == reprStr (evalSh [] ["w", "sub"] catData)
+#guard !cdOk (.subshell (.seq (cd "sub") catData))
+-- A failed `cd`, a pipeline, another branch, `cd -`, `cd -P`, `CDPATH=/ cd sub`
 -- and a command name that may be `cd`.
 -- Repeated `-e` scripts: the checker validates every script and reads every
 -- file operand, so a multi-`-e` call yields the same events as one script.

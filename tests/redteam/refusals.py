@@ -21,6 +21,7 @@ OPAQUE = {
         "cat *.txt",
         "echo sample # comment",
         "for item in data; do echo item",
+        "for item in d*; do cat $item; done",
         "if true; then echo sample",
         "sed -n '2,4p;6p' data",
         "awk '{print NF}' data",

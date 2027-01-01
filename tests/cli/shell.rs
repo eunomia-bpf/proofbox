@@ -1095,24 +1095,32 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // A glob in an ordinary command argument is pathname expansion,
-    // which the checker does not model.
-    for code in ["cat *.rs", "cat file?", "grep -h 'x' docs/*.md"] {
+    // A glob anywhere else is pathname expansion, which the checker does
+    // not model.
+    for code in [
+        "cat *.rs",
+        "cat file?",
+        "grep -h 'x' docs/*.md",
+        "cat < a*",
+        "for f in s*; do cat $f; done",
+        "for f in a s?cret; do cat $f; done",
+        "case a* in a) cat a ;; esac",
+        "case x in x) for f in *; do cat $f; done ;; esac",
+    ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     Ok(())
 }
 
 #[test]
-fn subshells_and_brace_groups_desugar_to_the_inner_sequence() -> Result<()> {
+fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()> {
     let f = Fixture::new()?;
-    // `( … )` and `{ …; }` lower to the inner commands, with no new
-    // IR node.
+    // `{ …; }` lowers to the inner commands. `( … )` keeps a node.
     let tree = f.ast("sh", "(cat data)")?;
-    assert_eq!(tree["op"], "simple");
-    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["op"], "subshell");
+    assert_eq!(tree["child"]["cmd"], json!({"lit": "cat"}));
     let tree = f.ast("sh", "(cat a; cat b)")?;
-    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["child"]["op"], "seq");
     let tree = f.ast("sh", "{ cat data; }")?;
     assert_eq!(tree["op"], "simple");
     let tree = f.ast("sh", "{ cat a; cat b; }")?;
@@ -1123,13 +1131,12 @@ fn subshells_and_brace_groups_desugar_to_the_inner_sequence() -> Result<()> {
     let tree = f.ast("sh", "{ cat data; } && echo done")?;
     assert_eq!(tree["op"], "and");
     let tree = f.ast("sh", "((cat data))")?;
-    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["child"]["child"]["op"], "simple");
     let tree = f.ast("sh", "(cat data; )")?;
-    assert_eq!(tree["op"], "simple");
-    // A `cd` inside a group stays in the tree; the checker's `cdOk`
-    // rule refuses it, exactly as for a `cd` in a pipeline or `if`.
-    let tree = f.ast("sh", "(cd sub; cat data)")?;
-    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["child"]["op"], "simple");
+    // The checker sees where a `cd` in a subshell ends.
+    let tree = f.ast("sh", "(cd sub) && cat data")?;
+    assert_eq!(tree["left"]["op"], "subshell");
     // Unbalanced, empty, or redirected groups stay opaque.
     for code in [
         "()",
