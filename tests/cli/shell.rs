@@ -459,6 +459,43 @@ fn line_metrics_require_complete_operands() -> Result<()> {
 }
 
 #[test]
+fn jq_reads_literal_files_and_refuses_named_files() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast(
+        "sh",
+        "jq -r '.reasons' benchmarks/measurements/2026-12-31.json >> out/reasons.jsonl",
+    )?;
+    assert_eq!(
+        tree,
+        json!({
+            "op": "simple", "cmd": {"lit": "jq"},
+            "args": [{"lit": "-r"}, {"lit": ".reasons"},
+                {"lit": "benchmarks/measurements/2026-12-31.json"}],
+            "redirects": [{"kind": "append", "target": {"lit": "out/reasons.jsonl"}}],
+            "env_assigns": []
+        })
+    );
+    for code in [
+        "jq --arg k v '.a' data",
+        "jq --argjson k '1' '.a' data",
+        "jq --slurpfile data extra '.a' data",
+        "jq --rawfile text data '.a' data",
+        "jq --from-file filter.jq data",
+        "jq -f filter.jq data",
+        "jq -L lib '.a' data",
+        "jq -n '.a' data",
+        "jq '.a'",
+        "jq '.a' -",
+        "jq --unknown '.a' data",
+        "jq -z '.a' data",
+        "jq '.a' $file",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_require_one_complete_program() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
