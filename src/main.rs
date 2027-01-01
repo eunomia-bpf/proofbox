@@ -1,6 +1,7 @@
 mod bridge;
 mod frontend;
 mod sys {
+    pub mod env_audit;
     pub mod exec;
 }
 
@@ -96,11 +97,12 @@ impl ContextData {
             cwd: &self.cwd,
             policy: &self.policy,
             program,
+            env_snapshot: None,
         }
     }
 
-    fn check(&self, program: &Program) -> Report {
-        bridge::check(&self.checker, &self.request(program))
+    fn check(&self, request: &Request<'_>) -> Report {
+        bridge::check(&self.checker, request)
             .unwrap_or_else(|err| Report::opaque(format!("{err:#}")))
     }
 
@@ -113,7 +115,7 @@ impl ContextData {
                 bridge::check(&self.checker, &self.request(&program))
                     .with_context(|| format!("checker error at record {}", index + 1))?
             } else {
-                self.check(&program)
+                self.check(&self.request(&program))
             };
             println!("{}", serde_json::to_string(&report)?);
             if report.verdict != Verdict::Proved {
@@ -144,7 +146,7 @@ fn main() -> Result<ExitCode> {
                 println!("{}", serde_json::to_string(&ctx.request(&program))?);
                 return Ok(ExitCode::SUCCESS);
             }
-            let report = ctx.check(&program);
+            let report = ctx.check(&ctx.request(&program));
             println!("{}", serde_json::to_string(&report)?);
             Ok(if report.verdict == Verdict::Proved {
                 ExitCode::SUCCESS
@@ -154,13 +156,22 @@ fn main() -> Result<ExitCode> {
         }
         Action::Run(input) => {
             let program = input.parse()?;
-            let report = ctx.check(&program);
+            if let Some(reason) = program.rejection() {
+                bail!("run rejected: {reason}");
+            }
+            let plan = sys::exec::Pipeline::build(&program)?;
+            let snapshot = plan.snapshot(&ctx.cwd, &ctx.policy)?;
+            let request = Request {
+                env_snapshot: Some(&snapshot),
+                ..ctx.request(&program)
+            };
+            let report = ctx.check(&request);
             ensure!(
                 report.verdict == Verdict::Proved,
                 "run rejected: {}",
                 report.reason
             );
-            let status = sys::exec::run(&program, &ctx.policy, &ctx.cwd)?;
+            let status = plan.run(&ctx.policy, &ctx.cwd, &snapshot)?;
             Ok(ExitCode::from(
                 status
                     .code()

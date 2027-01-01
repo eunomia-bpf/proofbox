@@ -130,7 +130,7 @@ def replay(cli, checker, live, evidence):
 def refusals(cli, checker, evidence):
     if not shutil.which("strace", path=ENV["PATH"]):
         return {"unavailable": "strace missing"}
-    probe = subprocess.run(["strace", "-qq", "-o", "/dev/null", "--", "/usr/bin/true"],
+    probe = subprocess.run(["strace", "-qq", "-o", "/dev/null", "--", "true"],
                            env=ENV, capture_output=True, timeout=10)
     if probe.returncode:
         return {"unavailable": probe.stderr.decode().strip() or "strace control failed"}
@@ -147,7 +147,10 @@ def refusals(cli, checker, evidence):
 
 
 def measure(cli, checker, live, repetitions):
-    echo = ["/usr/bin/echo", "ready"]
+    executable = shutil.which("echo", path=ENV["PATH"])
+    if not executable:
+        raise RuntimeError("echo missing from benchmark PATH")
+    echo = [executable, "ready"]
     run = [cli, "run", "--policy", POLICIES / "readonly.yaml", "--checker", checker,
            "-c", "echo ready"]
     commands = {

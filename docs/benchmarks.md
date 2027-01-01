@@ -190,8 +190,8 @@ then stop before native execution even with a positive test response.
 Without a checker the positive tracing control launches echo directly.
 With a checker, `verish run` must successfully launch echo under the same
 policy. Six additional file and pipeline cases then test refusal before
-workload execution. The observer also checks for an empty environment
-on child execs. Without working strace, process observations are unavailable.
+workload execution. The observer checks the inherited environment variable count
+on each exec. The CLI tests compare selected values. Without working strace, process observations are unavailable.
 
 `cargo test --test cli observed_refusals -- --nocapture` exercises all 40
 cases using a temporary protocol fixture on hosts with strace. That
@@ -206,10 +206,11 @@ receive the same minimal environment, null stdin and captured output.
 Successful executions must print `ready` and a newline. The invocations are
 
 ```sh
-/usr/bin/echo ready
+echo_path=$(type -P echo)
+"$echo_path" ready
 target/release/verish run --policy benchmarks/policies/readonly.yaml --checker "$checker" -c 'echo ready'
-bwrap --ro-bind / / --unshare-net -- /usr/bin/echo ready
-strace -f -qq -o /dev/null -- /usr/bin/echo ready
+bwrap --ro-bind / / --unshare-net -- "$echo_path" ready
+strace -f -qq -o /dev/null -- "$echo_path" ready
 ```
 
 Order rotates each round. Discard five warmups per command and take

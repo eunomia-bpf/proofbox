@@ -1,3 +1,4 @@
+pub mod native;
 pub mod policy;
 pub mod py_parse;
 mod sh_lex;

@@ -1,8 +1,10 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, process::Command};
 use tempfile::{TempDir, tempdir};
 
+#[path = "cli/environment.rs"]
+mod environment;
 #[path = "cli/python.rs"]
 mod python;
 #[path = "cli/shell.rs"]
@@ -44,26 +46,36 @@ impl Fixture {
     // Test-only protocol peer. It exercises the process boundary without
     // attributing any result to a proof.
     fn peer(&self, response: &str, exit: i32) -> Result<()> {
+        self.peer_with(response, exit, "")
+    }
+
+    fn peer_with(&self, response: &str, exit: i32, inspect: &str) -> Result<()> {
         let source = self.0.path().join("peer.py");
+        let python = std::env::split_paths(&std::env::var_os("PATH").context("PATH")?)
+            .map(|dir| dir.join("python3"))
+            .find(|path| path.is_file())
+            .context("python3 missing")?
+            .canonicalize()?;
         fs::write(
             &source,
             format!(
-                r#"#!/usr/bin/python3 -IS
+                r#"#!{} -IS
 import json, os, sys
 request = json.load(sys.stdin)
 assert request["version"] == 1
 assert request["cwd"] == os.getcwd()
 assert request["policy"]["read_allow"] == [os.getcwd()]
-assert "TEST_INHERITED" not in os.environ
+{inspect}
 print({response:?})
 sys.exit({exit})
-"#
+"#,
+                python.display()
             ),
         )?;
         // Only the installer opens the executable for writing. Parallel
         // tests can otherwise inherit a writable descriptor during fork,
         // causing the next exec to fail with ETXTBSY.
-        let status = Command::new("/usr/bin/install")
+        let status = Command::new("install")
             .args(["-m", "700"])
             .arg(source)
             .arg(self.0.path().join("verish-check"))
@@ -196,8 +208,6 @@ fn native_pipeline_and_python() -> Result<()> {
     fs::write(f.0.path().join("data"), "green\nblue\ngreen\n")?;
     let output = f
         .cli()
-        .env("TEST_INHERITED", "present")
-        .env("PATH", "/missing")
         .args(["run", "-c", "cat data | grep green | wc -l > out/count"])
         .output()?;
     ensure!(output.status.success(), "{:?}", output);

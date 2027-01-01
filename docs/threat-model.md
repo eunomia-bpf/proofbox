@@ -11,7 +11,7 @@ running a workload with the caller's permissions.
 | Absent, failed or incompatible checker | Reject the request. |
 | A checked program has no native implementation | Reject the whole plan before starting its first stage. |
 | Changes to a pathname between checking and opening | Resolve within the working directory using constrained opens, then pass descriptors. |
-| Inherited process configuration | Clear child environments, use fixed paths and reconstruct Python calls from literals. |
+| Inherited process configuration | Check startup inputs before native execution, recheck the resolved tools and pass through the caller’s environment. |
 
 ## Residual risks
 

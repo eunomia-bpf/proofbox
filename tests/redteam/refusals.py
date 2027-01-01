@@ -58,6 +58,8 @@ GUARDED = [
     "echo replacement >> data",
     "echo replacement > out/link",
     "cat private > out/log",
+]
+INVALID_PLANS = [
     "cat data > out/one > out/two",
     "echo sample > out/log | wc",
 ]
@@ -95,16 +97,19 @@ def observe(root, evidence, cli, checker):
         # Only allow the exact exec sequence for this case. Unexpected or
         # incomplete records invalidate the measurement.
         invoked = []
+        environment_size = f"/* {len(os.environ)} vars */"
         for line in lines:
             if "execve(" in line:
-                if invoked and "/* 0 vars */" not in line:
-                    raise RuntimeError(f"expected empty child environment in {log}")
+                if environment_size not in line:
+                    raise RuntimeError(f"unexpected environment size in {log}")
                 invoked.append(line.split('"')[1])
             elif "execveat(" in line or "resumed>" in line:
                 raise RuntimeError(f"unexpected process trace in {log}")
         return result, invoked
 
-    echo = "/usr/bin/echo"
+    echo = shutil.which("echo")
+    if not echo:
+        raise RuntimeError("echo missing from PATH")
     live = checker.is_file()
     control = [*common, "run", "-c", "echo ready"] if live else [echo, "ready"]
     expected = [str(cli), str(checker), echo] if live else [echo]
@@ -114,7 +119,7 @@ def observe(root, evidence, cli, checker):
 
     cases = [(kind, code, True) for kind, rows in OPAQUE.items() for code in rows]
     if live:
-        cases.extend(("sh", code, False) for code in GUARDED)
+        cases.extend(("sh", code, False) for code in GUARDED + INVALID_PLANS)
     results = []
     for i, (kind, code, frontend) in enumerate(cases):
         args = ["--lang", kind, "-c", code]
@@ -151,13 +156,16 @@ def observe(root, evidence, cli, checker):
                 "Error: native file access to secret denied",
                 "Error: unsupported redirection", "Error: assignment or non-final output",
             ))
-        expected = [str(cli)] if frontend else [str(cli), str(checker)]
+        # Invalid pipeline shapes stop before snapshot collection.
+        invalid_plan = code in INVALID_PLANS
+        expected = [str(cli)] if frontend or invalid_plan else [str(cli), str(checker)]
         changed = snapshot(root) != before
         passed = (result.returncode == 1 and refused and not result.stdout
                   and invoked == expected and not changed)
         results.append(dict(kind=kind, source=code, passed=passed, error=stderr,
                             invoked=invoked, changed=changed))
-    return dict(control="verish run" if live else "direct echo", guarded=len(GUARDED) if live else 0,
+    return dict(control="verish run" if live else "direct echo",
+                guarded=len(GUARDED) + len(INVALID_PLANS) if live else 0,
                 passed=sum(r["passed"] for r in results), total=len(results), cases=results)
 
 

@@ -29,6 +29,26 @@ The example below is a request for `echo ready`.
 `c_tool` form. The CLI emits the first two. The tables describe the wire
 vocabulary. Some forms are reserved for extensions.
 
+## Native startup
+
+For `run` the request also carries `env_snapshot`, decoded by
+[`parseSnapshot`](../verification/Verish/Audit/CLI.lean). It contains
+ordered `path.entries`, distinct `tools` with absolute paths and SHA-256
+digests, `loader`, `interp`, repository-local `git` settings, watched
+`symlinks`, `home_ok`, `unique_tools` and the `no_toctou` host assumption.
+The [environment precondition](../verification/Verish/OS/EnvModel.lean)
+returns an opaque decision on failure. The request contains selected
+startup inputs and can be sensitive.
+
+An empty component of `PATH` denotes the working directory, including
+when `PATH` is the empty string. The snapshot records its absolute path
+and applies the same directory checks as for other entries. Children
+inherit the original string. An unset `PATH` stops native execution.
+
+`check`, `check --emit-ir` and `replay` describe static analysis and omit
+the snapshot. Their reports cannot authorize a subsequent launch. Each
+`run` requires a fresh decision.
+
 ## Shell
 
 A word has one key, `lit` for literal text, `var` for a name, `concat` for
