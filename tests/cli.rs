@@ -424,6 +424,17 @@ fn git_history_queries_preserve_literals() -> Result<()> {
         "git grep -e 'derive(' -- src",
         "git grep -n HEAD -- src",
         "git grep -n 'fn ' -- src/main.rs",
+        // Report-only flags (combined and long) and regex patterns
+        // do not change the paths the checker reads.
+        "git grep -h '^fn ' -- tests",
+        "git grep -nh 'use .*::' -- src",
+        "git grep -nF 'x+' -- data",
+        "git grep --no-filename 'x+' -- data",
+        "git grep --quiet -i 'pattern' -- src",
+        "git grep -q 'fn '",
+        "git grep -e '-leading' -- src",
+        // A wildcard in the pattern is a regex, not a pathspec.
+        "git grep -n '*.rs'",
         "git show HEAD",
         "git show -s HEAD",
         "git show HEAD:Cargo.toml",
@@ -455,12 +466,15 @@ fn git_history_queries_preserve_literals() -> Result<()> {
         // stay opaque: a glob or positional path would change the
         // read set, `--no-index` escapes the repository, and extra
         // operands are not described by the model.
-        "git grep -n '*.rs'",
         "git grep --no-index 'fn ' src",
         "git grep -n",
         "git grep -e",
         "git grep -n 'fn ' -- ../src",
         "git grep -n 'fn ' src/*.rs",
+        "git grep -z 'fn ' -- src",
+        "git grep -n -e",
+        "git grep --no-index -n 'fn '",
+        "git grep -n 'fn ' -- 'src/*.rs'",
         "git describe --dirty HEAD extra",
         "git describe --dirty HEAD",
         "git describe HEAD -- src",
