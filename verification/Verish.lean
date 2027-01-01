@@ -16,6 +16,7 @@ import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
 import Verish.OS.Witness
+import Verish.OS.ClosedPipeline
 
 /-!
 # Verish verified core
@@ -79,6 +80,10 @@ def auditedTheorems : List Name :=
   , `Verish.checkPolicy_secret_flow
   , `Verish.checkPolicy_secret_net
   , `Verish.OS.native_execution_sound
+  , `Verish.Sh.evalWord_closed
+  , `Verish.Sh.evalShCwd_closed
+  , `Verish.OS.closed_evalOS
+  , `Verish.OS.closed_pipeline_sound
   , `Verish.OS.native_py_sound
   , `Verish.OS.capture_captures
   , `Verish.OS.precond_hooks
