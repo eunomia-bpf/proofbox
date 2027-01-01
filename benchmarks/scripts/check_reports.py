@@ -311,15 +311,29 @@ def check_copies(cli, checker, root):
     print("Copies and moves report every changed path")
 
 
-def check_sources(cli, checker, root, rules, cases):
+def check_joins(cli, checker, root):
+    """Python joins are judged by the path that Python opens."""
+    # `os.path.join("", "secret")` is the relative `secret`, not `/secret`.
+    join = "import os; print(open(os.path.join({})).read())".format
+    path = "from pathlib import Path; print(open({}).read())".format
+    check_sources(cli, checker, root, 'read_allow: [pub, "/secret"]\n', {
+        "PROVED": [join("'pub', 'f'"), join("'pub/', 'a', 'f'"), path("Path('pub') / 'f'")],
+        "VIOLATION": [join("'pub', '../secret'"), join("'/etc', 'f'")],
+        "OPAQUE": [join("'', 'secret'"), join("'pub', '', 'f'"), join("'pub', '/secret'"),
+                   path("Path('') / 'secret'")],
+    }, ["--lang", "py"])
+    print("Path joins with an empty part are opaque")
+
+
+def check_sources(cli, checker, root, rules, cases, options=()):
     root.mkdir()
     policy = root / "policy.yaml"
     policy.write_text(rules)
     for verdict, sources in cases.items():
         for source in sources:
             result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
-                                     "-c", source], cwd=root, text=True, capture_output=True,
-                                    timeout=15)
+                                     *options, "-c", source], cwd=root, text=True,
+                                    capture_output=True, timeout=15)
             observed = json.loads(result.stdout)["verdict"]
             if observed != verdict:
                 raise ValueError(f"unexpected verdict {observed} for {source!r}")
@@ -440,5 +454,6 @@ if __name__ == "__main__":
     check_find(cli, checker, evidence / "find")
     check_directories(cli, checker, evidence / "directories")
     check_copies(cli, checker, evidence / "copies")
+    check_joins(cli, checker, evidence / "joins")
     if args.check_execution:
         check_execution(cli, checker, evidence)
