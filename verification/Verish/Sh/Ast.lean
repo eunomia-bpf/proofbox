@@ -33,6 +33,7 @@ structure Redir where
 inductive ShAst : Type where
   | simple : Word → List Word → List Redir → List (String × Word) → Option Verish.Py.PyAst → ShAst
   | pipe : ShAst → ShAst → ShAst
+  | neg : ShAst → ShAst
   | seq : ShAst → ShAst → ShAst
   | and : ShAst → ShAst → ShAst
   | or : ShAst → ShAst → ShAst

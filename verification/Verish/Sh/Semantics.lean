@@ -684,6 +684,7 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
             | none => none
           | none => none
       | _, _, _, _ => none
+  | .neg inner => evalShCwd env cwd inner
   | .pipe l r | .seq l r | .and l r | .or l r =>
     match evalShCwd env cwd l with
     | none => none
@@ -722,6 +723,7 @@ def usesCd : ShAst → Bool
   | .simple cmd _ _ _ _ => match cmd with
     | .lit c => c == "cd"
     | _ => true
+  | .neg inner => usesCd inner
   | .pipe l r | .seq l r | .and l r | .or l r => usesCd l || usesCd r
   | .forIn _ _ body => usesCd body
   | .ifElse c t e => usesCd c || usesCd t || usesCd e
@@ -738,6 +740,7 @@ def cdOk : ShAst → Bool
       | .lit d => !d.startsWith "-"
       | _ => false)
     | _ => true
+  | .neg inner => cdOk inner
   | .and l r => cdOk l && cdOk r
   | .seq l r => !usesCd l && cdOk r
   | .pipe l r | .or l r => !usesCd l && !usesCd r

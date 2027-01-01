@@ -1,6 +1,44 @@
 use super::{Fixture, Result, fs, json, report};
 
 #[test]
+fn negation_preserves_the_pipeline_and_refuses_bare_and_argument_forms() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "! grep -q needle data")?;
+    assert_eq!(tree["op"], "neg");
+    assert_eq!(tree["child"]["op"], "simple");
+    assert_eq!(tree["child"]["cmd"], json!({"lit": "grep"}));
+    assert_eq!(
+        tree["child"]["args"],
+        json!([{"lit": "-q"}, {"lit": "needle"}, {"lit": "data"}])
+    );
+    // Negation binds to the whole pipeline that follows it.
+    let tree = f.ast("sh", "! cat data | grep needle")?;
+    assert_eq!(tree["op"], "neg");
+    assert_eq!(tree["child"]["op"], "pipe");
+    // Repeated negation nests; `!!` alone is one word, not negation.
+    let tree = f.ast("sh", "! ! cat data")?;
+    assert_eq!(tree["op"], "neg");
+    assert_eq!(tree["child"]["op"], "neg");
+    assert_eq!(tree["child"]["child"]["cmd"], json!({"lit": "cat"}));
+    // Negation still composes with &&, and a negated cd threads the
+    // directory into the right-hand command.
+    let tree = f.ast("sh", "! cd sub && cat data")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["left"]["op"], "neg");
+    assert_eq!(tree["left"]["child"]["cmd"], json!({"lit": "cd"}));
+    for code in [
+        "!",
+        "!; cat data",
+        "echo !x",
+        "cat [!x]",
+        "!! cat data",
+        "! $cmd data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+#[test]
 fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast("sh", "cd sub; cat data")?;

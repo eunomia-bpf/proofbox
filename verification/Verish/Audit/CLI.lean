@@ -195,6 +195,7 @@ partial def parseShAst (j : Json) : Option Sh.ShAst :=
       let emb := J.field? j "embedded_py" >>= parsePyAst
       some (.simple cmd args redirs envs emb)
   | some "pipe" => bin j (fun l r => .pipe l r)
+  | some "neg" => (J.field? j "child" >>= parseShAst).map .neg
   | some "seq" => bin j (fun l r => .seq l r)
   | some "and" => bin j (fun l r => .and l r)
   | some "or" => bin j (fun l r => .or l r)

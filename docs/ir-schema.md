@@ -74,6 +74,7 @@ with target `1`. A command takes at most one stderr redirection.
 | --- | --- |
 | `simple` | `cmd` word, `args` words, `redirects` list, `env_assigns` list of `[name,word]` pairs, optional `embedded_py` Python tree |
 | `pipe`, `seq`, `and`, `or` | `left` and `right` shell trees |
+| `neg` | `child` shell tree, the negated pipeline |
 | `for_in` | `var` name, `items` words, `body` shell tree |
 | `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
 | `opaque` | `reason` text |
