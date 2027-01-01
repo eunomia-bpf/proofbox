@@ -195,19 +195,41 @@ impl Parser {
             return Ok(Sh::ForIn { var, items, body });
         }
         if self.keyword("if") {
-            let cond = Box::new(self.sequence(&["then"])?);
-            ensure!(self.keyword("then"), "expected then");
-            self.take(";");
-            let then_branch = Box::new(self.sequence(&["else"])?);
-            ensure!(self.keyword("else"), "expected else");
-            self.take(";");
-            let else_branch = Box::new(self.sequence(&["fi"])?);
-            ensure!(self.keyword("fi"), "expected fi");
-            return Ok(Sh::IfElse {
-                cond,
-                then_branch,
-                else_branch,
-            });
+            // `elif` and an omitted `else` desugar to nested `ifElse`
+            // nodes; an omitted `else` becomes the inert `true` command,
+            // whose checker events are empty, so the trace is unchanged.
+            // Only the outermost call consumes the closing `fi`; a
+            // nested `elif` leaves it for the caller.
+            fn parse_if(parser: &mut Parser, outermost: bool) -> Result<Sh> {
+                let cond = Box::new(parser.sequence(&["then"])?);
+                ensure!(parser.keyword("then"), "expected then");
+                parser.take(";");
+                let then_branch = Box::new(parser.sequence(&["else", "elif", "fi"])?);
+                parser.take(";");
+                let else_branch = if parser.keyword("else") {
+                    parser.take(";");
+                    Box::new(parser.sequence(&["fi"])?)
+                } else if parser.keyword("elif") {
+                    Box::new(parse_if(parser, false)?)
+                } else {
+                    Box::new(Sh::Simple {
+                        cmd: Word::Lit("true".to_owned()),
+                        args: Vec::new(),
+                        redirects: Vec::new(),
+                        env_assigns: Vec::new(),
+                        embedded_py: None,
+                    })
+                };
+                if outermost {
+                    ensure!(parser.keyword("fi"), "expected fi");
+                }
+                Ok(Sh::IfElse {
+                    cond,
+                    then_branch,
+                    else_branch,
+                })
+            }
+            return parse_if(self, true);
         }
 
         let mut env_assigns = Vec::new();

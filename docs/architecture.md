@@ -27,7 +27,9 @@ the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
 and double quotes, simple escapes, named variables, concatenation, literal
 assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
-`if …; then …; else …; fi`. Variables remain symbolic. There is no runtime
+`if …; then …; else …; fi`, including `if` without `else` (lowered to an
+inert `true` else branch) and `elif` chains (nested `ifElse` nodes).
+Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the

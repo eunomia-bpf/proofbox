@@ -76,6 +76,63 @@ theorem ifElse_secret_condition_rejected (P : Policy) {a : NormPath}
       hcp (analyzeSh_ifElse_cond_eventMem ok hc ht he hcd hm) hs
     exact Bool.noConfusion (deny.symm.trans allow)
 
+/-- An omitted `else` lowers to the inert `true` command.  Its event
+list is empty, so the `if` trace is the condition trace followed by
+the then-branch trace, with no else contribution. -/
+theorem evalSh_ifElse_true_else
+    (ok : cdOk (.ifElse cond t (.simple (.lit "true") [] [] [] none)) = true)
+    (hc : evalShCwd env cwd cond = some (cc, tc))
+    (ht : evalShCwd env cc t = some (ct, tt))
+    (hcd : (ct == cc) = true) :
+    evalSh env cwd (.ifElse cond t (.simple (.lit "true") [] [] [] none))
+      = some (tc ++ tt) := by
+  have htrue : evalShCwd env cc (.simple (.lit "true") [] [] [] none)
+      = some (cc, []) := by
+    simp [evalShCwd, simpleEvents, cmdEvents, cmdEventsList, cmdSpecOk,
+      toolOptionsOk, embeddedEvents, evalWord]
+  simp [evalSh, evalShCwd, ok, hc, ht, htrue, hcd]
+
+/-- An `elif` chain lowers to an `ifElse` whose else branch is the
+nested `ifElse`.  The outer condition and then-branch traces stay in
+front, and the nested condition runs in the same directory as the
+outer condition's result. -/
+theorem evalSh_ifElse_elif
+    (ok : cdOk (.ifElse cond t (.ifElse cond' t' e')) = true)
+    (hc : evalShCwd env cwd cond = some (cc, tc))
+    (ht : evalShCwd env cc t = some (ct, tt))
+    (hn : evalShCwd env cc (.ifElse cond' t' e') = some (ce, tn))
+    (hcd : (ct == ce) = true) :
+    evalSh env cwd (.ifElse cond t (.ifElse cond' t' e'))
+      = some (tc ++ tt ++ tn) := by
+  simp [evalSh, evalShCwd, ok, hc, ht, hn, hcd]
+
+-- An `if` without `else` lowers to `true` as the else branch: a secret
+-- read in the condition is still recorded, and the trace has no
+-- else-branch events.  An `elif` chain nests the second condition
+-- under the first's else branch.
+#guard reprStr (evalSh [] ["work"] (.ifElse
+    (.simple (.lit "cat") [.lit "data"] [] [] none)
+    (.simple (.lit "echo") [.lit "yes"] [] [] none)
+    (.simple (.lit "true") [] [] [] none)))
+  == reprStr (some [OsEvent.read ["work", "data"],
+    OsEvent.flow ["work", "data"] stdoutPath])
+#guard reprStr (evalSh [] ["work"] (.ifElse
+    (.simple (.lit "cat") [.lit "data"] [] [] none)
+    (.simple (.lit "echo") [.lit "yes"] [] [] none)
+    (.ifElse (.simple (.lit "cat") [.lit "other"] [] [] none)
+      (.simple (.lit "echo") [.lit "second"] [] [] none)
+      (.simple (.lit "true") [] [] [] none))))
+  == reprStr (some [OsEvent.read ["work", "data"],
+    OsEvent.flow ["work", "data"] stdoutPath,
+    OsEvent.read ["work", "other"],
+    OsEvent.flow ["work", "other"] stdoutPath])
+#guard cdOk (.ifElse (.simple (.lit "echo") [.lit "x"] [] [] none)
+    (.simple (.lit "true") [] [] [] none)
+    (.simple (.lit "true") [] [] [] none)) = true
+#guard !cdOk (.ifElse (.simple (.lit "cd") [.lit "sub"] [] [] none)
+    (.simple (.lit "true") [] [] [] none)
+    (.simple (.lit "true") [] [] [] none))
+
 -- The literal form checked by the CLI: `cat` a secret file in the
 -- condition, benign branches. The condition read and stdout flow are in
 -- the summary, so a policy that denies secret output rejects the program.
