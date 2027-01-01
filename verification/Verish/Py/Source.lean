@@ -181,6 +181,7 @@ def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
     else expr Γ n e
   | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
     match text meth, args with
+    | "readline", [] => (target Γ n false recv).map fun p => .pathRead (.litStr p)
     | "write", [d] =>
       match recv with
       | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>
@@ -234,13 +235,17 @@ def imports (fromPathlib : Bool) : Scope → List Ast → Option (Scope × List 
     let (Γ, ss) ← imports fromPathlib Γ rest
     return (Γ, s :: ss)
 
-/-- Lower an assignment `x = v`. -/
+/-- Lower an assignment `x = v`.  A file handle is bound like a `Path`
+value, so `f = open('a')` then `f.read()` lowers through the same
+`target` gate as a `with` handle.  Binding an `open` with a non-constant
+path still rejects through `openCall`. -/
 def assign (Γ : Scope) (n : Nat) (x : String) (v : Ast) : Option (Scope × List PyStmt) :=
-  match constStr Γ n v, constPath Γ n v with
-  | some s, _ => (bind Γ x (.lit s)).map (·, [.assign x (.litStr s)])
-  | none, some p => (bind Γ x (.path p)).map (·, [])
-  | none, none =>
-    match expr Γ n v, bind Γ x .data with
+  match openCall Γ n v, constStr Γ n v, constPath Γ n v with
+  | some (p, m), _, _ => (bind Γ x (.file p m)).map (·, [.expr (.open (.litStr p) m)])
+  | none, some s, _ => (bind Γ x (.lit s)).map (·, [.assign x (.litStr s)])
+  | none, none, some p => (bind Γ x (.path p)).map (·, [])
+  | none, none, none =>
+    match (expr Γ n v).or (effect Γ n v), bind Γ x .data with
     | some e, some Γ => some (Γ, [.assign x e])
     | _, _ => none
 

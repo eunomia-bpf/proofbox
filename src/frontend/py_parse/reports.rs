@@ -130,7 +130,7 @@ pub(super) fn text_fields(dict: &ast::ExprDict) -> Result<Value> {
 
 // The only use of the handle must be the operation on the opened file.
 // A literal path and a named or literal payload have no nested effects.
-pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
+pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result<Value> {
     let ([item], [ast::Stmt::Expr(body)]) = (block.items.as_slice(), block.body.as_slice()) else {
         bail!("expected one file and one operation")
     };
@@ -141,7 +141,7 @@ pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
     };
     let handle = name(target)?;
     ensure!(name(&file.func)? == "open", "expected a direct file open");
-    let Value::Open { path, mode } = super::function(file)? else {
+    let Value::Open { path, mode } = super::function(bindings, file)? else {
         bail!("expected a direct file open")
     };
     ensure!(
@@ -166,17 +166,17 @@ pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
     ensure!(matches!(mode.as_str(), "w" | "a"), "expected a text output");
     Ok(Value::PathWrite {
         path,
-        val: Box::new(written_value(handle, call)?),
+        val: Box::new(written_value(bindings, handle, call)?),
     })
 }
 
-fn written_value(handle: &str, call: &ast::ExprCall) -> Result<Value> {
+fn written_value(bindings: &Bindings, handle: &str, call: &ast::ExprCall) -> Result<Value> {
     let Expr::Attribute(attr) = call.func.as_ref() else {
         bail!("expected a file write")
     };
     match (attr.attr.as_str(), call.args.as_slice()) {
         ("write", [text]) if name(&attr.value)? == handle && call.keywords.is_empty() => {
-            let text = value(text)?;
+            let text = value(bindings, text)?;
             ensure!(
                 matches!(&text, Value::LitStr { .. })
                     || matches!(&text, Value::Var { name } if name != handle),

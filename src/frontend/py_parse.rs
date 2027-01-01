@@ -25,7 +25,7 @@ pub enum Statement {
     Opaque { line: usize, reason: String },
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(tag = "e", rename_all = "snake_case")]
 pub enum Value {
     LitStr { v: String },
@@ -126,8 +126,9 @@ pub fn parse(source: &str) -> Python {
         }
     };
     let mut stmts = Vec::new();
+    let mut bindings: Bindings = Vec::new();
     for (i, stmt) in suite.iter().enumerate() {
-        match statement(stmt, i + 1 == suite.len()) {
+        match statement(&mut bindings, stmt, i + 1 == suite.len()) {
             Ok(s) => stmts.push(s),
             Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
         }
@@ -193,24 +194,24 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     Ok(id)
 }
 
-fn statement(stmt: &Stmt, last: bool) -> Result<Statement> {
+fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Statement> {
     match stmt {
         // A with target remains bound after the block. Elide that binding
         // only when there are no later statements that could observe it.
         Stmt::With(block) if last => Ok(Statement::Expr {
-            expr: reports::file_context(block)?,
+            expr: reports::file_context(bindings, block)?,
         }),
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
             };
-            Ok(Statement::Assign {
-                var: name(target)?.to_owned(),
-                expr: value(&s.value)?,
-            })
+            let var = name(target)?.to_owned();
+            let expr = value(bindings, &s.value)?;
+            record(bindings, &var, &s.value, &expr);
+            Ok(Statement::Assign { var, expr })
         }
         Stmt::Expr(s) => Ok(Statement::Expr {
-            expr: value(&s.value)?,
+            expr: value(bindings, &s.value)?,
         }),
         Stmt::Import(s) => {
             let [alias] = s.names.as_slice() else {
@@ -340,6 +341,10 @@ fn function(call: &ast::ExprCall) -> Result<Value> {
     }
     match (name(&call.func)?, args, keywords) {
         ("Counter", [input], []) => reports::counter(input),
+        // A `Path` construction in value position lowers to its single
+        // argument, so `p = Path('a')` can be recorded as a bound path
+        // value and later `p.read_text()` reaches the checker.
+        ("Path", [path], []) => value(bindings, path),
         // Interpreter version metadata is independent of workspace inputs.
         // Keep this exception local to print, outside general attribute lookup.
         ("print", [Expr::Attribute(attr)], [])
@@ -551,6 +556,16 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
         }
         (_, _, []) => (),
         _ => bail!("unsupported Python keyword"),
+    }
+    // A bound name can be a file handle (`f = open(...)`, then `f.read()`)
+    // or a `Path` value (`p = Path('d') / 'f'`, then `p.read_text()`).
+    // The binding carries the lowered path and mode, so the same
+    // read/write/delete decisions as a direct call are emitted. A bound
+    // value that does not fit the method stays opaque.
+    if let Expr::Name(recv) = attr.value.as_ref()
+        && let Some(binding) = lookup(bindings, &recv.id)
+    {
+        return bound_method(bindings, binding, method, args, keywords);
     }
     if method == "keys" && args.is_empty() {
         let mapping = value(&attr.value)?;
