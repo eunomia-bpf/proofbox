@@ -1,6 +1,6 @@
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::{
-    Mode, Parse, Tok,
+    Mode, Parse,
     ast::{self, Constant, Expr, Ranged, Stmt},
     lexer,
 };
@@ -104,11 +104,6 @@ pub fn parse(source: &str) -> Python {
     for token in lexer::lex(source, Mode::Module) {
         if tokens.len() >= 256 {
             return Python::opaque(1, "Python source too complex");
-        }
-        if let Ok((Tok::String { kind, .. }, span)) = &token
-            && kind.is_any_fstring()
-        {
-            return Python::opaque(line(span.start().to_usize()), "formatted string");
         }
         tokens.push(token);
     }
@@ -277,6 +272,20 @@ fn value(expr: &Expr) -> Result<Value> {
         // parts only when every one is determined, and rejects a part
         // that is absolute or undetermined, so chained joins stay sound.
         Expr::BinOp(b) if b.op == ast::Operator::Div => join_parts(&b.left, &b.right),
+        // An f-string with no format spec lowers to a `call_pure` over its
+        // parts, exactly as the Lean frontend lowers `JoinedStr`. A
+        // `FormattedValue` keeps only its value when it has no format
+        // spec; the `!s`/`!r`/`!a` conversions are plain stringification,
+        // which the semantics does not model. Only the parts carry reads
+        // and taint; the literal pieces have none.
+        Expr::JoinedStr(joined) => Ok(Value::CallPure {
+            args: joined
+                .values
+                .iter()
+                .map(value)
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        Expr::FormattedValue(fv) if fv.format_spec.is_none() => Ok(value(&fv.value)?),
         // Check the numerator before lowering erases the method name.
         Expr::BinOp(b)
             if b.op == ast::Operator::FloorDiv
