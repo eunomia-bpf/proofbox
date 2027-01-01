@@ -127,15 +127,16 @@ no proof percentage. An explicit invalid checker path is an error.
 
 ## Checked decisions
 
-With the built `proofbox-check`, the [results page](results.md) reports the
+The [December 2026 results](results.md) record the
 actual decisions for all 3,132 input-policy pairs. Under both policies
 that allow workspace writes, **861 of 1,044** inputs were proved (82.47%);
 the remaining 183 were refused by the frontend. Under `readonly`, the
 same 861 programs reached the checker, 259 were reported as violations
 ("write outside policy") and 602 were proved (57.66%). Proof
 coverage is limited to the analyzer's supported shell and Python subset;
-the top opaque reason is still an unsupported command, followed by Git
-subcommands and flags.
+the top opaque reason was an unsupported command, followed by Git
+subcommands and flags. The [January replay](../benchmarks/results/)
+records a change in the decisions for Git commands when `.git` is secret.
 
 ## Checker controls
 

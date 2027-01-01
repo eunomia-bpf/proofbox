@@ -30,6 +30,7 @@ jobs:
       - name: Build proofs and checker
         if: hashFiles('verification/lean-toolchain') != ''
         run: python3 tests/checks/check_proofs.py verification
+      - run: python3 verification/check_py_source.py
       - run: make -C tools/c-filter test verify
       - name: Check reports and native execution through the Rust CLI
         if: hashFiles('verification/lean-toolchain') != ''

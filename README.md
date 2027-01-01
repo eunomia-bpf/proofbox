@@ -47,9 +47,9 @@ anything beyond this example.
 ## Evidence
 
 The [repository benchmark](docs/benchmarks.md) covers 1,044 inputs under
-three policies. In the [December 2026 results](docs/results.md), the
-checker proved 861 inputs under each write-enabled policy and 602 under
-the read-only policy. These are static replay decisions. The separate
+three policies. The [January 2027 replay](benchmarks/results/) proved
+861 inputs under `workspace-write`, 768 under `no-net-no-secrets` and
+602 under `readonly`. These are static replay decisions. The separate
 native controls exercise selected commands and refusals. Neither result
 measures execution coverage for the [H2 2026 corpus](benchmarks/traces/2026h2/).
 

@@ -16,8 +16,7 @@ and executable decoder in `verification/` before relying on that claim.
   establish for the entry points used by the executable?
 
 Build the package and checker using the [reproduction steps](reproducibility.md).
-The proof build also links the previous checker name to the same executable
-for the Python source comparison. The Rust protocol tests use a fixture to exercise input, responses and process
+The Rust protocol tests use a fixture to exercise input, responses and process
 handling. They establish no Lean theorem. A checkout without the proof
 package supports IR inspection, and `run` still requires the trusted binary.
 
@@ -57,7 +56,7 @@ the lowering is proved equal to CPython, and imports are assumed to reach the
 standard library, as under `python3 -I`. `Py/SourceTests.lean` checks accepted
 and rejected programs during the build. To compare reported file effects with
 those observed by a CPython audit hook, run
-`python3 verification/check_py_source.py` after building `verish-check`.
+`python3 verification/check_py_source.py` after building `proofbox-check`.
 
 ## External tools and project C code
 
