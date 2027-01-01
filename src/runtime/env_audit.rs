@@ -281,7 +281,8 @@ fn interpreter(python: Option<&Path>) -> Result<Value> {
     }
     // Native Python uses -I -S, without site initialization or .pth processing.
     Ok(json!({
-        "bash_env": variable("BASH_ENV")?, "en": variable("ENV")?, "bash_funcs": functions,
+        "bash_env": variable("BASH_ENV")?, "en": variable("ENV")?,
+        "ifs": variable("IFS")?, "bash_funcs": functions,
         "python_path": list("PYTHONPATH")?, "python_exe": python,
         "python_writes_sys_path": false, "python_pth": [], "site_customize": null,
         "pyvenv_modified": unsafe_config,

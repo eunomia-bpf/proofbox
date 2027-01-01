@@ -131,6 +131,21 @@ end Verish.OS
 
 namespace Verish.OS
 
+/-- A passing precondition leaves `IFS` unset or at the shell default. -/
+theorem precond_ifs (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
+    ifsOk s.interp.ifs = true := by
+  cases h0 : ifsOk s.interp.ifs with
+  | true => rfl
+  | false => simp [checkEnvPrecondition, h0] at h
+
+/-- Parity for `IFS`: a faithful, passing snapshot means the world's own
+`IFS` is unset or the default, so the collector and the model agree on
+the one splitting value the shell semantics does not model. -/
+theorem captured_ifsOk (s : LiveEnvSnapshot) (w : World) (hcap : Captures s w)
+    (henv : checkEnvPrecondition s = true) : ifsOk (w.getenv "IFS") = true := by
+  rw [← hcap.ifs]
+  exact precond_ifs s henv
+
 /-- A passing precondition gives the no-TOCTOU fact. -/
 theorem precond_toctou (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
     s.noToctou = true := by

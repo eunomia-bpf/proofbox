@@ -44,10 +44,21 @@ structure LoaderEnv where
   output : List String := []
   deriving Repr, Inhabited
 
+/-- The shell default `IFS`: space, tab, newline. -/
+def defaultIFS : String := " \t\n"
+
+/-- `IFS` is accepted only when unset or equal to the shell default. -/
+def ifsOk (v : Option String) : Bool := v.isNone || v == some defaultIFS
+
 /-- Interpreter startup hooks (Bash and Python). -/
 structure InterpStartup where
   bashEnv : Option String := none
   en : Option String := none
+  /-- Inherited `IFS`, reported exactly as the host set it (`none` when
+  unset). Only the shell default — unset, or space-tab-newline — is
+  accepted: a different value changes word splitting for every
+  unquoted expansion, so the audit fails closed rather than guessing. -/
+  ifs : Option String := none
   bashFuncs : List String := []
   pythonPath : List String := []
   pythonExe : String := ""
@@ -148,6 +159,7 @@ def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
   s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
   s.loader.output.isEmpty &&
   s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.bashFuncs.isEmpty &&
+  ifsOk s.interp.ifs &&
   s.interp.pythonPath.isEmpty && !s.interp.pythonWritesSysPath &&
   s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
   !s.interp.pyvenvModified &&
@@ -168,6 +180,18 @@ theorem checkEnv_false_of_output (s : LiveEnvSnapshot)
 theorem checkEnv_false_of_pythonpath (s : LiveEnvSnapshot)
     (h : s.interp.pythonPath = ["/tmp"]) : checkEnvPrecondition s = false := by
   simp [checkEnvPrecondition, h]
+
+/-- A non-default `IFS` fails the precondition: it changes word splitting
+for unquoted expansions and is not modeled by the shell semantics. -/
+theorem checkEnv_false_of_ifs (s : LiveEnvSnapshot)
+    (h : s.interp.ifs = some ":") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, ifsOk, defaultIFS, h]
+
+/-- The default `IFS` (space, tab, newline) passes its conjunct: the
+precondition must not reject the value the shell itself starts with. -/
+theorem checkEnv_ifs_default_conjunct (s : LiveEnvSnapshot)
+    (h : s.interp.ifs = some " \t\n") : ifsOk s.interp.ifs = true := by
+  rw [h]; simp [ifsOk, defaultIFS]
 
 /-- A Git filter fails the precondition. -/
 theorem checkEnv_false_of_gitfilter (s : LiveEnvSnapshot)
@@ -217,6 +241,7 @@ theorem checkEnv_eq_watchlist (s : LiveEnvSnapshot) :
         s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
         s.loader.output.isEmpty &&
         s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.bashFuncs.isEmpty &&
+        ifsOk s.interp.ifs &&
         s.interp.pythonPath.isEmpty && !s.interp.pythonWritesSysPath &&
         s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
         !s.interp.pyvenvModified &&

@@ -39,8 +39,11 @@ digests, `loader`, `interp`, repository-local `git` settings, watched
 The [environment precondition](../verification/Verish/OS/EnvModel.lean)
 returns an opaque decision on failure. `loader.output` lists which of
 `LD_DEBUG`, `LD_DEBUG_OUTPUT`, `LD_PROFILE` and `LD_PROFILE_OUTPUT` are set,
-by name only. Any entry fails the precondition. The request contains selected
-startup inputs and can be sensitive.
+by name only. Any entry fails the precondition. `interp.ifs` reports
+`IFS` exactly as inherited (`null` when unset); only an unset value or the
+shell default (`space-tab-newline`) passes the precondition, because a
+different value changes word splitting for unquoted expansions. The
+request contains selected startup inputs and can be sensitive.
 
 An empty component of `PATH` denotes the working directory, including
 when `PATH` is the empty string. The snapshot records its absolute path

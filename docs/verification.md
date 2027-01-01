@@ -48,11 +48,21 @@ establishes `Ready`, and every prefix of an accepted run is then safe.
 `OS/Witness.lean` pairs a rejected dirty world with an accepted clean one for
 `LD_PRELOAD`, `BASH_ENV`, `PYTHONPATH` and Git hooks.
 
-The theorems assume snapshot fidelity. The native collector fills
-`git.hooks` with executable client hooks in the order of `gitHookNames`.
-The checker reads an absent list as empty, so callers must supply the field
-even when no hooks are active. Other startup mechanisms, `PATH` resolution
-and the behavior of injected code remain outside these theorems.
+The theorems assume snapshot fidelity. `Captures` states that fidelity for
+every snapshot field the collector derives from the process environment
+(the loader lists, `TZDIR`, `HOSTALIASES`, `BASH_ENV`, `ENV`, `IFS`,
+exported `BASH_FUNC_*` names and `PYTHONPATH`) plus the Git hook fields.
+`IFS` is reported verbatim and accepted only when unset or equal to the
+shell default (`space-tab-newline`); a different value changes word
+splitting for unquoted expansions, which the shell semantics does not
+model, so it fails closed. The native collector fills `git.hooks` with
+executable client hooks in the order of `gitHookNames`. The checker reads
+an absent list as empty, so callers must supply the field even when no
+hooks are active. Fields from filesystem state the `World` model does not
+describe (`PATH` entries, resolved tools, symlinks, Git config other than
+the hook fields, Python installation state) are not covered by `Captures`.
+Other startup mechanisms, `PATH` resolution and the behavior of injected
+code remain outside these theorems.
 
 ## Python source input
 

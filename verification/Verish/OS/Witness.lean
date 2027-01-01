@@ -51,7 +51,7 @@ theorem witnessBase_clean :
   have hdup : ["echo"].eraseDups.length = 1 := by simp [List.eraseDups_cons]
   have hc : capture witnessBase cleanWorld = witnessBase := by rfl
   rw [hc]
-  simp [checkEnvPrecondition, witnessBase, watchlistOk, toolOk, hdup]
+  simp [checkEnvPrecondition, witnessBase, watchlistOk, toolOk, ifsOk, hdup]
 
 /-- The dirty side of a paired witness. -/
 def DirtyWitness (w : World) (prog : Program) (P : Policy) : Prop :=

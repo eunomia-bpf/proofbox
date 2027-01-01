@@ -43,6 +43,23 @@ def fields (p : Char → Bool) (s : String) : List String :=
 def preloadEntries (v : Option String) : List String :=
   (fields (fun c => c == ':' || c == ' ') (v.getD "")).filter (· != "")
 
+/-- `LD_AUDIT` / `LD_LIBRARY_PATH` / `LD_RUN_PATH` / `GCONV_PATH` /
+`LOCPATH` entries: the collector splits these on `:` and keeps empty
+fields, exactly as `str::split(':')` does. -/
+def colonEntries (v : Option String) : List String :=
+  match v with
+  | none => []
+  | some s => if s = "" then [] else fields (· == ':') s
+
+/-- Names of the loader `output` variables that are set in `envp`. -/
+def loaderOutputNames (envp : List (String × String)) : List String :=
+  ["LD_DEBUG", "LD_DEBUG_OUTPUT", "LD_PROFILE", "LD_PROFILE_OUTPUT"].filter
+    (fun k => envp.any (fun kv => kv.1 == k))
+
+/-- `BASH_FUNC_*` exported-function names in `envp`, in environment order. -/
+def bashFuncNames (envp : List (String × String)) : List String :=
+  envp.filterMap fun kv => if kv.1.startsWith "BASH_FUNC_" then some kv.1 else none
+
 /-- `PYTHONPATH` entries; an empty entry of a nonempty value is kept. -/
 def searchEntries (v : Option String) : List String :=
   match v with
@@ -127,25 +144,56 @@ def Hijack (w : World) (τ : List OsEvent) : Prop :=
 def Ready (P : Policy) (w : World) : Prop :=
   ∀ prog body, TraceSafe (hookEvents w prog body) P
 
-/-- Snapshot fidelity for the modeled injection points. -/
+/-- Snapshot fidelity: every field the collector derives from the process
+environment or from the files it lists faithfully reports `w`.  The
+remaining fields (`path`, `tools`, `symlinks`, `homeOk`, `noToctou`,
+`uniqueTools`, `git.gitDir`, `git.fsmonitor`, `git.pager`,
+`git.diffExternal`, `git.filters`, `git.attributesPresent`,
+`interp.pythonExe`, `interp.pyvenvModified`, `interp.pythonWritesSysPath`,
+`interp.pythonPth`, `interp.siteCustomize`) come from filesystem state
+the `World` model does not describe, so they are not stated here. -/
 structure Captures (s : LiveEnvSnapshot) (w : World) : Prop where
   preload : s.loader.preload = preloadEntries (w.getenv "LD_PRELOAD")
+  audit : s.loader.audit = colonEntries (w.getenv "LD_AUDIT")
+  libraryPath : s.loader.libraryPath = colonEntries (w.getenv "LD_LIBRARY_PATH")
   etcPreload : s.loader.etcPreload = w.ldSoPreload
+  gconvPath : s.loader.gconvPath = colonEntries (w.getenv "GCONV_PATH")
+  locPath : s.loader.locPath = colonEntries (w.getenv "LOCPATH")
+  tzDir : s.loader.tzDir = (w.getenv "TZDIR").getD ""
+  hostAliases : s.loader.hostAliases = (w.getenv "HOSTALIASES").getD ""
+  rpath : s.loader.rpath = colonEntries (w.getenv "LD_RUN_PATH")
+  output : s.loader.output = loaderOutputNames w.envp
   bashEnv : s.interp.bashEnv = w.getenv "BASH_ENV"
+  en : s.interp.en = w.getenv "ENV"
+  ifs : s.interp.ifs = w.getenv "IFS"
+  bashFuncs : s.interp.bashFuncs = bashFuncNames w.envp
   pythonPath : s.interp.pythonPath = searchEntries (w.getenv "PYTHONPATH")
   gitHooksPath : s.git.hooksPath = w.gitHooksPath
   gitHooks : s.git.hooks = activeGitHooks w
 
-/-- Overwrite the modeled fields of `base` with what `w` contains. -/
+/-- Overwrite the environment-derived fields of `base` with what `w`
+contains, leaving filesystem-derived fields untouched. -/
 def capture (base : LiveEnvSnapshot) (w : World) : LiveEnvSnapshot :=
   { base with
     loader := { base.loader with
-      preload := preloadEntries (w.getenv "LD_PRELOAD"), etcPreload := w.ldSoPreload }
+      preload := preloadEntries (w.getenv "LD_PRELOAD")
+      audit := colonEntries (w.getenv "LD_AUDIT")
+      libraryPath := colonEntries (w.getenv "LD_LIBRARY_PATH")
+      etcPreload := w.ldSoPreload
+      gconvPath := colonEntries (w.getenv "GCONV_PATH")
+      locPath := colonEntries (w.getenv "LOCPATH")
+      tzDir := (w.getenv "TZDIR").getD ""
+      hostAliases := (w.getenv "HOSTALIASES").getD ""
+      rpath := colonEntries (w.getenv "LD_RUN_PATH")
+      output := loaderOutputNames w.envp }
     interp := { base.interp with
-      bashEnv := w.getenv "BASH_ENV", pythonPath := searchEntries (w.getenv "PYTHONPATH") }
+      bashEnv := w.getenv "BASH_ENV", en := w.getenv "ENV"
+      ifs := w.getenv "IFS", bashFuncs := bashFuncNames w.envp
+      pythonPath := searchEntries (w.getenv "PYTHONPATH") }
     git := { base.git with hooksPath := w.gitHooksPath, hooks := activeGitHooks w } }
 
 theorem capture_captures (base : LiveEnvSnapshot) (w : World) : Captures (capture base w) w :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+   rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Verish.OS

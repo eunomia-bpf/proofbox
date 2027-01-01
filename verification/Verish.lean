@@ -104,6 +104,10 @@ def auditedTheorems : List Name :=
   , `Verish.OS.precond_bashFuncs
   , `Verish.OS.precond_pth
   , `Verish.OS.precond_pager
+  , `Verish.OS.precond_ifs
+  , `Verish.OS.captured_ifsOk
+  , `Verish.OS.checkEnv_false_of_ifs
+  , `Verish.OS.checkEnv_ifs_default_conjunct
   , `Verish.OS.native_secret_stdout
   , `Verish.Py.analyzePy_opaque_rejected
   , `Verish.Sh.cmdSound_traceCovered

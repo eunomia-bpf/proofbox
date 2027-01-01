@@ -263,6 +263,7 @@ fn hooks_and_secret_link_are_reported_before_execution() -> Result<()> {
 s = request["env_snapshot"]
 assert s["interp"]["bash_env"] == "startup"
 assert s["interp"]["python_path"] == ["lib", "", "other"]
+assert s["interp"]["ifs"] == ":"
 assert s["loader"]["library_path"] == ["lib"]
 assert s["loader"]["output"] == ["LD_DEBUG_OUTPUT", "LD_PROFILE"]
 assert s["git"]["hooks_path"] == "custom" and s["git"]["filters"]
@@ -273,6 +274,7 @@ assert any(e["resolved_secret"] and not e["secret_source"] for e in s["symlinks"
     let out = f
         .cli()
         .env("BASH_ENV", "startup")
+        .env("IFS", ":")
         .env("PYTHONPATH", "lib::other")
         .env("LD_LIBRARY_PATH", "lib")
         .env("LD_DEBUG_OUTPUT", root.join("trace"))
@@ -285,5 +287,44 @@ assert any(e["resolved_secret"] and not e["secret_source"] for e in s["symlinks"
         "Error: run rejected: fixture"
     );
     assert!(!root.join("out/log").exists());
+    Ok(())
+}
+
+#[test]
+fn ifs_is_reported_verbatim_and_default_passes_snapshot() -> Result<()> {
+    // Parity with Verish/OS/Eval.lean `Captures.ifs`: the collector must
+    // report `IFS` exactly as inherited, so the Lean `ifsOk` conjunct can
+    // reject a non-default value. A non-default value changes word
+    // splitting for unquoted expansions, which the shell semantics does
+    // not model. The environment is not stripped or cleared.
+    let f = Fixture::new()?;
+    f.peer_with(
+        &report("PROVED").to_string(),
+        0,
+        r#"
+s = request["env_snapshot"]
+assert s["interp"]["ifs"] == ":"
+"#,
+    )?;
+    let out = f
+        .cli()
+        .env("IFS", ":")
+        .args(["run", "-c", "echo hi"])
+        .output()?;
+    ensure!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"hi\n");
+    f.peer_with(
+        &report("PROVED").to_string(),
+        0,
+        r#"
+s = request["env_snapshot"]
+assert "ifs" in s["interp"] and s["interp"]["ifs"] is None
+"#,
+    )?;
+    let mut cmd = f.cli();
+    cmd.args(["run", "-c", "echo hi"]).env_remove("IFS");
+    let out = cmd.output()?;
+    ensure!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"hi\n");
     Ok(())
 }
