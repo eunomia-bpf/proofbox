@@ -17,11 +17,21 @@ namespace Verish.Sh
 /-- Opaque top summary. -/
 def topSummary : EffectSummary := EffectSummary.top
 
+/-- The checker keeps failed evaluations distinct from successful summaries. -/
+def evalShSummary (env : List (String × String)) (cwd : NormPath) (ast : ShAst) :
+    Option EffectSummary :=
+  (evalSh env cwd ast).map summaryOf
+
 /-- Analyze a shell AST under a word environment. -/
 def analyzeSh (env : List (String × String)) (cwd : NormPath) (ast : ShAst) : EffectSummary :=
   match evalSh env cwd ast with
   | some es => summaryOf es
   | none => topSummary
+
+theorem evalShSummary_of_eval {env : List (String × String)} {cwd : NormPath}
+    {ast : ShAst} {τ : List OsEvent} (h : evalSh env cwd ast = some τ) :
+    evalShSummary env cwd ast = some (analyzeSh env cwd ast) := by
+  simp [evalShSummary, analyzeSh, h]
 
 theorem analyzeSh_sound (env : List (String × String)) (cwd : NormPath) (ast : ShAst)
     (τ : List OsEvent) (h : evalSh env cwd ast = some τ) :
@@ -29,6 +39,20 @@ theorem analyzeSh_sound (env : List (String × String)) (cwd : NormPath) (ast : 
   unfold analyzeSh
   rw [h]
   exact eventsIn_traceCovered _ _ (eventsIn_summaryOf τ)
+
+/-- A successful evaluation gives actual summary membership for each event.
+The opaque alternative in `traceCovered` alone would not suffice. -/
+theorem analyzeSh_eventMem {env : List (String × String)} {cwd : NormPath}
+    {ast : ShAst} {τ : List OsEvent} {ev : OsEvent}
+    (h : evalSh env cwd ast = some τ) (hm : ev ∈ τ) :
+    EventMem (analyzeSh env cwd ast) ev := by
+  have covered : EventsIn (analyzeSh env cwd ast) τ := by
+    rw [analyzeSh, h]
+    exact eventsIn_summaryOf τ
+  clear h
+  induction hm with
+  | head => exact covered.1
+  | tail _ _ ih => exact ih covered.2
 
 /-- Opaque shell ASTs are summarized by `top`, which covers nothing concrete. -/
 theorem analyzeSh_opaque (env : List (String × String)) (cwd : NormPath) (r : String) :

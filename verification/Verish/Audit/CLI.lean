@@ -302,7 +302,7 @@ def evalProgram (cwd : NormPath) (kind : String) (ast : Json) : Option EffectSum
   | "sh" =>
     match parseShAst ast with
     | none => none
-    | some sh => (Sh.evalSh [] cwd sh).map Sh.summaryOf
+    | some sh => Sh.evalShSummary [] cwd sh
   | "py" =>
     match parsePyAst ast with
     | none => none

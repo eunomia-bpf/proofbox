@@ -108,6 +108,38 @@ def check_reports(cli, checker, evidence):
     return checker_controls(cli, checker, evidence, cases=cases, policies=policies)
 
 
+def check_pipeline_flows(cli, checker, root):
+    """Check the exact cross-command edge, including on a rejected report."""
+    root.mkdir()
+    root = root.resolve()
+    data, out = str(root / "data"), str(root / "out")
+    edge = f"{data}->{out}"
+    stdout = f"{data}->/__stdout__"
+    # Suppressing the left stdout flow isolates the conservative read/write
+    # pairing. These non-final redirects are for static replay only.
+    cases = [
+        ("cat data | wc -l > out", [data], [out], [stdout, edge]),
+        ("cat data > /dev/null | wc -l > out", [data], [out], [edge]),
+        ("cat data > /dev/null | wc -l", [data], [], []),
+        ("echo ready | wc -l > out", [], [out], []),
+    ]
+    inputs = root / "inputs.jsonl"
+    inputs.write_text("".join(json.dumps(dict(kind="sh", source=c[0])) + "\n" for c in cases))
+    for name, secret in (("public", False), ("classified", True)):
+        policy = root / f"{name}.yaml"
+        policy.write_text("read_allow: [data]\nwrite_allow: [out]\n"
+                          + ("secret_paths: [data]\n" if secret else ""))
+        dest = root / f"{name}.reports.jsonl"
+        rows, _, _, _ = replay_batch(cli, checker, True, policy, inputs, len(cases), dest, cwd=root)
+        for (source, reads, writes, flows), row in zip(cases, rows, strict=True):
+            expected = "VIOLATION" if secret and flows else "PROVED"
+            effects = row["effects"]
+            if (row["verdict"] != expected or effects["opaque"]
+                    or effects["reads"] != reads or effects["writes"] != writes
+                    or sorted(effects["tainted_flows"]) != sorted(flows)):
+                raise ValueError(f"unexpected pipeline report for {source!r} (see {dest})")
+
+
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
     for path in case.reads:
@@ -215,5 +247,6 @@ if __name__ == "__main__":
     cli, checker = args.proofbox.resolve(strict=True), args.checker.resolve(strict=True)
     results = check_reports(cli, checker, evidence)
     print("\n".join(control_table(results)))
+    check_pipeline_flows(cli, checker, evidence / "pipeline")
     if args.check_execution:
         check_execution(cli, checker, evidence)
