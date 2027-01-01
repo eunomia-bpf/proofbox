@@ -40,6 +40,23 @@ def grepFiles (args : List String) : List String :=
   let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] args
   if args.contains "-e" || args.contains "-f" then rest else rest.drop 1
 
+/-- The value of the `-t` option of `cp`/`mv`, if present. -/
+def targetDir (args : List String) : Option String :=
+  let rec go : List String → Option String
+    | [] => none
+    | a :: rest =>
+      if a == "-t" then
+        match rest with | [] => none | v :: _ => some v
+      else go rest
+  go args
+
+/-- `cp`/`mv` operands: with `-t DEST` exactly one source, otherwise
+exactly two operands. -/
+def copyOperandsOk (args : List String) : Bool :=
+  match targetDir args with
+  | some dst => !dst.startsWith "-" && (operandsSkipping ["-t"] args).length == 1
+  | none => (filesOf args).length == 2
+
 /-- Output file of `sort -o FILE` (if present). -/
 def sortOut (args : List String) : Option String :=
   let rec go : List String → Option String
@@ -159,12 +176,20 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     (roots ++ findNewerFiles args).map (fun r => .read (joinPath cwd r)) ++
       (if args.contains "-delete" then roots.map (fun r => .delete (joinPath cwd r)) else [])
   | "cp" | "mv" =>
-    match files with
-    | s :: d :: _ => [.read (joinPath cwd s), .write (joinPath cwd d),
-                      .flow (joinPath cwd s) (joinPath cwd d)]
-    | _ => []
+    match targetDir args with
+    | some dst =>
+      match operandsSkipping ["-t"] args with
+      | [src] => [.read (joinPath cwd src), .write (joinPath cwd dst),
+                  .flow (joinPath cwd src) (joinPath cwd dst)]
+      | _ => []
+    | none =>
+      match files with
+      | [s, d] => [.read (joinPath cwd s), .write (joinPath cwd d),
+                   .flow (joinPath cwd s) (joinPath cwd d)]
+      | _ => []
   | "rm" => files.map (fun a => .delete (joinPath cwd a))
-  | "mkdir" => files.map (fun a => .write (joinPath cwd a))
+  | "mkdir" =>
+    (operandsSkipping ["-m"] args).map (fun a => .write (joinPath cwd a))
   | "git" =>
     let gitDir := cwd ++ [".git"]
     match args with
@@ -370,6 +395,11 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       (sedScripts args).all sedScriptOk
   | "curl" => fetchOptionsOk args
   | "wget" => false
+  | "cp" => optionsOk "adfHhLlnPprsvx" "tS" "tS" false args && copyOperandsOk args
+  | "mv" => optionsOk "bfhHinv" "t" "t" false args && copyOperandsOk args
+  | "rm" => optionsOk "dfirRv" "" "" false args && !(filesOf args).isEmpty
+  | "mkdir" => optionsOk "pv" "m" "m" false args &&
+      !(operandsSkipping ["-m"] args).isEmpty
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and
