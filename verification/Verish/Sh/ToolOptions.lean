@@ -90,7 +90,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("wc", ["--files0-from=list"]), ("grep", ["-f", "list", "data"]),
     ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
     ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
-    ("head", ["--", "-data"]), ("rg", ["a"]), ("rg", ["--pre=sh", "a", "data"])].all
+    ("head", ["--", "-data"]),     ("rg", ["a"]), ("rg", ["--pre=sh", "a", "data"]),
+    ("basename", []), ("basename", ["-x", "a"]), ("basename", ["--suffix=.txt", "a"]),
+    ("dirname", ["--", "-x"]), ("dirname", ["--", "-s", "a"]), ("realpath", []), ("realpath", ["--relative-to", "a", "b"]),
+    ("readlink", []), ("readlink", ["-x", "a"]),
+    ("stat", []), ("stat", ["-c"]), ("stat", ["-z", "a"]), ("stat", ["--", "-x"]),
+    ("file", []), ("file", ["-k"]), ("file", ["-x", "a"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
 #guard [("find", [".", "-name", "-exec"]), ("find", [".", "-type", "f", "-print"]),
@@ -128,11 +133,39 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("awk", ["-F,", "NR>1 {n+=$2} END {print n}", "out/functions.csv"]),
     ("awk", ["-F", ".", "{print $NF}", "data"]),
     ("awk", ["{print $NF}", "data"]),
-    ("awk", ["{print $1}", "data"])].all
+    ("awk", ["{print $1}", "data"]),
+    ("basename", ["-a", "a/b", "c/d"]), ("basename", ["-s", ".txt", "a/b.txt"]),
+    ("basename", ["-s.txt", "a/b.txt"]), ("dirname", ["a/b/c"]),
+    ("realpath", ["a/b"]), ("realpath", ["-m", "a/b"]), ("realpath", ["-e", "-z", "a"]),
+    ("realpath", ["-z", "-m", "a", "b"]),
+    ("readlink", ["-f", "a"]), ("readlink", ["-n", "-v", "a"]),
+    ("stat", ["data"]), ("stat", ["-L", "data"]), ("stat", ["-c", "%s", "data"]),
+    ("stat", ["-c%s", "data"]), ("stat", ["-f", "data"]),
+    ("file", ["data"]), ("file", ["-b", "-i", "data"]), ("file", ["-k", "magic", "data"]),
+    ("file", ["-m", "magic", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
 
 -- `du` reads only its path operands, and `diff` reads exactly one or two
 -- operands, so their events are the reads of those operands.
+-- Path and name inspection: the string transforms report no reads,
+-- the rest report reads of exactly their file operands.
+#guard [(["-s", ".txt", "a/b.txt"], ([] : List OsEvent)),
+    (["a/b", "c/d"], ([] : List OsEvent)), (["-a", "a/b"], ([] : List OsEvent))].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "basename" args) == reprStr evs
+#guard [(["a/b"], [OsEvent.read ["w", "a", "b"]]),
+    (["-m", "a/b"], [OsEvent.read ["w", "a", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "realpath" args) == reprStr evs
+#guard [(["-f", "a"], [OsEvent.read ["w", "a"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "readlink" args) == reprStr evs
+#guard [(["data"], [OsEvent.read ["w", "data"]]),
+    (["-c", "%s", "data"], [OsEvent.read ["w", "data"]]),
+    (["-c%s", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "stat" args) == reprStr evs
+#guard [(["data"], [OsEvent.read ["w", "data"]]),
+    (["-k", "magic", "data"], [OsEvent.read ["w", "data"]]),
+    (["-m", "magic", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "file" args) == reprStr evs
+
 #guard [(["-sh", "src"], [OsEvent.read ["w", "src"]]),
     (["-d", "2", "src"], [OsEvent.read ["w", "src"]]),
     (["-B", "1K", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all

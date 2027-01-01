@@ -72,6 +72,12 @@ four utilities and unrecognized commands are opaque.
 The frontend passes the arguments of `cat`, `wc`, `grep`, `head`, `tail`,
 `cut`, `sort`, `uniq` and `ls` to the checker without inspecting them. The
 checker accepts a fixed set of short options for each, in `toolOptionsOk`.
+Path and name inspection tools take literal operands only: `basename` and
+`dirname` transform path strings and report no reads, while `realpath`,
+`readlink`, `stat` and `file` report reads of their file operands
+(`stat -c` and `file -k`/`-m` consume their values). Missing operands,
+long options and unknown short options stay refused by the checker gate,
+and none of the six has a native execution plan.
 Long options, and options that name another file such as `grep -f`, are
 opaque. `sort -o out data` is accepted with a separate output path only.
 

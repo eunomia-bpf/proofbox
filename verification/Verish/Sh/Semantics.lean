@@ -171,6 +171,28 @@ def testIntPrimaries : List String := ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]
 /-- String primaries of `test` / `[`: two arbitrary operands. -/
 def testStringPrimaries : List String := ["=", "!=", "<", ">", "=="]
 
+/-- `stat` file operands: skip the value of `-c` (separate or attached),
+keep a bare `-` as an operand, and drop every other flag. -/
+def statOperands : List String → List String
+  | [] => []
+  | "-c" :: _ :: rest => statOperands rest
+  | a :: rest =>
+    if a.startsWith "-c" && a != "-c" then statOperands rest
+    else if a.startsWith "-" && a != "-" then statOperands rest
+    else a :: statOperands rest
+
+/-- `file` file operands: skip the values of `-k` and `-m` (separate or
+attached), keep a bare `-` as an operand, and drop every other flag. -/
+def fileOperands : List String → List String
+  | [] => []
+  | "-k" :: _ :: rest => fileOperands rest
+  | "-m" :: _ :: rest => fileOperands rest
+  | a :: rest =>
+    if (a.startsWith "-k" || a.startsWith "-m") && a != "-k" && a != "-m" then
+      fileOperands rest
+    else if a.startsWith "-" && a != "-" then fileOperands rest
+    else a :: fileOperands rest
+
 def isDigitsStr (s : String) : Bool :=
   !s.isEmpty && s.toList.all Char.isDigit
 
@@ -422,6 +444,17 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     fs.map (fun a => .read (joinPath cwd a))
   | "test" | "[" =>
     (testFiles cmd args).map (fun a => .read (joinPath cwd a))
+  -- `basename` and `dirname` transform path strings only and touch no
+  -- file. `realpath`, `readlink`, `stat` and `file` read their file
+  -- operands; `stat`'s `-c`/`-f`/`-L` values and `file`'s `-k`/`-m`
+  -- values are consumed by `statOperands`/`fileOperands` below.
+  | "basename" | "dirname" => []
+  | "realpath" => (filesOf args).map (fun a => OsEvent.read (joinPath cwd a))
+  | "readlink" => (filesOf args).map (fun a => OsEvent.read (joinPath cwd a))
+  | "stat" =>
+    (statOperands args).map (fun a => OsEvent.read (joinPath cwd a))
+  | "file" =>
+    (fileOperands args).map (fun a => OsEvent.read (joinPath cwd a))
   | "c_filter" =>
     -- The project's own verified filter utility
     -- (`tools/c-filter/verification/Cfilter/FilterProof.lean`): it filters a
@@ -605,6 +638,27 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- shape, so it stays refused.
   | "sha256sum" | "md5sum" | "sha1sum" =>
     optionsOk "bzt" "" "" false args && !(filesOf args).isEmpty
+  -- `basename`/`dirname` transform path strings only: `-a`/`--all` and
+  -- `--suffix`/`-s` take no file, so every operand is a string, never a
+  -- read. A missing operand still transforms nothing.
+  | "basename" | "dirname" =>
+    optionsOk "a" "s" "s" false args && !(filesOf args).isEmpty
+  -- `realpath` resolves pathnames, so every operand is read; `-e`/`-m`/
+  -- `-s`/`-z` only change resolution or the report.
+  | "realpath" =>
+    optionsOk "emsz" "" "" false args && !(filesOf args).isEmpty
+  -- `readlink` reads the named link; `-f`/`-m` follow targets but the
+  -- first named path is still read. `-n`/`-v` change only the report.
+  | "readlink" =>
+    optionsOk "fnv" "" "" false args && !(filesOf args).isEmpty
+  -- `stat` reads each file operand. `-c` takes a format value the
+  -- event model skips; `-L` and `-f` take no value.
+  | "stat" =>
+    optionsOk "Lf" "c" "c" false args && !(statOperands args).isEmpty
+  -- `file` reads each file operand. `-k`/`-m` take values the event
+  -- model skips; `-b`/`-h`/`-i`/`-s` change only the report.
+  | "file" =>
+    optionsOk "bhis" "km" "km" false args && !(fileOperands args).isEmpty
   -- `rg` searches its file operands like `grep`; `--pre`/`--pre-glob`
   -- run a program, `--files-from` names a list file, and `--output`
   -- names a destination, so all stay refused.
@@ -625,7 +679,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
-  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" => true
+  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "["
+  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -940,6 +995,53 @@ theorem cmdEvents_awk_bad_separator :
     cmdEvents ["w"] "awk" ["-F,,", "{print $1}", "data"] = none := by
   simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
     cmdSpecOk, toolOptionsOk]
+
+-- Path and name inspection: `basename`/`dirname` report no reads,
+-- `realpath`/`readlink` read each operand, and `stat`/`file` read
+-- each file operand with their format values consumed.
+theorem cmdEvents_basename_no_reads :
+    cmdEvents ["w"] "basename" ["-s", ".txt", "a/b.txt"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    filesOf, valueOk, clusterOk]
+
+theorem cmdEvents_realpath_reads_operand :
+    cmdEvents ["w"] "realpath" ["-m", "a/b"] =
+      some [OsEvent.read (joinPath ["w"] "a/b")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    filesOf, valueOk, clusterOk]
+
+theorem cmdEvents_stat_reads_file_operand :
+    cmdEvents ["w"] "stat" ["-c", "%s", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  have hstat : statOperands ["-c", "%s", "data"] = ["data"] := by
+    simp [statOperands]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    valueOk, clusterOk, hstat]
+
+theorem cmdEvents_file_reads_file_operand :
+    cmdEvents ["w"] "file" ["-k", "magic", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  have hfile : fileOperands ["-k", "magic", "data"] = ["data"] := by
+    simp [fileOperands]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    valueOk, clusterOk, hfile]
+
+theorem cmdEvents_basename_no_operand :
+    cmdEvents ["w"] "basename" [] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, filesOf]
+
+theorem cmdEvents_realpath_bad_option :
+    cmdEvents ["w"] "realpath" ["--relative-to", "a", "b"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, filesOf, valueOk, clusterOk]
+
+theorem cmdEvents_stat_bad_format :
+    cmdEvents ["w"] "stat" ["-c"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, statOperands, filesOf,
+    valueOk, clusterOk]
+
+theorem cmdEvents_readlink_no_operand :
+    cmdEvents ["w"] "readlink" [] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, filesOf]
 
 theorem cmdEvents_awk_option_after_program :
     cmdEvents ["w"] "awk" ["{print $1}", "-F,", "data"] = none := by

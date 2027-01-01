@@ -342,6 +342,94 @@ fn file_report_tools_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn path_and_name_inspection_tools_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "basename -s .txt a/b.txt",
+            "basename",
+            json!([{"lit": "-s"}, {"lit": ".txt"}, {"lit": "a/b.txt"}]),
+        ),
+        (
+            "basename -a a/b c/d",
+            "basename",
+            json!([{"lit": "-a"}, {"lit": "a/b"}, {"lit": "c/d"}]),
+        ),
+        ("dirname a/b/c", "dirname", json!([{"lit": "a/b/c"}])),
+        (
+            "realpath -m a/b",
+            "realpath",
+            json!([{"lit": "-m"}, {"lit": "a/b"}]),
+        ),
+        (
+            "readlink -f link",
+            "readlink",
+            json!([{"lit": "-f"}, {"lit": "link"}]),
+        ),
+        (
+            "stat -c %s data",
+            "stat",
+            json!([{"lit": "-c"}, {"lit": "%s"}, {"lit": "data"}]),
+        ),
+        (
+            "file -b -i data",
+            "file",
+            json!([{"lit": "-b"}, {"lit": "-i"}, {"lit": "data"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic words stay opaque in the frontend; flag-level refusals
+    // (missing operand, unknown option) are the checker's gate.
+    for code in [
+        "basename $path",
+        "dirname $dir",
+        "realpath $path",
+        "readlink $link",
+        "stat $file",
+        "file $file",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    assert_eq!(
+        f.ast("sh", "basename")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    assert_eq!(
+        f.ast("sh", "realpath --relative-to a b")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    Ok(())
+}
+
+#[test]
+fn path_and_name_inspection_tools_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [
+        "basename a/b",
+        "dirname a/b",
+        "realpath a/b",
+        "readlink link",
+        "stat data",
+        "file data",
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn file_report_tools_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
