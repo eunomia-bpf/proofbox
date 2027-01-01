@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import Verish
+import Verish.OS.EnvModel
 
 /-!
 # `verish-check` CLI
@@ -218,6 +219,81 @@ where
     | some l, some r => some (f l r)
     | _, _ => none
 
+/-- One PATH entry from JSON. -/
+def parsePathEntry (e : Json) : Option OS.PathEntry :=
+  match J.str? e "dir" with
+  | some d =>
+    some { dir := d,
+           ownerOk := J.bool? e "owner_ok" true,
+           writableByOthers := J.bool? e "writable_by_others" false }
+  | none => none
+
+/-- One resolved tool from JSON. -/
+def parseTool (t : Json) : Option OS.ResolvedTool :=
+  match J.str? t "name", J.str? t "path" with
+  | some n, some p =>
+    some { name := n, path := p,
+           sha := (J.str? t "sha").getD "",
+           inCertifiedDir := J.bool? t "in_certified_dir" true }
+  | _, _ => none
+
+/-- One symlink edge from JSON. -/
+def parseEdge (e : Json) : Option OS.FsEdge :=
+  match J.str? e "path", J.str? e "target" with
+  | some p, some t =>
+    some { path := p, target := t,
+           secretSource := J.bool? e "secret_source" false,
+           resolvedSecret := J.bool? e "resolved_secret" false,
+           resolved := J.bool? e "resolved" true }
+  | _, _ => none
+
+/-- Parse an optional live environment snapshot (OS precondition input). -/
+def parseSnapshot (j : Json) : OS.LiveEnvSnapshot :=
+  let entries := match J.field? j "path" with
+    | some p => J.arr? p "entries"
+    | none => []
+  let tools := J.arr? j "tools"
+  let l := (J.field? j "loader").getD (Json.mkObj [])
+  let it := (J.field? j "interp").getD (Json.mkObj [])
+  let g := (J.field? j "git").getD (Json.mkObj [])
+  let loader : OS.LoaderEnv :=
+    { preload := J.strs l "preload"
+      audit := J.strs l "audit"
+      libraryPath := J.strs l "library_path"
+      etcPreload := J.strs l "etc_preload"
+      gconvPath := J.strs l "gconv_path"
+      locPath := J.strs l "loc_path"
+      tzDir := (J.str? l "tzdir").getD ""
+      hostAliases := (J.str? l "hostaliases").getD ""
+      rpath := J.strs l "rpath" }
+  let interp : OS.InterpStartup :=
+    { bashEnv := J.str? it "bash_env"
+      en := J.str? it "en"
+      bashFuncs := J.strs it "bash_funcs"
+      pythonPath := J.strs it "python_path"
+      pythonExe := (J.str? it "python_exe").getD ""
+      pythonWritesSysPath := J.bool? it "python_writes_sys_path" false
+      pythonPth := J.strs it "python_pth"
+      siteCustomize := J.str? it "site_customize"
+      pyvenvModified := J.bool? it "pyvenv_modified" false }
+  let git : OS.GitConfigSnap :=
+    { gitDir := (J.str? g "git_dir").getD ""
+      fsmonitor := J.str? g "fsmonitor"
+      pager := J.str? g "pager"
+      diffExternal := J.str? g "diff_external"
+      hooksPath := J.str? g "hooks_path"
+      filters := J.strs g "filters"
+      attributesPresent := J.bool? g "attributes_present" false }
+  { path := entries.filterMap parsePathEntry
+    tools := tools.filterMap parseTool
+    loader := loader
+    interp := interp
+    git := git
+    symlinks := (J.arr? j "symlinks").filterMap parseEdge
+    homeOk := J.bool? j "home_ok" true
+    noToctou := J.bool? j "no_toctou" true
+    uniqueTools := J.bool? j "unique_tools" true }
+
 /-- Run the interactive evaluator to obtain the trace, then summarize. -/
 def evalProgram (cwd : NormPath) (kind : String) (ast : Json) : Option EffectSummary :=
   match kind with
@@ -286,6 +362,15 @@ def handle (req : Json) : Json :=
   let prog := (J.field? req "program").getD (Json.mkObj [])
   let kind := (J.str? prog "kind").getD ""
   let ast := (J.field? prog "ast").getD (Json.mkObj [])
+  let envFail : Option String :=
+    match J.field? req "env_snapshot" with
+    | none => none
+    | some sq =>
+      if OS.checkEnvPrecondition (parseSnapshot sq) then none
+      else some "env precondition failed"
+  match envFail with
+  | some why => reportJson "OPAQUE" why (effectsJson cwd {} true)
+  | none =>
   match evalProgram cwd kind ast with
   | none =>
     reportJson "OPAQUE" "unsupported or unparsed program" (effectsJson cwd {} true)

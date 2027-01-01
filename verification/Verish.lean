@@ -10,6 +10,7 @@ import Verish.Sh.Semantics
 import Verish.Sh.ToolSpec
 import Verish.Sh.Analyzer
 import Verish.Py.Analyzer
+import Verish.OS.Soundness
 
 /-!
 # Verish verified core
@@ -37,6 +38,9 @@ def auditedTheorems : List Name :=
   , `Verish.Py.analyzePy_secret_net
   , `Verish.checkPolicy_secret_flow
   , `Verish.checkPolicy_secret_net
+  , `Verish.OS.native_execution_sound
+  , `Verish.OS.native_py_sound
+  , `Verish.OS.envWellFormed_iff
   , `Verish.Py.analyzePy_opaque_rejected
   , `Verish.Sh.cmdSound_traceCovered
   , `Verish.Sh.resolveWord_sound ]
