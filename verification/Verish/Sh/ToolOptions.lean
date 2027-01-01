@@ -37,7 +37,7 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
     · obtain rfl := Option.some.inj ‹some cmd = some _›
       obtain rfl := Option.some.inj ‹some args = some _›
       rw [ite_eq_right hcd, hs]
-      split <;> rfl
+      split <;> simp [Word.isGlob]
     · rfl
 
 /-- No policy accepts it. -/

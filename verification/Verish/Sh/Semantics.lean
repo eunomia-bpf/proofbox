@@ -652,6 +652,16 @@ def isNullTarget (r : RedirKind × String) : Bool :=
   (r.1 == .outRedir || r.1 == .append || r.1 == .errOut || r.1 == .errAppend)
     && r.2 == "/dev/null"
 
+/-- Glob directory events, evaluated before the concrete command events:
+a `.glob` word evaluates to its directory, and each such word adds a
+read of that whole directory, covering every match. A word that
+expands to a directory the pattern does not itself name stays literal,
+so only `.glob` words (not plain strings) are lifted here. -/
+def globEvents (cwd : NormPath) (args : List Word) : List OsEvent :=
+  args.filterMap fun w => match w with
+    | .glob d => some (OsEvent.readDir (joinPath cwd d))
+    | _ => none
+
 def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
     (redirs : List (RedirKind × String)) : Option (List OsEvent) :=
   match cmdEvents cwd cmd args with
@@ -672,6 +682,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         | .errMerge => []) ++ cevs
     let reads := (base.filterMap fun ev => match ev with
       | .read p => some p
+      | .readDir p => some p
       | _ => none)
     let outTargets : List NormPath :=
       let outs := redirs.filterMap fun r => match r.1 with
@@ -719,6 +730,7 @@ becomes a flow to each path written in the second trace. -/
 def crossFlows (t1 t2 : List OsEvent) : List OsEvent :=
   let reads := t1.filterMap fun ev => match ev with
     | .read p => some p
+    | .readDir p => some p
     | _ => none
   let writes := t2.filterMap fun ev => match ev with
     | .write p => some p
@@ -750,7 +762,13 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         redirs.mapM (fun r => match evalWord env r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
-        if c == "cd" then
+        -- A glob operand reads its directory; the command then sees
+        -- the directory as the operand, so every match is covered.
+        -- A glob in the command name or a redirection stays opaque.
+        if cmd.isGlob then none
+        else if redirs.any (fun r => r.target.isGlob) then none
+        else if c == "cd" then
+          -- `cd` has no tool spec, so it is handled before events.
           -- A redirection would name a file the trace does not record.
           match as, rs with
           | [d], [] =>
@@ -758,12 +776,13 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
             else some (joinPath cwd d, [])
           | _, _ => none
         else
-          match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
-          | some pe =>
-            match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
-            | none => none
+          match simpleEvents cwd c as rs with
           | none => none
+          | some se =>
+            let se := globEvents cwd args ++ se
+            match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
+            | some pe => some (cwd, se ++ pe)
+            | none => none
       | _, _, _, _ => none
   | .neg inner => evalShCwd env cwd inner
   | .pipe l r | .seq l r | .and l r | .or l r =>
@@ -849,23 +868,58 @@ theorem evalSh_cd_refused {env : List (String × String)} {cwd : NormPath} {ast 
 theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
+  have henv : (([] : List (String × Word)).mapM fun kv => match evalWord [] kv.2 with
+      | some v => some (kv.1, v) | none => none) = some [] := by simp
+  have hred : (([] : List Redir).mapM fun r => match evalWord [] r.target with
+      | some t => some (r.kind, t) | none => none) = some [] := by simp
+  have hargs : ([.lit d] : List Word).mapM (evalWord []) = some [d] := by simp [evalWord]
+  have hcmd : evalWord [] (.lit "cd") = some "cd" := by simp [evalWord]
   unfold evalShCwd
-  simp [evalWord, hd]
+  rw [henv, hred, hargs, hcmd]
+  simp only [Word.isGlob, List.any_nil, beq_iff_eq, Bool.false_eq_true, ite_false,
+    beq_self_eq_true, ite_true]
+  split <;> simp_all
 
 theorem evalShCwd_cd_no_arg (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cd") [] [] [] none) = none := by
+  have henv : (([] : List (String × Word)).mapM fun kv => match evalWord [] kv.2 with
+      | some v => some (kv.1, v) | none => none) = some [] := by simp
+  have hred : (([] : List Redir).mapM fun r => match evalWord [] r.target with
+      | some t => some (r.kind, t) | none => none) = some [] := by simp
+  have hargs : ([] : List Word).mapM (evalWord []) = some [] := by simp
+  have hcmd : evalWord [] (.lit "cd") = some "cd" := by simp [evalWord]
   unfold evalShCwd
-  simp [evalWord]
+  rw [henv, hred, hargs, hcmd]
+  simp only [Word.isGlob, List.any_nil, beq_iff_eq, Bool.false_eq_true, ite_false,
+    beq_self_eq_true, ite_true]
 
 theorem evalShCwd_cd_empty (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit ""] [] [] none) = none := by
+  have henv : (([] : List (String × Word)).mapM fun kv => match evalWord [] kv.2 with
+      | some v => some (kv.1, v) | none => none) = some [] := by simp
+  have hred : (([] : List Redir).mapM fun r => match evalWord [] r.target with
+      | some t => some (r.kind, t) | none => none) = some [] := by simp
+  have hargs : ([.lit ""] : List Word).mapM (evalWord []) = some [""] := by simp [evalWord]
+  have hcmd : evalWord [] (.lit "cd") = some "cd" := by simp [evalWord]
   unfold evalShCwd
-  simp [evalWord]
+  rw [henv, hred, hargs, hcmd]
+  simp only [Word.isGlob, List.any_nil, beq_iff_eq, Bool.false_eq_true, ite_false,
+    beq_self_eq_true, ite_true]
+  split <;> simp_all
 
 theorem evalShCwd_cd_two_args (cwd : NormPath) (a b : String) :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit a, .lit b] [] [] none) = none := by
+  have henv : (([] : List (String × Word)).mapM fun kv => match evalWord [] kv.2 with
+      | some v => some (kv.1, v) | none => none) = some [] := by simp
+  have hred : (([] : List Redir).mapM fun r => match evalWord [] r.target with
+      | some t => some (r.kind, t) | none => none) = some [] := by simp
+  have hargs : ([.lit a, .lit b] : List Word).mapM (evalWord []) = some [a, b] := by
+    simp [evalWord]
+  have hcmd : evalWord [] (.lit "cd") = some "cd" := by simp [evalWord]
   unfold evalShCwd
-  simp [evalWord]
+  rw [henv, hred, hargs, hcmd]
+  simp only [Word.isGlob, List.any_nil, beq_iff_eq, Bool.false_eq_true, ite_false,
+    beq_self_eq_true, ite_true]
 
 -- A single redirection evaluates to either `none` or a one-element list,
 -- so the accepting `cd` arm (`[d], []`) is never reached.
@@ -881,7 +935,8 @@ theorem mapM_single_redir (env : List (String × String)) (r : Redir) :
 theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [r] [] none) = none := by
   unfold evalShCwd
-  simp only [evalWord, List.mapM_cons, List.mapM_nil]
+  simp only [evalWord, Word.isGlob, List.mapM_cons, List.mapM_nil, List.any_nil, List.any_cons,
+    beq_iff_eq, Bool.false_eq_true, if_false]
   cases h : evalWord [] r.target with
   | none => simp
   | some t => simp
@@ -957,5 +1012,74 @@ theorem cmdEvents_sed_multi_e_option_after_file :
     .and (.simple (.lit "cd") [.var "d"] [] [] none) catData,
     .simple (.lit "cd") [.lit "sub"] [] [("CDPATH", .lit "/")] none,
     .seq (.simple (.var "c") [.lit "sub"] [] [] none) catData].all (!cdOk ·)
+
+-- A glob operand contributes exactly one directory read of its
+-- directory; a literal operand contributes none.
+theorem evalShCwd_glob (cwd : NormPath) (d : String) (hd : ¬ d.startsWith "-") :
+    evalShCwd [] cwd (.simple (.lit "wc") [.lit "-l", .glob d] [] [] none)
+      = some (cwd, [.readDir (joinPath cwd d), .read (joinPath cwd d),
+          .flow (joinPath cwd d) stdoutPath]) := by
+  have hcmd : evalWord [] (.lit "wc") = some "wc" := by simp [evalWord]
+  have hargs : ([.lit "-l", .glob d] : List Word).mapM (evalWord []) = some ["-l", d] := by
+    simp [evalWord]
+  have henv : (([] : List (String × Word)).mapM fun kv => match evalWord [] kv.2 with
+      | some v => some (kv.1, v) | none => none) = some [] := by simp
+  have hred : (([] : List Redir).mapM fun r => match evalWord [] r.target with
+      | some t => some (r.kind, t) | none => none) = some [] := by simp
+  have hse : simpleEvents cwd "wc" ["-l", d] [] =
+      some [OsEvent.read (joinPath cwd d), .flow (joinPath cwd d) stdoutPath] := by
+    have hopt : optionsOk "clmwL" "" "" true ["-l", d] = true := by
+      have hrest : optionsOk "clmwL" "" "" true [d] = true := by
+        unfold optionsOk
+        by_cases hd2 : d = "--"
+        · subst hd2; simp
+        · have hnotdash : ∀ (c : Char) (cs : List Char), d.toList = c :: cs → c ≠ '-' := by
+            intro c cs h hc
+            subst hc
+            have hstarts : d.startsWith "-" = true := by
+              have h2 : d = String.ofList ('-' :: cs) := by
+                have h3 : d.toList = '-' :: cs := h
+                have h4 : (String.ofList ('-' :: cs)).toList = '-' :: cs := by simp
+                rw [← h4] at h3
+                exact String.toList_inj.mp h3
+              rw [h2]
+              simp
+            exact hd hstarts
+          cases hd3 : d.toList with
+          | nil =>
+            have h2 : d = "" := by
+              have h3 : (String.ofList []).toList = ([] : List Char) := by simp
+              rw [← h3] at hd3
+              have := String.toList_inj.mp hd3
+              simpa using this
+            subst h2; rfl
+          | cons c cs =>
+            have hc : c ≠ '-' := hnotdash c cs hd3
+            simp only [hd3]
+            by_cases hc2 : c = '-'
+            · exact absurd hc2 hc
+            · rw [if_neg (by simp [hd2])]
+              cases hcs : cs with
+              | nil => simp [optionsOk, hc, hcs]
+              | cons c' cs' => simp [optionsOk, hc, hcs]
+      unfold optionsOk
+      simp [hrest]
+    simp [simpleEvents, cmdEvents, cmdEventsList, cmdSpecOk, toolOptionsOk,
+      filesOf, hopt, hd]
+  unfold evalShCwd
+  rw [henv, hred, hcmd, hargs]
+  simp only [Word.isGlob, List.any_nil, beq_iff_eq, Bool.false_eq_true, ite_false,
+    beq_self_eq_true, ite_true]
+  rw [hse]
+  simp [embeddedEvents, globEvents]
+
+#guard evalShCwd [] ["w"] (.simple (.lit "wc") [.lit "-l", .glob "src"] [] [] none)
+  = some (["w"], [.readDir ["w", "src"], .read ["w", "src"],
+      .flow ["w", "src"] ["__stdout__"]])
+#guard evalShCwd [] ["w"] (.simple (.lit "wc") [.lit "-l", .glob ""] [] [] none)
+  = some (["w"], [.readDir ["w"], .read ["w"], .flow ["w"] ["__stdout__"]])
+#guard evalShCwd [] ["w"] (.simple (.glob "src") [.lit "-l"] [] [] none) = none
+#guard evalShCwd [] ["w"] (.simple (.lit "wc") [.lit "-l", .glob "src"]
+    [⟨.outRedir, .glob "src"⟩] [] none) = none
 
 end Verish.Sh

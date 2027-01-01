@@ -191,9 +191,6 @@ fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
         "[ -f a ] extra",
         "test $file -f",
         "test -f [s]ecret",
-        "cat [s]ecret",
-        "cat a[0]",
-        "cat [!x]",
         "echo !x",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
@@ -1026,6 +1023,37 @@ fn line_reports_require_one_complete_program() -> Result<()> {
     ] {
         let query = format!("echo first | {code} > out/report");
         assert_eq!(f.ast("sh", &query)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unquoted_globs_lower_to_directory_reads() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "wc -l src/*.rs")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"glob": "src"}]));
+    let tree = f.ast("sh", "wc -l *.rs")?;
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"glob": ""}]));
+    let tree = f.ast("sh", "grep -h pat docs/*.md")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-h"}, {"lit": "pat"}, {"glob": "docs"}])
+    );
+    // Quoted and escaped metacharacters stay literal.
+    let tree = f.ast("sh", r#"wc -l "src/*.rs""#)?;
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"lit": "src/*.rs"}]));
+    // Mutating tools, variables, nested globs and glob redirection
+    // targets stay opaque.
+    for code in [
+        "rm src/*.rs",
+        "cp src/*.rs out/",
+        r#"wc -l "$d"*.rs"#,
+        "wc -l src/*/*.rs",
+        "cat a > src/*.rs",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
     }
     Ok(())
 }

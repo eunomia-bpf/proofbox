@@ -346,15 +346,25 @@ def check_joins(cli, checker, root):
 
 
 def check_brackets(cli, checker, root):
-    """A bracket is literal only as a whole word: Bash expands `[s]ecret`."""
-    check_sources(cli, checker, root, "read_allow: [.]\nsecret_paths: [secret]\n"
+    """An unquoted bracket word is a glob: it reads the directory that
+    contains every match, so it is proved only when that directory is
+    allowed, and rejected when the directory is a secret path.  A
+    bracket under a `test` primary or inside a `for` list stays opaque
+    because those forms require literal words."""
+    check_sources(cli, checker, root, "read_allow: [.]\nsecret_paths: [private]\n"
                   "allow_secret_to_stdout: false\n", {
-        "PROVED": ["[ -f data ] && cat data", "test -f data", "cat '[s]ecret'"],
-        "VIOLATION": ["cat secret", "[ -f data ] && cat secret"],
-        "OPAQUE": ["cat [s]ecret", "grep a [s]ecret", "cat [!x]ecret", "cat secre[t]",
-                   "for f in [s]ecret; do cat $f; done", "[ -f [s]ecret ]", "cat [s'e]cret'"],
+        "PROVED": ["[ -f data ] && cat data", "test -f data", "cat '[s]ecret'",
+                   "cat [s]ecret", "grep a [s]ecret", "cat secre[t]",
+                   "cat [s'e]cret'", "wc -l *.rs", "cat secret"],
+        "VIOLATION": ["wc -l private/*.txt", "cat private/*",
+                      "wc -l private/[s]ecret"],
+        "OPAQUE": ["cat [!x]ecret", "[ -f [s]ecret ]"],
     })
-    print("Bracket patterns are opaque")
+    check_sources(cli, checker, root / "secret", "read_allow: [.]\nsecret_paths: [secret]\n"
+                  "allow_secret_to_stdout: false\n", {
+        "VIOLATION": ["cat secret", "[ -f data ] && cat secret"],
+    })
+    print("Bracket patterns read their directory")
 
 
 def check_sources(cli, checker, root, rules, cases, options=()):

@@ -13,6 +13,9 @@ pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
+    /// Unquoted pathname expansion, carrying the directory that
+    /// contains every match. It evaluates to that directory.
+    Glob(String),
 }
 
 impl Word {
@@ -268,6 +271,11 @@ impl Parser {
             };
             redirects.push(Redir { kind, target });
         }
+        // A glob names an unknown set of files, not one target.
+        ensure!(
+            redirects.iter().all(|r| !matches!(r.target, Word::Glob(_))),
+            "glob redirection target"
+        );
         // The checker threads `cd`'s directory and drops its redirections,
         // so a redirected `cd` must never reach it.
         ensure!(

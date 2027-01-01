@@ -29,8 +29,15 @@ and double quotes, simple escapes, named variables, concatenation, literal
 assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
 `if …; then …; else …; fi`, including `if` without `else` (lowered to an
 inert `true` else branch) and `elif` chains (nested `ifElse` nodes).
-Variables remain symbolic. There is no runtime
-word splitting or pathname expansion.
+Variables remain symbolic. There is no runtime word splitting.
+Unquoted `*`, `?` and `[` in a word make it a glob: the frontend
+records the directory containing the pattern (the text before the last
+`/`, or the empty directory for a bare pattern) and the checker adds one
+directory read of that directory per glob word, so every match is
+covered without enumerating it. A glob combined with a variable, a
+glob in the directory part of the pattern, and a glob redirection
+target are opaque, as are globs on mutating tools (`rm`, `cp`, `mv`,
+`mkdir`).
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
@@ -47,8 +54,9 @@ The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 string, integer and `-t` primaries, which report no file reads. Logical
 operators and parentheses pass through; dangling primaries, unknown primaries,
 non-numeric `-t` operands and `[` without a closing `]` stay opaque. Neither
-form has a native execution plan. Unquoted `[`, `]` and `!` are accepted only as
-whole words, because the shell expands a pattern such as `[s]ecret`.
+form has a native execution plan. Unquoted `]` and `!` are accepted only as
+whole words. An unquoted `[` starts a glob pattern such as `[s]ecret`,
+which the checker reads as a directory read of the pattern's directory.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts

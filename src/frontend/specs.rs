@@ -10,6 +10,16 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
+/// Literal text of a word, or the directory of a glob word. Only
+/// read-only tools take glob operands; write and delete tools keep
+/// `Word::literal` so a glob never names their target.
+fn literal_or_glob(w: &Word) -> Result<String> {
+    match w {
+        Word::Glob(dir) => Ok(dir.clone()),
+        _ => w.literal().map(str::to_owned),
+    }
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
@@ -40,7 +50,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // native lowering, so `run` still refuses.
         "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" => {
             for a in args {
-                a.literal()?;
+                literal_or_glob(a)?;
             }
             return Ok(None);
         }

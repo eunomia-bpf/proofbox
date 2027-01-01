@@ -33,10 +33,24 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     Ok(Word::Var(name))
 }
 
+/// Directory containing every match of an unquoted glob word: the text
+/// before its last `/`, or the working directory when there is none. A
+/// `*`, `?` or `[` in that directory would nest globs, which stay
+/// opaque.
+fn glob_dir(lit: &str) -> Result<String> {
+    let Some(idx) = lit.rfind('/') else {
+        return Ok(String::new());
+    };
+    let dir = &lit[..idx];
+    ensure!(!dir.contains(['*', '?', '[']), "unsupported glob");
+    Ok(dir.to_owned())
+}
+
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     let mut lit = String::new();
     let mut parts = Vec::new();
     let mut quote = None;
+    let mut glob = false;
     while let Some(&c) = chars.peek() {
         if quote.is_none() && " \t\n;|&<>".contains(c) {
             break;
@@ -61,6 +75,14 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 }
                 lit.push(escaped);
             }
+            // An unquoted `*`, `?` or `[` is pathname expansion. The
+            // word keeps its directory; quoted or escaped occurrences
+            // stay literal.
+            (None, '*' | '?' | '[') => {
+                glob = true;
+                lit.push(c);
+            }
+            (None, ']') => lit.push(c),
             // `~` and `^` are literal mid-word, as in `HEAD~1` and `v1^`.
             // Bash expands `~` at the start of a word and in an argument
             // that looks like an assignment, such as `a=~/f`.
@@ -83,8 +105,13 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 || !lit.bytes().all(|c| c.is_ascii_digit()),
             "descriptor redirection"
         );
+        if glob {
+            return Ok(Word::Glob(glob_dir(&lit)?));
+        }
         return Ok(Word::Lit(lit));
     }
+    // A glob combined with a variable expands to an unknown set.
+    ensure!(!glob, "dynamic glob");
     flush(&mut lit, &mut parts);
     if parts.len() == 1 {
         Ok(parts.remove(0))

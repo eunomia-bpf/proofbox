@@ -76,11 +76,14 @@ partial def parseWord : Json → Option Sh.Word
       match J.str? j "var" with
       | some v => some (.var v)
       | none =>
-        match J.field? j "concat" with
-        | some (.arr ws) =>
-          let ps := ws.toList.mapM parseWord
-          ps.map fun ls => Sh.Word.concat ls
-        | _ => none
+        match J.str? j "glob" with
+        | some d => some (.glob d)
+        | none =>
+          match J.field? j "concat" with
+          | some (.arr ws) =>
+            let ps := ws.toList.mapM parseWord
+            ps.map fun ls => Sh.Word.concat ls
+          | _ => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

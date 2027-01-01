@@ -1,5 +1,28 @@
 # Results and raw evidence
 
+## Static replay on 2027-01-01 (glob slice)
+
+The CLI and checker built from this revision replayed the unchanged
+[repository inputs](../traces/repo/) under all three policies. Each
+policy had 1,044 input records. No recorded command ran. Unquoted
+globs lower to a directory read of the pattern's directory, so the
+`unsupported shell metacharacter` reason from the startup audit is
+gone; the one remaining `unsupported glob` is a nested pattern whose
+directory part itself contains a metacharacter.
+
+| Policy | Proved | Violation | Opaque |
+| --- | ---: | ---: | ---: |
+| readonly | 634 | 265 | 145 |
+| workspace-write | 899 | 0 | 145 |
+| no-net-no-secrets | 794 | 105 | 145 |
+
+The largest remaining opaque buckets are `unsupported command` (86 of
+654 shell records), `unsupported expansion` (11), and embedded Python
+expressions (15 of 137 mixed records). The 2026-H2 denominator recorded
+in [../traces/2026h2/README.md](../traces/2026h2/README.md) (8,924
+records, 8,021 distinct) is not replayable from this checkout: its raw
+inputs are not present here.
+
 ## Static replay on 2027-01-01
 
 The CLI and checker built from the startup audit revision (`5e3908d`) with

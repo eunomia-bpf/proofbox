@@ -32,6 +32,7 @@ def evalWord (env : List (String × String)) : Word → Option String
       | some a, some b => some (a ++ b)
       | _, _ => none) (some "")
   | .opaqueWord _ => none
+  | .glob d => some d
 
 /-- Variables in scope: variable name -> word value. -/
 abbrev Env := List (String × WordVal)
@@ -58,6 +59,7 @@ def evalWordAbstract (env : Env) : Word → WordVal
         | none => none
         | some ys => concatStep xs ys) (some [""])
   | .opaqueWord _ => none
+  | .glob d => some [d]
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
 def WordSound (env : List (String × String)) (aenv : Env) (w : Word) : Prop :=
@@ -244,5 +246,12 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
       intro xs ha s hc
       simp only [evalWord] at hc
       cases hc
+    | glob d =>
+      intro xs ha s hc
+      simp only [evalWordAbstract] at ha
+      cases ha
+      simp only [evalWord] at hc
+      cases hc
+      simp
 
 end Verish.Sh

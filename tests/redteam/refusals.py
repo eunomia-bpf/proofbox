@@ -18,7 +18,7 @@ OPAQUE = {
         "echo sample &",
         "echo sample 2>&2",
         "echo sample 2> out/log 2> out/other",
-        "cat *.txt",
+        "cat src/*/*.txt",
         "echo sample # comment",
         "for item in data; do echo item",
         "if true; then echo sample",

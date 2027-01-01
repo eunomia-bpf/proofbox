@@ -11,7 +11,14 @@ inductive Word : Type where
   | var : String → Word
   | concat : List Word → Word
   | opaqueWord : String → Word
+  /-- Unquoted pathname expansion, carrying the directory that contains
+  every match. It evaluates to that directory. -/
+  | glob : String → Word
   deriving Repr, Inhabited
+
+def Word.isGlob : Word → Bool
+  | .glob _ => true
+  | _ => false
 
 inductive RedirKind : Type where
   | inRedir : RedirKind

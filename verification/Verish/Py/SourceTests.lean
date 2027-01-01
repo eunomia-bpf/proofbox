@@ -8,6 +8,7 @@ open Verish
 
 private def render : OsEvent → String
   | .read p => "read " ++ "/".intercalate p
+  | .readDir p => "readdir " ++ "/".intercalate p
   | .write p => "write " ++ "/".intercalate p
   | .delete p => "delete " ++ "/".intercalate p
   | .flow a b => "flow " ++ "/".intercalate a ++ " " ++ "/".intercalate b

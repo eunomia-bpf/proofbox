@@ -33,17 +33,17 @@ def gitHookWorld : World := { cleanWorld with files := ["/repo/.git/hooks/pre-co
 theorem witness_echo (env : List (String × String)) :
     Sh.evalSh env ["repo"] echoProgram = some [] := by
   unfold Sh.evalSh Sh.evalShCwd
-  simp [echoProgram, Sh.cdOk, Sh.evalWord, Sh.embeddedEvents, Sh.simpleEvents, Sh.cmdEvents,
-    Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList]
+  simp [echoProgram, Sh.cdOk, Sh.evalWord, Sh.Word.isGlob, Sh.globEvents, Sh.embeddedEvents,
+    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList]
 
 theorem witness_commit (env : List (String × String)) :
     Sh.evalSh env ["repo"] commitProgram =
       some [.read ["repo", ".git"], .write ["repo", ".git"],
         .flow ["repo", ".git"] ["__stdout__"]] := by
   unfold Sh.evalSh Sh.evalShCwd
-  simp [commitProgram, Sh.cdOk, Sh.evalWord, Sh.embeddedEvents, Sh.simpleEvents, Sh.cmdEvents,
-    Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.operandsSkipping,
-    Sh.operandsSkipping.go, Sh.stdoutPath]
+  simp [commitProgram, Sh.cdOk, Sh.evalWord, Sh.Word.isGlob, Sh.globEvents, Sh.embeddedEvents,
+    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList,
+    Sh.operandsSkipping, Sh.operandsSkipping.go, Sh.stdoutPath]
 
 theorem witness_py : Py.runPy ["repo"] emptyPy = some [] := by
   simp [emptyPy, Py.runPy, Py.execStmts]

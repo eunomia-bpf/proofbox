@@ -30,25 +30,37 @@ variable {env : List (String × String)} {py : Py.PyAst} {target : Word}
 /-- No separate assumption on shell evaluation or its events is required. -/
 theorem evalSh_redirectedPython (src : String)
     (hp : Py.runPy cwd py = some τ) (ht : evalWord env target = some path)
-    (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null") :
+    (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
+    (hng : ¬ target.isGlob) :
     evalSh env cwd (redirectedPython src py k target) =
       some (.write (joinPath cwd path) :: (τ ++ retargetFlows [(k, path)] cwd τ)) := by
   have hc : cmdEvents cwd "python3" ["-c", src] = some [] := by rfl
   have he : simpleEvents cwd "python3" ["-c", src] [(k, path)] =
       some [.write (joinPath cwd path)] := by
     rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn]
-  simp [redirectedPython, evalSh, cdOk, evalShCwd, evalWord, embeddedEvents, hp, ht, he]
+  rw [evalSh_of_cdOk (by simp [redirectedPython, cdOk])]
+  cases target
+  · simp [redirectedPython, evalShCwd, evalWord, Word.isGlob, globEvents,
+      embeddedEvents, hp, ht, he]
+  · simp [redirectedPython, evalShCwd, evalWord, Word.isGlob, globEvents,
+      embeddedEvents, hp, ht, he]
+  · simp [redirectedPython, evalShCwd, evalWord, Word.isGlob, globEvents,
+      embeddedEvents, hp, ht, he]
+  · simp [redirectedPython, evalShCwd, evalWord, Word.isGlob, globEvents,
+      embeddedEvents, hp, ht, he]
+  · exact absurd rfl hng
 
 /-- Both the original stdout dependency and its file destination occur
 in the actual summary returned by the decoded shell checker. -/
 theorem redirectedPython_summary (src : String)
     (hp : Py.runPy cwd py = some τ) (hf : .flow a Py.stdoutPath ∈ τ)
     (ht : evalWord env target = some path)
-    (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null") :
+    (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
+    (hng : ¬ target.isGlob) :
     ∃ E, evalShSummary env cwd (redirectedPython src py k target) = some E ∧
       EventMem E (.write (joinPath cwd path)) ∧ EventMem E (.flow a Py.stdoutPath) ∧
       EventMem E (.flow a (joinPath cwd path)) := by
-  have he := evalSh_redirectedPython src hp ht hk hn
+  have he := evalSh_redirectedPython src hp ht hk hn hng
   refine ⟨_, evalShSummary_of_eval he, analyzeSh_eventMem he List.mem_cons_self,
     analyzeSh_eventMem he (List.mem_cons_of_mem _ (List.mem_append_left _ hf)), ?_⟩
   apply analyzeSh_eventMem he
@@ -60,10 +72,11 @@ theorem redirectedPython_rejected (src : String) (P : Policy)
     (hp : Py.runPy cwd py = some τ) (hf : .flow a Py.stdoutPath ∈ τ)
     (ht : evalWord env target = some path)
     (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
+    (hng : ¬ target.isGlob)
     (hs : P.secretReads.Mem a) (deny : P.allowSecretToStdout = false) :
     ∃ E, evalShSummary env cwd (redirectedPython src py k target) = some E ∧
       EventMem E (.flow a (joinPath cwd path)) ∧ checkPolicy E P = false := by
-  obtain ⟨E, he, _, _, flow⟩ := redirectedPython_summary src hp hf ht hk hn
+  obtain ⟨E, he, _, _, flow⟩ := redirectedPython_summary src hp hf ht hk hn hng
   refine ⟨E, he, flow, Bool.eq_false_iff.mpr ?_⟩
   intro hc
   exact Bool.noConfusion (deny.symm.trans (checkPolicy_secret_flow _ P _ _ hc flow hs))
@@ -72,6 +85,7 @@ theorem redirectedPython_rejected (src : String) (P : Policy)
 theorem redirectedPython_open_rejected (src : String) (P : Policy) {file mode : String}
     (hm : mode = "r" ∨ mode = "rb") (ht : evalWord env target = some path)
     (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
+    (hng : ¬ target.isGlob)
     (hs : P.secretReads.Mem (joinPath cwd file)) (deny : P.allowSecretToStdout = false) :
     ∃ E, evalShSummary env cwd (redirectedPython src
         ⟨[.expr (.stdout (.open (.litStr file) mode))]⟩ k target) = some E ∧
@@ -80,7 +94,7 @@ theorem redirectedPython_open_rejected (src : String) (P : Policy) {file mode : 
       some [.read (joinPath cwd file), .flow (joinPath cwd file) Py.stdoutPath] := by
     rcases hm with rfl | rfl <;> simp [Py.runPy, Py.execStmts, Py.evalExpr]
   exact redirectedPython_rejected src P hp
-    (List.mem_cons_of_mem _ List.mem_cons_self) ht hk hn hs deny
+    (List.mem_cons_of_mem _ List.mem_cons_self) ht hk hn hng hs deny
 
 private def input : Py.PyExpr := .open (.litStr "data") "r"
 private def printed (k : RedirKind) (path : String) :=

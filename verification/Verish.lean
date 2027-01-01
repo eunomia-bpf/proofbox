@@ -61,6 +61,7 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.simpleEvents_write_mem
   , `Verish.Sh.simpleEvents_flow_mem
   , `Verish.Sh.evalSh_simple_write
+  , `Verish.Sh.evalShCwd_glob
   , `Verish.Sh.analyzeSh_simple_write
   , `Verish.Sh.analyzeSh_simple_write_rejected
   , `Verish.Sh.retargetFlows_mem

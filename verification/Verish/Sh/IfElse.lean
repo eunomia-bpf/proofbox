@@ -88,8 +88,8 @@ theorem evalSh_ifElse_true_else
       = some (tc ++ tt) := by
   have htrue : evalShCwd env cc (.simple (.lit "true") [] [] [] none)
       = some (cc, []) := by
-    simp [evalShCwd, simpleEvents, cmdEvents, cmdEventsList, cmdSpecOk,
-      toolOptionsOk, embeddedEvents, evalWord]
+    simp [evalShCwd, Word.isGlob, globEvents, simpleEvents, cmdEvents, cmdEventsList,
+      cmdSpecOk, toolOptionsOk, embeddedEvents, evalWord]
   simp [evalSh, evalShCwd, ok, hc, ht, htrue, hcd]
 
 /-- An `elif` chain lowers to an `ifElse` whose else branch is the

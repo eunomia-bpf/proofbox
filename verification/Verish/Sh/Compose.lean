@@ -160,7 +160,7 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
         simp only [hc, ha, hemb, hse]
         have hbeq : (cmd == "cd") = false := by simp [hcd]
         rw [hbeq]
-        rfl
+        simp [Word.isGlob, globEvents]
   simp [evalSh, cdOk, hcd, hcwd]
 
 /-- Truncating (`>`), appending (`>>`) and stderr (`2>`, `2>>`)

@@ -16,7 +16,7 @@ namespace Verish.Sh
 
 /-- Paths read by a trace, in order. -/
 def readsOf (τ : List OsEvent) : List NormPath :=
-  τ.filterMap fun ev => match ev with | .read p => some p | _ => none
+  τ.filterMap fun ev => match ev with | .read p => some p | .readDir p => some p | _ => none
 
 /-- `2>FILE` writes the file and flows every command read to the file
 and to stdout, exactly as the checker records it. -/
@@ -108,38 +108,42 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
     mapM_evalWord_lit (env ++ env) args
   rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
   unfold evalShCwd
-  simp only [List.mapM_nil]
   show Option.map (fun p => p.2)
-    (match (pure ([] : List (String × String))) with
+    (match (([] : List (String × Word)).mapM fun kv => match evalWord env kv.snd with
+        | some v => some (kv.fst, v) | none => none) with
     | none => none
-    | some newEnv =>
-      match evalWord (newEnv ++ env) (.lit cmd),
-        List.mapM (evalWord (newEnv ++ env)) (args.map .lit),
+    | some val =>
+      match evalWord env (.lit cmd),
+        List.mapM (evalWord env) (args.map .lit),
         (redirs.map fun (r : RedirKind × String) =>
           (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
-          match evalWord (newEnv ++ env) r.target with
+          match evalWord env r.target with
           | some t => some (r.kind, t) | none => none),
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
-        if (c == "cd") = true then
+        if (Word.lit cmd).isGlob = true then none
+        else if ((redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = true then none
+        else if (c == "cd") = true then
           match as, rs with
           | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
           | x, x_1 => none
         else
-          match embeddedEvents cwd
-              (.simple (.lit cmd) (args.map .lit)
-                (redirs.map fun (r : RedirKind × String) =>
-                  (⟨r.1, .lit r.2⟩ : Redir)) [] none) rs with
-          | some pe =>
-            match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
-            | none => none
+          match simpleEvents cwd c as rs with
           | none => none
+          | some se =>
+            have se := globEvents cwd (args.map .lit) ++ se;
+            match embeddedEvents cwd
+                (.simple (.lit cmd) (args.map .lit)
+                  (redirs.map fun (r : RedirKind × String) =>
+                    (⟨r.1, .lit r.2⟩ : Redir)) [] none) rs with
+            | some pe => some (cwd, se ++ pe)
+            | none => none
       | x, x_1, x_2, x_3 => none) = some se
   simp only [mapM_evalWord_lit, mapM_evalRedir_lit_map,
     evalWord, embeddedEvents, he, beq_iff_eq]
   rw [ite_eq_right hcd]
-  simp
+  simp [Word.isGlob, globEvents]
 
 /-- A literal assignment prefix does not change a simple command's
 trace: the checker evaluates the prefix words and then runs the
@@ -164,7 +168,7 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
         | some v => some (kv.fst, v) | none => none)
         ([(name, .lit val)] : List (String × Word)) with
     | none => none
-    | some _ =>
+    | some val_1 =>
       match evalWord env (.lit cmd),
         List.mapM (evalWord env) (args.map .lit),
         (redirs.map fun (r : RedirKind × String) =>
@@ -173,25 +177,29 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
           | some t => some (r.kind, t) | none => none),
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
-        if (c == "cd") = true then
+        if (Word.lit cmd).isGlob = true then none
+        else if ((redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = true then none
+        else if (c == "cd") = true then
           match as, rs with
           | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
           | x, x_1 => none
         else
-          match embeddedEvents cwd
-              (.simple (.lit cmd) (args.map .lit)
-                (redirs.map fun (r : RedirKind × String) =>
-                  (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] none) rs with
-          | some pe =>
-            match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
-            | none => none
+          match simpleEvents cwd c as rs with
           | none => none
+          | some se =>
+            have se := globEvents cwd (args.map .lit) ++ se;
+            match embeddedEvents cwd
+                (.simple (.lit cmd) (args.map .lit)
+                  (redirs.map fun (r : RedirKind × String) =>
+                    (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] none) rs with
+            | some pe => some (cwd, se ++ pe)
+            | none => none
       | x, x_1, x_2, x_3 => none) = some se
   simp only [henv, mapM_evalWord_lit, mapM_evalRedir_lit_map,
     evalWord, embeddedEvents, he, beq_iff_eq]
   rw [ite_eq_right hcd]
-  simp
+  simp [Word.isGlob, globEvents]
 
 /-- An assignment prefix whose value does not resolve is opaque:
 the command never runs, so no effect is assumed. -/
@@ -210,7 +218,7 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
         | some v => some (kv.fst, v) | none => none)
         ([(name, .var v)] : List (String × Word)) with
     | none => none
-    | some _ =>
+    | some val =>
       match evalWord env (.lit cmd),
         List.mapM (evalWord env) (args.map .lit),
         (redirs.map fun (r : RedirKind × String) =>
@@ -219,20 +227,24 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
           | some t => some (r.kind, t) | none => none),
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
-        if (c == "cd") = true then
+        if (Word.lit cmd).isGlob = true then none
+        else if ((redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = true then none
+        else if (c == "cd") = true then
           match as, rs with
           | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
           | x, x_1 => none
         else
-          match embeddedEvents cwd
-              (.simple (.lit cmd) (args.map .lit)
-                (redirs.map fun (r : RedirKind × String) =>
-                  (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] none) rs with
-          | some pe =>
-            match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
-            | none => none
+          match simpleEvents cwd c as rs with
           | none => none
+          | some se =>
+            have se := globEvents cwd (args.map .lit) ++ se;
+            match embeddedEvents cwd
+                (.simple (.lit cmd) (args.map .lit)
+                  (redirs.map fun (r : RedirKind × String) =>
+                    (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] none) rs with
+            | some pe => some (cwd, se ++ pe)
+            | none => none
       | x, x_1, x_2, x_3 => none) = none
   simp [hv]
 
