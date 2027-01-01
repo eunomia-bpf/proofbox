@@ -20,6 +20,23 @@ The Rust protocol tests use a fixture to exercise input, responses and process
 handling. They establish no Lean theorem. A checkout without the proof
 package supports IR inspection, and `run` still requires the trusted binary.
 
+## Shell pipeline flows
+
+For `cat data | wc -l > out`, the Lean evaluator records flows from `data`
+to stdout and to `out`. In [Pipeline.lean](../verification/Verish/Sh/Pipeline.lean),
+`analyzeSh_pipe_flow` derives the second flow from a left read and a right
+write. Both evaluations must succeed, with the right side starting in the
+directory returned by the left. If the source is secret and
+`allow_secret_to_stdout` is false, `pipe_secret_rejected` shows that the
+summary returned by `evalShSummary` fails `checkPolicy`. The checker uses
+this function with an empty word environment after decoding the shell AST.
+
+The IR pairs every left read with every right write. Even redirecting the
+left output to `/dev/null` retains the cross-command flow in this model.
+Strict replay uses that case to check rejection without a separate stdout
+flow. The flag applies to all file destinations. The proof makes no claim
+about which bytes a native pipeline transfers.
+
 ## Startup injection
 
 `OS/Eval.lean` defines an explicit world and a run, `evalOS`, that records
