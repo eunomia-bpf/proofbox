@@ -28,7 +28,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // The checker gates these tools' options and operand counts
         // (`toolOptionsOk`), so the frontend only requires literal
         // arguments. None has a native lowering, so `run` still refuses.
-        "cp" | "mv" | "rm" | "mkdir" => {
+        "cp" | "mv" | "rm" | "mkdir" | "paste" | "gzip" => {
             for a in args {
                 a.literal()?;
             }

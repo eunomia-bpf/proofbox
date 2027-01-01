@@ -109,6 +109,46 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("mkdir", ["-m755", "d"])].all
   fun (cmd, args) => toolOptionsOk cmd args
 
+-- `paste` reads only its file operands; `-s`, `-z` and `-` stay opaque,
+-- and a `-d` without a value is refused.
+#guard [("paste", ["a", "b"]), ("paste", ["-d", ":", "a", "b"]),
+    ("paste", ["-d:", "a", "b"]), ("paste", ["--delimiters", ":", "a"]),
+    ("paste", ["--delimiters=:", "a"]), ("paste", ["--", "a", "b"]),
+    ("paste", ["a", "-d", ":", "b"])].all
+  fun (cmd, args) => toolOptionsOk cmd args
+#guard [("paste", []), ("paste", ["-d"]), ("paste", ["--delimiters"]),
+    ("paste", ["-s", "a", "b"]), ("paste", ["-z", "a", "b"]),
+    ("paste", ["-", "b"]), ("paste", ["--", "-a", "b"]),
+    ("paste", ["-x", "a"]), ("paste", ["a", "-d"])].all
+  fun (cmd, args) => !toolOptionsOk cmd args
+#guard [(["a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (["-d", ":", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (["-d:", "a"], [OsEvent.read ["w", "a"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "paste" args) == reprStr evs
+
+-- `gzip` reads only its operands; `-c`, `-l` and `-t` emit on stdout, plain
+-- compression writes `<file>.gz`, and `-d` writes the `.gz` suffix stripped.
+#guard [("gzip", ["-c", "a"]), ("gzip", ["--stdout", "a"]), ("gzip", ["-9vq", "a"]),
+    ("gzip", ["-t", "a.gz"]), ("gzip", ["--test", "a.gz"]), ("gzip", ["-l", "a.gz"]),
+    ("gzip", ["--list", "a.gz"]), ("gzip", ["a"]), ("gzip", ["-d", "a.gz"]),
+    ("gzip", ["--decompress", "a.gz"]), ("gzip", ["-9d", "a.gz"])].all
+  fun (cmd, args) => toolOptionsOk cmd args
+#guard [("gzip", []), ("gzip", ["-d"]), ("gzip", ["-d", "a"]),
+    ("gzip", ["-dc", "a.gz"]), ("gzip", ["-d", "-c", "a.gz"]),
+    ("gzip", ["-d", "-l", "a.gz"]), ("gzip", ["-d", "-t", "a.gz"]),
+    ("gzip", ["-S", ".zz", "a"]), ("gzip", ["-k", "a"]), ("gzip", ["-f", "a"]),
+    ("gzip", ["-r", "a"]), ("gzip", ["--", "a"]), ("gzip", ["-"]), ("gzip", ["a", "-k"]),
+    ("gzip", ["--keep", "a"]), ("gzip", ["-9", "-x", "a"])].all
+  fun (cmd, args) => !toolOptionsOk cmd args
+#guard [(["-c", "a"], [OsEvent.read ["w", "a"]]),
+    (["-l", "a.gz"], [OsEvent.read ["w", "a.gz"]]),
+    (["-t", "a.gz"], [OsEvent.read ["w", "a.gz"]]),
+    (["a"], [OsEvent.read ["w", "a"], OsEvent.write ["w", "a.gz"],
+      OsEvent.flow ["w", "a"] ["w", "a.gz"]]),
+    (["-d", "a.gz"], [OsEvent.read ["w", "a.gz"], OsEvent.write ["w", "a"],
+      OsEvent.flow ["w", "a.gz"] ["w", "a"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "gzip" args) == reprStr evs
+
 -- `cp`/`mv` with `-t` read the one source and write the target directory;
 -- `mkdir -m` reads no mode file.
 #guard [(["-t", "dest", "a"], [OsEvent.read ["w", "a"], OsEvent.write ["w", "dest"],

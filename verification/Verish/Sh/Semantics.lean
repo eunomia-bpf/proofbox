@@ -116,6 +116,59 @@ def findNewerFiles : List String → List String
       | v :: t => if a == "-newer" then v :: findNewerFiles t else findNewerFiles t
     else findNewerFiles rest
 
+/-- `paste` operands: skip the value of `-d`/`--delimiters` (separate or
+attached), keeping every other non-flag as an operand. -/
+def pasteOperands (args : List String) : List String :=
+  let rec go : List String → List String
+    | [] => []
+    | a :: rest =>
+      if a == "-d" || a == "--delimiters" then
+        match rest with | [] => [] | _ :: t => go t
+      else if a.startsWith "-d" || a.startsWith "--delimiters=" then go rest
+      else if a.startsWith "-" then go rest
+      else a :: go rest
+  go args
+
+/-- `gzip` operand mode: compress to stdout, list, test, compress to files,
+or decompress to files. `-d` combined with `-c`, `-l` or `-t` is not a
+real mode, so it is rejected. -/
+inductive GzipMode
+  | stdout | list | test | compress | decompress
+  deriving DecidableEq, Repr
+
+def gzipMode (args : List String) : Option GzipMode :=
+  let rec scan : List String → Bool → Bool → Bool → Bool → Option GzipMode
+    | [], c, l, t, d =>
+      if d && (c || l || t) then none
+      else if d then some .decompress
+      else if l then some .list
+      else if t then some .test
+      else if c then some .stdout
+      else some .compress
+    | a :: rest, c, l, t, d =>
+      if a == "--" then
+        -- Operands follow; the mode is decided by the flags already seen.
+        if d && (c || l || t) then none
+        else if d then some .decompress
+        else if l then some .list
+        else if t then some .test
+        else if c then some .stdout
+        else some .compress
+      else if a == "--stdout" || a == "--to-stdout" then scan rest true l t d
+      else if a == "--list" then scan rest c true t d
+      else if a == "--test" then scan rest c l true d
+      else if a == "--decompress" || a == "--uncompress" then scan rest c l t true
+      else if a.startsWith "--" then none
+      else if a.toList == ['-'] then none
+      else match a.toList with
+        | '-' :: cs =>
+          if cs.all (fun ch => "123456789vqcdlt".toList.contains ch) then
+            scan rest (c || cs.contains 'c') (l || cs.contains 'l')
+              (t || cs.contains 't') (d || cs.contains 'd')
+          else none
+        | _ => scan rest c l t d
+  scan args false false false false
+
 /-- Working-tree paths read by `git grep`. Only a leading `--cached` keeps it
 in `.git`. A revision does too, but without `--` it looks like a path, so this
 is an over-approximation. Paths after `--` limit the search. Without them, or
@@ -245,6 +298,22 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "du" =>
     (operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
       args).map (fun a => .read (joinPath cwd a))
+  | "paste" =>
+    (pasteOperands args).map (fun a => .read (joinPath cwd a))
+  | "gzip" =>
+    let ops := operandsSkipping [] args
+    match gzipMode args with
+    | some .stdout | some .list | some .test =>
+      ops.map (fun a => .read (joinPath cwd a))
+    | some .compress =>
+      ops.flatMap (fun a => [.read (joinPath cwd a), .write (joinPath cwd (a ++ ".gz")),
+        .flow (joinPath cwd a) (joinPath cwd (a ++ ".gz"))])
+    | some .decompress =>
+      ops.flatMap (fun a =>
+        let out := String.ofList ((a.toList.take (a.toList.length - 3)))
+        [.read (joinPath cwd a), .write (joinPath cwd out),
+         .flow (joinPath cwd a) (joinPath cwd out)])
+    | none => []
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
@@ -396,6 +465,30 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- to the new name changes the source. `targetDir` needs `-t` and its value apart.
   | "cp" => optionsOk "adfHhLnPprvx" "t" "" false args && copyOperandsOk args
   | "mv" => optionsOk "fhHinv" "t" "" false args && copyOperandsOk args
+  | "paste" =>
+    -- Only literal file operands and `-d`/`--delimiters` values. `-s` and
+    -- `-z` change the output shape; `-` reads stdin, which the model does
+    -- not describe. The value scan below rejects a missing `-d` value.
+    let rec go : List String → Bool
+      | [] => true
+      | "--" :: rest => rest.all (fun b => !b.startsWith "-")
+      | a :: rest =>
+        if a == "-d" || a == "--delimiters" then
+          match rest with | [] => false | _ :: t => go t
+        else if a.startsWith "-d" || a.startsWith "--delimiters=" then go rest
+        else if a.startsWith "-" then false
+        else go rest
+    go args && !(pasteOperands args).isEmpty
+  | "gzip" =>
+    -- `-S`, `-k`, `-f`, `-r` and any long option other than the mode ones
+    -- change where output goes or keep the source, which the event model
+    -- does not describe. A missing operand and a `-d` operand without the
+    -- `.gz` suffix are refused too.
+    let ops := operandsSkipping [] args
+    (gzipMode args).isSome && !ops.isEmpty && !args.contains "--" &&
+      (match gzipMode args with
+       | some .decompress => ops.all (fun o => o.endsWith ".gz")
+       | _ => true)
   | "rm" => optionsOk "dfirRv" "" "" false args && !(filesOf args).isEmpty
   -- `mkdir -p new/../d` also creates `new`.
   | "mkdir" =>
@@ -411,7 +504,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
-  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" => true
+  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "paste" | "gzip" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

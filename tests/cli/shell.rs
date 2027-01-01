@@ -65,6 +65,64 @@ fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn paste_and_gzip_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "paste out/files out/display",
+            "paste",
+            json!([{"lit": "out/files"}, {"lit": "out/display"}]),
+        ),
+        (
+            "paste -d : out/means out/distinct",
+            "paste",
+            json!([{"lit": "-d"}, {"lit": ":"}, {"lit": "out/means"}, {"lit": "out/distinct"}]),
+        ),
+        (
+            "gzip -c out/inventory.md > out/inventory.md.gz",
+            "gzip",
+            json!([{"lit": "-c"}, {"lit": "out/inventory.md"}]),
+        ),
+        (
+            "gzip -dc out/inventory.md.gz",
+            "gzip",
+            json!([{"lit": "-dc"}, {"lit": "out/inventory.md.gz"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Non-literal arguments stay opaque in the frontend; flag-level
+    // refusals (`-k`, `-dc`, `-d` without `.gz`) are the checker's gate.
+    for code in ["paste $a b", "gzip -c $file", "paste -d $delim"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    assert_eq!(
+        f.ast("sh", "gzip -k out.md")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    Ok(())
+}
+
+#[test]
+fn paste_and_gzip_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["paste a b", "gzip -c a", "gzip a"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
