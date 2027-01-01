@@ -407,6 +407,7 @@ impl Parser {
                     !matches!(target, Word::Glob(_)),
                     "glob in redirection target"
                 );
+                ensure!(bound_word(&target, &self.loop_vars), "dynamic word");
                 target
             };
             redirects.push(Redir { kind, target });
