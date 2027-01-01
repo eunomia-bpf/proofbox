@@ -7,12 +7,15 @@ use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 use std::{iter::Peekable, vec::IntoIter};
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
+    /// An unquoted `*` or `?` in a literal. Only `case` patterns
+    /// accept this; every other position rejects it.
+    Glob(String),
 }
 
 impl Word {
@@ -194,6 +197,109 @@ impl Parser {
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::ForIn { var, items, body });
         }
+        if self.keyword("case") {
+            // A `case` item runs when one of its literal patterns matches
+            // the subject. Desugar to nested `ifElse` nodes whose
+            // conditions are `test "$subject" = pattern` chains joined
+            // by `-o`, so the checker's existing `ifElse`
+            // over-approximation evaluates every arm in order. The
+            // subject word is reused verbatim; a `cd` in any arm stays
+            // refused by the existing `cdOk` rule. `;;` ends an arm,
+            // `;;&` falls through to the next arm and `;&` to the next
+            // arm's body: both re-dispatch on the same subject, so a
+            // fall-through arm is modeled by re-testing its patterns.
+            // A `*)` default is just a literal pattern, and an arm
+            // with no `;;` runs into the next arm, which the same
+            // nesting models. Dynamic subjects, `|` inside a pattern
+            // list handled as separate patterns, and missing `esac`
+            // stay opaque.
+            let subject = self.word()?;
+            ensure!(self.keyword("in"), "expected case in");
+            self.take(";");
+            // Collect arms until `esac`. A pattern is a literal word,
+            // optionally with unquoted `*`/`?` glob characters; a
+            // variable or concatenation pattern stays opaque.
+            fn pattern_word(parser: &mut Parser) -> Result<Word> {
+                match parser.word()? {
+                    Word::Lit(s) => Ok(Word::Lit(s)),
+                    Word::Glob(s) => Ok(Word::Glob(s)),
+                    _ => bail!("unsupported case pattern"),
+                }
+            }
+            let mut arms: Vec<(Vec<Word>, Sh)> = Vec::new();
+            loop {
+                if self.keyword("esac") {
+                    break;
+                }
+                let mut patterns = Vec::new();
+                loop {
+                    patterns.push(pattern_word(self)?);
+                    if self.take("|") {
+                        continue;
+                    }
+                    break;
+                }
+                ensure!(self.take(")"), "expected )");
+                let body = self.sequence(&["esac"])?;
+                // A fall-through terminator re-dispatches on the same
+                // subject; the nested chain below re-tests the
+                // remaining arms, so no arm's effects drop. A body
+                // that runs straight into `esac` has no terminator.
+                if !(self.take(";;&") || self.take(";&") || self.take(";;")) {
+                    ensure!(
+                        matches!(self.tokens.peek(), Some(Token::Word(Word::Lit(s))) if s == "esac"),
+                        "expected case terminator"
+                    );
+                }
+                arms.push((patterns, body));
+            }
+            // Fold the arms into nested `ifElse` nodes, last first.
+            // A `;;` arm leaves the rest of the chain as the else
+            // branch, exactly like `elif`; a `;;&` or `;&` arm is
+            // approximated by evaluating the remaining arms in the
+            // else branch too, so no arm's effects are dropped.
+            let mut chain: Sh = Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            };
+            for (patterns, body) in arms.into_iter().rev() {
+                let mut cond_args: Vec<Word> = Vec::new();
+                for (i, pat) in patterns.iter().enumerate() {
+                    if i > 0 {
+                        cond_args.push(Word::Lit("-o".to_owned()));
+                    }
+                    cond_args.push(subject.clone());
+                    cond_args.push(Word::Lit("=".to_owned()));
+                    cond_args.push(pat.clone());
+                }
+                // Convert a `Glob` pattern to its literal text for the
+                // `test` condition; the pattern is never matched by
+                // the checker, only its literal form is recorded.
+                let cond_args: Vec<Word> = cond_args
+                    .into_iter()
+                    .map(|w| match w {
+                        Word::Glob(s) => Word::Lit(s),
+                        other => other,
+                    })
+                    .collect();
+                let cond = Box::new(Sh::Simple {
+                    cmd: Word::Lit("test".to_owned()),
+                    args: cond_args,
+                    redirects: Vec::new(),
+                    env_assigns: Vec::new(),
+                    embedded_py: None,
+                });
+                chain = Sh::IfElse {
+                    cond,
+                    then_branch: Box::new(body),
+                    else_branch: Box::new(chain),
+                };
+            }
+            return Ok(chain);
+        }
         if self.keyword("if") {
             // `elif` and an omitted `else` desugar to nested `ifElse`
             // nodes; an omitted `else` becomes the inert `true` command,
@@ -264,7 +370,14 @@ impl Parser {
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
             } else {
-                self.word()?
+                let target = self.word()?;
+                // A glob in a redirect target is pathname expansion,
+                // which the checker does not model.
+                ensure!(
+                    !matches!(target, Word::Glob(_)),
+                    "glob in redirection target"
+                );
+                target
             };
             redirects.push(Redir { kind, target });
         }
@@ -273,6 +386,14 @@ impl Parser {
         ensure!(
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
+        );
+        // A glob in a command argument is pathname expansion, which
+        // the checker does not model; `case` patterns are the only
+        // place a `Glob` word may survive, and they are converted
+        // before this point.
+        ensure!(
+            !args.iter().any(|a| matches!(a, Word::Glob(_))),
+            "glob argument"
         );
         let embedded_py = specs::inspect(cmd.literal()?, &args)?;
         Ok(Sh::Simple {

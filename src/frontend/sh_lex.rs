@@ -37,8 +37,12 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     let mut lit = String::new();
     let mut parts = Vec::new();
     let mut quote = None;
+    let mut saw_glob = false;
     while let Some(&c) = chars.peek() {
         if quote.is_none() && " \t\n;|&<>".contains(c) {
+            break;
+        }
+        if quote.is_none() && c == ')' {
             break;
         }
         chars.next();
@@ -60,6 +64,16 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                     lit.push('\\');
                 }
                 lit.push(escaped);
+            }
+            // `)` closes a `case` pattern list; the peek check above
+            // stops before it, so it never reaches this match.
+            // `*` and `?` are glob characters in ordinary words, but
+            // they are the only pattern syntax a `case` arm accepts
+            // here. The lexer flags them so the parser rejects them
+            // outside a `case` pattern list.
+            (None, '*' | '?') => {
+                saw_glob = true;
+                lit.push(c);
             }
             // `~` and `^` are literal mid-word, as in `HEAD~1` and `v1^`.
             // Bash expands `~` at the start of a word and in an argument
@@ -83,11 +97,36 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 || !lit.bytes().all(|c| c.is_ascii_digit()),
             "descriptor redirection"
         );
-        return Ok(Word::Lit(lit));
+        return if saw_glob {
+            Ok(Word::Glob(lit))
+        } else {
+            Ok(Word::Lit(lit))
+        };
     }
     flush(&mut lit, &mut parts);
     if parts.len() == 1 {
-        Ok(parts.remove(0))
+        let part = parts.remove(0);
+        return if saw_glob {
+            match part {
+                Word::Lit(s) => Ok(Word::Glob(s)),
+                other => Ok(other),
+            }
+        } else {
+            Ok(part)
+        };
+    }
+    if saw_glob {
+        Ok(Word::Glob(
+            parts
+                .iter()
+                .map(|p| match p {
+                    Word::Lit(s) => s.clone(),
+                    Word::Glob(s) => s.clone(),
+                    _ => String::new(),
+                })
+                .collect::<Vec<_>>()
+                .join(""),
+        ))
     } else {
         Ok(Word::Concat(parts))
     }
@@ -146,6 +185,12 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             tokens.push(Token::Word(Word::Lit(c.to_string())));
             continue;
         }
+        if c == ')' {
+            chars.next();
+            tokens.push(Token::Op(")"));
+            operators += 1;
+            continue;
+        }
         if !"\n;|&<>".contains(c) {
             tokens.push(Token::Word(word(&mut chars)?));
             continue;
@@ -153,7 +198,20 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         chars.next();
         let op = match c {
             '\n' if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) => continue,
-            ';' | '\n' => ";",
+            ';' => {
+                if chars.next_if_eq(&';').is_some() {
+                    if chars.next_if_eq(&'&').is_some() {
+                        ";;&"
+                    } else {
+                        ";;"
+                    }
+                } else if chars.next_if_eq(&'&').is_some() {
+                    ";&"
+                } else {
+                    ";"
+                }
+            }
+            '\n' => ";",
             '&' if chars.next_if_eq(&'&').is_some() => "&&",
             '|' if chars.next_if_eq(&'|').is_some() => "||",
             '|' => "|",
