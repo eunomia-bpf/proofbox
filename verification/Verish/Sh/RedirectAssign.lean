@@ -121,9 +121,9 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
         if (c == "cd") = true then
-          match as with
-          | [d] => if d.isEmpty = true then none else some (joinPath cwd d, [])
-          | x => none
+          match as, rs with
+          | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+          | x, x_1 => none
         else
           match embeddedEvents cwd
               (.simple (.lit cmd) (args.map .lit)
@@ -172,9 +172,9 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
         if (c == "cd") = true then
-          match as with
-          | [d] => if d.isEmpty = true then none else some (joinPath cwd d, [])
-          | x => none
+          match as, rs with
+          | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+          | x, x_1 => none
         else
           match embeddedEvents cwd
               (.simple (.lit cmd) (args.map .lit)
@@ -215,9 +215,9 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
         if (c == "cd") = true then
-          match as with
-          | [d] => if d.isEmpty = true then none else some (joinPath cwd d, [])
-          | x => none
+          match as, rs with
+          | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+          | x, x_1 => none
         else
           match embeddedEvents cwd
               (.simple (.lit cmd) (args.map .lit)
