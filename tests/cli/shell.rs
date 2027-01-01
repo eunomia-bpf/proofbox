@@ -1009,3 +1009,76 @@ fn line_reports_require_one_complete_program() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
+    let f = Fixture::new()?;
+    // `case x in a) cat a ;; esac` lowers to one `ifElse` whose
+    // condition is `test x = a` and whose else branch is inert.
+    let tree = f.ast("sh", "case x in a) cat a ;; esac")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "test"}));
+    assert_eq!(
+        tree["cond"]["args"],
+        json!([{"lit": "x"}, {"lit": "="}, {"lit": "a"}])
+    );
+    assert_eq!(tree["then_branch"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["else_branch"]["cmd"], json!({"lit": "true"}));
+    // Alternatives join with `-o`; a glob pattern keeps its literal
+    // text in the condition, and arms nest in order.
+    let tree = f.ast("sh", "case \"$f\" in *.rs) cat a ;; *) echo other ;; esac")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(
+        tree["cond"]["args"],
+        json!([{"var": "f"}, {"lit": "="}, {"lit": "*.rs"}])
+    );
+    assert_eq!(tree["else_branch"]["op"], "if_else");
+    assert_eq!(
+        tree["else_branch"]["cond"]["args"],
+        json!([{"var": "f"}, {"lit": "="}, {"lit": "*"}])
+    );
+    assert_eq!(
+        tree["else_branch"]["else_branch"]["cmd"],
+        json!({"lit": "true"})
+    );
+    let tree = f.ast("sh", "case x in a|b) cat a ;; esac")?;
+    assert_eq!(
+        tree["cond"]["args"],
+        json!([
+            {"lit": "x"}, {"lit": "="}, {"lit": "a"},
+            {"lit": "-o"}, {"lit": "x"}, {"lit": "="}, {"lit": "b"}
+        ])
+    );
+    // `;;&` and `;&` fall through to the next arm; both stay modeled
+    // by the same nesting.
+    for code in [
+        "case x in a) cat a ;;& b) cat b ;; esac",
+        "case x in a) cat a ;& b) cat b ;; esac",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "if_else", "{code}");
+    }
+    // A multi-command arm keeps its sequence; a `case` composes with
+    // surrounding sequences.
+    let tree = f.ast("sh", "case x in a) cat a; cat b ;; esac")?;
+    assert_eq!(tree["then_branch"]["op"], "seq");
+    let tree = f.ast("sh", "case x in a) cat a ;; esac; echo done")?;
+    assert_eq!(tree["op"], "seq");
+    // Malformed forms stay opaque: missing `esac`, missing `)`,
+    // a dynamic pattern, an empty pattern list, a missing `in`.
+    for code in [
+        "case x in a) cat a",
+        "case x in a cat a ;; esac",
+        "case x in $p) cat a ;; esac",
+        "case x in ) cat a ;; esac",
+        "case x a) cat a ;; esac",
+        "case x in a) cat a ;; esac; )",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A glob in an ordinary command argument is pathname expansion,
+    // which the checker does not model.
+    for code in ["cat *.rs", "cat file?", "grep -h 'x' docs/*.md"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
