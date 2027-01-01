@@ -263,10 +263,11 @@ def findActionOk : List String → Bool
 /-- `curl` options whose effects the model describes: no options at all,
 only valueless flags, and `http`/`https` URLs.  Output, data, config and
 resume flags name files the model would never record, and a bare host
-operand produces no event at all, so both are refused.  `wget` is refused
+operand produces no event at all, so both are refused.  So is `-L`, since
+the server chooses the hosts it contacts.  `wget` is refused
 outright: it writes a local file named from the URL by default, which the
 model does not describe. -/
-def fetchValueFlags : String := "sSLkiIjvq46#N"
+def fetchPlainFlags : String := "sSkiIjvq46#N"
 
 def isHttpUrl (u : String) : Bool :=
   u.startsWith "http://" || u.startsWith "https://"
@@ -278,7 +279,7 @@ def fetchOptionsOk : List String → Bool
     else if isHttpUrl a then fetchOptionsOk rest
     else if a.startsWith "--" then false
     else match a.toList with
-      | '-' :: cs => !cs.isEmpty && cs.all (fun c => fetchValueFlags.contains c) &&
+      | '-' :: cs => !cs.isEmpty && cs.all (fun c => fetchPlainFlags.contains c) &&
           fetchOptionsOk rest
       | _ => false
 
@@ -300,7 +301,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       "eABCm" "ABCm" false args
   | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | "find" => findActionOk args
-  | "sed" => optionsOk "n" "e" "e" true args
+  | "sed" => optionsOk "n" "e" "" true args
   | "curl" => fetchOptionsOk args
   | "wget" => false
   | _ => true
