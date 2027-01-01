@@ -10,7 +10,7 @@ import Verish.Sh.Semantics
 `resolveWord` resolves a closed word through the word domain; `cmdSummary` maps
 a command name and its concrete argument strings to an abstract effect summary.
 `cmdSound` proves the summary covers the concrete `cmdEvents` trace.  Unknown
-commands have the empty summary and `cmdEvents` produces no events for them.
+commands have no spec (`cmdEvents` is `none`), so the whole command is opaque.
 -/
 namespace Verish.Sh
 
@@ -60,14 +60,20 @@ theorem eventsIn_summaryOf (es : List OsEvent) : EventsIn (summaryOf es) es := b
 
 /-- Abstract summary of a concrete command invocation. -/
 def cmdSummary (cwd : NormPath) (cmd : String) (args : List String) : EffectSummary :=
-  summaryOf (cmdEvents cwd cmd args)
+  match cmdEvents cwd cmd args with
+  | some es => summaryOf es
+  | none => EffectSummary.top
 
-theorem cmdSound (cwd : NormPath) (cmd : String) (args : List String) :
-    EventsIn (cmdSummary cwd cmd args) (cmdEvents cwd cmd args) :=
-  eventsIn_summaryOf _
+theorem cmdSound (cwd : NormPath) (cmd : String) (args : List String)
+    (es : List OsEvent) (h : cmdEvents cwd cmd args = some es) :
+    EventsIn (cmdSummary cwd cmd args) es := by
+  unfold cmdSummary
+  rw [h]
+  exact eventsIn_summaryOf es
 
-theorem cmdSound_traceCovered (cwd : NormPath) (cmd : String) (args : List String) :
-    traceCovered (cmdEvents cwd cmd args) (cmdSummary cwd cmd args) :=
-  eventsIn_traceCovered _ _ (cmdSound cwd cmd args)
+theorem cmdSound_traceCovered (cwd : NormPath) (cmd : String) (args : List String)
+    (es : List OsEvent) (h : cmdEvents cwd cmd args = some es) :
+    traceCovered es (cmdSummary cwd cmd args) :=
+  eventsIn_traceCovered _ _ (cmdSound cwd cmd args es h)
 
 end Verish.Sh
