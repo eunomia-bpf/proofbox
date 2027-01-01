@@ -218,8 +218,10 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
       | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
       | .inRedir => none
       | .errMerge => some stdoutPath
-    if outs.isEmpty && !(redirs.any (fun r => r.1 == .outRedir || r.1 == .append))
-    then [stdoutPath] else outs
+    let stdout :=
+      if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
+      then [] else [stdoutPath]
+    stdout ++ outs
   let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
   base ++ flows
 
