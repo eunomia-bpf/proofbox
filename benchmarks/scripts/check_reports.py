@@ -162,6 +162,29 @@ def check_open_modes(cli, checker, root):
     print("Open modes outside the schema are opaque")
 
 
+def check_tool_options(cli, checker, root):
+    """An option that can name a file must not disappear from the report."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [data]\n")
+    cases = {"OPAQUE": ["sort -oout data", "sort -ro out data", "sort --output=out data",
+                        "sort --files0-from=list", "wc --files0-from=list", "grep -f list data",
+                        "grep --file=list data", "grep -r a", "grep - secret", "uniq - out",
+                        "head -- -x"],
+             "VIOLATION": ["sort -o out data", "uniq data out", "grep -e a secret"],
+             "PROVED": ["sort -rn data", "sort -t, -k2,2nr data", "grep -nE a data",
+                        "uniq -c data", "head -5 data", "cut -d: -f1 data", "wc -lc data"]}
+    for verdict, sources in cases.items():
+        for source in sources:
+            result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                     "-c", source], cwd=root, text=True, capture_output=True,
+                                    timeout=15)
+            observed = json.loads(result.stdout)["verdict"]
+            if observed != verdict:
+                raise ValueError(f"unexpected verdict {observed} for {source!r}")
+    print("Unrecognised tool options are opaque")
+
+
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
     for path in case.reads:
@@ -271,5 +294,6 @@ if __name__ == "__main__":
     print("\n".join(control_table(results)))
     check_pipeline_flows(cli, checker, evidence / "pipeline")
     check_open_modes(cli, checker, evidence / "open-modes")
+    check_tool_options(cli, checker, evidence / "tool-options")
     if args.check_execution:
         check_execution(cli, checker, evidence)

@@ -34,6 +34,12 @@ These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
+The frontend passes the arguments of `cat`, `wc`, `grep`, `head`, `tail`,
+`cut`, `sort`, `uniq` and `ls` to the checker without inspecting them. The
+checker accepts a fixed set of short options for each, in `toolOptionsOk`.
+Long options, and options that name another file such as `grep -f`, are
+opaque. `sort -o out data` is accepted with a separate output path only.
+
 For `python3 -m json.tool out/shell.json > out/request.txt`, the frontend
 records a read of `out/shell.json` and leaves the write to `out/request.txt`
 on the shell command. It builds the [embedded Python tree](ir-schema.md#shell)
