@@ -114,6 +114,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("find", [".", "-name"]), ("find", [".", "-type"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
+-- `find` reads its starting directories and the files named by `-newer`.
+#guard [(["data", "-newer", "ref", "-type", "f"], [["w", "data"], ["w", "ref"]]),
+    (["data", "-name", "-newer", "-print"], [["w", "data"]]),
+    (["data", "-regex", ".*log", "-uid", "0"], [["w", "data"]])].all
+  fun (args, paths) => reprStr (cmdEventsList ["w"] "find" args) ==
+    reprStr (paths.map OsEvent.read)
+
 -- `git grep` reads the working tree unless it searches the index.
 #guard [(["-n", "a"], ["."]), (["a", "secret"], ["."]), (["-e", "--cached"], ["."]),
     (["a", "--cached"], ["."]), (["a", "--", "src", "*.rs"], ["."]), (["a", "--", ":/"], ["."]),

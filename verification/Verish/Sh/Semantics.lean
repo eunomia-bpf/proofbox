@@ -81,6 +81,24 @@ def awkFiles (args : List String) : List String :=
 def hostOf (u : String) : String :=
   (u.splitOn "://").drop 1 |>.headD u |>.splitOn "/" |>.headD u
 
+/-- `find` predicates whose next argument is a value, not a predicate.  The
+value is consumed so a pattern such as `-name -exec` is not read as an
+action. -/
+def findValueFlags : List String :=
+  ["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type",
+   "-maxdepth", "-mindepth", "-size", "-mtime", "-atime", "-ctime",
+   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links"]
+
+/-- Files whose timestamps `find` compares with. -/
+def findNewerFiles : List String → List String
+  | [] => []
+  | a :: rest =>
+    if findValueFlags.contains a then
+      match rest with
+      | [] => []
+      | v :: t => if a == "-newer" then v :: findNewerFiles t else findNewerFiles t
+    else findNewerFiles rest
+
 /-- Working-tree paths read by `git grep`. Only a leading `--cached` keeps it
 in `.git`. A revision does too, but without `--` it looks like a path, so this
 is an over-approximation. Paths after `--` limit the search. Without them, or
@@ -137,10 +155,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "awk" =>
     (awkFiles args).map (fun a => .read (joinPath cwd a))
   | "find" =>
-    let roots := operandsSkipping ["-name", "-iname", "-type", "-maxdepth", "-mindepth",
-      "-path", "-ipath", "-newer", "-size", "-mtime", "-atime", "-ctime", "-perm",
-      "-user", "-group", "-links"] args
-    roots.map (fun r => .read (joinPath cwd r)) ++
+    let roots := operandsSkipping findValueFlags args
+    (roots ++ findNewerFiles args).map (fun r => .read (joinPath cwd r)) ++
       (if args.contains "-delete" then roots.map (fun r => .delete (joinPath cwd r)) else [])
   | "cp" | "mv" =>
     match files with
@@ -251,14 +267,6 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
       else plain.contains c && optionsOk plain apart joined dash rest
     | '-' :: cs => clusterOk plain joined cs && optionsOk plain apart joined dash rest
     | _ => optionsOk plain apart joined dash rest
-
-/-- `find` predicates whose next argument is a value, not a predicate.  The
-value is consumed so a pattern such as `-name -exec` is not read as an
-action. -/
-def findValueFlags : List String :=
-  ["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type",
-   "-maxdepth", "-mindepth", "-size", "-mtime", "-atime", "-ctime",
-   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links"]
 
 /-- `find` actions the specification does not describe: commands run per
 matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a

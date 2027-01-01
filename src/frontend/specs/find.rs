@@ -30,8 +30,9 @@ const VALUE_FLAGS: &[&str] = &[
 
 const INERT_ACTIONS: &[&str] = &["-print", "-ls", "-prune"];
 
+// `!`, `(`, `)` and `,` start the expression, so find would search `.`.
 fn root(value: &str) -> bool {
-    !value.starts_with('-') && !value.is_empty()
+    !value.is_empty() && value != "!" && !value.starts_with(['-', '(', ')', ','])
 }
 
 pub(super) fn report(args: &[&str]) -> bool {
