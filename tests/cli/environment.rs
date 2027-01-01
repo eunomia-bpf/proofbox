@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn audited_launch_preserves_command_name_in_diagnostics() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let direct = Command::new("grep")
+        .current_dir(f.0.path())
+        .arg("[")
+        .output()?;
+    ensure!(!direct.status.success() && !direct.stderr.is_empty());
+    let native = f.cli().args(["run", "-c", "grep '['"]).output()?;
+    assert_eq!(native.status, direct.status);
+    assert_eq!(native.stdout, direct.stdout);
+    assert_eq!(native.stderr, direct.stderr);
+    Ok(())
+}
+
+#[test]
 fn approved_path_and_environment_reach_both_processes() -> Result<()> {
     let f = Fixture::new()?;
     let root = f.0.path();

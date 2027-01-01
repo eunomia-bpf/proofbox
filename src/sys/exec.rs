@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::{
     fs::File,
-    os::unix::fs::MetadataExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
 };
@@ -142,7 +142,8 @@ impl<'a> Pipeline<'a> {
         let mut commands = Vec::new();
         for stage in self.commands {
             let mut command = Command::new(env.resolve(stage.name)?);
-            command.current_dir(cwd).args(stage.args);
+            // PATH lookup selects the executable, but the shell leaves argv[0] intact.
+            command.arg0(stage.name).current_dir(cwd).args(stage.args);
             commands.push(command);
         }
         let root = File::open(cwd)?;
