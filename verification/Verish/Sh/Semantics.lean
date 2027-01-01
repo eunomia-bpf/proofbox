@@ -181,6 +181,17 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
     match fs with
     | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
     | fs => fs.map (fun a => .read (joinPath cwd a))
+  | "comm" =>
+    let fs := filesOf args
+    match fs with
+    | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
+    | fs => fs.map (fun a => .read (joinPath cwd a))
+  | "du" =>
+    (operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
+      args).map (fun a => .read (joinPath cwd a))
+  | "sha256sum" | "md5sum" | "sha1sum" =>
+    let fs := args.filter (fun a => !a.startsWith "-")
+    fs.map (fun a => .read (joinPath cwd a))
   | "c_filter" =>
     -- The project's own ProofCert-verified filter utility
     -- (`tools/c-filter/verification/Cfilter/FilterProof.lean`): it filters a
