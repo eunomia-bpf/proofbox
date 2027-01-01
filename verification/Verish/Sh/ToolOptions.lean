@@ -90,4 +90,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("cut", ["-d", " ", "-f2-", "data"]), ("ls", ["-la"]), ("cat", ["-n", "-", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
 
+-- `sed` scripts that touch only the input and the output, and scripts that
+-- name a file, run a program or hide a second command.
+#guard ["p", "1d", "$p", "1,20p", "/a/p", "/^## A/,/^}/p", "/^\\[deps\\]/,/^$/p", "s/a/b/", "s/a/b/g",
+    "2,$s/^ *- //p", "s/a\\.b/\\n/", "s/w/e/"].all sedScriptOk
+#guard ["w out", "wp", "/a/w p", "1,2w p", "r secret", "R p", "e id", "ep", "s/a/b/w out", "s/a/b/e",
+    "s/a/b/;w p", "p;w p", "p\nw p", "s/a/b\nw p/", "s/a\\/b/w p/", "/[/]w p", "s,a,b,", "1,", "",
+    "{w p", "$!p"].all (!sedScriptOk ·)
+#guard !toolOptionsOk "sed" ["-e", "p", "-e", "w out", "data"]
+#guard !toolOptionsOk "sed" ["-n"]
+
 end Verish.Sh
