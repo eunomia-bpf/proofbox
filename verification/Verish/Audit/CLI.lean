@@ -270,6 +270,7 @@ def parseSnapshot (j : Json) : OS.LiveEnvSnapshot :=
   let interp : OS.InterpStartup :=
     { bashEnv := J.str? it "bash_env"
       en := J.str? it "en"
+      ifs := J.str? it "ifs"
       bashFuncs := J.strs it "bash_funcs"
       pythonPath := J.strs it "python_path"
       pythonExe := (J.str? it "python_exe").getD ""

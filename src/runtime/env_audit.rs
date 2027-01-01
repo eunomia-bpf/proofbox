@@ -247,7 +247,12 @@ fn loader() -> Result<Value> {
     .filter(|key| env::var_os(key).is_some())
     .collect();
     Ok(json!({
-        "preload": inherited.split([':', ' ']).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+        // Keep in step with `preloadEntries` in Verish/OS/Eval.lean: entries
+        // are separated by colons or ASCII whitespace, empty fields dropped.
+        "preload": inherited
+            .split(|c: char| c == ':' || c.is_ascii_whitespace())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>(),
         "audit": list("LD_AUDIT")?,
         "library_path": list("LD_LIBRARY_PATH")?, "etc_preload": system,
         "gconv_path": list("GCONV_PATH")?, "loc_path": list("LOCPATH")?,
@@ -282,6 +287,8 @@ fn interpreter(python: Option<&Path>) -> Result<Value> {
     // Native Python uses -I -S, without site initialization or .pth processing.
     Ok(json!({
         "bash_env": variable("BASH_ENV")?, "en": variable("ENV")?, "bash_funcs": functions,
+        // Any IFS value changes word splitting from the checker's model.
+        "ifs": variable("IFS")?,
         "python_path": list("PYTHONPATH")?, "python_exe": python,
         "python_writes_sys_path": false, "python_pth": [], "site_customize": null,
         "pyvenv_modified": unsafe_config,
