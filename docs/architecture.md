@@ -26,9 +26,11 @@ then sequences separated by semicolons or newlines. A leading whole-word
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
 and double quotes, simple escapes, named variables, concatenation, literal
-assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
+assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done`,
 `if …; then …; else …; fi`, including `if` without `else` (lowered to an
-inert `true` else branch) and `elif` chains (nested `ifElse` nodes), and
+inert `true` else branch) and `elif` chains (nested `ifElse` nodes),
+`while …; do …; done` and `until …; do …; done` (the latter lowers to a
+negated condition), and
 `case` (desugared to nested `ifElse` nodes whose conditions are
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are

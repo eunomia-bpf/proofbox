@@ -832,6 +832,20 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
       | some (ct, tt), some (ce, te) =>
         if ct == ce then some (ct, tc ++ tt ++ te) else none
       | _, _ => none
+  | .whileDo c body =>
+    -- The condition runs first. The body is modelled once: a loop that
+    -- never iterates contributes only the condition trace, and a loop
+    -- that iterates at least once contributes the body trace too, so
+    -- both traces are evaluated from the condition directory and joined.
+    -- The directory must agree, so a `cd` in either part is refused by
+    -- `cdOk` below rather than by guessing the iteration count.
+    match evalShCwd env cwd c with
+    | none => none
+    | some (cc, tc) =>
+      match evalShCwd env cc body with
+      | some (cb, tb) =>
+        if cb == cc then some (cb, tc ++ tb) else none
+      | none => none
 
 /-- May this program change the directory of the commands after it? A command
 name that is not literal may be `cd`. -/
@@ -845,6 +859,7 @@ def usesCd : ShAst → Bool
   | .pipe l r | .seq l r | .and l r | .or l r => usesCd l || usesCd r
   | .forIn _ _ body => usesCd body
   | .ifElse c t e => usesCd c || usesCd t || usesCd e
+  | .whileDo c body => usesCd c || usesCd body
 
 /-- Is the working directory of every command known? A failed `cd` leaves the
 directory unchanged, so only commands joined by `&&` may follow one. Pipeline
@@ -866,6 +881,7 @@ def cdOk : ShAst → Bool
   | .pipe l r | .or l r => !usesCd l && !usesCd r
   | .forIn _ _ body => !usesCd body
   | .ifElse c t e => !usesCd c && !usesCd t && !usesCd e
+  | .whileDo c body => !usesCd c && !usesCd body
 
 /-- Concrete word evaluation over a string environment, resolving redirects.
 A program whose working directory is not known has no evaluation. -/
