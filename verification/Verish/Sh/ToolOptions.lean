@@ -27,7 +27,8 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
     | cons a as ih => simp [evalWord, ih]
   have hs (r : List (RedirKind × String)) : simpleEvents cwd cmd args r = none := by
     simp [simpleEvents, cmdEvents_options cwd h]
-  simp only [evalSh, evalShCwd, Option.map_eq_none_iff]
+  simp only [evalSh, Option.map_eq_none_iff]
+  unfold evalShCwd
   split
   · rfl
   · rw [hargs]
