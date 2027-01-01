@@ -57,7 +57,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sort", ["-oout", "data"]), ("sort", ["-ro", "out", "data"]),
     ("sort", ["--output=out", "data"]), ("sort", ["-o", "-5", "data"]),
     ("sort", ["-t", "-o", "-o", "out", "data"]), ("sort", ["--files0-from=list"]),
-    ("sort", ["-T", "dir", "data"]),     ("sort", ["data", "-o"]), ("sed", ["-i", "s/a/b/", "data"]),
+    ("sort", ["-T", "dir", "data"]),     ("curl", ["-o", "out", "http://h/f"]), ("curl", ["-O", "http://h/f"]),
+    ("curl", ["-d", "@data", "http://h"]), ("curl", ["-K", "rc", "http://h"]),
+    ("curl", ["--output=out", "http://h/f"]), ("curl", ["-c", "cookies", "http://h"]),
+    ("curl", ["http://h", "-o", "out"]), ("wget", ["-O", "out", "http://h/f"]),
+    ("wget", ["http://h", "-q"]), ("wget", ["http://h/f"]),
+    ("curl", ["localhost:8080/x"]),
+    ("sort", ["data", "-o"]), ("sed", ["-i", "s/a/b/", "data"]),
     ("sed", ["--in-place", "s/a/b/", "data"]), ("sed", ["-i.bak", "s/a/b/", "data"]),
     ("sed", ["-f", "script", "data"]), ("sed", ["-fscript", "data"]),
     ("sed", ["-e"]), ("sed", ["--", "-n"]), ("sed", ["-ne", "34p", "data"]),
@@ -76,6 +82,8 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
+    ("curl", ["http://h/f"]), ("curl", ["-sS", "http://h/f"]),
+    ("curl", ["-s", "-L", "https://h/f"]), ("curl", ["--", "http://h/f"]),
     ("cut", ["-d:", "-f1", "data"]),
     ("cut", ["-d", " ", "-f2-", "data"]), ("ls", ["-la"]), ("cat", ["-n", "-", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
