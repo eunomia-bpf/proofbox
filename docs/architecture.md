@@ -37,8 +37,12 @@ change what the next stage reads. A literal assignment prefix such as
 prefix words and then runs the command with the same events.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
-a single supported print, delete, or substitution script. `find` accepts a
-small set of predicates. Git and awk accept the queries described below.
+a single supported print, delete, or substitution script. `find` accepts
+one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …),
+the inert actions `-print`, `-ls` and `-prune`, and `-delete`; actions
+that run commands (`-exec`, `-ok`, …) or name files (`-fprintf`, `-fls`,
+…) stay opaque, matching the checker's predicate scan. Git and awk
+accept the queries described below.
 These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
