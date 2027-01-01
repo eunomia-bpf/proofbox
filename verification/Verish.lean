@@ -46,6 +46,13 @@ def auditedTheorems : List Name :=
   , `Verish.OS.native_execution_sound
   , `Verish.OS.native_py_sound
   , `Verish.OS.envWellFormed_iff
+  , `Verish.OS.precond_toctou
+  , `Verish.OS.precond_tools
+  , `Verish.OS.precond_libraryPath
+  , `Verish.OS.precond_bashFuncs
+  , `Verish.OS.precond_pth
+  , `Verish.OS.precond_pager
+  , `Verish.OS.native_secret_stdout
   , `Verish.Py.analyzePy_opaque_rejected
   , `Verish.Sh.cmdSound_traceCovered
   , `Verish.Sh.resolveWord_sound ]
