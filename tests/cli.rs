@@ -531,6 +531,8 @@ fn find_predicates_preserve_order_and_refuse_actions() -> Result<()> {
         "find . -print extra",
         "find",
         "find -name x",
+        "find '!' -name keep -delete",
+        "find '(' -name keep",
         "find . -name x -o -print",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
