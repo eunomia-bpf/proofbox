@@ -1,4 +1,5 @@
 use crate::frontend::{Program, policy::Policy};
+use crate::sys::env_audit::LiveEnvSnapshot;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,6 +14,8 @@ pub struct Request<'a> {
     pub cwd: &'a Path,
     pub policy: &'a Policy,
     pub program: &'a Program,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_snapshot: Option<&'a LiveEnvSnapshot>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -65,7 +68,6 @@ pub fn check(path: &Path, request: &Request<'_>) -> Result<Report> {
     ensure!(path.is_absolute(), "verish-check path must be absolute");
     let input = serde_json::to_vec(request)?;
     let mut child = Command::new(path)
-        .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

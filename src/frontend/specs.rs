@@ -10,8 +10,10 @@ use anyhow::{Result, bail, ensure};
 
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
-        "echo" | "printf" | "cat" | "wc" | "head" | "tail" | "cut" | "tr" | "true" | "false"
-        | "pwd" | "ls" | "grep" | "sort" | "uniq" => return Ok(None),
+        name if super::native::supports(name) => return Ok(None),
+        "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
+            return Ok(None);
+        }
         "python3" | "sed" | "awk" | "find" | "git" => (),
         _ => bail!("unsupported command"),
     }

@@ -144,6 +144,39 @@ def run_example(cli, checker, root, case, policy, expected, payload):
     print(f"{root.name} {report['verdict']}")
 
 
+def check_startup(cli, checker, root):
+    """Run a clean control and isolate each startup precondition outside timings."""
+    root.mkdir()
+    (root / "out").mkdir()
+    output = root / "out/result"
+    policy = root / "policy.yaml"
+    policy.write_text(POLICIES["writable"][0])
+    for name, extra in [
+        ("clean", {}),
+        ("preload", {"LD_PRELOAD": str(root / "absent.so")}),
+        ("bash", {"BASH_ENV": "startup"}),
+        ("python", {"PYTHONPATH": "lib"}),
+        ("git", {}),
+    ]:
+        if name == "git":
+            (root / ".git").mkdir()
+            (root / ".git/config").write_text("[core]\n hooksPath = custom\n")
+        output.write_bytes(b"original\n")
+        result = subprocess.run(
+            [cli, "run", "--policy", policy, "--checker", checker, "-c", "echo ready > out/result"],
+            cwd=root, env={**ENV, **extra}, stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+        )
+        (root / f"{name}.stderr").write_bytes(result.stderr)
+        if name == "clean":
+            valid = result.returncode == 0 and output.read_bytes() == b"ready\n"
+        else:
+            valid = (result.returncode == 1 and output.read_bytes() == b"original\n"
+                     and result.stderr.endswith(b"Error: run rejected: env precondition failed\n"))
+        if not valid or result.stdout:
+            raise RuntimeError(f"unexpected startup result for {name} (see {root})")
+    print("Startup control passed and four startup hooks rejected")
+
+
 def check_execution(cli, checker, evidence):
     run_example(cli, checker, evidence / "echo", CASES["echo"], "readable", "PROVED", b"ready\n")
     pipeline = Control("sh", "cat data | grep green | wc -l > out/count",
@@ -153,6 +186,7 @@ def check_execution(cli, checker, evidence):
         run_example(cli, checker, evidence / f"{policy}-pipe", pipeline, policy, verdict, b"2\n")
         run_example(cli, checker, evidence / f"{policy}-python", inline, policy, verdict, b"ready\n")
 
+    check_startup(cli, checker, evidence / "startup")
     observed = refusals(cli, checker, evidence)
     if "unavailable" in observed:
         print(f"Process observations unavailable. {observed['unavailable']}", file=sys.stderr)

@@ -5,14 +5,18 @@
 2. The frontend parses words and shell operators or lowers a RustPython
    syntax tree. Unsupported input becomes an opaque program. Inline
    `python3 -c` goes through the same Python frontend.
-3. The bridge serializes [one request](ir-schema.md) on the checker's stdin.
-   A locally opaque program stops here without spawning the checker.
-4. The checker evaluates effects against the policy. The bridge requires
-   a successful exit and a complete version 1 JSON response.
-5. For `run`, an affirmative report allows the executor to lower the same
-   in-memory program. Unsupported native operations stop before any command
-   starts. Each child receives a cleared environment and an absolute binary
-   path. Standard streams carry file data and pipeline traffic.
+3. For `run`, the frontend binds literal arguments and file operands to a
+   native pipeline. Unsupported plans stop before checker startup. The
+   executor resolves each distinct tool on the caller's `PATH` and records
+   its absolute path and SHA-256 digest in the environment snapshot.
+4. The bridge writes [one request](ir-schema.md) to the checker. Locally
+   opaque programs stop without spawning the checker. The checker evaluates
+   the supplied startup conditions and program effects. The bridge requires
+   a successful exit and a complete version 1 response.
+5. After approval, `run` repeats the snapshot and stops on any difference
+   before opening output. It launches only the recorded paths. The checker
+   and native processes inherit the caller's environment. Standard streams
+   carry file data and pipeline traffic.
 
 ## Analysis syntax
 
