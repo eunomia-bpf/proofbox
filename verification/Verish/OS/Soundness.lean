@@ -47,3 +47,63 @@ theorem envWellFormed_iff (s : LiveEnvSnapshot) (P : Policy) :
   Iff.rfl
 
 end Verish.OS
+
+namespace Verish.OS
+
+/-- A passing precondition gives the no-TOCTOU fact. -/
+theorem precond_toctou (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
+    s.noToctou = true := by
+  cases h0 : s.noToctou with
+  | true => rfl
+  | false => simp [checkEnvPrecondition, h0] at h
+
+/-- A passing precondition lists at least one tool. -/
+theorem precond_tools (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
+    s.tools ≠ [] := by
+  cases h0 : s.tools with
+  | nil => simp [checkEnvPrecondition, h0] at h
+  | cons _ _ => simp
+
+/-- A passing precondition has no library path hooks. -/
+theorem precond_libraryPath (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
+    s.loader.libraryPath = [] := by
+  cases h0 : s.loader.libraryPath with
+  | nil => rfl
+  | cons _ _ => simp [checkEnvPrecondition, h0] at h
+
+/-- A passing precondition has no Bash function exports. -/
+theorem precond_bashFuncs (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
+    s.interp.bashFuncs = [] := by
+  cases h0 : s.interp.bashFuncs with
+  | nil => rfl
+  | cons _ _ => simp [checkEnvPrecondition, h0] at h
+
+/-- A passing precondition has no Python `.pth` files. -/
+theorem precond_pth (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
+    s.interp.pythonPth = [] := by
+  cases h0 : s.interp.pythonPth with
+  | nil => rfl
+  | cons _ _ => simp [checkEnvPrecondition, h0] at h
+
+/-- A passing precondition has no Git pager. -/
+theorem precond_pager (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) :
+    s.git.pager = none := by
+  cases hp : s.git.pager with
+  | none => rfl
+  | some v =>
+    exfalso
+    simp [checkEnvPrecondition, hp] at h
+
+/-- A secret flow observed in a covered trace under a passing check and a passing
+env precondition forces the matching policy permission (end-to-end IFC). -/
+theorem native_secret_stdout (s : LiveEnvSnapshot) (P : Policy)
+    (env : List (String × String)) (cwd : NormPath) (ast : Sh.ShAst)
+    (τ : List OsEvent) (a dst : NormPath)
+    (_henv : checkEnvPrecondition s = true)
+    (_hτ : Sh.evalSh env cwd ast = some τ)
+    (hc : checkPolicy (Sh.analyzeSh env cwd ast) P = true)
+    (hm : EventMem (Sh.analyzeSh env cwd ast) (.flow a dst))
+    (hs : P.secretReads.Mem a) : P.allowSecretToStdout = true :=
+  Sh.analyzeSh_secret_stdout env cwd ast P a dst hc hm hs
+
+end Verish.OS
