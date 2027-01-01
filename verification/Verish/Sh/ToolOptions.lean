@@ -85,7 +85,8 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
   fun (cmd, args) => !toolOptionsOk cmd args
 
 #guard [("find", [".", "-name", "-exec"]), ("find", [".", "-type", "f", "-print"]),
-    ("find", [".", "-name", "*.log", "-delete"]), ("find", ["--", "-exec"]),
+    ("find", [".", "-name", "*.log", "-delete"]), ("find", [".", "-printf", "%s %p\\n"]),
+    ("find", [".", "-printf", "-exec"]), ("find", ["--", "-exec"]),
     ("find", ["src", "-maxdepth", "2", "-type", "f", "-name", "*.rs"]),
     ("find", [".", "-iname", "*.txt", "-size", "+1k", "-mtime", "-7", "-print"]),
     ("find", [".", "-ls"]), ("find", [".", "-prune"]),
@@ -141,11 +142,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("find", [".", "-exec", "rm", "{}"]), ("find", [".", "-execdir", "rm", "{}"]),
     ("find", [".", "-ok", "rm", "{}"]), ("find", [".", "-fprintf", "out", "%p"]),
     ("find", [".", "-fls", "out"]), ("find", [".", "-fprint0", "out"]),
-    ("find", [".", "-name"]), ("find", [".", "-type"])].all
+    ("find", [".", "-name"]), ("find", [".", "-type"]), ("find", [".", "-printf"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
 -- `find` reads its starting directories and the files named by `-newer`.
-#guard [(["data", "-newer", "ref", "-type", "f"], [["w", "data"], ["w", "ref"]]),
+-- `-printf` reads only its roots, like `-print`.
+#guard [(["src", "-type", "f", "-printf", "%s %p\\n"], [["w", "src"]]),
+    (["data", "-newer", "ref", "-type", "f"], [["w", "data"], ["w", "ref"]]),
     (["data", "-name", "-newer", "-print"], [["w", "data"]]),
     (["data", "-regex", ".*log", "-uid", "0"], [["w", "data"]])].all
   fun (args, paths) => reprStr (cmdEventsList ["w"] "find" args) ==

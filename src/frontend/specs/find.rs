@@ -26,6 +26,8 @@ const VALUE_FLAGS: &[&str] = &[
     "-uid",
     "-gid",
     "-links",
+    // `-printf` takes a format only; it writes to stdout, like `-print`.
+    "-printf",
 ];
 
 const INERT_ACTIONS: &[&str] = &["-print", "-ls", "-prune"];
@@ -37,13 +39,19 @@ fn root(value: &str) -> bool {
 
 pub(super) fn report(args: &[&str]) -> bool {
     let mut rest = args;
-    let Some((first, tail)) = rest.split_first() else {
-        return false;
+    // One or more leading roots; predicates follow. A root after a
+    // predicate stays opaque, so a value is never misread as a root.
+    let tail = match rest.split_first() {
+        Some((first, tail)) if root(first) => tail,
+        _ => return false,
     };
-    if !root(first) {
-        return false;
-    }
     rest = tail;
+    while let Some((next, tail)) = rest.split_first() {
+        if !root(next) {
+            break;
+        }
+        rest = tail;
+    }
     while let Some((action, tail)) = rest.split_first() {
         if VALUE_FLAGS.contains(action) {
             rest = match tail.split_first() {

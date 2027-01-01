@@ -65,6 +65,34 @@ fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn find_printf_preserves_roots_and_refuses_named_files() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast(
+        "sh",
+        r"find src tests -type f -printf '%s %p\n' | sort -nr > out/sizes",
+    )?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "find"}));
+    assert_eq!(
+        tree["left"]["args"],
+        json!([{"lit": "src"}, {"lit": "tests"}, {"lit": "-type"}, {"lit": "f"},
+            {"lit": "-printf"}, {"lit": "%s %p\\n"}])
+    );
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "out");
+    assert!(!f.0.path().join("out/sizes").exists());
+    for code in [
+        "find . -printf",
+        "find . -printf '%p' -exec rm {} ;",
+        "find . -fprintf out '%p'",
+        "find . -fls out",
+        "find . -fprint0 out",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
