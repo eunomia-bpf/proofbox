@@ -37,6 +37,27 @@ The checker reads an absent list as empty, so callers must supply the field
 even when no hooks are active. Other startup mechanisms, `PATH` resolution
 and the behavior of injected code remain outside these theorems.
 
+## Python source input
+
+The checker also accepts `{"kind": "py_source", "ast": {"source": ...}}`.
+It parses the source in Lean with the model of CPython 3.15.2's PEG parser
+under `verification/PyLean/` (see `NOTICE`), then lowers the tree in
+`Py/Source.lean`. The Rust frontend does not send this request yet.
+
+The accepted subset is straight-line module code: imports of `os`, `sys` and
+`pathlib`, assignments, `print`, `with open(...)`, and reads, writes and
+removals of files named by constant paths. Environment reads with constant
+keys are accepted. Branches, loops, functions, computed paths, `..` segments,
+non-ASCII source and every other module or construct are rejected.
+
+`analyzeSource_sound`, `analyzeSource_safe` and `analyzeSource_rejected` are
+stated against the Lean trace semantics `runPy`. Neither the parser model nor
+the lowering is proved equal to CPython, and imports are assumed to reach the
+standard library, as under `python3 -I`. `Py/SourceTests.lean` checks accepted
+and rejected programs during the build. To compare reported file effects with
+those observed by a CPython audit hook, run
+`python3 verification/check_py_source.py` after building `verish-check`.
+
 ## External tools and project C code
 
 External programs rely on tool-specific contracts for the exact binary,

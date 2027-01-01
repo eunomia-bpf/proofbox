@@ -1,0 +1,63 @@
+import Verish.Py.Source
+import Verish.Core.PolicyCheck
+
+/-! Build-time checks of the source frontend on accepted and rejected programs. -/
+namespace Verish.Py.Source
+
+open Verish
+
+private def render : OsEvent → String
+  | .read p => "read " ++ "/".intercalate p
+  | .write p => "write " ++ "/".intercalate p
+  | .delete p => "delete " ++ "/".intercalate p
+  | .flow a b => "flow " ++ "/".intercalate a ++ " " ++ "/".intercalate b
+  | .net h => "net " ++ h
+  | .netFlow a h => "netflow " ++ "/".intercalate a ++ " " ++ h
+  | .exec x => "exec " ++ x
+
+private def events (src : String) : Option (List String) :=
+  (runSource ["w"] src).map (·.map render)
+
+private def accepts (src : String) (τ : List String) : Bool := events src == some τ
+private def rejects (src : String) : Bool := (translate src).isNone
+
+#guard accepts "print(open('a.txt').read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "from pathlib import Path\np = Path('d') / 'f'\ns = p.read_text()\nPath('o').write_text(s)"
+  ["read w/d/f", "write w/o", "flow w/d/f w/o"]
+#guard accepts "with open('in') as f:\n    d = f.read()\nwith open('out', 'w') as g:\n    g.write(d.strip())"
+  ["read w/in", "read w/in", "write w/out", "write w/out", "flow w/in w/out"]
+#guard accepts "import os\nos.remove(os.path.join('a', 'b'))" ["delete w/a/b"]
+#guard accepts "import os, sys\nsys.stdout.write(os.environ['TOKEN'])"
+  ["flow __env__/TOKEN __stdout__"]
+
+-- Statements after a `with` block are still checked.
+#guard accepts "with open('a') as f:\n    pass\nopen('/etc/shadow')" ["read w/a", "read etc/shadow"]
+#guard rejects "with open('a') as f:\n    pass\neval('1')"
+
+-- Code execution, reflection and unknown modules.
+#guard rejects "eval('1')"
+#guard rejects "exec(open('a').read())"
+#guard rejects "__import__('os')"
+#guard rejects "import subprocess"
+#guard rejects "import ctypes"
+#guard rejects "().__class__"
+-- Rebinding a name with a built-in meaning.
+#guard rejects "open = 1"
+#guard rejects "from pathlib import Path as print"
+-- Paths that are not constants.
+#guard rejects "p = open('a').read()\nopen(p)"
+#guard rejects "import os\nopen(os.environ['F'])"
+#guard rejects "open('d/../x')"
+#guard rejects "import os\nos.path.join('a', '/etc/passwd')\nopen(os.path.join('a', '/etc/passwd'))"
+-- Control flow is outside the subset.
+#guard rejects "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)"
+#guard rejects "for x in 'ab':\n    open(x)"
+#guard rejects "def f():\n    pass"
+-- Closed files, syntax errors and non-ASCII source.
+#guard rejects "with open('a') as f:\n    pass\nf.read()"
+#guard rejects "x = ("
+#guard rejects "ｅval('1')"
+#guard rejects "x = 1\x00open('a')"
+
+end Verish.Py.Source

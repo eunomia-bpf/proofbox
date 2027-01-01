@@ -1,0 +1,17 @@
+This repository includes third-party code under `verification/PyLean/`.
+
+python-formalization
+Copyright 2026 David Andrews
+https://github.com/Broyojo/python-formalization
+Revision 638ff911e00af6fd70c1f431f7b7a0428bac840c
+Licensed under the Apache License, Version 2.0 (verification/PyLean/LICENSE).
+
+Only the lexer, parser and AST modules are included. Large files are split, and
+the JSON exchange encoding of the AST is removed; each file header states its
+changes.
+
+Those models mirror the source code of CPython 3.15.2 and quote excerpts of it
+in comments and citations. CPython is Copyright (c) 2001 Python Software
+Foundation; All Rights Reserved, and is distributed under the Python Software
+Foundation License Version 2 (https://docs.python.org/3/license.html). Those
+excerpts remain under that license.

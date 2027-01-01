@@ -10,6 +10,7 @@ import Verish.Sh.Semantics
 import Verish.Sh.ToolSpec
 import Verish.Sh.Analyzer
 import Verish.Py.Analyzer
+import Verish.Py.SourceTests
 import Verish.OS.Witness
 
 /-!
@@ -36,6 +37,9 @@ def auditedTheorems : List Name :=
   , `Verish.Py.analyzePy_stuck_rejected
   , `Verish.Py.analyzePy_secret_flow
   , `Verish.Py.analyzePy_secret_net
+  , `Verish.Py.Source.analyzeSource_sound
+  , `Verish.Py.Source.analyzeSource_rejected
+  , `Verish.Py.Source.analyzeSource_safe
   , `Verish.checkPolicy_reads
   , `Verish.checkPolicy_writes
   , `Verish.checkPolicy_deletes

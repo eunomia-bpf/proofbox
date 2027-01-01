@@ -5,6 +5,7 @@
 | Caller | Chooses a trusted executable, checker path, source channel, working directory, policy, and standard streams. |
 | Frontend | Rust, RustPython, the shell parser, and serializers preserve the relevant syntax and effects. |
 | Proof and checker | The Lean kernel, definitions, hypotheses, decision procedure, executable decoder, compiler and runtime are trusted for the deployed revision. |
+| Python source input | The vendored parser model and `Py/Source.lean` preserve the effects of the source under the deployed CPython. Neither correspondence is proved. |
 | Executor | The native plan corresponds to the checked IR, including the interpretation of flags and file operands. |
 | Host | Linux, filesystem, dynamic loader, libraries, CPython and installed utilities implement their expected contracts. |
 
