@@ -143,9 +143,12 @@ path, even when a checker approves the request.
   print, a count, a field sum or a maximum line length. An aggregate needs
   a matching final print, as in `awk 'NF {n++} END {print n}' data`.
   Counts, sums and prints may select nonempty records with `NF` or skip
-  initial records with a numeric `NR > 1` style condition. The first
-  argument is always the program. Options, assignment operands and extra
-  actions are opaque.
+  initial records with a numeric `NR > 1` style condition. One leading
+  `-F` separator may precede the program, attached (`-F,`) or separate
+  (`-F ,`), with exactly one non-whitespace character; the separator
+  text is never interpreted. A print may name the last field as `$NF`.
+  Otherwise the program is the first argument. Options after the
+  program, assignment operands and extra actions are opaque.
 
   Two field sums can share a record action. Each `+=` takes one numbered
   field. The final print must name the two distinct sums in update order.

@@ -764,7 +764,7 @@ fn awk_field_reports_require_matching_sums_or_a_literal_filter() -> Result<()> {
         "{new += $1; old += $2} END {print new}",
         "{new += $1; old += $2} END {print new,old,n}",
         "{new += $1; old += $2; n++} END {print new,old}",
-        "{new += $1; old += $NF} END {print new,old}",
+        "{new += $1; old += $NF} END {print old,new}",
         "{new += $1; old++} END {print new,old}",
         "{NF += $1; old += $2} END {print NF,old}",
         r#"$1 == value {print $2}"#,
@@ -779,11 +779,31 @@ fn awk_field_reports_require_matching_sums_or_a_literal_filter() -> Result<()> {
         assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{program}");
     }
     for code in [
-        r#"awk -F, '$1 == "A" {print $2}' data"#,
         r#"awk '$1 == "A" {print $2}' n=1 data"#,
         r#"awk '$1 == "A" {print $2}' "$file""#,
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn awk_field_separator_stops_before_native_output() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "A 1\n")?;
+    for code in [
+        "awk -F, '{print $NF}' data > out/log",
+        "awk -F. '{print $NF}' data >> out/log",
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr)?.trim(),
+            "Error: unsupported native invocation"
+        );
+        assert!(out.stdout.is_empty());
+        assert!(!f.0.path().join("out/log").exists());
     }
     Ok(())
 }

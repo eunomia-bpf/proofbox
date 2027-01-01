@@ -95,9 +95,32 @@ def diffOperands (args : List String) : List String :=
       else a :: go rest
   go args
 
-/-- Awk file operands (after program). -/
-def awkFiles (args : List String) : List String :=
-  (args.drop 1).filter (fun a => !a.startsWith "-")
+/-- Awk file operands. A leading `-F` separator (attached or separate) is
+consumed with its value; the program follows, and every remaining
+non-flag word is a file. The separator text is never interpreted. -/
+def awkFiles : List String → List String
+  | [] => []
+  | "-F" :: _ :: rest => awkFiles rest
+  | a :: rest => if a.startsWith "-F" && a.length > 2 then awkFiles rest
+                 else rest.filter (fun b => !b.startsWith "-")
+
+/-- A `-F` separator takes exactly one non-whitespace character. -/
+def awkSepOk (v : List Char) : Bool :=
+  v.length == 1 && !v.any Char.isWhitespace
+
+/-- After the optional `-F` separator: exactly one program, then only
+file operands. Any other option, or a missing program, is refused, so
+the program is never read as a file operand by `awkFiles`. -/
+def awkBodyOk : List String → Bool
+  | [] => false
+  | prog :: rest => !prog.startsWith "-" && rest.all fun b => !b.startsWith "-"
+
+def awkOptionsOk : List String → Bool
+  | [] => false
+  | "-F" :: v :: rest => awkSepOk v.toList && awkBodyOk rest
+  | a :: rest =>
+    if a.startsWith "-F" && a.length > 2 then awkSepOk (a.toList.drop 2) && awkBodyOk rest
+    else if a.startsWith "-" then false else awkBodyOk (a :: rest)
 
 /-- Host of an http(s) URL. -/
 def hostOf (u : String) : String :=
@@ -541,6 +564,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
     optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
       "eABCm" "ABCm" false args
   | "find" => findActionOk args
+  | "awk" => awkOptionsOk args
   | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&
       (sedScriptsOf args).all sedScriptOk
   | "curl" => fetchOptionsOk args
@@ -889,6 +913,37 @@ theorem cmdEvents_sed_multi_e_bad_script :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "2p;6p", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
     sedAddress, sedSegment, optionsOk, clusterOk]
+
+-- Awk `-F` separators and `$NF` prints: the separator is consumed, so
+-- the program is never read as a file operand, and every file operand
+-- after the program is read.
+theorem cmdEvents_awk_sep_attached :
+    cmdEvents ["w"] "awk" ["-F,", "NR>1 {n+=$2} END {print n}", "out/functions.csv"] =
+      some [OsEvent.read (joinPath ["w"] "out/functions.csv")] := by
+  have hlen : "-F,".length = 3 := rfl
+  simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
+    cmdSpecOk, toolOptionsOk, hlen]
+
+theorem cmdEvents_awk_sep_separate :
+    cmdEvents ["w"] "awk" ["-F", ".", "{print $NF}", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
+    cmdSpecOk, toolOptionsOk]
+
+theorem cmdEvents_awk_last_field :
+    cmdEvents ["w"] "awk" ["{print $NF}", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
+    cmdSpecOk, toolOptionsOk]
+
+theorem cmdEvents_awk_bad_separator :
+    cmdEvents ["w"] "awk" ["-F,,", "{print $1}", "data"] = none := by
+  simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
+    cmdSpecOk, toolOptionsOk]
+
+theorem cmdEvents_awk_option_after_program :
+    cmdEvents ["w"] "awk" ["{print $1}", "-F,", "data"] = none := by
+  simp [cmdEvents, awkOptionsOk, awkBodyOk, toolOptionsOk]
 
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
