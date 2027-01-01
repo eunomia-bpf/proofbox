@@ -203,43 +203,14 @@ impl Parser {
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
-        let mut saw_descriptor = false;
         while let Some(token) = self.tokens.peek() {
-            // `2>` and `2>>` arrive as the word `2` followed by the
-            // operator; `2>&1` is `2`, `>`, `&`, `1`.
-            if let Token::Word(Word::Lit(d)) = token
-                && d == "2"
-            {
-                self.tokens.next();
-                let op = match self.tokens.next() {
-                    Some(Token::Op(">")) => "err_out",
-                    Some(Token::Op(">>")) => "err_append",
-                    _ => bail!("unsupported redirection"),
-                };
-                ensure!(!saw_descriptor, "duplicate stderr redirection");
-                saw_descriptor = true;
-                if op == "err_out" && matches!(self.tokens.peek(), Some(Token::Op("&"))) {
-                    self.tokens.next();
-                    ensure!(
-                        matches!(self.tokens.next(), Some(Token::Word(Word::Lit(s))) if s == "1"),
-                        "unsupported redirection"
-                    );
-                    redirects.push(Redir {
-                        kind: "err_merge",
-                        target: Word::Lit("1".to_owned()),
-                    });
-                } else {
-                    redirects.push(Redir {
-                        kind: op,
-                        target: self.word()?,
-                    });
-                }
-                continue;
-            }
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
                 Token::Op(">>") => "append",
+                Token::Op("2>") => "err_out",
+                Token::Op("2>>") => "err_append",
+                Token::Op("2>&1") => "err_merge",
                 Token::Op(_) => break,
                 Token::Word(_) => {
                     args.push(self.word()?);
@@ -247,10 +218,17 @@ impl Parser {
                 }
             };
             self.tokens.next();
-            redirects.push(Redir {
-                kind,
-                target: self.word()?,
-            });
+            ensure!(
+                !kind.starts_with("err_")
+                    || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                "duplicate stderr redirection"
+            );
+            let target = if kind == "err_merge" {
+                Word::Lit("1".to_owned())
+            } else {
+                self.word()?
+            };
+            redirects.push(Redir { kind, target });
         }
         let embedded_py = specs::inspect(cmd.literal()?, &args)?;
         Ok(Sh::Simple {
