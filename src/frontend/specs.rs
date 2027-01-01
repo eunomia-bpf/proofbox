@@ -45,6 +45,31 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
+        // The checker gates these tools' options (`toolOptionsOk`), so
+        // the frontend only requires literal arguments. `curl` accepts
+        // only valueless fetch flags and http(s) URLs; output, data
+        // and config options are refused by the checker. Neither tool
+        // has a native lowering, so `run` still refuses.
+        "curl" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
+        // The project's own verified filter: its checker events read
+        // each file operand (stdin when none). It has no option gate,
+        // so a flag-like word would be read as an operand by the
+        // checker, and the frontend admits only literal, non-flag
+        // operands instead. No native lowering, so `run` refuses.
+        "c_filter" => {
+            for a in args {
+                ensure!(
+                    !a.literal()?.starts_with('-'),
+                    "unsupported c_filter arguments"
+                );
+            }
+            return Ok(None);
+        }
         "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
         _ => bail!("unsupported command"),
     }

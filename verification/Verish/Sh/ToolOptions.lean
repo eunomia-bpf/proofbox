@@ -191,6 +191,39 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("find", [".", "-name"]), ("find", [".", "-type"]), ("find", [".", "-printf"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
+-- `curl` fetches only its http(s) URLs, and only under valueless fetch
+-- flags; a URL after `--` is still a fetch, while an output, data or
+-- config option (or a long option) is refused. The `-N` flag only
+-- reports whether a fetch is needed, so it names no file either.
+#guard [(["http://h/f"], [OsEvent.net "h"]), (["-sS", "http://h/f"], [OsEvent.net "h"]),
+    (["-s", "-S", "https://h/f"], [OsEvent.net "h"]), (["--", "http://h/f"], [OsEvent.net "h"]),
+    (["-N", "http://h/f"], [OsEvent.net "h"]), (["-v", "https://example.com:8443/a/b"],
+      [OsEvent.net "example.com:8443"]),
+    (["http://h/f", "-sS", "http://h2/g"], [OsEvent.net "h", OsEvent.net "h2"])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "curl" args) == reprStr evs
+#guard [("curl", ["-o", "out", "http://h/f"]), ("curl", ["-O", "http://h/f"]),
+    ("curl", ["-d", "@data", "http://h"]), ("curl", ["-K", "rc", "http://h"]),
+    ("curl", ["--output=out", "http://h/f"]), ("curl", ["-c", "cookies", "http://h"]),
+    ("curl", ["http://h", "-o", "out"]), ("curl", ["--", "http://h", "-o"]),
+    ("curl", ["localhost:8080/x"]), ("curl", ["-L", "http://h/f"]),
+    ("curl", ["-sSL", "http://h/f"]), ("curl", ["-x", "proxy", "http://h/f"]),
+    ("curl", ["-w", "%{http_code}", "http://h/f"]), ("curl", ["-m", "10", "http://h/f"]),
+    ("curl", ["-A", "agent", "http://h/f"]), ("curl", ["-e", "http://ref", "http://h/f"]),
+    ("curl", ["-b", "cookies", "http://h/f"]),
+    ("curl", ["-s", "ftp://h/f"]), ("curl", ["-s", "http://h", "data"])].all
+  fun (cmd, args) => !toolOptionsOk cmd args
+#guard [(["http://h/f"], true), (["-sS", "http://h/f"], true),
+    (["--", "http://h/f", "https://h2/g"], true), (["-4", "http://h/f"], true),
+    (["-N", "http://h/f"], true), ([], true), (["-s"], true)].all
+  fun (args, ok) => toolOptionsOk "curl" args == ok
+
+-- `c_filter` reads its file operands only; a bare `-` names stdin.
+#guard [(["data"], [OsEvent.read ["w", "data"]]),
+    (["a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    ([], []), (["-"], [])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "c_filter" args) == reprStr evs
+#guard toolOptionsOk "c_filter" ["data"] && toolOptionsOk "c_filter" []
+
 -- `find` reads its starting directories and the files named by `-newer`.
 -- `-printf` reads only its roots, like `-print`.
 #guard [(["src", "-type", "f", "-printf", "%s %p\\n"], [["w", "src"]]),

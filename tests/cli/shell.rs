@@ -406,6 +406,111 @@ fn tee_and_touch_have_no_native_lowering() -> Result<()> {
 }
 
 #[test]
+fn curl_and_c_filter_preserve_literal_forms() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "curl http://example.com/file",
+            "curl",
+            json!([{"lit": "http://example.com/file"}]),
+        ),
+        (
+            "curl -sS https://example.com/file",
+            "curl",
+            json!([{"lit": "-sS"}, {"lit": "https://example.com/file"}]),
+        ),
+        (
+            "curl -s -S https://example.com/file",
+            "curl",
+            json!([{"lit": "-s"}, {"lit": "-S"}, {"lit": "https://example.com/file"}]),
+        ),
+        (
+            "curl -- http://example.com/file",
+            "curl",
+            json!([{"lit": "--"}, {"lit": "http://example.com/file"}]),
+        ),
+        ("c_filter data", "c_filter", json!([{"lit": "data"}])),
+        (
+            "c_filter a b",
+            "c_filter",
+            json!([{"lit": "a"}, {"lit": "b"}]),
+        ),
+        ("c_filter", "c_filter", json!([])),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic words stay opaque in the frontend; flag-level refusals
+    // (`-o`, `-d`, `-K`, `-c`, long options, `-w`, `-m`, `-A`, `-e`,
+    // `-b`) are the checker's gate, and `wget` has no checker spec.
+    // A bare `curl` or a flags-only `curl` is checker-accepted with no
+    // fetch, so it reaches the gate as a simple command too.
+    for code in ["curl", "curl -s"] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in [
+        "curl http://example.com/$file",
+        "curl $url",
+        "c_filter $file",
+        "wget http://example.com/file",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "curl -o out http://example.com/file",
+        "curl -O http://example.com/file",
+        "curl -d @data http://example.com",
+        "curl -K rc http://example.com",
+        "curl --output=out http://example.com/file",
+        "curl -c cookies http://example.com",
+        "curl http://example.com -o out",
+        "curl -- http://example.com -o",
+        "curl localhost:8080/x",
+        "curl -L http://example.com/file",
+        "curl -sSL http://example.com/file",
+        "curl -x proxy http://example.com/file",
+        "curl -w '%{http_code}' http://example.com/file",
+        "curl -m 10 http://example.com/file",
+        "curl -A agent http://example.com/file",
+        "curl -e http://ref http://example.com/file",
+        "curl -b cookies http://example.com/file",
+        "curl -s ftp://example.com/file",
+        "curl -s http://example.com data",
+        "curl http://example.com/file -sS http://example.com/other",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    // `c_filter` has no option gate in the checker, so a flag-like word
+    // would be read as an operand; the frontend refuses it outright.
+    for code in ["c_filter -x data", "c_filter -- data", "c_filter - data"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn curl_and_c_filter_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [
+        "curl http://example.com/file",
+        "curl -sS http://example.com/file",
+        "c_filter data",
+        "c_filter",
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn file_report_tools_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;

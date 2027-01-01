@@ -86,6 +86,16 @@ options `-a`, `-c`, `-f`, `-h`, `-L`, `-m`, `-n`. Options that name a
 reference file (`-r`) or take a value (`-t`, `-d`), and long options,
 stay opaque. Neither tool has a native execution plan.
 
+`curl` also takes only literal arguments in the frontend and is gated
+by `toolOptionsOk` in the checker: only valueless fetch flags (`-s`,
+`-S`, `-k`, `-i`, `-I`, `-j`, `-v`, `-q`, `-4`, `-6`, `-#`, `-N`),
+http(s) URLs, and a trailing `--` followed by URLs are accepted, and
+each URL reports a network event for its host. Output, data, config,
+proxy and header options, long options and non-http(s) URLs stay
+opaque. `c_filter` takes literal non-flag file operands only (stdin
+when none) and reads each operand; it has no native execution plan.
+`wget` stays opaque: the checker refuses it unconditionally.
+
 For `python3 -m json.tool out/shell.json > out/request.txt`, the frontend
 records a read of `out/shell.json` and leaves the write to `out/request.txt`
 on the shell command. It builds the [embedded Python tree](ir-schema.md#shell)
