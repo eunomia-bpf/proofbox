@@ -147,8 +147,6 @@ def run_example(cli, checker, root, case, policy, expected, payload):
 def check_startup(cli, checker, root):
     """Run a clean control and isolate each startup precondition outside timings."""
     root.mkdir()
-    (root / "out").mkdir()
-    output = root / "out/result"
     policy = root / "policy.yaml"
     policy.write_text(POLICIES["writable"][0])
     for name, extra in [
@@ -156,15 +154,24 @@ def check_startup(cli, checker, root):
         ("preload", {"LD_PRELOAD": str(root / "absent.so")}),
         ("bash", {"BASH_ENV": "startup"}),
         ("python", {"PYTHONPATH": "lib"}),
+        ("git-hook", {}),
         ("git", {}),
     ]:
+        cwd = root / name
+        output = cwd / "out/result"
+        output.parent.mkdir(parents=True)
+        if name == "git-hook":
+            hook = cwd / ".git/hooks/pre-commit"
+            hook.parent.mkdir(parents=True)
+            hook.write_text("#!/bin/sh\nexit 0\n")
+            hook.chmod(0o700)
         if name == "git":
-            (root / ".git").mkdir()
-            (root / ".git/config").write_text("[core]\n hooksPath = custom\n")
+            (cwd / ".git").mkdir()
+            (cwd / ".git/config").write_text("[core]\n hooksPath = custom\n")
         output.write_bytes(b"original\n")
         result = subprocess.run(
             [cli, "run", "--policy", policy, "--checker", checker, "-c", "echo ready > out/result"],
-            cwd=root, env={**ENV, **extra}, stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+            cwd=cwd, env={**ENV, **extra}, stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
         )
         (root / f"{name}.stderr").write_bytes(result.stderr)
         if name == "clean":
@@ -174,7 +181,7 @@ def check_startup(cli, checker, root):
                      and result.stderr.endswith(b"Error: run rejected: env precondition failed\n"))
         if not valid or result.stdout:
             raise RuntimeError(f"unexpected startup result for {name} (see {root})")
-    print("Startup control passed and four startup hooks rejected")
+    print("Startup control passed and five startup cases rejected")
 
 
 def check_execution(cli, checker, evidence):

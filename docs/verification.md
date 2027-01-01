@@ -31,11 +31,11 @@ establishes `Ready`, and every prefix of an accepted run is then safe.
 `OS/Witness.lean` pairs a rejected dirty world with an accepted clean one for
 `LD_PRELOAD`, `BASH_ENV`, `PYTHONPATH` and Git hooks.
 
-The theorems do not show that a collector is faithful. In particular, the
-snapshot field `git.hooks` must list the hook files in the effective hooks
-directory; the checker reads an absent field as empty, and the native front
-end does not report it yet. Other startup mechanisms, `PATH` resolution and
-the behavior of injected code are outside this model.
+The theorems assume snapshot fidelity. The native collector fills
+`git.hooks` with executable client hooks in the order of `gitHookNames`.
+The checker reads an absent list as empty, so callers must supply the field
+even when no hooks are active. Other startup mechanisms, `PATH` resolution
+and the behavior of injected code remain outside these theorems.
 
 ## External tools and project C code
 
