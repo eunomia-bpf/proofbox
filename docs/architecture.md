@@ -102,6 +102,11 @@ path, even when a checker approves the request.
   after `--`. With a path filter, the second name can be any revision.
   Diffs that read the working tree, such as `git diff` and `git diff HEAD`,
   are refused because the report does not list the files they read.
+  `git grep` accepts report-only flags (`-l`/`-c`/`-n`/`-F`/`-i`/`-w`/`-h`/`-q`,
+  combined or long) before a literal pattern, including regex metacharacters;
+  the checker reads only the paths after `--` (or the whole working directory
+  when there are none), and `--cached` keeps the search in the index.
+  `--no-index` stays refused.
   Summary modes include `--name-status`, `--check` and `--dirstat=files,0`. The
   staged form accepts `git diff --cached` with any summary mode and optional
   path filters. The parser checks syntax only. It does not resolve

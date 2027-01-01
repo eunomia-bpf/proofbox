@@ -159,36 +159,58 @@ fn log(args: &[&str]) -> bool {
     }
 }
 
-// A plain `git grep` pattern is a literal query token: no flags, no
-// wildcards, and no path separator that would smuggle in a path.  A
-// `--` separator may precede paths, as with the other queries.  The
-// `-e` form takes the pattern separately and so is accepted too; an
-// `-e` without a following value is not.
+// A `git grep` pattern is never interpreted by the frontend or the
+// checker: the checker reads only the paths after `--` (or the whole
+// working directory when there are none), so regex metacharacters in
+// the pattern are harmless.  Only a dash leader is refused, since a
+// plain pattern then looks like a flag; `-e` takes it separately.
+// A `--` separator may precede paths, as with the other queries.
 fn grep_pattern(value: &str) -> bool {
-    !value.is_empty()
-        && !value.starts_with('-')
-        && !value.contains(['*', '?', '[', '\\'])
+    !value.is_empty() && !value.starts_with('-')
+}
+
+// Short flags that only change the report, in any combination: list,
+// count, line numbers, fixed strings, case, word match, no filename
+// and quiet.  None changes which paths are read.
+fn grep_short_flag(value: &str) -> bool {
+    value.len() > 1
+        && value.starts_with('-')
+        && !value.starts_with("--")
         && value
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b" _-./:!()<>+=@#,.;".contains(&c))
+            .skip(1)
+            .all(|c| matches!(c, b'l' | b'c' | b'n' | b'F' | b'i' | b'w' | b'h' | b'q'))
 }
 
 fn grep(args: &[&str]) -> bool {
     let mut rest = args;
-    // Count, list, line-number and fixed-string forms do not change
-    // which paths are read; `-i`/`-w` only affect matching.
-    while rest
-        .first()
-        .is_some_and(|v| matches!(*v, "-l" | "-c" | "-n" | "-F" | "-i" | "-w" | "--cached"))
-    {
+    // Count, list, line-number, fixed-string, no-filename and quiet
+    // forms do not change which paths are read; `-i`/`-w` only affect
+    // matching.  Long forms spell the same report choices.
+    while rest.first().is_some_and(|v| {
+        grep_short_flag(v)
+            || matches!(
+                *v,
+                "--cached"
+                    | "--count"
+                    | "--files-with-matches"
+                    | "--no-filename"
+                    | "--quiet"
+                    | "--ignore-case"
+                    | "--fixed-strings"
+                    | "--word-regexp"
+            )
+    }) {
         rest = &rest[1..];
     }
     let Some(pattern) = rest.first() else {
         return false;
     };
     let rest = match *pattern {
+        // `-e` consumes the next word as the pattern, so a dash leader
+        // there names no flag or path.
         "-e" => match rest.get(1) {
-            Some(value) if grep_pattern(value) => &rest[2..],
+            Some(value) if !value.is_empty() => &rest[2..],
             _ => return false,
         },
         _ if grep_pattern(pattern) => &rest[1..],

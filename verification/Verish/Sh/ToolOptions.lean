@@ -201,11 +201,18 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     reprStr (paths.map OsEvent.read)
 
 -- `git grep` reads the working tree unless it searches the index.
+-- Report-only flags (`-h`, `-q`, combined short flags, long forms)
+-- and regex metacharacters in the pattern never change the paths
+-- read: the pattern itself is not an operand.
 #guard [(["-n", "a"], ["."]), (["a", "secret"], ["."]), (["-e", "--cached"], ["."]),
     (["a", "--cached"], ["."]), (["a", "--", "src", "*.rs"], ["."]), (["a", "--", ":/"], ["."]),
-    (["a", "--", "src", "data"], ["src", "data"]), (["-n", "--cached", "a", "--", "src"], [])].all
+    (["a", "--", "src", "data"], ["src", "data"]), (["-n", "--cached", "a", "--", "src"], []),
+    (["-h", "^fn ", "--", "tests"], ["tests"]), (["-nh", "use .*::", "--", "src"], ["src"]),
+    (["--no-filename", "x+", "--", "data"], ["data"]), (["-q", "-i", "a"], ["."])].all
   fun (args, paths) => gitGrepPaths args == paths
-#guard [(["grep", "a", "--", "data"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "data"]]),
+#guard [(["grep", "-h", "^fn ", "--", "tests"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "tests"]]),
+    (["grep", "-nh", "use .*::", "--", "src"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "src"]]),
+    (["grep", "a", "--", "data"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "data"]]),
     (["describe", "--always", "--dirty"], [OsEvent.read ["w", ".git"], .write ["w", ".git"], OsEvent.read ["w"]]),
     (["describe", "--always"], [OsEvent.read ["w", ".git"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
