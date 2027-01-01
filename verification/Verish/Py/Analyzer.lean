@@ -13,6 +13,10 @@ shows the summary covers every event of any successful run, and
 -/
 namespace Verish.Py
 
+/-- The checker keeps failed evaluation distinct from a returned summary. -/
+def evalPySummary (cwd : NormPath) (p : PyAst) : Option EffectSummary :=
+  (runPy cwd p).map Sh.summaryOf
+
 /-- Abstract summary of a Python program; opaque on failure. -/
 def analyzePy (cwd : NormPath) (p : PyAst) : EffectSummary :=
   match runPy cwd p with
@@ -37,6 +41,14 @@ theorem analyzePy_opaque_rejected (cwd : NormPath) (p : PyAst) (P : Policy)
     checkPolicy (analyzePy cwd p) P = false := by
   rw [analyzePy_opaque cwd p h]
   exact opaque_rejected _ P rfl
+
+/-- The optional summary admits exactly the programs admitted by the
+analyzer. This compares approval only, keeping the CLI's OPAQUE outcome. -/
+theorem evalPySummary_check (cwd : NormPath) (p : PyAst) (P : Policy) :
+    (evalPySummary cwd p).any (fun E => checkPolicy E P) = checkPolicy (analyzePy cwd p) P := by
+  cases h : runPy cwd p with
+  | none => rw [analyzePy_opaque_rejected cwd p P h, evalPySummary, h]; rfl
+  | some es => rw [evalPySummary, analyzePy, h]; rfl
 
 /-- Taint propagation through `call_pure`: every argument's taint is collected
 in the result and all argument events are preserved. -/
