@@ -285,9 +285,7 @@ fn value(expr: &Expr) -> Result<Value> {
                 .map(value)
                 .collect::<Result<Vec<_>>>()?,
         }),
-        Expr::FormattedValue(fv) if fv.format_spec.is_none() => {
-            Ok(value(&fv.value)?)
-        }
+        Expr::FormattedValue(fv) if fv.format_spec.is_none() => Ok(value(&fv.value)?),
         // Check the numerator before lowering erases the method name.
         Expr::BinOp(b)
             if b.op == ast::Operator::FloorDiv

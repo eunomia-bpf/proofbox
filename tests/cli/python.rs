@@ -1568,9 +1568,7 @@ fn python_path_joins_emit_join_path_and_refuse_dynamic_parts() -> Result<()> {
 #[test]
 fn python_f_strings_keep_each_parts_reads() -> Result<()> {
     let f = Fixture::new()?;
-    let open = |path: &str| {
-        json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}})
-    };
+    let open = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
     let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
     // A plain f-string lowers to a `call_pure` over its parts, so the
     // read inside the interpolation reaches the checker.
