@@ -99,6 +99,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "for x in 'ab':\n    open(x)"
 #guard rejects "if open('a').read():\n    pass"
 #guard rejects "for x in open('a').read():\n    pass"
+#guard rejects "if len(open('a').read()):\n    pass"
+#guard rejects "if 'a'.strip(open('b').read()):\n    pass"
+#guard rejects "if (open if 1 else open)('a'):\n    pass"
+-- A condition or a loop must not change a name that is already bound.
+#guard rejects "p = 'a'\nif (p := 'b'):\n    print(open(p).read())"
+#guard rejects "p = 'a'\nfor p in 'b':\n    print(open(p).read())"
+#guard rejects "p = 'a'\nfor p in 'b':\n    print('x')\nprint(open(p).read())"
+#guard rejects "p = 'a'\nfor i in 'xy':\n    print(open(p).read())\n    for p in 'b':\n        print('x')"
+#guard rejects "p = 'a'\nfor i, p in 'b':\n    print(open(p).read())"
 -- A branch that assigns lowers, but the checker drops bindings across
 -- branches, so the run is rejected: the assignment must not leak.
 #guard (runSource ["w"] "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)") == none

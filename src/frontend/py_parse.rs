@@ -156,11 +156,12 @@ pub fn parse(source: &str) -> Python {
 
 /// What an assigned name is known to hold, mirroring the Lean source
 /// frontend's `Bind` scope. Only file handles and `Path` values are
-/// tracked; every other assignment drops the binding.
+/// resolved; `Data` records that the name has some other value.
 #[derive(Clone)]
 pub(super) enum Binding {
     File { path: Value, mode: String },
     Path { value: Value },
+    Data,
 }
 
 /// Most-recent-first statement bindings consulted when lowering a
@@ -174,7 +175,10 @@ pub(super) fn empty_bindings() -> Bindings {
 }
 
 fn lookup<'a>(bindings: &'a Bindings, name: &str) -> Option<&'a Binding> {
-    bindings.iter().find(|(n, _)| n == name).map(|(_, b)| b)
+    bindings
+        .iter()
+        .find(|(n, b)| n == name && !matches!(b, Binding::Data))
+        .map(|(_, b)| b)
 }
 
 impl Binding {
@@ -189,21 +193,28 @@ impl Binding {
                 _ => true,
             }
         }
-        let (Self::File { path, .. } | Self::Path { value: path }) = self;
-        mentions(path, var)
+        match self {
+            Self::File { path, .. } | Self::Path { value: path } => mentions(path, var),
+            Self::Data => false,
+        }
     }
 }
 
 /// Record what an assignment binds, after its right-hand side has been
 /// lowered against the previous bindings. Any other right-hand side
-/// drops the name's binding, so a rebinding never keeps a stale path.
-/// Bindings whose path uses the assigned name are dropped as well.
+/// is recorded as `Data`, so a rebinding never keeps a stale path.
+/// So are bindings whose path uses the assigned name.
 fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
     let propagated = match rhs {
         Expr::Name(n) if n.id.as_str() != var => lookup(bindings, &n.id).cloned(),
         _ => None,
     };
-    bindings.retain(|(name, binding)| name != var && !binding.depends_on(var));
+    bindings.retain(|(name, _)| name != var);
+    for (_, binding) in bindings.iter_mut() {
+        if binding.depends_on(var) {
+            *binding = Binding::Data;
+        }
+    }
     let bound = propagated.or_else(|| match rhs {
         Expr::Call(call) if call.keywords.is_empty() && name(&call.func).ok() == Some("open") => {
             if let Value::Open { path, mode } = lowered {
@@ -233,9 +244,8 @@ fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
         }
         _ => None,
     });
-    if let Some(bound) = bound.filter(|bound| !bound.depends_on(var)) {
-        bindings.insert(0, (var.to_owned(), bound));
-    }
+    let bound = bound.filter(|bound| !bound.depends_on(var));
+    bindings.insert(0, (var.to_owned(), bound.unwrap_or(Binding::Data)));
 }
 
 const MODULES: &[&str] = &[
@@ -323,7 +333,13 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
             })
         }
         Stmt::For(s) if s.type_comment.is_none() => {
-            name(s.target.as_ref())?;
+            // The target gets no binding, so a use of it is unresolved.
+            // An earlier value of the same name would be used instead.
+            let target = name(s.target.as_ref())?;
+            ensure!(
+                bindings.iter().all(|(n, _)| n != target),
+                "loop target already assigned"
+            );
             ensure!(pure(&value(bindings, &s.iter)?), "effectful iterable");
             let mut body = s.body.clone();
             body.extend(s.orelse.iter().cloned());
