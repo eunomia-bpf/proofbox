@@ -292,6 +292,23 @@ def assign (Γ : Scope) (n : Nat) (x : String) (v : Ast) : Option (Scope × List
     | some e, some Γ => some (Γ, [.assign x e])
     | _, _ => none
 
+/-- Is a condition or iterable effect-free? The checker decides only the
+branches of an `if` and one iteration of a loop, so an effect nested in
+the test or iterable would be dropped. A call to `open` or `print`, a
+method that reads or writes, or any subscript (including an environment
+read) is rejected; pure builtins and string methods stay. -/
+def pureTest : Nat → Ast → Bool
+  | 0, _ => true
+  | n + 1, .node .Call [.node .Name (.ident f :: _) _, _, _] _ =>
+    ["len", "str", "int", "repr", "bool"].contains (text f)
+  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, _, _] _ =>
+    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+      pureTest n recv
+  | _, .node .Subscript _ _ => false
+  | n + 1, .node _ fields _ => fields.all (pureTest n)
+  | n + 1, .seq xs => xs.all (pureTest n)
+  | _, _ => true
+
 /-- Lower a statement list; `none` rejects the whole program. -/
 def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
   | _, Γ, [] => some (Γ, [])
@@ -304,6 +321,21 @@ def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
+      | .node .If [test, .seq tb, .seq eb] _ =>
+        if !pureTest n test then none else do
+        let (_, tbOut) ← stmts n Γ tb
+        let (_, ebOut) ← stmts n Γ eb
+        pure (Γ, [.ifStmt tbOut ebOut])
+      | .node .While [test, .seq body, .seq orelse] _ =>
+        if !pureTest n test then none else do
+        let (_, bodyOut) ← stmts n Γ (body ++ orelse)
+        pure (Γ, [.loop bodyOut])
+      | .node .For [_, iter, .seq body, .seq orelse, _] _ =>
+        if !pureTest n iter then none else do
+        -- The target binds nothing: the body is decided against the
+        -- outer scope, so a use of the target inside stays unbound.
+        let (_, bodyOut) ← stmts n Γ (body ++ orelse)
+        pure (Γ, [.loop bodyOut])
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
