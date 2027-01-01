@@ -49,7 +49,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "p = open('a').read()\nopen(p)"
 #guard rejects "import os\nopen(os.environ['F'])"
 #guard rejects "open('d/../x')"
+#guard accepts "import os\nprint(open(os.path.join('a', 'b')))" ["read w/a/b", "flow w/a/b __stdout__"]
 #guard rejects "import os\nos.path.join('a', '/etc/passwd')\nopen(os.path.join('a', '/etc/passwd'))"
+#guard rejects "import os\nprint(open(os.path.join('a', 'b')))\nprint(open(os.path.join('a', '/etc/passwd')))"
 -- Control flow is outside the subset.
 #guard rejects "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)"
 #guard rejects "for x in 'ab':\n    open(x)"

@@ -100,6 +100,32 @@ theorem runPy_concat_read (cwd : NormPath) (a b : String) :
       = some [.read (joinPath cwd (a ++ b))] := by
   simp [runPy, execStmts, evalExpr, concatStr]
 
+/-- A join of two determined relative parts folds to the joined path. -/
+theorem runPy_join_read (cwd : NormPath) (a b : String) (hb : ¬ b.startsWith "/") :
+    runPy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .litStr b]))]⟩
+      = some [.read (joinPath cwd (a ++ "/" ++ b))] := by
+  simp [runPy, execStmts, evalExpr, joinStrs, hb]
+
+/-- An absolute part after the first makes the join undetermined: the
+checker refuses instead of discarding the prefix, as `os.path.join`
+would. -/
+theorem runPy_join_read_absolute (cwd : NormPath) (a b : String) (hb : b.startsWith "/") :
+    runPy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .litStr b]))]⟩ = none := by
+  simp [runPy, execStmts, evalExpr, joinStrs, hb]
+
+/-- A join through an undetermined part has no run. -/
+theorem runPy_join_read_undetermined (cwd : NormPath) (a : String) :
+    runPy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .var "x"]))]⟩ = none := by
+  simp [runPy, execStmts, evalExpr, joinStrs, PEnv.get]
+
+/-- A read through a join with an absolute tail is rejected by every
+policy. -/
+theorem analyzePy_join_absolute_rejected (cwd : NormPath) (a b : String) (P : Policy)
+    (hb : b.startsWith "/") :
+    checkPolicy (analyzePy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .litStr b]))]⟩) P
+      = false :=
+  analyzePy_opaque_rejected _ _ _ (runPy_join_read_absolute cwd a b hb)
+
 /-- A successful audit of a Python run: if the executable check passes and
 the concrete run produces `τ`, every event of `τ` satisfies the policy. -/
 theorem analyzePy_safe (cwd : NormPath) (p : PyAst) (P : Policy) (τ : List OsEvent)
