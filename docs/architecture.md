@@ -36,7 +36,10 @@ change what the next stage reads. A literal assignment prefix such as
 `FOO=bar cmd` is recorded in `env_assigns`; the checker evaluates the
 prefix words and then runs the command with the same events.
 
-The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
+The command list is in `src/frontend/specs.rs`. `jq` accepts only valueless
+flags, one filter, and literal file operands; options that name files or
+modules (`--arg`, `--slurpfile`, `--rawfile`, `--from-file`, `-f`, `-L`)
+stay opaque. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
 one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …),
 the inert actions `-print`, `-ls` and `-prune`, and `-delete`; actions

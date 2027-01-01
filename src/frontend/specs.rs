@@ -1,6 +1,7 @@
 mod awk;
 mod find;
 mod git;
+mod jq;
 mod lines;
 
 use super::{
@@ -15,7 +16,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
             return Ok(None);
         }
-        "python3" | "sed" | "awk" | "find" | "git" => (),
+        "python3" | "sed" | "awk" | "find" | "git" | "jq" => (),
         _ => bail!("unsupported command"),
     }
     let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
@@ -48,6 +49,9 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "git" => {
             ensure!(git::query(&args), "unsupported git subcommand or flags");
+        }
+        "jq" => {
+            ensure!(jq::report(&args), "unsupported jq flags or filter");
         }
         _ => bail!("unsupported command"),
     }

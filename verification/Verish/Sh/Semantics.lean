@@ -223,6 +223,11 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "du" =>
     (operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
       args).map (fun a => .read (joinPath cwd a))
+  | "jq" =>
+    -- Only valueless-flag forms are admitted, so the first non-flag is
+    -- the filter and the rest are the files read.
+    let operands := (operandsSkipping [] args).drop 1
+    operands.map (fun a => .read (joinPath cwd a))
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
@@ -360,6 +365,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "ls" => optionsOk "aAbBcCdDfFgGhHiklLmnNopqQrRsStuUvxXZ1" "" "" true args
   | "sort" => optionsOk "bcCdfghiMmnRrsuVz" "kotS" "ktS" true args
   | "uniq" => optionsOk "cdDiuz" "fsw" "fsw" false args
+  | "jq" => optionsOk "cersSjau" "" "" false args && (operandsSkipping [] args).length >= 2
   | "grep" =>
     let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
     optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
@@ -377,7 +383,7 @@ unsupported `python3` argument shapes are rejected (fail-closed). -/
 def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
-  | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
+  | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find" | "jq"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" => true
   | "python3" | "python" =>

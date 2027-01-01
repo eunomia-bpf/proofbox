@@ -55,6 +55,11 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("find", [".", "-ok", "rm", "{}", "+"]), ("find", [".", "-fprintf", "out", "%p"]),
     ("find", [".", "-fls", "out"]), ("find", [".", "-fprint0", "out"]),
     ("find", [".", "-name"]),
+    ("jq", ["--arg", "k", "v", ".a", "data"]), ("jq", ["--argjson", "k", "1", ".a", "data"]),
+    ("jq", ["--slurpfile", "d", "extra", ".a", "data"]), ("jq", ["--rawfile", "t", "data", ".a", "data"]),
+    ("jq", ["--from-file", "f.jq", "data"]), ("jq", ["-f", "f.jq", "data"]),
+    ("jq", ["-L", "lib", ".a", "data"]), ("jq", ["-n", ".a", "data"]), ("jq", [".a"]),
+    ("jq", [".a", "-"]), ("jq", ["--unknown", ".a", "data"]), ("jq", ["-z", ".a", "data"]),
     ("sort", ["-oout", "data"]), ("sort", ["-ro", "out", "data"]),
     ("sort", ["--output=out", "data"]), ("sort", ["-o", "-5", "data"]),
     ("sort", ["-t", "-o", "-o", "out", "data"]), ("sort", ["--files0-from=list"]),
@@ -84,7 +89,8 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
-    ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
+    ("grep", ["-rh", "a", "dir"]),     ("grep", ["--", "a", "data"]), ("jq", ["-r", ".reasons", "data"]), ("jq", ["-cS", ".", "a", "b"]),
+    ("jq", ["--", ".a", "data"]), ("jq", [".a", "data"]), ("uniq", ["-c"]),
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
@@ -120,6 +126,11 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["data", "-regex", ".*log", "-uid", "0"], [["w", "data"]])].all
   fun (args, paths) => reprStr (cmdEventsList ["w"] "find" args) ==
     reprStr (paths.map OsEvent.read)
+
+-- `jq` reads only its file operands: the first non-flag is the filter.
+#guard [(["-r", ".reasons", "data"], [["w", "data"]]),
+    ([".a", "a", "b"], [["w", "a"], ["w", "b"]])].all
+  fun (args, paths) => reprStr (cmdEventsList ["w"] "jq" args) == reprStr (paths.map OsEvent.read)
 
 -- `git grep` reads the working tree unless it searches the index.
 #guard [(["-n", "a"], ["."]), (["a", "secret"], ["."]), (["-e", "--cached"], ["."]),
