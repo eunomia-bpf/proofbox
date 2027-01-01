@@ -185,9 +185,23 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             tokens.push(Token::Word(Word::Lit(c.to_string())));
             continue;
         }
-        if c == ')' {
+        if c == ')' || c == '(' {
             chars.next();
-            tokens.push(Token::Op(")"));
+            tokens.push(Token::Op(if c == ')' { ")" } else { "(" }));
+            operators += 1;
+            continue;
+        }
+        // `{` and `}` are reserved words only as whole tokens, so they
+        // become operators only when a delimiter follows. A brace
+        // inside a word keeps its previous handling.
+        if (c == '{' || c == '}')
+            && chars
+                .clone()
+                .next()
+                .is_none_or(|d| " \t\n;|&<>(){}".contains(d))
+        {
+            chars.next();
+            tokens.push(Token::Op(if c == '{' { "{" } else { "}" }));
             operators += 1;
             continue;
         }

@@ -1102,3 +1102,47 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn subshells_and_brace_groups_desugar_to_the_inner_sequence() -> Result<()> {
+    let f = Fixture::new()?;
+    // `( … )` and `{ …; }` lower to the inner commands, with no new
+    // IR node.
+    let tree = f.ast("sh", "(cat data)")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    let tree = f.ast("sh", "(cat a; cat b)")?;
+    assert_eq!(tree["op"], "seq");
+    let tree = f.ast("sh", "{ cat data; }")?;
+    assert_eq!(tree["op"], "simple");
+    let tree = f.ast("sh", "{ cat a; cat b; }")?;
+    assert_eq!(tree["op"], "seq");
+    // Groups compose with pipelines, `&&` and nesting.
+    let tree = f.ast("sh", "(cat data) | grep needle")?;
+    assert_eq!(tree["op"], "pipe");
+    let tree = f.ast("sh", "{ cat data; } && echo done")?;
+    assert_eq!(tree["op"], "and");
+    let tree = f.ast("sh", "((cat data))")?;
+    assert_eq!(tree["op"], "simple");
+    let tree = f.ast("sh", "(cat data; )")?;
+    assert_eq!(tree["op"], "simple");
+    // A `cd` inside a group stays in the tree; the checker's `cdOk`
+    // rule refuses it, exactly as for a `cd` in a pipeline or `if`.
+    let tree = f.ast("sh", "(cd sub; cat data)")?;
+    assert_eq!(tree["op"], "seq");
+    // Unbalanced, empty, or redirected groups stay opaque.
+    for code in [
+        "()",
+        "(cat data",
+        "cat data)",
+        "{ cat data",
+        "{ cat data; ",
+        "{}",
+        "(cat data) > out",
+        "{ cat data; } > out",
+        "cat data; )",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
