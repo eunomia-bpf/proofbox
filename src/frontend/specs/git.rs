@@ -13,12 +13,44 @@ fn name(value: &str) -> bool {
 }
 
 fn revision(value: &str) -> bool {
-    name(value)
-        && !value.contains("..")
-        && !value.ends_with('.')
-        && value
-            .split('/')
-            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+    if name(value) {
+        return !value.contains("..")
+            && !value.ends_with('.')
+            && value
+                .split('/')
+                .all(|part| !part.starts_with('.') && !part.ends_with(".lock"));
+    }
+    // A revision may carry `~N` / `^` ancestry suffixes, e.g. `HEAD~1`
+    // or `v1.0^`. The base must still be a plain name; the suffix is a
+    // nonempty chain of `~` with digits and `^` with optional digits.
+    let Some(i) = value.find(['~', '^']) else {
+        return false;
+    };
+    if !revision(&value[..i]) {
+        return false;
+    }
+    let mut rest = &value[i..];
+    while !rest.is_empty() {
+        let (digits, after) = match rest.strip_prefix('~') {
+            Some(r) => {
+                let end = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
+                if end == 0 {
+                    return false;
+                }
+                (&r[..end], &r[end..])
+            }
+            None => match rest.strip_prefix('^') {
+                Some(r) => {
+                    let end = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
+                    (&r[..end], &r[end..])
+                }
+                None => return false,
+            },
+        };
+        let _ = digits;
+        rest = after;
+    }
+    true
 }
 
 fn revision_range(value: &str, separator: &str) -> bool {
@@ -60,6 +92,8 @@ fn ls_files(args: &[&str]) -> bool {
 }
 
 fn format_arg(arg: &str) -> bool {
+    // `--format=<field>` takes one or more space-separated fields; the
+    // single-field forms (`--format=%h`) are the same predicate.
     arg == "--oneline"
         || arg.strip_prefix("--format=").is_some_and(|format| {
             !format.is_empty()
@@ -69,6 +103,27 @@ fn format_arg(arg: &str) -> bool {
         })
 }
 
+// A bare revision after the log flags: `git log -1 HEAD` walks one
+// revision, which the checker still reports as a `.git` read. Only
+// `HEAD` (with `~`/`^` suffixes) or a hex hash counts as a bare
+// revision: a plain word such as `src` is a pathspec, and git would
+// only treat it as a revision if a branch happened to carry that name.
+fn head_revision(value: &str) -> bool {
+    revision(value)
+        && (value == "HEAD"
+            || value.starts_with("HEAD~")
+            || value.starts_with("HEAD^")
+            || (value.len() >= 4 && value.bytes().all(|c| c.is_ascii_hexdigit())))
+}
+
+fn log_revision(args: &[&str]) -> bool {
+    match args {
+        [] => true,
+        [rev, rest @ ..] if head_revision(rev) => paths(rest),
+        _ => false,
+    }
+}
+
 fn count(arg: &str) -> bool {
     arg.strip_prefix('-').is_some_and(|n| {
         n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<i32>().is_ok_and(|v| v > 0)
@@ -76,24 +131,31 @@ fn count(arg: &str) -> bool {
 }
 
 fn log(args: &[&str]) -> bool {
-    let args = match args {
-        [
-            "--reverse" | "--first-parent" | "--merges" | "--no-merges",
-            rest @ ..,
-        ] => rest,
-        _ => args,
-    };
-    let args = match args {
-        [limit, rest @ ..] if count(limit) => rest,
-        _ => args,
-    };
-    let args = match args {
-        [format, rest @ ..] if format_arg(format) => rest,
-        _ => args,
-    };
-    match args {
+    // Flags may appear in any order before the revision or paths: one
+    // `--reverse`/`--first-parent`/`--merges`/`--no-merges` marker, one
+    // count, one format, and one `--stat` (which only changes the
+    // per-commit report). A second marker or flag stays opaque, as
+    // before; `--follow` needs its `-- path` form.
+    let mut rest = args;
+    let mut seen = 0u8;
+    while let Some(first) = rest.first() {
+        let bit = match *first {
+            "--reverse" | "--first-parent" | "--merges" | "--no-merges" => 1,
+            "--stat" => 2,
+            _ if format_arg(first) => 4,
+            _ if count(first) => 8,
+            _ => break,
+        };
+        if seen & bit != 0 {
+            return false;
+        }
+        seen |= bit;
+        rest = &rest[1..];
+    }
+    match rest {
         ["--follow", "--", path] => name(path),
-        _ => paths(args),
+        _ if log_revision(rest) => true,
+        _ => paths(rest),
     }
 }
 
@@ -178,19 +240,30 @@ fn describe(args: &[&str]) -> bool {
 fn show(args: &[&str]) -> bool {
     let mut rest = args;
     let mut stat = false;
-    while rest
-        .first()
-        .is_some_and(|v| matches!(*v, "-s" | "--stat" | "--oneline"))
-    {
+    while rest.first().is_some_and(|v| {
+        matches!(
+            *v,
+            "-s" | "--stat" | "--oneline" | "--name-only" | "--name-status"
+        )
+    }) {
         if rest.first() == Some(&"--stat") {
             stat = true;
         }
         rest = &rest[1..];
     }
+    // `--stat` with no explicit revision prints HEAD; `--name-only` and
+    // `--name-status` take a revision the same way. A bare
+    // `git show --name-only` stays opaque: it would list every file
+    // changed in HEAD, which the checker does not distinguish.
     if stat && !matches!(rest, [rev] if revision(rev)) {
-        // `--stat` with no explicit revision prints HEAD; keep the
-        // existing accepted form and reject anything else.
-        return matches!(rest, [] | ["HEAD"]);
+        return rest.is_empty() || matches!(rest, [rev] if revision(rev));
+    }
+    if rest.is_empty()
+        && args
+            .iter()
+            .any(|v| matches!(*v, "--name-only" | "--name-status"))
+    {
+        return false;
     }
     match rest {
         [] => true,
@@ -204,19 +277,63 @@ fn show(args: &[&str]) -> bool {
         _ => false,
     }
 }
+// A summary with no revision compares the working tree with the index,
+// with one revision it compares that revision with the working tree, and
+// with a two-dot range it compares both endpoints. All read `.git` only.
+fn diff_summary(rest: &[&str]) -> bool {
+    // Two-revision forms first: a single revision with a trailing
+    // revision would otherwise be read as a path filter.
+    match rest {
+        [] => true,
+        [a, b, more @ ..] if revision(a) && revision(b) => paths(more),
+        [range, more @ ..] if revision_range(range, "..") => paths(more),
+        [range, more @ ..] if revision_range(range, "...") => paths(more),
+        [rev, more @ ..] if revision(rev) => paths(more),
+        _ => false,
+    }
+}
+
 fn diff(args: &[&str]) -> bool {
+    // A bare revision or range diffs it against the working tree, so
+    // `git diff HEAD` and `git diff main..HEAD` are summaries too,
+    // without a summary mode.
+    if let [rev, rest @ ..] = args {
+        if (revision(rev) || revision_range(rev, "..") || revision_range(rev, "...")) && paths(rest)
+        {
+            return true;
+        }
+        // Two bare revisions: `git diff A B` (and `git diff A B -- paths`).
+        if let [a, b, more @ ..] = args
+            && revision(a)
+            && revision(b)
+            && paths(more)
+        {
+            return true;
+        }
+    }
     // New summaries compare two explicit revisions or the staged index.
     let [mode, rest @ ..] = args else {
         return true;
     };
     match *mode {
-        "--cached" => matches!(rest, ["--name-only", more @ ..] if paths(more)),
+        "--cached" => {
+            // The staged form is a summary of the index: `--name-only`
+            // plus the other summary modes, or no mode at all. A single
+            // revision would diff the index against a commit, which the
+            // checker does not model separately, so it stays opaque.
+            match rest {
+                [] => true,
+                ["--name-only", more @ ..] => paths(more),
+                [
+                    "--stat" | "--shortstat" | "--numstat" | "--name-status" | "--check"
+                    | "--dirstat=files,0",
+                    more @ ..,
+                ] => paths(more),
+                _ => false,
+            }
+        }
         "--stat" | "--shortstat" | "--numstat" | "--name-only" | "--name-status" | "--check"
-        | "--dirstat=files,0" => match rest {
-            [range, more @ ..] if revision_range(range, "...") => paths(more),
-            [a, b, more @ ..] => revision(a) && revision(b) && paths(more),
-            _ => false,
-        },
+        | "--dirstat=files,0" => diff_summary(rest),
         _ => false,
     }
 }
@@ -233,6 +350,16 @@ pub(super) fn query(args: &[&str]) -> bool {
             (revision(rev) || revision_range(rev, "..")) && paths(rest)
         }
         ["ls-tree", "-r", "--name-only" | "-l", rev, rest @ ..] => revision(rev) && paths(rest),
+        // Read-only metadata: `--abbrev-ref` names the current branch,
+        // `--git-dir` and `--show-prefix` report paths under the caller's
+        // own tree. The checker reports every `git` form as a `.git` read.
+        [
+            "rev-parse",
+            "--abbrev-ref" | "--git-dir" | "--show-prefix",
+            "HEAD",
+        ] => true,
+        ["rev-parse", "--git-dir"] => true,
+        ["rev-parse", "--show-prefix"] => true,
         ["log", rest @ ..] => log(rest),
         ["diff", rest @ ..] => diff(rest),
         ["grep", rest @ ..] => grep(rest),
