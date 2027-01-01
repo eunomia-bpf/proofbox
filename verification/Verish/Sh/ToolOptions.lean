@@ -70,6 +70,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("diff", ["-r", "a", "b", "c"]), ("cmp", ["a"]), ("cmp", ["-i", "1", "a", "b"]),
     ("comm", []), ("comm", ["a", "b", "c"]), ("sha256sum", ["-c", "out/sha256"]),
     ("sha256sum", ["--check", "out/sha256"]), ("md5sum", ["-c", "list"]), ("rg", ["--pre=sh", "a", "data"]),
+    ("basename", []), ("basename", ["a", "b", "c"]), ("basename", ["-s"]), ("basename", ["-x", "a"]),
+    ("basename", ["--suffix=x", "a"]), ("dirname", []), ("dirname", ["-x", "a"]),
+    ("realpath", []), ("realpath", ["--relative-to=other", "a"]), ("realpath", ["-x", "a"]),
+    ("readlink", []), ("readlink", ["-x", "a"]), ("readlink", ["--canonicalize", "a"]),
+    ("stat", []), ("stat", ["--printf=%s", "a"]), ("stat", ["-c"]), ("stat", ["-x", "a"]),
+    ("file", []), ("file", ["-f", "list"]), ("file", ["--mime-type", "a"]),
     ("rg", ["--files-from", "list"]), ("rg", ["--pre-glob", "*.rs", "a", "data"]),
     ("cp", ["-t", "dest", "a", "b"]), ("cp", ["-t"]), ("cp", ["a"]),
     ("cp", ["a", "b", "c"]), ("cp", ["-t", "-x", "a"]),
@@ -125,11 +131,42 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("rm", ["-rf", "dir"]), ("rm", ["--", "file"]), ("rm", ["-f", "a", "b"]),
     ("mkdir", ["-p", "a/b"]),     ("mkdir", ["-m", "755", "d"]),
     ("mkdir", ["-m755", "d"]),
+    ("basename", ["path/to/file"]), ("basename", ["file.txt", ".txt"]),
+    ("basename", ["-s", ".txt", "file.txt"]), ("basename", ["-a", "-s", ".txt", "file.txt"]),
+    ("basename", ["-s.txt", "file.txt"]),
+    ("dirname", ["path/to/file"]), ("dirname", ["-z", "path/to/file"]),
+    ("realpath", ["path/to/file"]), ("realpath", ["-m", "missing/path"]),
+    ("readlink", ["link"]), ("readlink", ["-f", "link"]), ("readlink", ["-m", "link"]),
+    ("stat", ["path"]), ("stat", ["-c", "%s %n", "path"]), ("stat", ["-c%s", "path"]),
+    ("file", ["path"]), ("file", ["-b", "path"]), ("file", ["-h", "link"]),
     ("awk", ["-F,", "NR>1 {n+=$2} END {print n}", "out/functions.csv"]),
     ("awk", ["-F", ".", "{print $NF}", "data"]),
     ("awk", ["{print $NF}", "data"]),
     ("awk", ["{print $1}", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
+
+-- Path and name inspection: `basename`/`dirname` read no file, the
+-- rest read exactly their path operands (a `stat -c` format is not
+-- a file).
+#guard [(["path/to/file"], ([] : List OsEvent)),
+    (["file.txt", ".txt"], ([] : List OsEvent)),
+    (["-s", ".txt", "file.txt"], ([] : List OsEvent))].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "basename" args) == reprStr evs
+#guard [(["path/to/file"], ([] : List OsEvent)), (["-z", "a/b"], ([] : List OsEvent))].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "dirname" args) == reprStr evs
+#guard [(["a/b"], [OsEvent.read ["w", "a", "b"]]),
+    (["-m", "missing/path"], [OsEvent.read ["w", "missing", "path"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "realpath" args) == reprStr evs
+#guard [(["link"], [OsEvent.read ["w", "link"]]),
+    (["-f", "link"], [OsEvent.read ["w", "link"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "readlink" args) == reprStr evs
+#guard [(["-c", "%s %n", "path"], [OsEvent.read ["w", "path"]]),
+    (["-c%s", "path"], [OsEvent.read ["w", "path"]]),
+    (["a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "stat" args) == reprStr evs
+#guard [(["path"], [OsEvent.read ["w", "path"]]),
+    (["-b", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "file" args) == reprStr evs
 
 -- `du` reads only its path operands, and `diff` reads exactly one or two
 -- operands, so their events are the reads of those operands.

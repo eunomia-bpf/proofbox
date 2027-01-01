@@ -44,6 +44,16 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
+        // The checker gates these inspection tools' options and
+        // operand counts (`toolOptionsOk`), so the frontend only
+        // requires literal arguments. None has a native lowering, so
+        // `run` still refuses.
+        "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
         "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
         _ => bail!("unsupported command"),
     }

@@ -420,6 +420,14 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
+  | "basename" | "dirname" =>
+    -- Pure string functions: no file is opened.
+    []
+  | "realpath" | "readlink" | "stat" | "file" =>
+    -- Resolve / metadata / classification reads of the named paths
+    -- only. `stat -c` takes a format, not a file; `-m`/`-s` forms
+    -- that need no access are over-approximated by the same read.
+    (operandsSkipping ["-c"] args).map (fun a => .read (joinPath cwd a))
   | "test" | "[" =>
     (testFiles cmd args).map (fun a => .read (joinPath cwd a))
   | "c_filter" =>
@@ -605,6 +613,25 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- shape, so it stays refused.
   | "sha256sum" | "md5sum" | "sha1sum" =>
     optionsOk "bzt" "" "" false args && !(filesOf args).isEmpty
+  -- `basename` takes one name and an optional positional suffix (or
+  -- `-s SUFFIX`); `dirname` takes names only. Neither reads a file.
+  | "basename" =>
+    optionsOk "az" "s" "s" false args &&
+      (operandsSkipping ["-s"] args).length ∈ [1, 2]
+  | "dirname" => optionsOk "z" "" "" false args && !(filesOf args).isEmpty
+  -- `realpath`/`readlink` resolve the named paths; `-m`/`-s` need no
+  -- access but are over-approximated by the read. Long options such
+  -- as `--relative-to` name another path and stay refused.
+  | "realpath" => optionsOk "qemszLP" "" "" false args && !(filesOf args).isEmpty
+  | "readlink" => optionsOk "fmnv" "" "" false args && !(filesOf args).isEmpty
+  -- `stat -c` takes a format, not a file. `--printf`/`--format` are
+  -- long options and stay refused.
+  | "stat" =>
+    optionsOk "fLtz" "c" "c" false args &&
+      !(operandsSkipping ["-c"] args).isEmpty
+  -- `file -f`/`-m` name a list or magic file; long options stay
+  -- refused. `-` is stdin, which names no file.
+  | "file" => optionsOk "bcdhLiNsvzZ0" "" "" true args && !(filesOf args).isEmpty
   -- `rg` searches its file operands like `grep`; `--pre`/`--pre-glob`
   -- run a program, `--files-from` names a list file, and `--output`
   -- names a destination, so all stay refused.
@@ -625,7 +652,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
-  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" => true
+  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "basename" | "dirname" | "realpath"
+  | "readlink" | "stat" | "file" | "c_filter" | "test" | "[" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
