@@ -197,7 +197,7 @@ def check_execution(cli, checker, evidence):
     observed = refusals(cli, checker, evidence)
     if "unavailable" in observed:
         print(f"Process observations unavailable. {observed['unavailable']}", file=sys.stderr)
-    elif observed["control"] != "verish run":
+    elif observed["control"] != "proofbox run":
         raise RuntimeError("process observations require a working checker")
     else:
         print(f"Observed {observed['passed']}/{observed['total']} refusals")
@@ -205,14 +205,14 @@ def check_execution(cli, checker, evidence):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verish", type=Path, required=True)
+    parser.add_argument("--proofbox", type=Path, required=True)
     parser.add_argument("--checker", type=Path, required=True)
     parser.add_argument("--check-execution", action="store_true",
                         help="also run fixed native examples and observe refusals")
     args = parser.parse_args()
-    evidence = Path(tempfile.mkdtemp(prefix="verish-controls-"))
+    evidence = Path(tempfile.mkdtemp(prefix="proofbox-controls-"))
     print(f"Raw evidence in {evidence}", file=sys.stderr)
-    cli, checker = args.verish.resolve(strict=True), args.checker.resolve(strict=True)
+    cli, checker = args.proofbox.resolve(strict=True), args.checker.resolve(strict=True)
     results = check_reports(cli, checker, evidence)
     print("\n".join(control_table(results)))
     if args.check_execution:

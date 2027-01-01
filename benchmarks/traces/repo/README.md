@@ -13,8 +13,8 @@ across projects or users.
 | All | 538 | 506 | 1,044 |
 
 The first run remains the byte-for-byte prefix of each file. For example,
-`head -n 372 benchmarks/traces/sh.jsonl | sha256sum` gives the shell digest
-in the [original report comparison](../measurements/2026-12-31-reports.json).
+`head -n 372 benchmarks/traces/repo/sh.jsonl | sha256sum` gives the shell digest
+in the [original report comparison](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-reports.json).
 The second run starts at lines 373, 120 and 48 respectively.
 
 ## First run
@@ -65,5 +65,5 @@ calls to Python modules and script files stay in the shell category.
 Inline Python uses shell syntax and is replayed with kind `sh`.
 
 Some commands consumed earlier reports during collection. The
-[benchmark](../../docs/benchmarks.md) analyzes each record independently
+[benchmark](../../../docs/benchmarks.md) analyzes each record independently
 without running it or recreating those reports.

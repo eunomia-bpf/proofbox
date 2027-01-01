@@ -84,15 +84,7 @@ def runGate (mod : Name) : IO (Bool × String) := do
     | throw (IO.userError "cfilter-axioms: cannot locate its build directory")
   let some libDir := root.parent.map (· / "lib" / "lean")
     | throw (IO.userError "cfilter-axioms: cannot locate the library directory")
-  let some lakeDir := root.parent
-    | throw (IO.userError "cfilter-axioms: cannot locate .lake")
-  let some lakeDir2 := lakeDir.parent
-    | throw (IO.userError "cfilter-axioms: cannot locate .lake")
-  let pkgs := lakeDir2 / "packages"
-  initSearchPath (← findSysroot)
-    ([libDir,
-      pkgs / "compcertlean" / "compcert-port" / ".lake" / "build" / "lib" / "lean",
-      pkgs / "compcertlean-verifier" / "verifier" / ".lake" / "build" / "lib" / "lean"] : SearchPath)
+  initSearchPath (← findSysroot) [libDir]
   try
     let env ← importModules #[{ module := mod }] {}
     match ← checkModule env mod with

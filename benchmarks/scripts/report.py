@@ -87,7 +87,7 @@ def markdown(data):
         "# Benchmark results", "",
         f'{data["date"]} UTC on {data["host"]}, Python {data["python"]},',
         f'{data["bwrap"]}, {data["strace"]}.',
-        "See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).",
+        "See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/repo/README.md).",
         "",
         f'CLI SHA-256 `{data["cli"]}`', "",
     ]
@@ -131,14 +131,14 @@ def timings(latency, live):
         "", "| Execution | p50 (ms) | p95 (ms) |", "| --- | ---: | ---: |",
     ]
     for name, stats in latency["milliseconds"].items():
-        if name != "verish refusal":
+        if name != "proofbox refusal":
             lines.append(f'| {name} | {stats["50"]:.3f} | {stats["95"]:.3f} |')
     for name, reason in latency["unavailable"].items():
         lines += ["", f"{name} unavailable. {cell(reason)}"]
     if not live:
-        stats = latency["milliseconds"]["verish refusal"]
+        stats = latency["milliseconds"]["proofbox refusal"]
         lines += [
-            "", "Successful `verish run` latency is unavailable. A separate missing-checker",
+            "", "Successful `proofbox run` latency is unavailable. A separate missing-checker",
             f'refusal took {stats["50"]:.3f} ms at p50 and {stats["95"]:.3f} ms at p95.',
             "That measurement includes no workload execution.",
         ]

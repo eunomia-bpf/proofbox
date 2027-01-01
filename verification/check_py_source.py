@@ -2,7 +2,7 @@
 
 Each program runs under `python3 -I` in a fresh directory with an audit hook.
 Every file the interpreter opens or removes there must appear in the effects
-that `verish-check` reports for the same source.
+that `proofbox-check` reports for the same source.
 """
 
 import json
@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-CHECKER = Path(__file__).resolve().parent / ".lake/build/bin/verish-check"
+CHECKER = Path(__file__).resolve().parent / ".lake/build/bin/proofbox-check"
 
 PROGRAMS = [
     "print(open('a').read())",

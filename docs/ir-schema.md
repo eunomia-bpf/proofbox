@@ -1,6 +1,6 @@
 # JSON interface, version 1
 
-The Rust bridge sends a single UTF-8 object to `verish-check` on stdin,
+The Rust bridge sends a single UTF-8 object to `proofbox-check` on stdin,
 closes the pipe, then reads a single JSON report on stdout. Diagnostics
 belong on stderr. A successful protocol exchange uses exit status zero.
 The example below is a request for `echo ready`.

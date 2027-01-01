@@ -164,20 +164,20 @@ def observe(root, evidence, cli, checker):
                   and invoked == expected and not changed)
         results.append(dict(kind=kind, source=code, passed=passed, error=stderr,
                             invoked=invoked, changed=changed))
-    return dict(control="verish run" if live else "direct echo",
+    return dict(control="proofbox run" if live else "direct echo",
                 guarded=len(GUARDED) + len(INVALID_PLANS) if live else 0,
                 passed=sum(r["passed"] for r in results), total=len(results), cases=results)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verish", required=True, type=Path)
+    parser.add_argument("--proofbox", required=True, type=Path)
     parser.add_argument("--checker", required=True, type=Path)
     parser.add_argument("--evidence", required=True, type=Path)
     args = parser.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as tmp:
-        report = observe(Path(tmp), args.evidence.resolve(), args.verish.resolve(),
+        report = observe(Path(tmp), args.evidence.resolve(), args.proofbox.resolve(),
                          args.checker.resolve())
     print(json.dumps(report))
     if report["total"] != report["passed"]:
