@@ -39,6 +39,51 @@ fn negation_preserves_the_pipeline_and_refuses_bare_and_argument_forms() -> Resu
     Ok(())
 }
 #[test]
+fn if_without_else_and_elif_lower_to_if_else() -> Result<()> {
+    let f = Fixture::new()?;
+    // An `if` with no `else` lowers to an `ifElse` whose else branch is
+    // the inert `true`, so a missing branch invents no effects.
+    let tree = f.ast("sh", "if test -f data; then cat data; fi")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "test"}));
+    assert_eq!(tree["then_branch"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["else_branch"]["op"], "simple");
+    assert_eq!(tree["else_branch"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["else_branch"]["args"], json!([]));
+    // `elif` nests into the else branch, preserving the chain order.
+    let tree = f.ast(
+        "sh",
+        "if true; then echo a; elif true; then echo b; else echo c; fi",
+    )?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["then_branch"]["cmd"], json!({"lit": "echo"}));
+    assert_eq!(tree["else_branch"]["op"], "if_else");
+    assert_eq!(
+        tree["else_branch"]["then_branch"]["args"],
+        json!([{"lit": "b"}])
+    );
+    assert_eq!(
+        tree["else_branch"]["else_branch"]["args"],
+        json!([{"lit": "c"}])
+    );
+    // A trailing `elif` without `else` gets the same inert `true`.
+    let tree = f.ast("sh", "if true; then echo a; elif true; then echo b; fi")?;
+    assert_eq!(
+        tree["else_branch"]["else_branch"]["cmd"],
+        json!({"lit": "true"})
+    );
+    for code in [
+        "if true; then echo a",
+        "if true; then echo a; else echo b",
+        "if true; echo a; fi",
+        "if true; then echo a; elif true; echo b; fi",
+        "if true; then echo a; elif true; then echo b",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+#[test]
 fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast("sh", "cd sub; cat data")?;
