@@ -1254,6 +1254,64 @@ fn final_file_context_preserves_handle_effects() -> Result<()> {
 }
 
 #[test]
+fn final_file_context_preserves_joined_path_effects() -> Result<()> {
+    let f = Fixture::new()?;
+    // A joined path reaches the checker as `join_path`; the fold and
+    // refusals for absolute, empty and undetermined parts live there,
+    // so the frontend only needs to admit the join shape.
+    let join = |parts: Vec<Value>| json!({"e": "join_path", "parts": parts});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let var = |v: &str| json!({"e": "var", "name": v});
+    let read = join(vec![lit("data"), lit("input")]);
+    let write = |val: Value| json!({"e": "path_write", "path": join(vec![lit("data"), lit("log")]), "val": val});
+    for (context, expected) in [
+        (
+            r#"open(os.path.join("data", "input")) as f: print(f.readline())"#,
+            json!({"e": "stdout", "val": {"e": "open", "path": read, "mode": "r"}}),
+        ),
+        (
+            r#"open(Path("data") / "log", "w") as out: out.write(rows)"#,
+            write(var("rows")),
+        ),
+        (
+            r#"open(os.path.join("data", "input"), "r") as f: print(f.readline())"#,
+            json!({"e": "stdout", "val": {"e": "open", "path": read, "mode": "r"}}),
+        ),
+    ] {
+        let code = format!(
+            "import os\nfrom pathlib import Path\nrows = open(\"input\").read()\nwith {context}"
+        );
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][3],
+            json!({"op": "expr", "expr": expected}),
+            "{context}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree
+        );
+    }
+    // Absolute, empty and undetermined parts are emitted as joins and
+    // refused by the checker, not dropped at the frontend: they stay
+    // structured IR here, unlike a dynamic path that never lowers.
+    for context in [
+        r#"open(os.path.join("data", "/etc/passwd")) as f: print(f.readline())"#,
+        r#"open(os.path.join("", "input")) as f: print(f.readline())"#,
+        r#"open(os.path.join("data", name)) as f: print(f.readline())"#,
+    ] {
+        let code = format!("import os\nwith {context}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][1]["expr"]["e"], "stdout", "{context}");
+        assert_eq!(
+            tree["stmts"][1]["expr"]["val"]["path"]["e"], "join_path",
+            "{context}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
     let f = Fixture::new()?;
     for context in [
