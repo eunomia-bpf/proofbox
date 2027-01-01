@@ -12,6 +12,7 @@ import Verish.Sh.Analyzer
 import Verish.Sh.Pipeline
 import Verish.Sh.EmbeddedRedirect
 import Verish.Sh.ToolOptions
+import Verish.Sh.IfElse
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
@@ -52,6 +53,11 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.cmdEvents_options
   , `Verish.Sh.evalSh_options
   , `Verish.Sh.analyzeSh_options_rejected
+  , `Verish.Sh.evalSh_ifElse
+  , `Verish.Sh.analyzeSh_ifElse_cond_eventMem
+  , `Verish.Sh.analyzeSh_ifElse_then_eventMem
+  , `Verish.Sh.analyzeSh_ifElse_else_eventMem
+  , `Verish.Sh.ifElse_secret_condition_rejected
   , `Verish.Py.analyzePy_sound
   , `Verish.Py.analyzePy_safe
   , `Verish.Py.analyzePy_stuck_rejected

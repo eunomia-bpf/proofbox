@@ -185,6 +185,37 @@ def check_tool_options(cli, checker, root):
     print("Unrecognised tool options are opaque")
 
 
+def check_if_conditions(cli, checker, root):
+    """An `if` condition's effects must not hide behind benign branches."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [data]\nwrite_allow: [out]\nsecret_paths: [private]\n")
+    cases = {
+        "VIOLATION": [
+            "if cat private; then echo yes; else echo no; fi",
+            "if cat private; then cat data; else echo no; fi",
+            "if grep -e x private; then echo yes; else echo no; fi",
+        ],
+        "PROVED": [
+            "if cat data; then echo yes; else echo no; fi",
+            "if true; then echo yes; else echo no; fi",
+            "if cat data; then cat data; else echo no; fi",
+        ],
+    }
+    for verdict, sources in cases.items():
+        for source in sources:
+            result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                     "-c", source], cwd=root, text=True, capture_output=True,
+                                     timeout=15)
+            observed = json.loads(result.stdout)
+            if observed["verdict"] != verdict:
+                raise ValueError(f"unexpected verdict {observed['verdict']} for {source!r}")
+            if verdict == "VIOLATION" and not any(
+                    "private" in flow for flow in observed["effects"]["tainted_flows"]):
+                raise ValueError(f"condition read missing from report for {source!r}")
+    print("If conditions are checked")
+
+
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
     for path in case.reads:
@@ -295,5 +326,6 @@ if __name__ == "__main__":
     check_pipeline_flows(cli, checker, evidence / "pipeline")
     check_open_modes(cli, checker, evidence / "open-modes")
     check_tool_options(cli, checker, evidence / "tool-options")
+    check_if_conditions(cli, checker, evidence / "if-conditions")
     if args.check_execution:
         check_execution(cli, checker, evidence)
