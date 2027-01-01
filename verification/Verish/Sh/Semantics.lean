@@ -278,6 +278,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       "eABCm" "ABCm" false args
   | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | "find" => findActionOk args
+  | "sed" => optionsOk "n" "e" "e" true args
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and
