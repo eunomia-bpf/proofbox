@@ -52,11 +52,35 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             _ => bail!("unsupported python3 arguments"),
         },
         "sed" => {
-            let rest = args.strip_prefix(&["-n"]).unwrap_or(&args);
-            let rest = rest.strip_prefix(&["-e"]).unwrap_or(rest);
+            // Repeated `-n` / `-e` pairs before the file operands: each
+            // script is checked by the same `lines::sed_script` as a bare
+            // positional script, and the checker validates every `-e`
+            // script and reads every file operand. A bare positional
+            // script mixed with `-e`, a missing script, or an option
+            // after the files stays opaque.
+            let mut rest = args.as_slice();
+            let mut scripts = 0;
+            while let Some((flag, tail)) = rest.split_first() {
+                if matches!(*flag, "-n") {
+                    rest = tail;
+                } else if *flag == "-e" {
+                    let Some((code, tail)) = tail.split_first() else {
+                        bail!("unsupported sed script or flags");
+                    };
+                    ensure!(lines::sed_script(code), "unsupported sed script or flags");
+                    scripts += 1;
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
             ensure!(
-                matches!(rest, [code, paths @ ..] if lines::sed_script(code) &&
-                paths.iter().all(|p| !p.starts_with('-'))),
+                scripts > 0 || (!rest.is_empty() && lines::sed_script(rest[0])),
+                "unsupported sed script or flags"
+            );
+            let paths = if scripts > 0 { rest } else { &rest[1..] };
+            ensure!(
+                paths.iter().all(|p| !p.starts_with('-')),
                 "unsupported sed script or flags"
             );
         }

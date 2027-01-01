@@ -119,7 +119,7 @@ inductive OsEvent : Type where
   | flow : NormPath → NormPath → OsEvent
   /-- Content read from `from` was sent to host `host`. -/
   | netFlow : NormPath → String → OsEvent
-  deriving Repr
+  deriving Repr, DecidableEq
 
 /-- Permitted observable actions and secret paths. -/
 structure Policy where

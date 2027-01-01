@@ -67,28 +67,19 @@ def sortOut (args : List String) : Option String :=
       else go rest
   go args
 
+/-- Sed file operands with `-e`/`-f`: every operand that is not a flag or a
+script value, in order. -/
+def sedEFiles : List String → List String
+  | [] => []
+  | "-e" :: _ :: rest => sedEFiles rest
+  | "-f" :: _ :: rest => sedEFiles rest
+  | a :: rest => if a.startsWith "-" then sedEFiles rest else a :: sedEFiles rest
+
 /-- Sed file operands.  With `-e`/`-f` every remaining operand is a file;
 otherwise the first non-flag is the script. -/
 def sedFiles (args : List String) : List String :=
-  let rec go : List String → List String
-    | [] => []
-    | a :: rest =>
-      if a == "-e" || a == "-f" then
-        match rest with | [] => [] | _ :: t => go t
-      else if a.startsWith "-" then go rest
-      else rest.drop 1
-  let rest := operandsSkipping ["-e", "-f"] args
-  if args.contains "-e" || args.contains "-f" then
-    (let rec skip (l : List String) : List String :=
-      match l with
-      | [] => []
-      | a :: r =>
-        if a == "-e" || a == "-f" then
-          match r with | [] => [] | _ :: t => skip t
-        else if a.startsWith "-" then skip r
-        else a :: skip r
-    skip args)
-  else rest.drop 1
+  if args.contains "-e" || args.contains "-f" then sedEFiles args
+  else (operandsSkipping ["-e", "-f"] args).drop 1
 
 /-- Awk file operands (after program). -/
 def awkFiles (args : List String) : List String :=
@@ -494,12 +485,13 @@ def sedScriptOk (script : String) : Bool :=
   | some rest => command rest
 
 /-- The scripts of a `sed` call, split from the files as in `sedFiles`. -/
-def sedScripts (args : List String) : List String :=
-  let rec values : List String → List String
-    | "-e" :: script :: rest => script :: values rest
-    | _ :: rest => values rest
-    | [] => []
-  if args.contains "-e" then values args else (args.filter (!·.startsWith "-")).take 1
+def sedScripts : List String → List String
+  | [] => []
+  | "-e" :: script :: rest => script :: sedScripts rest
+  | _ :: rest => sedScripts rest
+
+def sedScriptsOf (args : List String) : List String :=
+  if args.contains "-e" then sedScripts args else (args.filter (!·.startsWith "-")).take 1
 
 
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
@@ -520,8 +512,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       "eABCm" "ABCm" false args
   | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | "find" => findActionOk args
-  | "sed" => optionsOk "n" "e" "" true args && !(sedScripts args).isEmpty &&
-      (sedScripts args).all sedScriptOk
+  | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&
+      (sedScriptsOf args).all sedScriptOk
   | "curl" => fetchOptionsOk args
   | "wget" => false
   -- Backups (`-b`, `-S`) write a second file. After `cp -l` or `cp -s`, a write
@@ -811,6 +803,32 @@ private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
     .seq catData (.and (cd "sub") catData), .or catData catData, .pipe catData catData].all cdOk
 -- A failed `cd`, a subshell, another branch, `cd -`, `cd -P`, `CDPATH=/ cd sub`
 -- and a command name that may be `cd`.
+-- Repeated `-e` scripts: the checker validates every script and reads every
+-- file operand, so a multi-`-e` call yields the same events as one script.
+theorem cmdEvents_sed_multi_e :
+    cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "4p", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
+    toolOptionsOk, sedScriptOk, sedAddress,
+    optionsOk, cmdSpecOk, valueOk]
+
+theorem cmdEvents_sed_multi_e_subst :
+    cmdEvents ["w"] "sed" ["-e", "s/a/b/", "-e", "s/c/d/", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
+    toolOptionsOk, sedScriptOk, sedAddress, sedSegment,
+    optionsOk, cmdSpecOk, valueOk]
+
+theorem cmdEvents_sed_multi_e_bad_script :
+    cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "2p;6p", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
+    sedAddress, sedSegment, optionsOk, clusterOk]
+
+theorem cmdEvents_sed_multi_e_option_after_file :
+    cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
+  simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
+    sedAddress, sedSegment, optionsOk, clusterOk]
+
 #guard [.seq (cd "sub") catData, .seq (.and (cd "sub") (cd "..")) catData, .or (cd "sub") catData,
     .and (.or catData (cd "sub")) catData, .pipe (cd "sub") catData, .pipe catData (cd "sub"),
     .ifElse (cd "sub") catData catData, .ifElse catData (cd "sub") catData,
