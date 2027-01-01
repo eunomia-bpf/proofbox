@@ -29,6 +29,8 @@ OPAQUE = {
         "find . -fprintf out %p",
         "git log --stat --name-only",
         "git diff --stat -U3 HEAD",
+        "git diff HEAD",
+        "cat a=~/f",
         "python3 --version",
         "python3 -c 'print(1.5)'",
         "echo sample | python3 -c 'import csv as tables'",

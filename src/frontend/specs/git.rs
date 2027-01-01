@@ -277,64 +277,41 @@ fn show(args: &[&str]) -> bool {
         _ => false,
     }
 }
-// A summary with no revision compares the working tree with the index,
-// with one revision it compares that revision with the working tree, and
-// with a two-dot range it compares both endpoints. All read `.git` only.
-fn diff_summary(rest: &[&str]) -> bool {
-    // Two-revision forms first: a single revision with a trailing
-    // revision would otherwise be read as a path filter.
-    match rest {
-        [] => true,
-        [a, b, more @ ..] if revision(a) && revision(b) => paths(more),
-        [range, more @ ..] if revision_range(range, "..") => paths(more),
-        [range, more @ ..] if revision_range(range, "...") => paths(more),
-        [rev, more @ ..] if revision(rev) => paths(more),
+
+// Does a diff compare only objects in `.git`? With no revision or one,
+// Git reads the working tree, which the checker does not report. Git may
+// also read the last of two names as a file, unless it is `HEAD` or `--`
+// follows.
+fn object_diff(args: &[&str]) -> bool {
+    match args {
+        [range, rest @ ..] if revision_range(range, "..") || revision_range(range, "...") => {
+            paths(rest)
+        }
+        [from, to, rest @ ..] => {
+            let is_head = *to == "HEAD" || to.starts_with("HEAD~") || to.starts_with("HEAD^");
+            revision(from) && revision(to) && (is_head || !rest.is_empty()) && paths(rest)
+        }
         _ => false,
     }
 }
 
 fn diff(args: &[&str]) -> bool {
-    // A bare revision or range diffs it against the working tree, so
-    // `git diff HEAD` and `git diff main..HEAD` are summaries too,
-    // without a summary mode.
-    if let [rev, rest @ ..] = args {
-        if (revision(rev) || revision_range(rev, "..") || revision_range(rev, "...")) && paths(rest)
-        {
-            return true;
-        }
-        // Two bare revisions: `git diff A B` (and `git diff A B -- paths`).
-        if let [a, b, more @ ..] = args
-            && revision(a)
-            && revision(b)
-            && paths(more)
-        {
-            return true;
-        }
-    }
-    // New summaries compare two explicit revisions or the staged index.
-    let [mode, rest @ ..] = args else {
-        return true;
+    let (cached, args) = match args {
+        ["--cached", rest @ ..] => (true, rest),
+        _ => (false, args),
     };
-    match *mode {
-        "--cached" => {
-            // The staged form is a summary of the index: `--name-only`
-            // plus the other summary modes, or no mode at all. A single
-            // revision would diff the index against a commit, which the
-            // checker does not model separately, so it stays opaque.
-            match rest {
-                [] => true,
-                ["--name-only", more @ ..] => paths(more),
-                [
-                    "--stat" | "--shortstat" | "--numstat" | "--name-status" | "--check"
-                    | "--dirstat=files,0",
-                    more @ ..,
-                ] => paths(more),
-                _ => false,
-            }
-        }
-        "--stat" | "--shortstat" | "--numstat" | "--name-only" | "--name-status" | "--check"
-        | "--dirstat=files,0" => diff_summary(rest),
-        _ => false,
+    let args = match args {
+        [
+            "--stat" | "--shortstat" | "--numstat" | "--name-only" | "--name-status" | "--check"
+            | "--dirstat=files,0",
+            rest @ ..,
+        ] => rest,
+        _ => args,
+    };
+    if cached {
+        paths(args)
+    } else {
+        object_diff(args)
     }
 }
 
