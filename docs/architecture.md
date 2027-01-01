@@ -86,6 +86,13 @@ options `-a`, `-c`, `-f`, `-h`, `-L`, `-m`, `-n`. Options that name a
 reference file (`-r`) or take a value (`-t`, `-d`), and long options,
 stay opaque. Neither tool has a native execution plan.
 
+The stdin filters `base64`, `od`, `xxd` and `nl` take only literal
+arguments in the frontend and are gated by `toolOptionsOk` in the
+checker. Each reads exactly its file operands; value-taking options
+(`-w`, `-j`, `-N`, `-s`, `-l`, `-v`, …) are consumed, and a bare `-`
+is stdin, which names no file. Long options and unknown short options
+stay opaque. None has a native execution plan.
+
 For `python3 -m json.tool out/shell.json > out/request.txt`, the frontend
 records a read of `out/shell.json` and leaves the write to `out/request.txt`
 on the shell command. It builds the [embedded Python tree](ir-schema.md#shell)

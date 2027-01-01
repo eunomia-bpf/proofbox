@@ -359,6 +359,16 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "touch" =>
     -- Updates timestamps or creates each named file.
     (operandsSkipping ["-d", "-t"] args).map (fun a => .write (joinPath cwd a))
+  | "base64" | "od" | "xxd" | "nl" =>
+    -- Stdin filters: each reads only its file operands; value-taking
+    -- options (`-w`, `-j`, `-s`, `-n`, …) name no file. A bare `-`
+    -- is stdin, which names no file.
+    (operandsSkipping (match cmd with
+      | "base64" => ["-w"]
+      | "od" => ["-j", "-N", "-A", "-w", "-t"]
+      | "xxd" => ["-s", "-l", "-g", "-c", "-o", "-R"]
+      | _ => ["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"]) args).map
+      (fun a => .read (joinPath cwd a))
   | "git" =>
     let gitDir := cwd ++ [".git"]
     match args with
@@ -599,6 +609,13 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- `tee` writes exactly its file operands; a bare `-` is stdin,
   -- which names no file. Long options are refused.
   | "tee" => optionsOk "a" "" "" true args && !(filesOf args).isEmpty
+  -- Stdin filters read only their file operands; a bare `-` is stdin.
+  -- `base64 -w`, `od -j/-N/-A/-w/-t`, `xxd -s/-l/-g/-c/-o` and the
+  -- `nl` format options take values, consumed by `operandsSkipping`.
+  | "base64" => optionsOk "di" "w" "w" true args
+  | "od" => optionsOk "bcdfovxX" "jNAwt" "jNAwt" true args
+  | "xxd" => optionsOk "ipuCr" "slgcoR" "slgcoR" true args
+  | "nl" => optionsOk "p" "bdfhilsnvw" "bdfhilsnvw" true args
   -- `touch` writes each named file. `-r` names a reference file
   -- whose timestamp is read, and `-t`/`-d` take values; all stay refused.
   | "touch" => optionsOk "acfhLmn" "" "" false args && !(filesOf args).isEmpty
@@ -640,7 +657,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
-  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch" => true
+  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
+  | "base64" | "od" | "xxd" | "nl" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1006,6 +1024,60 @@ theorem cmdEvents_touch_reference :
 
 theorem cmdEvents_touch_value_option :
     cmdEvents ["w"] "touch" ["-t", "202701010101", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk]
+
+-- Stdin filters read only their file operands; value-taking options
+-- are consumed, and unknown or long options fail closed.
+theorem cmdEvents_base64_reads_operands :
+    cmdEvents ["w"] "base64" ["-w", "0", "data"] =
+      some [.read (joinPath ["w"] "data")] := by
+  have h1 : optionsOk "di" "w" "w" true ["-w", "0", "data"] = true := by
+    simp [optionsOk, valueOk]
+  have h3 : operandsSkipping ["-w"] ["-w", "0", "data"] = ["data"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+theorem cmdEvents_base64_bad_option :
+    cmdEvents ["w"] "base64" ["-x", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk]
+
+theorem cmdEvents_base64_long_option :
+    cmdEvents ["w"] "base64" ["--decode", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, clusterOk]
+
+theorem cmdEvents_od_reads_operands :
+    cmdEvents ["w"] "od" ["-j", "4", "-N", "8", "data"] =
+      some [.read (joinPath ["w"] "data")] := by
+  have h1 : optionsOk "bcdfovxX" "jNAwt" "jNAwt" true ["-j", "4", "-N", "8", "data"] = true := by
+    simp [optionsOk, valueOk]
+  have h3 : operandsSkipping ["-j", "-N", "-A", "-w", "-t"] ["-j", "4", "-N", "8", "data"] = ["data"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+theorem cmdEvents_xxd_reads_operands :
+    cmdEvents ["w"] "xxd" ["-s", "16", "-l", "32", "data"] =
+      some [.read (joinPath ["w"] "data")] := by
+  have h1 : optionsOk "ipuCr" "slgcoR" "slgcoR" true ["-s", "16", "-l", "32", "data"] = true := by
+    simp [optionsOk, valueOk]
+  have h3 : operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] ["-s", "16", "-l", "32", "data"] = ["data"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+theorem cmdEvents_nl_reads_operands :
+    cmdEvents ["w"] "nl" ["-v", "5", "data"] =
+      some [.read (joinPath ["w"] "data")] := by
+  have h1 : optionsOk "p" "bdfhilsnvw" "bdfhilsnvw" true ["-v", "5", "data"] = true := by
+    simp [optionsOk, valueOk]
+  have h3 : operandsSkipping ["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"] ["-v", "5", "data"] = ["data"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+theorem cmdEvents_nl_bad_option :
+    cmdEvents ["w"] "nl" ["-q", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk]
 
 theorem cmdEvents_awk_option_after_program :

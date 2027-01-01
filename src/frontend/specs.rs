@@ -39,7 +39,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // the frontend only requires literal arguments. None has a
         // native lowering, so `run` still refuses.
         "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" | "tee"
-        | "touch" => {
+        | "touch" | "base64" | "od" | "xxd" | "nl" => {
             for a in args {
                 a.literal()?;
             }
