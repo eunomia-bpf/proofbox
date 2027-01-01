@@ -1193,3 +1193,46 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn heredocs_carry_constant_stdin_bodies_and_refuse_expansion() -> Result<()> {
+    let f = Fixture::new()?;
+    // A heredoc is a `heredoc` redirect whose target is the body text:
+    // constant inline stdin data, not a path.
+    let tree = f.ast("sh", "cat <<EOF\nhello\nEOF")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["redirects"][0]["kind"], "heredoc");
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "hello\n"}));
+    // A quoted delimiter keeps `$`, backticks and backslashes literal.
+    let tree = f.ast("sh", "cat <<'EOF'\n$x `cmd` \\n\nEOF")?;
+    assert_eq!(
+        tree["redirects"][0]["target"],
+        json!({"lit": "$x `cmd` \\n\n"})
+    );
+    // `<<-` strips leading tabs from body lines and the delimiter.
+    let tree = f.ast("sh", "cat <<-EOF\n\thello\n\tEOF")?;
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "hello\n"}));
+    // A heredoc composes with pipes, sequences and other redirects.
+    let tree = f.ast("sh", "cat <<EOF\na\nEOF | grep a")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["redirects"][0]["kind"], "heredoc");
+    let tree = f.ast("sh", "cat <<EOF\nhello\nEOF; echo done")?;
+    assert_eq!(tree["op"], "seq");
+    let tree = f.ast("sh", "cat <<EOF\nhello\nEOF > out/log")?;
+    assert_eq!(tree["redirects"][1]["kind"], "out");
+    // An unquoted body with expansion characters, a missing
+    // terminator, a second stdin source, or a heredoc on `cd` stays
+    // opaque.
+    for code in [
+        "cat <<EOF\n$x\nEOF",
+        "cat <<EOF\nhello",
+        "cat <<EOF",
+        "cat < data <<EOF\nhello\nEOF",
+        "cat <<EOF\nhello\nEOF < data",
+        "cat <<EOF\na\nEOF <<END\nb\nEND",
+        "cd sub <<EOF\nhello\nEOF",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

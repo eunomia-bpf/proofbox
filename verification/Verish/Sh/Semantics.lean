@@ -669,7 +669,10 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
         | .errAppend =>
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-        | .errMerge => []) ++ cevs
+        | .errMerge => []
+        -- A heredoc feeds constant inline text to stdin: it names no
+        -- file, so it contributes no read and no flow of its own.
+        | .heredoc => []) ++ cevs
     let reads := (base.filterMap fun ev => match ev with
       | .read p => some p
       | _ => none)
@@ -680,6 +683,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .inRedir => none
+        | .heredoc => none
         | .errMerge => some stdoutPath
       let stdout :=
         if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
@@ -697,6 +701,7 @@ def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .inRedir => none
+    | .heredoc => none
     | .errMerge => some stdoutPath
   let flows := evs.filterMap fun ev => match ev with
     | .flow src dst =>

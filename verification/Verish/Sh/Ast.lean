@@ -23,6 +23,9 @@ inductive RedirKind : Type where
   | errAppend : RedirKind
   /-- `2>&1` (stderr merged into stdout). -/
   | errMerge : RedirKind
+  /-- `<<DELIM` / `<<-DELIM` heredoc. The target is the body text
+  itself: constant inline stdin data, not a path. -/
+  | heredoc : RedirKind
   deriving Repr, Inhabited, DecidableEq
 
 structure Redir where

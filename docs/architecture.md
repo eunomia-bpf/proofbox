@@ -40,6 +40,16 @@ stays opaque).
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
+Heredocs `<<DELIM` and `<<-DELIM` are parsed into the same redirect
+list, as a `heredoc` redirect whose target is the body text. The body
+is captured at lex time, so it never reaches the parser as commands.
+A quoted delimiter keeps the body literal; an unquoted body with `$`,
+backticks or backslashes stays opaque, since the checker has no
+evaluation for expansion. The checker models a heredoc as stdin data:
+it names no file, so it adds no read or flow. A command takes at most
+one stdin source, so a `<` file and a second heredoc stay opaque. The
+native pipeline has no heredoc plan, so `run` refuses them.
+
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
 each as a write of the named file (or a flow to stdout for `2>&1`);

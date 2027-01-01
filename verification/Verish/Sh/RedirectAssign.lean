@@ -53,6 +53,37 @@ theorem simpleEvents_errMerge {cwd : NormPath} {cmd : String} {args : List Strin
   simp [simpleEvents, hc, readsOf]
   rfl
 
+/-- A heredoc feeds constant inline text to stdin: it names no file,
+so it adds no event. A command with a heredoc has exactly the events
+of the bare command, and a heredoc beside an output redirection has
+exactly the events of that redirection alone. -/
+theorem simpleEvents_heredoc_eq_none {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {body : String}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.heredoc, body)] =
+      simpleEvents cwd cmd args [] := by
+  simp [simpleEvents, hc]
+
+theorem simpleEvents_heredoc_outRedir_eq {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {body path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.heredoc, body), (.outRedir, path)] =
+      simpleEvents cwd cmd args [(.outRedir, path)] := by
+  simp [simpleEvents, hc, hn]
+
+/-- A heredoc body is not a read, so it creates no flow to an output
+target: with a reading command, the only flows come from the
+command's own reads. -/
+theorem simpleEvents_heredoc_no_flow {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {body path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.heredoc, body), (.outRedir, path)] =
+      some ((.write (joinPath cwd path) :: cevs) ++
+        (readsOf cevs).flatMap fun s =>
+          [.flow s (joinPath cwd path)]) := by
+  simp [simpleEvents, hc, hn, readsOf]
+  rfl
+
 /-- Truncate and append redirections are indistinguishable in the
 effect model: both are a write of the same target. -/
 theorem simpleEvents_outRedir_eq_append {cwd : NormPath} {cmd : String}

@@ -29,6 +29,8 @@ impl Word {
 
 #[derive(Serialize)]
 pub struct Redir {
+    /// A `heredoc` redirect's target is the body text itself: constant
+    /// inline stdin data, not a path.
     pub kind: &'static str,
     pub target: Word,
 }
@@ -384,6 +386,41 @@ impl Parser {
         let mut args = Vec::new();
         let mut redirects = Vec::new();
         while let Some(token) = self.tokens.peek() {
+            match token {
+                Token::Heredoc { quoted, body, .. } => {
+                    let (quoted, body) = (*quoted, body.clone());
+                    self.tokens.next();
+                    // A heredoc is the command's stdin, so a second stdin
+                    // source (`<` file or another heredoc) would change
+                    // which input the command reads. `cd` drops its
+                    // redirections in the checker, so a heredoc on `cd`
+                    // would name data the trace does not record.
+                    ensure!(
+                        cmd.literal()? != "cd"
+                            && !redirects
+                                .iter()
+                                .any(|r: &Redir| r.kind == "in" || r.kind == "heredoc"),
+                        "duplicate stdin redirection"
+                    );
+                    // An unquoted delimiter expands `$`, backticks and
+                    // backslashes in the body, and the checker has no
+                    // evaluation for that. A quoted delimiter keeps the
+                    // body literal. An unquoted body with none of those
+                    // characters is still literal.
+                    if !quoted && (body.contains('$') || body.contains('`') || body.contains('\\'))
+                    {
+                        bail!("heredoc body expansion");
+                    }
+                    redirects.push(Redir {
+                        kind: "heredoc",
+                        target: Word::Lit(body),
+                    });
+                    continue;
+                }
+                Token::Op(_) | Token::Word(_) => {}
+                // The lexer resolves every placeholder before returning.
+                Token::HeredocPending => unreachable!("unresolved heredoc"),
+            }
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -396,8 +433,16 @@ impl Parser {
                     args.push(self.word()?);
                     continue;
                 }
+                Token::Heredoc { .. } => unreachable!("handled above"),
+                Token::HeredocPending => unreachable!("unresolved heredoc"),
             };
             self.tokens.next();
+            // A `<` file is the command's stdin too, so it conflicts
+            // with a heredoc already recorded for this command.
+            ensure!(
+                kind != "in" || !redirects.iter().any(|r: &Redir| r.kind == "heredoc"),
+                "duplicate stdin redirection"
+            );
             ensure!(
                 !kind.starts_with("err_")
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
