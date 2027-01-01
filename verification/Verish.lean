@@ -11,6 +11,7 @@ import Verish.Sh.ToolSpec
 import Verish.Sh.Analyzer
 import Verish.Sh.Pipeline
 import Verish.Py.Analyzer
+import Verish.Py.CallPure
 import Verish.Py.SourceTests
 import Verish.OS.Witness
 
@@ -45,6 +46,13 @@ def auditedTheorems : List Name :=
   , `Verish.Py.analyzePy_stuck_rejected
   , `Verish.Py.analyzePy_secret_flow
   , `Verish.Py.analyzePy_secret_net
+  , `Verish.Py.evalPySummary_check
+  , `Verish.Py.callPure_argument
+  , `Verish.Py.callPure_stdout_trace
+  , `Verish.Py.callPure_stdout_summary
+  , `Verish.Py.callPure_stdout_rejected
+  , `Verish.Py.callPure_open_rejected
+  , `Verish.Py.callPure_checked_open_rejected
   , `Verish.Py.Source.analyzeSource_sound
   , `Verish.Py.Source.analyzeSource_rejected
   , `Verish.Py.Source.analyzeSource_safe
