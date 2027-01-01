@@ -2,18 +2,6 @@ name = "cfilter"
 version = "0.1.0"
 defaultTargets = ["Cfilter", "cfilter-axioms"]
 
-[[require]]
-name = "compcertlean"
-git = "https://github.com/facebookresearch/proofcert.git"
-rev = "554a8664e47b9158d5d90c620e6452575683d1b0"
-subDir = "compcert-port"
-
-[[require]]
-name = "compcertlean-verifier"
-git = "https://github.com/facebookresearch/proofcert.git"
-rev = "554a8664e47b9158d5d90c620e6452575683d1b0"
-subDir = "verifier"
-
 [[lean_lib]]
 name = "Cfilter"
 globs = ["Cfilter", "Cfilter.+"]

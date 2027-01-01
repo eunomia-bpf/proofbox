@@ -27,7 +27,7 @@ after reviewing the source and dependencies.
 
 ```sh
 python3 tests/checks/check_proofs.py verification
-checker="$PWD/verification/.lake/build/bin/verish-check"
+checker="$PWD/verification/.lake/build/bin/proofbox-check"
 test -x "$checker"
 ```
 
@@ -42,8 +42,8 @@ sample=$(mktemp -d)
 printf 'read_allow = ["."]\n' > "$sample/policy.toml"
 printf '%s\n' '{"kind":"sh","source":"echo ready"}' \
   '{"kind":"py","source":"print(1)"}' > "$sample/records.jsonl"
-target/debug/verish check --policy "$sample/policy.toml" --checker "$checker" -c 'echo ready'
-target/debug/verish replay --policy "$sample/policy.toml" --checker "$checker" "$sample/records.jsonl"
+target/debug/proofbox check --policy "$sample/policy.toml" --checker "$checker" -c 'echo ready'
+target/debug/proofbox replay --policy "$sample/policy.toml" --checker "$checker" "$sample/records.jsonl"
 ```
 
 `check` and `replay` return 0 for all proved reports and 2 for any other

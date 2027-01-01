@@ -1,80 +1,63 @@
-# verish
+# proofbox
 
-`verish` checks the effects of restricted Bash and Python programs against a
-file, network and secret policy. A Rust frontend emits JSON for a Lean 4
-checker. For a small set of approved plans, the executor starts native Linux
-processes directly, with no sandbox or privileged service.
+proofbox checks what a Bash or Python program may read, write or disclose
+under a policy. The Rust frontend sends a structured request to a Lean 4
+checker. A small subset of approved programs can run as native Linux
+processes with the caller's permissions.
 
-**Status** — The frontend and executor are experimental. Execution requires
-a separately built, trusted `verish-check`. Missing checks and unsupported
-syntax fail closed. The [verification guide](docs/verification.md) describes
-the boundary of the proof and planned support for project-owned C utilities.
+**Experimental.** Unsupported operations fail closed. A successful check
+applies to the supported program representation under the
+[trust assumptions](docs/trustbase.md). Native execution inherits the
+caller's environment and provides no sandbox.
 
-## Inspect a program
+## Quickstart
 
-On Linux with stable Rust, run the following from the repository root.
+Use Linux with stable Rust, Python 3.11+ and elan. From the repository
+root, build the CLI and the checker pinned in `verification/lean-toolchain`.
 
 ```sh
 cargo build
-sample=$(mktemp -d)
-printf 'read_allow: [.]\n' > "$sample/policy.yaml"
-target/debug/verish check --policy "$sample/policy.yaml" --emit-ir \
-  -c 'cat README.md | grep verish | wc -l'
+python3 tests/checks/check_proofs.py verification
+cli="${CARGO_TARGET_DIR:-target}/debug/proofbox"
+checker="$PWD/verification/.lake/build/bin/proofbox-check"
+policy=benchmarks/policies/readonly.yaml
+
+"$cli" check --policy "$policy" --checker "$checker" -c 'echo ready'
+"$cli" check --policy "$policy" --checker "$checker" --lang py -c 'print("ready")'
 ```
 
-`--emit-ir` prints the request without invoking the checker. Treat it as
-sensitive if the source contains private data.
+Each command prints a JSON report. To inspect the frontend request alone,
+use `check --emit-ir`. Treat the output as sensitive if the input is private.
+For batch analysis, `replay --strict` reads JSON Lines without executing the
+recorded commands.
 
-For example, this query keeps the input file and the dependency on
-`rows` visible to the checker.
+On a trusted host, try a single native command.
 
 ```sh
-target/debug/verish check --policy "$sample/policy.yaml" --emit-ir --lang py \
-  -c 'import csv; rows = csv.DictReader(open("counts.csv")); print(sum(int(r["n"]) for r in rows))'
+"$cli" run --policy "$policy" --checker "$checker" -c 'echo ready'
 ```
 
-The [report grammar](docs/architecture.md#analysis-syntax) also covers
-Git metadata, sed and awk line selections, JSON formatting, Python text
-searches, file comparisons, projections and frequency counts. These queries
-are analysis only.
+Expect `ready` when startup checks pass. Only `run` submits a live
+environment snapshot and requires a supported native plan. For example,
+a writable search directory or an executable Git client hook can cause a
+refusal even when the static result was `PROVED`. See the
+[startup checks](docs/verification.md#startup-injection) before running
+anything beyond this example.
 
-## Check and execute
+## Evidence
 
-Install the trusted checker beside `verish`, or supply its absolute path with
-`--checker`. See [build and reproduction](docs/reproducibility.md).
+The [repository benchmark](docs/benchmarks.md) covers 1,044 inputs under
+three policies. In the [December 2026 results](docs/results.md), the
+checker proved 861 inputs under each write-enabled policy and 602 under
+the read-only policy. These are static replay decisions. The separate
+native controls exercise selected commands and refusals. Neither result
+measures execution coverage for the [H2 2026 corpus](benchmarks/traces/2026h2/).
 
-```sh
-target/debug/verish check --policy "$sample/policy.yaml" \
-  --lang py -c "print('ready')"
-target/debug/verish run --policy "$sample/policy.yaml" \
-  -c 'cat README.md | grep verish | wc -l'
-```
+## Project guide
 
-`check` emits a JSON report. `run` requires `PROVED` and a supported native
-plan. `VIOLATION` and `OPAQUE` stop execution. Use `--file script.py --lang py`
-to supply a file or `replay records.jsonl` to check a batch without running it.
+- [Supported syntax](docs/architecture.md), [policy](docs/policy.md) and [JSON interface](docs/ir-schema.md)
+- [Proof scope](docs/verification.md), [threats](docs/threat-model.md) and [reproduction](docs/reproducibility.md)
+- [Contributing](CONTRIBUTING.md), [development checks](AGENTS.md) and [decisions](DECISIONS.md)
+- [Code of conduct](CODE_OF_CONDUCT.md) and [private security reporting](SECURITY.md)
 
-## Measurements
-
-The [benchmark](docs/benchmarks.md) replays 1,044 inputs under three policies
-through the built Lean 4 checker, 3,132 checked decisions in all. Under
-`workspace-write` and `no-net-no-secrets` the checker **proved 861 of 1,044**
-inputs (82.47%): 501 shell, 245 Python and 115 mixed. Under `readonly` it
-proved 602 (57.66%), reporting 259 violations and 183 opaque. The 183
-frontend refusals per policy stay in the denominator.
-
-On this host, `verish run` on `echo ready` took 54.5 ms at p50, compared
-with 1.4 ms for direct echo, 6.2 ms under `bwrap` and 6.1 ms under `strace`.
-All 40 refusal observations blocked before exec with no change to the test
-directory. Full tables and the top opaque reasons are in the
-[measured results](docs/results.md).
-
-## References
-
-- [Architecture and supported operations](docs/architecture.md)
-- [Policy](docs/policy.md) and [JSON interface](docs/ir-schema.md)
-- [Trust assumptions](docs/trustbase.md) and [threats](docs/threat-model.md)
-- [Benchmark method](docs/benchmarks.md) and [results](docs/results.md)
-- [Contributing](CONTRIBUTING.md), [decisions](DECISIONS.md) and [security](SECURITY.md)
-
-Licensed under [Apache-2.0](LICENSE).
+Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

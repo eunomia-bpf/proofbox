@@ -16,7 +16,8 @@ and executable decoder in `verification/` before relying on that claim.
   establish for the entry points used by the executable?
 
 Build the package and checker using the [reproduction steps](reproducibility.md).
-The Rust protocol tests use a fixture to exercise input, responses and process
+The proof build also links the previous checker name to the same executable
+for the Python source comparison. The Rust protocol tests use a fixture to exercise input, responses and process
 handling. They establish no Lean theorem. A checkout without the proof
 package supports IR inspection, and `run` still requires the trusted binary.
 
@@ -61,10 +62,21 @@ those observed by a CPython audit hook, run
 ## External tools and project C code
 
 External programs rely on tool-specific contracts for the exact binary,
-flags, operands, environment and streams. Source verification with klean
-is scoped to C utilities developed under `tools/`. The current Rust
-frontend has no `c_tool` execution path. A source-level result for one
-utility does not transfer to the host's tool suite.
+flags, operands, environment and streams. The Rust frontend has no
+`c_tool` execution path.
+
+Run `make -C tools/c-filter test verify` to build and test the C helpers
+and audit their standalone Lean proofs. [FilterProof.lean](../tools/c-filter/verification/Cfilter/FilterProof.lean)
+defines equality guards and constant returns over unsigned 32-bit arguments.
+The theorems relate both helpers to predicates on natural numbers for every
+input word. [CheckSource.lean](../tools/c-filter/verification/CheckSource.lean)
+renders the same terms and checks the C source through the start of the
+test driver. The C tests include zero and the largest unsigned word.
+
+This replaces the external extraction and C semantics dependency. The
+renderer, C interpretation, compiler and calling convention are trusted.
+The proof covers the two pure helpers only. It establishes no file or
+stream behavior and gives no guarantee for an arbitrary host binary.
 
 The Rust parsers, correspondence between source and IR, native lowering,
 and operating system remain in the [trusted base](trustbase.md).
@@ -75,8 +87,8 @@ After [building both executables](reproducibility.md), run the same
 analysis checks as CI from the repository root.
 
 ```sh
-python3 benchmarks/check_reports.py --verish target/debug/verish \
-  --checker verification/.lake/build/bin/verish-check
+python3 benchmarks/scripts/check_reports.py --proofbox target/debug/proofbox \
+  --checker verification/.lake/build/bin/proofbox-check
 ```
 
 Strict replay checks the [nine policy controls](benchmarks.md#checker-controls)

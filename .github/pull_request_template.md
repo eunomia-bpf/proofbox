@@ -1,7 +1,8 @@
 ## Requirement Source (Verbatim Human Quote)
 
-<!-- Quote the public request or maintainer's words in a blockquote. For a
-corrective change without a request, cite the observed failure instead. -->
+<!-- From docs/REQUIREMENTS_ALLOWLIST.md, copy a V-xxx ID on its own line
+followed by every > line of that entry, verbatim. Repeat for additional IDs.
+Describe any observed failure in the reproduction section below. -->
 
 ## Real-World Trigger & Reproduction
 

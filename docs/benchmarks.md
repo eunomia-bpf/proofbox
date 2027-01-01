@@ -1,8 +1,8 @@
 # Benchmark method
 
-The [corpus](../benchmarks/traces/README.md) contains 1,044 distinct inputs
+The [corpus](../benchmarks/traces/repo/README.md) contains 1,044 distinct inputs
 from two local repository reporting runs. The unit of analysis is one
-input under one policy. Only `verish replay` receives the corpus. No
+input under one policy. Only `proofbox replay` receives the corpus. No
 recorded source is executed during measurement.
 
 ## Reproduce
@@ -13,17 +13,17 @@ observations and bubblewrap for the namespace timing. Run from the root.
 
 ```sh
 cargo build --release
-python3 -m unittest discover -s benchmarks
-python3 benchmarks/run_benchmark.py
+python3 -m unittest discover -s benchmarks/scripts
+python3 benchmarks/scripts/run_benchmark.py
 ```
 
-The default CLI is `target/release/verish`. If a trusted `verish-check`
+The default CLI is `target/release/proofbox`. If a trusted `proofbox-check`
 is installed beside it, the runner uses it. To select the checker from
 the [proof build](reproducibility.md) and refresh the results page, run
 
 ```sh
-python3 benchmarks/run_benchmark.py \
-  --checker "$PWD/verification/.lake/build/bin/verish-check" \
+python3 benchmarks/scripts/run_benchmark.py \
+  --checker "$PWD/verification/.lake/build/bin/proofbox-check" \
   --write-results
 ```
 
@@ -34,9 +34,12 @@ lockfile with the measurement. The runner writes Markdown to stdout and
 the evidence directory. Only `--write-results` also replaces
 [the results page](results.md).
 
+The [results archive](../benchmarks/results/) links to the original
+measurement files. Historical commands retain the paths used at capture.
+
 ## Expanded corpus
 
-The [measurement at `9fb40c4`](../benchmarks/measurements/2026-12-31-inventory.json)
+The [measurement at `9fb40c4`](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-inventory.json)
 uses the same CLI binary and policies as the last run on the original
 corpus. The table counts inputs that parsed and needed a checker, per
 policy. All three policies gave the same counts.
@@ -75,10 +78,10 @@ first. Tool versions and the CLI digest appear in the report.
 
 | Revision and measurements | Shell refusals | Python refusals | Mixed refusals | All frontend refusals | Requests needing a checker |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [bfb7fc3](../benchmarks/measurements/2026-12-31.json) | 157 | 81 | 20 | 258 | 280 |
-| [3b41007](../benchmarks/measurements/2026-12-31-queries.json) | 90 | 81 | 20 | 191 | 347 |
-| [eac50be](../benchmarks/measurements/2026-12-31-python.json) | 90 | 50 | 18 | 158 | 380 |
-| [2ec20f6](../benchmarks/measurements/2026-12-31-reports.json) | 71 | 19 | 17 | 107 | 431 |
+| [bfb7fc3](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31.json) | 157 | 81 | 20 | 258 | 280 |
+| [3b41007](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-queries.json) | 90 | 81 | 20 | 191 | 347 |
+| [eac50be](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-python.json) | 90 | 50 | 18 | 158 | 380 |
+| [2ec20f6](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-reports.json) | 71 | 19 | 17 | 107 | 431 |
 
 Counts are per policy across all 538 inputs. The first change added
 42 Git and 25 awk queries. The next added 26 text reports over 13 files
@@ -93,14 +96,14 @@ that needed a checker still returned OPAQUE.
 
 | Added reports | Shell | Python | Mixed |
 | --- | ---: | ---: | ---: |
-| [Git metadata and index filters](../benchmarks/measurements/2026-12-31-git.json) | 5 | 0 | 0 |
-| [sed and awk line selections](../benchmarks/measurements/2026-12-31-ranges.json) | 8 | 0 | 0 |
-| [JSON formatter invoked with `-m`](../benchmarks/measurements/2026-12-31-json-tool.json) | 6 | 0 | 0 |
-| [Line counts and predicates](../benchmarks/measurements/2026-12-31-lines.json) | 0 | 12 | 0 |
-| [TOML and text searches](../benchmarks/measurements/2026-12-31-manifests.json) | 0 | 6 | 0 |
-| [Data reductions](../benchmarks/measurements/2026-12-31-reductions.json) | 0 | 6 | 0 |
-| [JSON projections](../benchmarks/measurements/2026-12-31-projections.json) | 0 | 4 | 0 |
-| [CSV and TSV readers](../benchmarks/measurements/2026-12-31-csv.json) | 0 | 3 | 1 |
+| [Git metadata and index filters](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-git.json) | 5 | 0 | 0 |
+| [sed and awk line selections](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-ranges.json) | 8 | 0 | 0 |
+| [JSON formatter invoked with `-m`](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-json-tool.json) | 6 | 0 | 0 |
+| [Line counts and predicates](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-lines.json) | 0 | 12 | 0 |
+| [TOML and text searches](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-manifests.json) | 0 | 6 | 0 |
+| [Data reductions](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-reductions.json) | 0 | 6 | 0 |
+| [JSON projections](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-projections.json) | 0 | 4 | 0 |
+| [CSV and TSV readers](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-csv.json) | 0 | 3 | 1 |
 
 The JSON formatter inputs belong to the shell trace file. Categories
 follow the original corpus even when a frontend adds an embedded tree.
@@ -124,7 +127,7 @@ no proof percentage. An explicit invalid checker path is an error.
 
 ## Checked decisions
 
-With the built `verish-check`, the [results page](results.md) reports the
+With the built `proofbox-check`, the [results page](results.md) reports the
 actual decisions for all 3,132 input-policy pairs. Under both policies
 that allow workspace writes, **861 of 1,044** inputs were proved (82.47%);
 the remaining 183 were refused by the frontend. Under `readonly`, the
@@ -174,21 +177,21 @@ that the supplied binary is a trusted build.
 ## Refusal observations
 
 [The test driver](../tests/redteam/refusals.py) compares the emitted
-opaque reason with the actual refusal from `verish run` for 34 benign
+opaque reason with the actual refusal from `proofbox run` for 34 benign
 unsupported inputs. It checks exit status, stdout, the exec sequence
 reported by strace and snapshots of a temporary directory. Snapshots
 include file contents, symlink targets, inode numbers, modes and change
 times. This observation covers the test directory and workload launches.
 It cannot establish absence of every possible host effect.
 
-The [line report comparison](../benchmarks/measurements/2026-12-31-ranges.json) keeps all
+The [line report comparison](https://github.com/eunomia-bpf/proofbox/blob/ab4de4c88ff8d27e99b235706fe947c62aa53953/benchmarks/measurements/2026-12-31-ranges.json) keeps all
 538 original inputs unchanged. One separate refusal case now supplies two
 print commands in `sed -n '2,4p;6p' data`. The original single range
 `sed -n '2,4p' data` moved to the CLI tests, where it must parse and
 then stop before native execution even with a positive test response.
 
 Without a checker the positive tracing control launches echo directly.
-With a checker, `verish run` must successfully launch echo under the same
+With a checker, `proofbox run` must successfully launch echo under the same
 policy. Six additional file and pipeline cases then test refusal before
 workload execution. The observer checks the inherited environment variable count
 on each exec. The CLI tests compare selected values. Without working strace, process observations are unavailable.
@@ -208,7 +211,7 @@ Successful executions must print `ready` and a newline. The invocations are
 ```sh
 echo_path=$(type -P echo)
 "$echo_path" ready
-target/release/verish run --policy benchmarks/policies/readonly.yaml --checker "$checker" -c 'echo ready'
+target/release/proofbox run --policy benchmarks/policies/readonly.yaml --checker "$checker" -c 'echo ready'
 bwrap --ro-bind / / --unshare-net -- "$echo_path" ready
 strace -f -qq -o /dev/null -- "$echo_path" ready
 ```

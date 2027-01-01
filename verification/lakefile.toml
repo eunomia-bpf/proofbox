@@ -11,7 +11,7 @@ name = "verish-axioms"
 root = "Verish.Audit.AxiomGate"
 
 [[lean_exe]]
-name = "verish-check"
+name = "proofbox-check"
 root = "Verish.Audit.CLI"
 
 [[lean_lib]]

@@ -18,12 +18,12 @@ from pathlib import Path
 import controls
 from report import markdown
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1]
 ROOT = HERE.parent
-TRACES = HERE / "traces"
+TRACES = HERE / "traces/repo"
 POLICIES = HERE / "policies"
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
-MISSING = "cannot start verish-check:"
+MISSING = "cannot start proofbox-check:"
 WARMUPS = 5
 
 
@@ -135,7 +135,7 @@ def refusals(cli, checker, evidence):
     if probe.returncode:
         return {"unavailable": probe.stderr.decode().strip() or "strace control failed"}
     script = ROOT / "tests" / "redteam" / "refusals.py"
-    args = [sys.executable, script, "--verish", cli, "--checker", checker,
+    args = [sys.executable, script, "--proofbox", cli, "--checker", checker,
             "--evidence", evidence / "observations"]
     result = subprocess.run(args, env=ENV, capture_output=True, timeout=180)
     (evidence / "refusals.json").write_bytes(result.stdout)
@@ -155,7 +155,7 @@ def measure(cli, checker, live, repetitions):
            "-c", "echo ready"]
     commands = {
         "native": echo,
-        "verish run" if live else "verish refusal": run,
+        "proofbox run" if live else "proofbox refusal": run,
         "bwrap": ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--", *echo],
         "strace": ["strace", "-f", "-qq", "-o", "/dev/null", "--", *echo],
     }
@@ -176,7 +176,7 @@ def measure(cli, checker, live, repetitions):
                 unavailable[name] = "executable missing"
                 continue
             ns = time.perf_counter_ns() - start
-            if name == "verish refusal":
+            if name == "proofbox refusal":
                 valid = (result.returncode == 1 and not result.stdout
                          and result.stderr.startswith(f"Error: run rejected: {MISSING}".encode()))
             else:
@@ -212,16 +212,16 @@ def digest(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verish", type=Path, default=ROOT / "target/release/verish")
-    parser.add_argument("--checker", type=Path, help="trusted verish-check binary")
+    parser.add_argument("--proofbox", type=Path, default=ROOT / "target/release/proofbox")
+    parser.add_argument("--checker", type=Path, help="trusted proofbox-check binary")
     parser.add_argument("--evidence", type=Path, help="new directory for raw measurements")
     parser.add_argument("--repetitions", type=int, default=50)
     parser.add_argument("--write-results", action="store_true", help="replace docs/results.md")
     args = parser.parse_args()
     if args.repetitions < 1:
         parser.error("repetitions must be positive")
-    cli = args.verish.resolve(strict=True)
-    checker = (args.checker or cli.with_name("verish-check")).resolve()
+    cli = args.proofbox.resolve(strict=True)
+    checker = (args.checker or cli.with_name("proofbox-check")).resolve()
     live = checker.is_file()
     if (args.checker or checker.exists()) and not (live and os.access(checker, os.X_OK)):
         parser.error("checker must be an executable file")
@@ -229,7 +229,7 @@ def main():
         evidence = args.evidence.resolve()
         evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
     else:
-        evidence = Path(tempfile.mkdtemp(prefix="verish-benchmark-"))
+        evidence = Path(tempfile.mkdtemp(prefix="proofbox-benchmark-"))
     print(f"Raw evidence in {evidence}", file=sys.stderr)
     if not live:
         # Keep the absent path inside the fresh evidence directory.
