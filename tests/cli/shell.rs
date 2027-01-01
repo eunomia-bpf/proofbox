@@ -190,6 +190,126 @@ fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn file_report_tools_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "du -sh src tests docs",
+            "du",
+            json!([{"lit": "-sh"}, {"lit": "src"}, {"lit": "tests"}, {"lit": "docs"}]),
+        ),
+        (
+            "du -h out/inventory.md out/inventory.md.gz",
+            "du",
+            json!([{"lit": "-h"}, {"lit": "out/inventory.md"}, {"lit": "out/inventory.md.gz"}]),
+        ),
+        (
+            "du -d 2 src",
+            "du",
+            json!([{"lit": "-d"}, {"lit": "2"}, {"lit": "src"}]),
+        ),
+        (
+            "diff -u out/files out/index",
+            "diff",
+            json!([{"lit": "-u"}, {"lit": "out/files"}, {"lit": "out/index"}]),
+        ),
+        (
+            "diff -u - out/inventory.md",
+            "diff",
+            json!([{"lit": "-u"}, {"lit": "-"}, {"lit": "out/inventory.md"}]),
+        ),
+        (
+            "diff -I 'pattern' a b",
+            "diff",
+            json!([{"lit": "-I"}, {"lit": "pattern"}, {"lit": "a"}, {"lit": "b"}]),
+        ),
+        (
+            "cmp -s a b",
+            "cmp",
+            json!([{"lit": "-s"}, {"lit": "a"}, {"lit": "b"}]),
+        ),
+        (
+            "comm -13 out/packages out/locked",
+            "comm",
+            json!([{"lit": "-13"}, {"lit": "out/packages"}, {"lit": "out/locked"}]),
+        ),
+        (
+            "sha256sum a b",
+            "sha256sum",
+            json!([{"lit": "a"}, {"lit": "b"}]),
+        ),
+        (
+            "md5sum -b data",
+            "md5sum",
+            json!([{"lit": "-b"}, {"lit": "data"}]),
+        ),
+        (
+            "rg -l 'Policy' src",
+            "rg",
+            json!([{"lit": "-l"}, {"lit": "Policy"}, {"lit": "src"}]),
+        ),
+        (
+            "rg -n 'fn parse' src",
+            "rg",
+            json!([{"lit": "-n"}, {"lit": "fn parse"}, {"lit": "src"}]),
+        ),
+        (
+            "rg --files src",
+            "rg",
+            json!([{"lit": "--files"}, {"lit": "src"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic words stay opaque in the frontend; flag-level refusals
+    // (`--output`, `-c`, `--pre`) are the checker's gate.
+    for code in [
+        "du -sh $dir",
+        "diff -u a $b",
+        "sha256sum $file",
+        "rg $pattern src",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    assert_eq!(
+        f.ast("sh", "du --output=out a")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    assert_eq!(
+        f.ast("sh", "sha256sum -c out/sha256")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    Ok(())
+}
+
+#[test]
+fn file_report_tools_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [
+        "du -sh src",
+        "diff -u a b",
+        "cmp a b",
+        "comm a b",
+        "sha256sum a",
+        "rg pattern src",
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn find_printf_preserves_roots_and_refuses_named_files() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast(

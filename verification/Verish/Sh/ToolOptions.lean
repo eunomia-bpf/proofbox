@@ -65,6 +65,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("wget", ["http://h", "-q"]), ("wget", ["http://h/f"]),
     ("curl", ["localhost:8080/x"]), ("curl", ["-L", "http://h/f"]), ("curl", ["-sSL", "http://h/f"]),
     ("sort", ["data", "-o"]), ("sed", ["-i", "s/a/b/", "data"]),
+    ("du", ["--output=out", "a"]), ("du", ["--files-from", "list"]), ("du", ["-d"]),
+    ("du", ["-d", "-x", "a"]), ("diff", ["--output=out", "a", "b"]), ("diff", ["-o", "out", "a", "b"]),
+    ("diff", ["-r", "a", "b", "c"]), ("cmp", ["a"]), ("cmp", ["-i", "1", "a", "b"]),
+    ("comm", []), ("comm", ["a", "b", "c"]), ("sha256sum", ["-c", "out/sha256"]),
+    ("sha256sum", ["--check", "out/sha256"]), ("md5sum", ["-c", "list"]), ("rg", ["--pre=sh", "a", "data"]),
+    ("rg", ["--files-from", "list"]), ("rg", ["--pre-glob", "*.rs", "a", "data"]),
     ("cp", ["-t", "dest", "a", "b"]), ("cp", ["-t"]), ("cp", ["a"]),
     ("cp", ["a", "b", "c"]), ("cp", ["-t", "-x", "a"]),
     ("cp", ["--", "-a", "b"]), ("cp", ["--target-directory=dest", "a"]),
@@ -91,6 +97,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("find", [".", "-iname", "*.txt", "-size", "+1k", "-mtime", "-7", "-print"]),
     ("find", [".", "-ls"]), ("find", [".", "-prune"]),
     ("find", [".", "-name", "x", "-delete"]),
+    ("du", ["-sh", "src"]), ("du", ["-d", "2", "src"]), ("du", ["-h", "a", "b"]),
+    ("du", ["-B", "1K", "src"]), ("diff", ["-u", "a", "b"]), ("diff", ["-u", "-", "a"]),
+    ("diff", ["a"]),
+    ("diff", ["-I", "pattern", "a", "b"]), ("diff", ["-r", "a", "b"]), ("cmp", ["a", "b"]),
+    ("cmp", ["-s", "a", "b"]), ("cmp", ["-", "a"]), ("comm", ["-13", "a", "b"]),
+    ("comm", ["a", "b"]), ("comm", ["-1", "a"]), ("sha256sum", ["a", "b"]),
+    ("md5sum", ["-b", "data"]), ("sha1sum", ["data"]), ("rg", ["-l", "Policy", "src"]),
+    ("rg", ["-n", "fn", "src"]), ("rg", ["--files", "src"]), ("rg", ["-e", "a", "data"]),
     ("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
@@ -109,6 +123,31 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("mkdir", ["-p", "a/b"]), ("mkdir", ["-m", "755", "d"]),
     ("mkdir", ["-m755", "d"])].all
   fun (cmd, args) => toolOptionsOk cmd args
+
+-- `du` reads only its path operands, and `diff` reads exactly one or two
+-- operands, so their events are the reads of those operands.
+#guard [(["-sh", "src"], [OsEvent.read ["w", "src"]]),
+    (["-d", "2", "src"], [OsEvent.read ["w", "src"]]),
+    (["-B", "1K", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "du" args) == reprStr evs
+#guard [(["-u", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (["-u", "-", "a"], [OsEvent.read ["w", "-"], OsEvent.read ["w", "a"]]),
+    (["-I", "pattern", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (["-r", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "diff" args) == reprStr evs
+#guard [(["a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (["-s", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "cmp" args) == reprStr evs
+#guard [(["-13", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (["-1", "a"], [OsEvent.read ["w", "a"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "comm" args) == reprStr evs
+#guard [(["a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (["-b", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "sha256sum" args) == reprStr evs
+#guard [(["-l", "Policy", "src"], [OsEvent.read ["w", "src"]]),
+    (["-n", "fn", "src"], [OsEvent.read ["w", "src"]]),
+    (["--files", "src"], [OsEvent.read ["w", "src"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "rg" args) == reprStr evs
 
 -- `cp`/`mv` with `-t` read the one source and write the target directory;
 -- `mkdir -m` reads no mode file.

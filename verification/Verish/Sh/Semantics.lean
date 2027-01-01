@@ -81,6 +81,20 @@ def sedFiles (args : List String) : List String :=
   if args.contains "-e" || args.contains "-f" then sedEFiles args
   else (operandsSkipping ["-e", "-f"] args).drop 1
 
+/-- `diff` operands: skip the values of `-I`, `-D` and `-x` (separate or
+attached), keep a bare `-` as an operand, and drop every other flag. -/
+def diffOperands (args : List String) : List String :=
+  let rec go : List String → List String
+    | [] => []
+    | a :: rest =>
+      if a == "-I" || a == "-D" || a == "-x" then
+        match rest with | [] => [] | _ :: t => go t
+      else if a.startsWith "-I" || a.startsWith "-D" || a.startsWith "-x" then
+        go rest
+      else if a.startsWith "-" && a != "-" then go rest
+      else a :: go rest
+  go args
+
 /-- Awk file operands (after program). -/
 def awkFiles (args : List String) : List String :=
   (args.drop 1).filter (fun a => !a.startsWith "-")
@@ -274,8 +288,15 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
        .flow (joinPath cwd a) (joinPath cwd b)]
   | "head" | "tail" =>
     (headTailFiles args).map (fun a => .read (joinPath cwd a))
-  | "grep" | "rg" =>
+  | "grep" =>
     (grepFiles args).map (fun a => .read (joinPath cwd a))
+  | "rg" =>
+    -- `--files` takes no pattern, so every non-flag operand is a
+    -- directory or file to list.
+    if args.contains "--files" then
+      (args.filter (fun a => !a.startsWith "-")).map (fun a => .read (joinPath cwd a))
+    else
+      (grepFiles args).map (fun a => .read (joinPath cwd a))
   | "tr" =>
     let ops := operandsSkipping [] args
     let rest := if args.contains "-d" || args.contains "--delete" then ops.drop 1 else ops.drop 2
@@ -351,7 +372,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
       if script.startsWith "-" then []
       else [.read (joinPath cwd script)]
     | _ => []
-  | "diff" | "cmp" =>
+  | "cmp" =>
     let fs := filesOf args
     match fs with
     | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
@@ -364,6 +385,15 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "du" =>
     (operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
       args).map (fun a => .read (joinPath cwd a))
+  | "diff" =>
+    -- GNU diff reads its one or two operands (a single operand is
+    -- compared with stdin, which names no file). The `-D` labels are
+    -- not files, but `--output` names the destination, so it is
+    -- refused in `toolOptionsOk`.
+    match diffOperands args with
+    | [] => []
+    | [a] => [.read (joinPath cwd a)]
+    | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
@@ -510,7 +540,6 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
     let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
     optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
       "eABCm" "ABCm" false args
-  | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | "find" => findActionOk args
   | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&
       (sedScriptsOf args).all sedScriptOk
@@ -527,6 +556,42 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       optionsOk "pv" "m" "m" false args && !dirs.isEmpty &&
         dirs.all fun d => !(d.splitOn "/").contains ".."
   | "test" | "[" => testExprOk cmd args
+  -- `du` reads only its path operands; `-d`/`-B`/`-t` take values the
+  -- event model skips. `--output` and `--files-from` name files, and
+  -- long options are not gated, so they stay refused.
+  | "du" =>
+    optionsOk "abcDhHhLstx" "dBt" "dBt" true args &&
+      !(operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
+        args).isEmpty
+  -- `diff` reads exactly one or two file operands. The `-I`, `-D` and
+  -- `-x` values are patterns and labels, not files; `--output` names a
+  -- destination and `--` operands stay operands.
+  | "diff" => optionsOk "abBcEepqrnsStuw0123456789" "IDx" "IDx" true args &&
+      (diffOperands args).length ∈ [1, 2]
+  -- `cmp` reads its two operands; `-s` and `-l` only change the report.
+  -- A bare `-` is stdin, which names no file.
+  | "cmp" => optionsOk "sl" "" "" true args &&
+      (args.filter (fun a => a == "-" || !a.startsWith "-")).length == 2
+  -- `comm` reads its two operands, or one against stdin. `-1`/`-2`/`-3`
+  -- only suppress columns.
+  | "comm" => optionsOk "123" "" "" true args &&
+      (args.filter (fun a => a == "-" || !a.startsWith "-")).length ∈ [1, 2]
+  -- The checksum tools read their file operands. `-c`/`--check` reads
+  -- a checksum list instead of hashing, which is a different effect
+  -- shape, so it stays refused.
+  | "sha256sum" | "md5sum" | "sha1sum" =>
+    optionsOk "bzt" "" "" false args && !(filesOf args).isEmpty
+  -- `rg` searches its file operands like `grep`; `--pre`/`--pre-glob`
+  -- run a program, `--files-from` names a list file, and `--output`
+  -- names a destination, so all stay refused.
+  -- `--files` lists files only and names no file itself: it takes no
+  -- pattern, so every non-flag operand is a directory to list.
+  | "rg" =>
+    if args.contains "--files" then
+      !(args.filter (fun a => !a.startsWith "-")).isEmpty &&
+        optionsOk "cFilnosvwx" "eABCm" "ABCm" false (args.filter (· != "--files"))
+    else !(grepFiles args).isEmpty &&
+      optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and
