@@ -401,6 +401,24 @@ fn git_history_queries_preserve_literals() -> Result<()> {
         "git show -s --format=%cs HEAD",
         "git show --stat --oneline HEAD",
         "git rev-parse --show-toplevel",
+        // Object-store queries: search, tag report and object dump
+        // all read only the repository state, so they keep their
+        // literal patterns and paths like the other queries above.
+        "git describe --always --dirty",
+        "git describe --tags --long HEAD",
+        "git grep -n 'openat2' -- src",
+        "git grep -l 'read_allow'",
+        "git grep -c 'ensure!' -- src",
+        "git grep -n -F 'PROVED' -- tests",
+        "git grep -n 'pub enum'",
+        "git grep -n 'fn main'",
+        "git grep -e 'derive(' -- src",
+        "git grep -n HEAD -- src",
+        "git grep -n 'fn ' -- src/main.rs",
+        "git show HEAD",
+        "git show -s HEAD",
+        "git show HEAD:Cargo.toml",
+        "git show --stat HEAD",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
     }
@@ -420,6 +438,21 @@ fn git_history_queries_preserve_literals() -> Result<()> {
         "git diff --stat main HEAD extra",
         "git diff --stat main HEAD -- 'src/*'",
         "git show -s --format=%h HEAD extra",
+        // Dynamic or file-writing variants of the queries above
+        // stay opaque: a glob or positional path would change the
+        // read set, `--no-index` escapes the repository, and extra
+        // operands are not described by the model.
+        "git grep -n '*.rs'",
+        "git grep --no-index 'fn ' src",
+        "git grep -n",
+        "git grep -e",
+        "git grep -n 'fn ' -- ../src",
+        "git grep -n 'fn ' src/*.rs",
+        "git describe --dirty HEAD extra",
+        "git show HEAD extra",
+        "git show HEAD:src/*.rs",
+        "git show --stat HEAD extra",
+        "git show HEAD -- src",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
