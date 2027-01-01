@@ -140,6 +140,28 @@ def check_pipeline_flows(cli, checker, root):
                 raise ValueError(f"unexpected pipeline report for {source!r} (see {dest})")
 
 
+def check_open_modes(cli, checker, root):
+    """Send modes the frontend never emits straight to the checker."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [data]\nwrite_allow: [data]\nsecret_paths: [data]\n")
+    request = json.loads(subprocess.check_output(
+        [cli, "check", "--emit-ir", "--policy", policy, "--checker", checker,
+         "--lang", "py", "-c", 'print(open("data", "r").read())'], cwd=root, timeout=15))
+    node = request["program"]["ast"]["stmts"][0]["expr"]["val"]
+    if (node["e"], node["mode"]) != ("open", "r"):
+        raise ValueError(f"unexpected IR {node}")
+    expected = {"r": "VIOLATION", "rb": "VIOLATION", "w": "PROVED", "a": "PROVED", "wb": "PROVED"}
+    for mode in [*expected, "r+", "w+", "a+", "rt", "r+b", "x", ""]:
+        node["mode"] = mode
+        result = subprocess.run([checker], input=json.dumps(request), text=True,
+                                capture_output=True, timeout=15)
+        verdict = json.loads(result.stdout)["verdict"]
+        if verdict != expected.get(mode, "OPAQUE"):
+            raise ValueError(f"unexpected verdict {verdict} for open mode {mode!r}")
+    print("Open modes outside the schema are opaque")
+
+
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
     for path in case.reads:
@@ -248,5 +270,6 @@ if __name__ == "__main__":
     results = check_reports(cli, checker, evidence)
     print("\n".join(control_table(results)))
     check_pipeline_flows(cli, checker, evidence / "pipeline")
+    check_open_modes(cli, checker, evidence / "open-modes")
     if args.check_execution:
         check_execution(cli, checker, evidence)

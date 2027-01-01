@@ -50,7 +50,8 @@ def joinStrs : List PVal → Option String × List NormPath
       | _, _ => none
     (joined, v.taint ++ t)
 
-/-- Evaluate a Python expression. -/
+/-- Evaluate a Python expression.  `open` accepts the modes of the IR schema.
+Any other mode is opaque: `r+` and `w+`, for example, can also read. -/
 def evalExpr (cwd : NormPath) (env : PEnv) : PyExpr → Option (PVal × List OsEvent)
   | .litStr s => some ({ str := some s, taint := [] }, [])
   | .litOther => some ({ str := none, taint := [] }, [])
@@ -77,8 +78,9 @@ def evalExpr (cwd : NormPath) (env : PEnv) : PyExpr → Option (PVal × List OsE
         let p := joinPath cwd name
         if mode == "r" || mode == "rb" then
           some ({ str := none, taint := [p] }, ev ++ [.read p])
-        else
+        else if mode == "w" || mode == "a" || mode == "wb" then
           some ({ str := none, taint := [] }, ev ++ [.write p])
+        else none
   | .pathRead path =>
     match evalExpr cwd env path with
     | none => none
