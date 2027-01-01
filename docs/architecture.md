@@ -30,7 +30,13 @@ assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
 `if …; then …; else …; fi`, including `if` without `else` (lowered to an
 inert `true` else branch) and `elif` chains (nested `ifElse` nodes).
 Variables remain symbolic. There is no runtime
-word splitting or pathname expansion.
+word splitting. An unquoted glob in a read-only file command's operand
+position is checked as a read of its literal directory prefix (the
+fixed text before the first magic character, cut at the last slash);
+a glob without a slash before its first magic character, in a flag
+value, in `grep`'s pattern position, in a text command, or in any
+non-read-only command stays opaque. Quoted or escaped magic stays
+literal.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models

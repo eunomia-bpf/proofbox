@@ -13,6 +13,52 @@ pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
+    /// Unquoted pathname expansion. The payload is the whole word;
+    /// only its literal directory prefix is modelled, and only for
+    /// read-only commands (see `specs::inspect`).
+    Glob(String),
+}
+
+impl Word {
+    /// Whether the word contains an unquoted pathname expansion.
+    pub fn has_glob(&self) -> bool {
+        match self {
+            Word::Glob(_) => true,
+            Word::Concat(parts) => parts.iter().any(Word::has_glob),
+            _ => false,
+        }
+    }
+
+    /// The literal directory prefix of a glob word: every fixed part
+    /// before the first magic character, cut at the last slash before
+    /// it. A variable, or a magic character with no slash before it,
+    /// makes the prefix unknown.
+    pub fn glob_prefix(&self) -> Option<String> {
+        match self {
+            Word::Glob(text) => single_prefix(text),
+            Word::Concat(parts) => {
+                let mut prefix = String::new();
+                for part in parts {
+                    match part {
+                        Word::Lit(text) => prefix.push_str(text),
+                        Word::Glob(text) => {
+                            let magic = text.find(['*', '?', '['])?;
+                            prefix.push_str(&text[..magic]);
+                            return prefix.rsplit_once('/').map(|(d, _)| d.to_owned());
+                        }
+                        _ => return None,
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+fn single_prefix(text: &str) -> Option<String> {
+    let magic = text.find(['*', '?', '[']);
+    magic.and_then(|m| text[..m].rsplit_once('/').map(|(d, _)| d.to_owned()))
 }
 
 impl Word {

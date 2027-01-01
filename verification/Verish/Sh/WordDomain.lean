@@ -19,10 +19,26 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
+/-- The literal directory prefix of a glob word: the fixed text before
+the first magic character (`*`, `?` or `[`), cut at the last slash
+before it. `none` when the magic precedes every slash. -/
+def globPrefix (g : String) : Option String :=
+  let magic : Nat := g.toList.findIdx? (fun c => c == '*' || c == '?' || c == '[') |>.getD g.length
+  if magic ≥ g.length then none
+  else
+    let fixed := g.toList.take magic
+    match fixed.reverse.findIdx? (fun c => c == '/') with
+    | none => none
+    | some j => some (String.ofList (fixed.take (fixed.length - 1 - j)))
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
-missing from `env` has no value, since the caller's environment may set it. -/
+missing from `env` has no value, since the caller's environment may set it.
+A glob evaluates to its literal directory prefix plus `/*`: the
+checker reads that placeholder, so any match inside the directory is
+covered and a secret directory reaches every output flow. -/
 def evalWord (env : List (String × String)) : Word → Option String
   | .lit s => some s
+  | .glob g => globPrefix g |>.map (fun p => p ++ "/*")
   | .var v =>
     match env.find? (fun kv => kv.1 == v) with
     | some kv => some kv.2
@@ -49,6 +65,7 @@ def concatStep (xs : List String) (ys : List String) : WordVal :=
 /-- Abstract evaluation of a word over the word domain. -/
 def evalWordAbstract (env : Env) : Word → WordVal
   | .lit s => some [s]
+  | .glob g => globPrefix g |>.map (fun p => [p ++ "/*"])
   | .var v => Env.get env v
   | .concat ws =>
     ws.foldl (fun acc w => match acc with
@@ -240,6 +257,13 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         simp only [Word.concat.sizeOf_spec]
         omega
       exact ih w' (by omega)
+    | glob g =>
+      intro xs ha s hc
+      cases hp : globPrefix g with
+      | none => simp [evalWord, evalWordAbstract, hp] at ha hc
+      | some p =>
+        simp only [evalWord, evalWordAbstract, hp] at ha hc
+        cases ha; cases hc; simp
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc

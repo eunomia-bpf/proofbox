@@ -945,6 +945,40 @@ theorem cmdEvents_awk_option_after_program :
     cmdEvents ["w"] "awk" ["{print $1}", "-F,", "data"] = none := by
   simp [cmdEvents, awkOptionsOk, awkBodyOk, toolOptionsOk]
 
+-- A glob word evaluates to its literal directory prefix plus `/*`, so
+-- the command reads that placeholder path: a match inside a secret
+-- directory is covered, and the read flows to stdout and redirects.
+theorem evalWord_glob_prefix :
+    evalWord [] (.glob "docs/*.md") = some "docs/*" := by
+  unfold evalWord globPrefix; decide
+
+theorem evalWord_glob_private :
+    evalWord [] (.glob "private/*.md") = some "private/*" := by
+  unfold evalWord globPrefix; decide
+
+theorem evalWord_glob_no_slash :
+    evalWord [] (.glob "*.rs") = none := by
+  unfold evalWord globPrefix; decide
+
+theorem evalWord_glob_bracket_class :
+    evalWord [] (.glob "docs/[a-z]*.md") = some "docs/*" := by
+  unfold evalWord globPrefix; decide
+
+theorem evalSh_glob_read :
+    evalSh [] ["w"] (.simple (.lit "grep") [.lit "-h", .lit "^# ", .glob "docs/*.md"]
+      [] [] none) =
+      some [OsEvent.read (joinPath ["w"] "docs/*"),
+        OsEvent.flow (joinPath ["w"] "docs/*") stdoutPath] := by
+  have hcd : cdOk (.simple (.lit "grep") [.lit "-h", .lit "^# ", .glob "docs/*.md"]
+      [] [] none) = true := by decide
+  rw [evalSh, hcd]
+  show (evalShCwd [] ["w"] _).map (fun p => p.2) = _
+  unfold evalShCwd
+  simp only [List.mapM_cons, List.mapM_nil, evalWord_glob_prefix, evalWord]
+  simp [embeddedEvents, simpleEvents, cmdEvents, cmdEventsList, cmdSpecOk,
+    toolOptionsOk, grepFiles, operandsSkipping, operandsSkipping.go,
+    optionsOk, valueOk, stdoutPath]
+
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,

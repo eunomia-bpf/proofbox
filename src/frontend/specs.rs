@@ -12,9 +12,9 @@ use anyhow::{Result, bail, ensure};
 
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
-        name if super::native::supports(name) => return Ok(None),
+        name if super::native::supports(name) => return check_globs(cmd, args),
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
-            return Ok(None);
+            return check_globs(cmd, args);
         }
         // The checker threads the directory into later commands
         // (evalShCwd), so one nonempty literal argument is all it needs.
@@ -106,6 +106,63 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             ensure!(test::report(cmd, &args), "unsupported test expression");
         }
         _ => bail!("unsupported command"),
+    }
+    Ok(None)
+}
+
+/// Unquoted pathname expansion is modelled only for commands whose
+/// operands are read-only files. The checker evaluates a glob word
+/// as a read of its literal directory prefix plus `/*`, so a glob
+/// with no slash before its first magic character, in a flag value,
+/// or in `grep`'s pattern position stays opaque. Globs in any other
+/// command (including writers and `python3 -c` program text, which
+/// never reaches this check) are refused by the callers that
+/// require literal arguments or by their own grammars.
+fn check_globs(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
+    // Text output, not file operands: any expansion changes the text.
+    if matches!(cmd, "echo" | "printf" | "true" | "false" | "pwd") {
+        ensure!(args.iter().all(|a| !a.has_glob()), "glob in text output");
+        return Ok(None);
+    }
+    let value_flags: &[&str] = match cmd {
+        "sort" => &["-k", "-t", "-o", "-S", "-T", "--key", "--field-separator"],
+        "head" | "tail" => &["-n", "-c"],
+        "cut" => &["-d", "-b", "-c", "-f", "--output-delimiter"],
+        "uniq" => &["-f", "-s", "-w"],
+        "grep" => &["-e", "-f", "-m", "-A", "-B", "-C"],
+        _ => &[],
+    };
+    let has_pattern_flag = args.iter().any(|a| {
+        a.literal().is_ok_and(|s| s == "-e" || s == "-f")
+            || a.literal()
+                .is_ok_and(|s| s.starts_with("-e") && s.len() > 2)
+    });
+    let mut i = 0;
+    let mut first_operand = true;
+    while i < args.len() {
+        match args[i].literal() {
+            Ok(flag) if value_flags.contains(&flag) => {
+                ensure!(
+                    args.get(i + 1).is_some_and(|v| !v.has_glob()),
+                    "glob as option value"
+                );
+                i += 2;
+            }
+            Ok(flag) if flag.starts_with('-') && flag != "-" => {
+                i += 1;
+            }
+            _ => {
+                // For grep without -e/-f the first operand is the
+                // pattern, not a file.
+                let is_pattern = cmd == "grep" && first_operand && !has_pattern_flag;
+                ensure!(
+                    !args[i].has_glob() || (!is_pattern && args[i].glob_prefix().is_some()),
+                    "glob without a literal directory prefix"
+                );
+                first_operand = false;
+                i += 1;
+            }
+        }
     }
     Ok(None)
 }

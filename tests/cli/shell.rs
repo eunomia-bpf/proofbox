@@ -1003,6 +1003,68 @@ fn sed_multi_e_preserves_each_script_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn glob_operands_keep_their_literal_directory_prefix() -> Result<()> {
+    let f = Fixture::new()?;
+    assert_eq!(
+        f.ast("sh", "wc -l src/*.rs src/*/*.rs")?["args"],
+        json!([{"lit": "-l"}, {"glob": "src/*.rs"}, {"glob": "src/*/*.rs"}])
+    );
+    assert_eq!(
+        f.ast("sh", r#"grep -h "^# " docs/*.md"#)?["args"],
+        json!([{"lit": "-h"}, {"lit": "^# "}, {"glob": "docs/*.md"}])
+    );
+    assert_eq!(
+        f.ast("sh", "grep -h x docs/[a-z]*.md")?["args"],
+        json!([{"lit": "-h"}, {"lit": "x"}, {"glob": "docs/[a-z]*.md"}])
+    );
+    // Quoted or escaped magic stays literal, never a glob.
+    assert_eq!(
+        f.ast("sh", r#"wc -l "docs/*.md""#)?["args"],
+        json!([{"lit": "-l"}, {"lit": "docs/*.md"}])
+    );
+    assert_eq!(
+        f.ast("sh", r"wc -l docs/\*.rs")?["args"],
+        json!([{"lit": "-l"}, {"lit": "docs/*.rs"}])
+    );
+    // A variable before the first magic character, a magic with no
+    // slash before it, a glob in a flag value, in grep's pattern
+    // position, or in a text command stays opaque.
+    for code in [
+        "wc -l *.rs",
+        "wc -l $dir/*.rs",
+        "sort -o docs/*.md data",
+        "sort -k docs/*.md data",
+        "grep *.rs docs/*.md",
+        "grep -e docs/*.md data",
+        "echo docs/*.md",
+        "printf '%s' docs/*.md",
+        "cat *.rs",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn glob_operands_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    // `wc`/`grep` would reach the peer if a glob reached the native
+    // lowering; the glob word fails literal evaluation first, and
+    // `ls` has no native form at all.
+    for code in ["wc -l src/*.rs", "grep -h '^# ' docs/*.md", "ls src/*.rs"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        let stderr = String::from_utf8(out.stderr)?;
+        assert!(
+            stderr.contains("dynamic word") || stderr.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_require_one_complete_program() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

@@ -40,6 +40,11 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
     intro w s hw he
     cases w with
     | lit => simpa [evalWord] using he
+    | glob g =>
+      simp only [evalWord] at he ⊢
+      cases hp : globPrefix g with
+      | none => simp [hp] at he
+      | some p => simp only [hp] at he ⊢; cases he; rfl
     | opaqueWord => simp [evalWord] at he
     | var x =>
       simp only [evalWord] at he ⊢

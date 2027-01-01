@@ -87,4 +87,42 @@ theorem analyzeSh_secret_stdout (env : List (String × String)) (cwd : NormPath)
     (hs : P.secretReads.Mem a) : P.allowSecretToStdout = true :=
   checkPolicy_secret_flow _ P a dst hc hm hs
 
+/-- A glob under a secret directory reads `prefix/*`, which is a member of
+the secret `under` set, and flows to stdout, so the policy check fails
+when secret output is denied. -/
+theorem analyzeSh_glob_secret_rejected (cwd : NormPath) (P : Policy)
+    (hs : PathSet.Mem (joinPath cwd "private/*") P.secretReads)
+    (deny : P.allowSecretToStdout = false) :
+    checkPolicy (analyzeSh [] cwd
+      (.simple (.lit "grep") [.lit "-h", .lit "^# ", .glob "private/*.md"]
+        [] [] none)) P = false := by
+  have hev : evalSh [] cwd
+      (.simple (.lit "grep") [.lit "-h", .lit "^# ", .glob "private/*.md"]
+        [] [] none) =
+      some [OsEvent.read (joinPath cwd "private/*"),
+        OsEvent.flow (joinPath cwd "private/*") stdoutPath] := by
+    have hcd : cdOk (.simple (.lit "grep") [.lit "-h", .lit "^# ", .glob "private/*.md"]
+        [] [] none) = true := by decide
+    rw [evalSh, hcd]
+    show (evalShCwd [] cwd _).map (fun p => p.2) = _
+    unfold evalShCwd
+    simp only [List.mapM_cons, List.mapM_nil, evalWord_glob_private, evalWord]
+    simp [embeddedEvents, simpleEvents, cmdEvents, cmdEventsList, cmdSpecOk,
+      toolOptionsOk, grepFiles, operandsSkipping, operandsSkipping.go,
+      optionsOk, valueOk, stdoutPath]
+  have hm : EventMem (analyzeSh [] cwd
+      (.simple (.lit "grep") [.lit "-h", .lit "^# ", .glob "private/*.md"]
+        [] [] none)) (.flow (joinPath cwd "private/*") stdoutPath) := by
+    rw [analyzeSh, hev]
+    exact (eventsIn_summaryOf [OsEvent.read (joinPath cwd "private/*"),
+      OsEvent.flow (joinPath cwd "private/*") stdoutPath]).2.1
+  cases hcheck : checkPolicy (analyzeSh [] cwd
+      (.simple (.lit "grep") [.lit "-h", .lit "^# ", .glob "private/*.md"]
+        [] [] none)) P with
+  | false => rfl
+  | true =>
+    have h := checkPolicy_secret_flow _ P _ _ hcheck hm hs
+    rw [deny] at h
+    exact absurd h (by decide)
+
 end Verish.Sh
