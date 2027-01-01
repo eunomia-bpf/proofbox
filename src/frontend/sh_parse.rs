@@ -125,6 +125,7 @@ impl Parser {
         while self.take(";") {
             if self.tokens.peek().is_none()
                 || matches!(self.tokens.peek(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
+                || matches!(self.tokens.peek(), Some(Token::Op(s)) if stops.contains(s))
             {
                 break;
             }
@@ -181,6 +182,24 @@ impl Parser {
     }
 
     fn command(&mut self) -> Result<Sh> {
+        // `( … )` runs its commands in a subshell and `{ …; }` groups
+        // them in the current shell. Both desugar to the inner
+        // sequence: no new IR node is needed, and the checker's
+        // `cdOk` rule already refuses a `cd` under any compound node,
+        // so a `cd` inside a group cannot leak into the commands that
+        // follow. A redirection on the group itself is not modeled:
+        // the next token after the closing delimiter is left to the
+        // enclosing context, which refuses a stray operator.
+        if self.take("(") {
+            let tree = self.sequence(&[")"])?;
+            ensure!(self.take(")"), "expected )");
+            return Ok(tree);
+        }
+        if self.take("{") {
+            let tree = self.sequence(&["}"])?;
+            ensure!(self.take("}"), "expected }}");
+            return Ok(tree);
+        }
         if self.keyword("for") {
             let var = self.word()?.literal()?.to_owned();
             ensure!(

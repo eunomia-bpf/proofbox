@@ -32,7 +32,11 @@ inert `true` else branch) and `elif` chains (nested `ifElse` nodes), and
 `case` (desugared to nested `ifElse` nodes whose conditions are
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
-modeled by the same nesting, and no arm is dropped).
+modeled by the same nesting, and no arm is dropped), and subshells
+`( … )` and brace groups `{ …; }` (desugared to the inner sequence;
+a `cd` inside a group is refused by the same `cdOk` rule as a `cd`
+in a pipeline, loop or `if`, and a redirection on the group itself
+stays opaque).
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
