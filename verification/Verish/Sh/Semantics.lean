@@ -235,6 +235,31 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
     | '-' :: cs => clusterOk plain joined cs && optionsOk plain apart joined dash rest
     | _ => optionsOk plain apart joined dash rest
 
+/-- `find` predicates whose next argument is a value, not a predicate.  The
+value is consumed so a pattern such as `-name -exec` is not read as an
+action. -/
+def findValueFlags : List String :=
+  ["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type",
+   "-maxdepth", "-mindepth", "-size", "-mtime", "-atime", "-ctime",
+   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links"]
+
+/-- `find` actions the specification does not describe: commands run per
+matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a
+named file (`-fprintf`, `-fls`, `-fprint0`).  These are refused; the
+predicates the model does describe (`-print`, `-ls`, `-prune`, `-delete`)
+stay.  A missing value for a predicate is refused too. -/
+def findActionOk : List String → Bool
+  | [] => true
+  | "--" :: _ => true
+  | a :: rest =>
+    if a ∈ ["-exec", "-execdir", "-ok", "-okdir", "-fprintf", "-fls", "-fprint0"] then
+      false
+    else if findValueFlags.contains a then
+      match rest with
+      | [] => false
+      | _ :: t => findActionOk t
+    else findActionOk rest
+
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
 Recursive `grep`, and `rg`, search the working directory without an operand. -/
@@ -252,6 +277,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
     optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
       "eABCm" "ABCm" false args
   | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
+  | "find" => findActionOk args
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and
