@@ -1,6 +1,61 @@
 use super::{Fixture, Result, fs, json, report};
 
 #[test]
+fn if_without_else_and_elif_desugar_to_nested_if_else() -> Result<()> {
+    let f = Fixture::new()?;
+    // `if C; then T; fi` lowers the omitted `else` to the inert `true`.
+    let tree = f.ast("sh", "if cat data; then echo yes; fi")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["then_branch"]["cmd"], json!({"lit": "echo"}));
+    assert_eq!(tree["else_branch"]["op"], "simple");
+    assert_eq!(tree["else_branch"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["else_branch"]["args"], json!([]));
+    // `elif` nests in the else branch; a chain with a final `else`
+    // keeps that else at the innermost level.
+    let tree = f.ast(
+        "sh",
+        "if cat a; then echo one; elif cat b; then echo two; else echo three; fi",
+    )?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["else_branch"]["op"], "if_else");
+    assert_eq!(tree["else_branch"]["cond"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(
+        tree["else_branch"]["then_branch"]["cmd"],
+        json!({"lit": "echo"})
+    );
+    assert_eq!(
+        tree["else_branch"]["else_branch"]["cmd"],
+        json!({"lit": "echo"})
+    );
+    // An `elif` chain with no final `else` ends in the inert `true`.
+    let tree = f.ast(
+        "sh",
+        "if cat a; then echo one; elif cat b; then echo two; fi",
+    )?;
+    assert_eq!(tree["else_branch"]["op"], "if_else");
+    assert_eq!(
+        tree["else_branch"]["else_branch"]["cmd"],
+        json!({"lit": "true"})
+    );
+    // A multi-command then branch keeps its sequence.
+    let tree = f.ast("sh", "if cat a; then echo one; cat b; fi")?;
+    assert_eq!(tree["then_branch"]["op"], "seq");
+    // Malformed forms stay opaque: missing `fi`, `else` after `fi`,
+    // `elif` with no `then`, and a missing condition.
+    for code in [
+        "if cat a; then echo one",
+        "if cat a; then echo one; fi; else echo two; fi",
+        "if cat a; then echo one; elif cat b; echo two; fi",
+        "if; then echo one; fi",
+        "if cat a; then echo one; else",
+        "if cat a; then echo one; elif; then echo two; fi",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+#[test]
 fn negation_preserves_the_pipeline_and_refuses_bare_and_argument_forms() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast("sh", "! grep -q needle data")?;
