@@ -507,6 +507,9 @@ fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
     for code in [
         "sed -n '2,4p' data",
         "sed -n -e '34p' data",
+        "sed -n -e '1,2p' -e '4p' data",
+        "sed -e 's/a/b/' -e 's/c/d/' data > out/report",
+        "sed -n -e '/^#/p' -e '2,4p' README.md",
         "sed -n '/^enum Action/,/^}/p' src/main.rs",
         "sed -n '/^name = /p' data",
         "sed 's/src/source/g' data",
@@ -733,6 +736,37 @@ fn line_metrics_require_complete_operands() -> Result<()> {
     ] {
         let query = format!("{code} | wc -l > out/report");
         assert_eq!(f.ast("sh", &query)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn sed_multi_e_preserves_each_script_and_refuses_other_shapes() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "sed -n -e '1,2p' -e '4p' data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(
+        tree["args"],
+        json!([
+            {"lit": "-n"},
+            {"lit": "-e"},
+            {"lit": "1,2p"},
+            {"lit": "-e"},
+            {"lit": "4p"},
+            {"lit": "data"}
+        ])
+    );
+    // A bare positional script mixed with `-e`, a missing script, an
+    // unsupported script, and an option after the files stay opaque.
+    for code in [
+        "sed -n '1,2p' -e '4p' data",
+        "sed -n -e",
+        "sed -n -e '1,2p' -e '0,4p' data",
+        "sed -n -e '1,2p' -e '2p;6p' data",
+        "sed -n -e '1,2p' data -e '4p'",
+        "sed -n -e '1,2p' -e data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     Ok(())
 }

@@ -195,6 +195,9 @@ awk '/^version = / {print $3}' Cargo.lock
 For `sed`, one or two positive line numbers or one or two patterns can
 precede `p`. A single substitution can match a literal prefix after
 optional leading spaces. Only an empty flag field or `g` is supported.
+Repeated `-n` / `-e` pairs before the file operands apply several such
+scripts, each checked the same way; a bare positional script mixed with
+`-e` stays opaque.
 For `awk`, two patterns separated by a comma use the default print
 action. One pattern can guard a record or field print. Extra commands,
 general regular expressions and dynamic operands remain opaque.
