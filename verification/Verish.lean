@@ -97,6 +97,7 @@ def auditedTheorems : List Name :=
   , `Verish.OS.captures_reject_of_bashFuncs
   , `Verish.OS.captures_reject_of_filters
   , `Verish.OS.preloadEntries_split
+  , `Verish.OS.preloadEntries_tab
   , `Verish.OS.colonFields_keep_empty
   , `Verish.OS.dirty_watchlist_ifs
   , `Verish.OS.dirty_watchlist_libraryPath

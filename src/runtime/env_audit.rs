@@ -247,12 +247,9 @@ fn loader() -> Result<Value> {
     .filter(|key| env::var_os(key).is_some())
     .collect();
     Ok(json!({
-        // Keep in step with `preloadEntries` in Verish/OS/Eval.lean: entries
-        // are separated by colons or ASCII whitespace, empty fields dropped.
-        "preload": inherited
-            .split(|c: char| c == ':' || c.is_ascii_whitespace())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>(),
+        // As in ld.so and `preloadEntries` in Verish/OS/Eval.lean, only colons
+        // and spaces separate entries. A tab or newline is part of a name.
+        "preload": inherited.split([':', ' ']).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
         "audit": list("LD_AUDIT")?,
         "library_path": list("LD_LIBRARY_PATH")?, "etc_preload": system,
         "gconv_path": list("GCONV_PATH")?, "loc_path": list("LOCPATH")?,
