@@ -1564,3 +1564,56 @@ fn python_path_joins_emit_join_path_and_refuse_dynamic_parts() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn python_f_strings_keep_each_parts_reads() -> Result<()> {
+    let f = Fixture::new()?;
+    let open = |path: &str| {
+        json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}})
+    };
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // A plain f-string lowers to a `call_pure` over its parts, so the
+    // read inside the interpolation reaches the checker.
+    let tree = f.ast("py", r#"print(f"{open('a.txt').read()}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![open("a.txt")])})
+    );
+    // The same lowering applies to embedded Python.
+    let embedded = f.ast("sh", r#"python3 -c 'print(f"hi")'"#)?;
+    assert_eq!(
+        embedded["embedded_py"]["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![json!({"e": "lit_str", "v": "hi"})])})
+    );
+    // Literal pieces stay literal; the interpolated read keeps its order.
+    let tree = f.ast("py", r#"x = f"hi {open('a.txt').read()}!""#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        pure(vec![
+            json!({"e": "lit_str", "v": "hi "}),
+            open("a.txt"),
+            json!({"e": "lit_str", "v": "!"}),
+        ])
+    );
+    // A conversion flag is plain stringification; only the value matters.
+    let tree = f.ast("py", r#"print(f"{open('a.txt').read()!r}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![open("a.txt")])})
+    );
+    // A format spec can select a representation the semantics does not
+    // model, so the whole script goes opaque. The shell form only
+    // reaches the embedded parser when the source itself is shell-safe,
+    // so check the plain cases through it.
+    for code in [
+        r#"print(f"{open('a.txt').read():>10}")"#,
+        r#"print(f"{name:>{w}}")"#,
+        r#"print(f"{name:.2f}")"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", r#"python3 -c 'print(f"{name:.2f}")'"#)?;
+    assert_eq!(tree["op"], "opaque");
+    Ok(())
+}
