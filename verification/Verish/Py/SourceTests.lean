@@ -89,9 +89,20 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "f = open('a.txt')\nf = 1\nprint(f.read())"
 #guard rejects "import os\nos.path.join('a', '/etc/passwd')\nopen(os.path.join('a', '/etc/passwd'))"
 #guard rejects "import os\nprint(open(os.path.join('a', 'b')))\nprint(open(os.path.join('a', '/etc/passwd')))"
--- Control flow is outside the subset.
-#guard rejects "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)"
+-- `if` decides both branches, loops decide one iteration.
+#guard accepts "if True:\n    print(open('a').read())\nelse:\n    print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
+#guard accepts "for x in 'ab':\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "while True:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
 #guard rejects "for x in 'ab':\n    open(x)"
+#guard rejects "if open('a').read():\n    pass"
+#guard rejects "for x in open('a').read():\n    pass"
+-- A branch that assigns lowers, but the checker drops bindings across
+-- branches, so the run is rejected: the assignment must not leak.
+#guard (runSource ["w"] "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)") == none
+#guard (runSource ["w"] "for x in 'ab':\n    p = 'secret'") == none
 #guard rejects "def f():\n    pass"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"

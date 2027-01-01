@@ -19,10 +19,28 @@ pub struct Python {
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Statement {
-    Assign { var: String, expr: Value },
-    Expr { expr: Value },
-    Import { module: String, names: Vec<String> },
-    Opaque { line: usize, reason: String },
+    Assign {
+        var: String,
+        expr: Value,
+    },
+    Expr {
+        expr: Value,
+    },
+    Import {
+        module: String,
+        names: Vec<String>,
+    },
+    If {
+        then_body: Vec<Statement>,
+        else_body: Vec<Statement>,
+    },
+    Loop {
+        body: Vec<Statement>,
+    },
+    Opaque {
+        line: usize,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Serialize)]
@@ -280,6 +298,39 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
 
 fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Statement> {
     match stmt {
+        // `if` and the loops lower to the checker's over-approximation:
+        // both branches of an `if`, and one iteration of a loop, are
+        // decided. The condition and iterable must lower to an
+        // effect-free value, or a read nested in them would be dropped;
+        // a loop `else` is folded into the one decided iteration, so
+        // its effects are decided too. Branches are lowered against a
+        // copy of the bindings, so a binding made inside a branch never
+        // leaks out, and a branch that assigns is rejected, matching
+        // the checker's `isAssign` gate.
+        Stmt::If(s) => {
+            ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
+            Ok(Statement::If {
+                then_body: branch(bindings, &s.body)?,
+                else_body: branch(bindings, &s.orelse)?,
+            })
+        }
+        Stmt::While(s) => {
+            ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
+            let mut body = s.body.clone();
+            body.extend(s.orelse.iter().cloned());
+            Ok(Statement::Loop {
+                body: branch(bindings, &body)?,
+            })
+        }
+        Stmt::For(s) if s.type_comment.is_none() => {
+            name(s.target.as_ref())?;
+            ensure!(pure(&value(bindings, &s.iter)?), "effectful iterable");
+            let mut body = s.body.clone();
+            body.extend(s.orelse.iter().cloned());
+            Ok(Statement::Loop {
+                body: branch(bindings, &body)?,
+            })
+        }
         // A with target remains bound after the block. Elide that binding
         // only when there are no later statements that could observe it.
         Stmt::With(block) if last => Ok(Statement::Expr {
@@ -326,6 +377,40 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
             })
         }
         _ => bail!("unsupported Python statement"),
+    }
+}
+
+/// Lower a control-flow branch against a copy of the bindings. The copy
+/// keeps a binding made inside a branch from leaking out, and the
+/// checker's `isAssign` gate rejects an assigning branch, so a branch
+/// can only add effects, never change what a later path refers to.
+fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
+    let mut local = bindings.clone();
+    let mut out = Vec::new();
+    for (i, stmt) in stmts.iter().enumerate() {
+        // The checker drops bindings across branches and iterations, so
+        // an assignment inside a branch would not be seen by a later
+        // statement; reject it here rather than emit a branch the
+        // checker refuses.
+        ensure!(
+            !matches!(stmt, Stmt::Assign(_)),
+            "assignment inside control flow"
+        );
+        out.push(statement(&mut local, stmt, i + 1 == stmts.len())?);
+    }
+    Ok(out)
+}
+
+/// Does a lowered value carry no effect of its own? A value holding a
+/// file open, a path or environment read, or a print can sit inside a
+/// pure-looking wrapper, so the check recurses through every compound.
+fn pure(v: &Value) -> bool {
+    match v {
+        Value::LitStr { .. } | Value::LitOther | Value::Var { .. } => true,
+        Value::JoinPath { parts } => parts.iter().all(pure),
+        Value::Binop { left, right } => pure(left) && pure(right),
+        Value::CallPure { args } => args.iter().all(pure),
+        _ => false,
     }
 }
 

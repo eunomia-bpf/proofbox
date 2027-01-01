@@ -227,6 +227,53 @@ fn python_search_queries_retain_text_dependencies() -> Result<()> {
 }
 
 #[test]
+fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
+    let source = "if flag:\n    print(open(\"a\").read())\nelse:\n    print(open(\"b\").read())";
+    let tree = f.ast("py", source)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"if","then_body":[{"op":"expr","expr":print_read("a")}],
+            "else_body":[{"op":"expr","expr":print_read("b")}]}])
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    for (source, body) in [
+        (
+            "for x in 'ab':\n    print(open('a').read())",
+            vec![json!({"op":"expr","expr":print_read("a")})],
+        ),
+        (
+            "while flag:\n    print(open('a').read())\nelse:\n    print(open('b').read())",
+            vec![
+                json!({"op":"expr","expr":print_read("a")}),
+                json!({"op":"expr","expr":print_read("b")}),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            f.ast("py", source)?["stmts"],
+            json!([{"op":"loop","body":body}])
+        );
+    }
+    // An effect in the condition or iterable, or an assignment inside a
+    // branch, makes the whole script opaque.
+    for source in [
+        "if open('a').read():\n    pass",
+        "for x in open('a').read():\n    pass",
+        "if flag:\n    p = 'secret'\nprint(p)",
+        "for x in 'ab':\n    p = 'secret'",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_report_limits_reject_the_whole_script() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
