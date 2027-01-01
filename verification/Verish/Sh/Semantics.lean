@@ -283,6 +283,46 @@ def fetchOptionsOk : List String → Bool
           fetchOptionsOk rest
       | _ => false
 
+/-- The text after the next unescaped `/`.  A bracket is refused, because tools
+disagree on a `/` inside one, and so is a newline, which could start another
+command. -/
+def sedSegment : List Char → Option (List Char)
+  | [] => none
+  | '/' :: cs => some cs
+  | '\\' :: c :: cs => if c == '/' || c == '\n' then none else sedSegment cs
+  | c :: cs => if c == '\\' || c == '[' || c == '\n' then none else sedSegment cs
+
+/-- The text after one address: a line number, `$` or `/regex/`. -/
+def sedAddress : List Char → Option (List Char)
+  | '/' :: cs => sedSegment cs
+  | '$' :: cs => some cs
+  | c :: cs => if c.isDigit then some (cs.dropWhile Char.isDigit) else none
+  | [] => none
+
+/-- One print, delete or substitute command, with at most two addresses.  Other
+commands and flags can name files (`r`, `w`) or run programs (`e`). -/
+def sedScriptOk (script : String) : Bool :=
+  let command : List Char → Bool
+    | ['p'] | ['d'] => true
+    | 's' :: '/' :: cs =>
+      match (sedSegment cs).bind sedSegment with
+      | some flags => flags.all fun c => c == 'g' || c == 'p'
+      | none => false
+    | _ => false
+  let cs := script.toList
+  match sedAddress cs with
+  | none => command cs
+  | some (',' :: rest) => (sedAddress rest).any command
+  | some rest => command rest
+
+/-- The scripts of a `sed` call, split from the files as in `sedFiles`. -/
+def sedScripts (args : List String) : List String :=
+  let rec values : List String → List String
+    | "-e" :: script :: rest => script :: values rest
+    | _ :: rest => values rest
+    | [] => []
+  if args.contains "-e" then values args else (args.filter (!·.startsWith "-")).take 1
+
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
 Recursive `grep`, and `rg`, search the working directory without an operand. -/
@@ -301,7 +341,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       "eABCm" "ABCm" false args
   | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | "find" => findActionOk args
-  | "sed" => optionsOk "n" "e" "" true args
+  | "sed" => optionsOk "n" "e" "" true args && !(sedScripts args).isEmpty &&
+      (sedScripts args).all sedScriptOk
   | "curl" => fetchOptionsOk args
   | "wget" => false
   | _ => true
