@@ -35,10 +35,19 @@ def headTailFiles (args : List String) : List String :=
   operandsSkipping ["-n", "-c"] args
 
 /-- `grep`/`rg` file operands.  With `-e`/`-f` every non-flag is a file;
-without them the first non-flag is the pattern. -/
+without them the first non-flag is the pattern.  After `--` the first
+operand is still the pattern when no `-e`/`-f` precedes it, so a
+dash-leading pattern after `--` is skipped, not read as a file. -/
 def grepFiles (args : List String) : List String :=
-  let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] args
-  if args.contains "-e" || args.contains "-f" then rest else rest.drop 1
+  let (before, after) := args.span (fun a => a != "--")
+  let after := after.drop 1
+  let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] before
+  if before.contains "-e" || before.contains "-f" then
+    rest ++ after.filter (fun a => !a.startsWith "-")
+  else if rest.isEmpty then
+    (after.drop 1).filter (fun a => !a.startsWith "-")
+  else
+    rest.drop 1 ++ after.filter (fun a => !a.startsWith "-")
 
 /-- The value of the `-t` option of `cp`/`mv`, if present. -/
 def targetDir (args : List String) : Option String :=
@@ -420,6 +429,45 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
     | '-' :: cs => clusterOk plain joined cs && optionsOk plain apart joined dash rest
     | _ => optionsOk plain apart joined dash rest
 
+/-- A cluster of short options for `grep`.  A letter in `joined` takes the
+nonempty rest of the cluster as its value, which may itself start with
+`-` (a dash-leading `-e` pattern such as `-e--policy`). -/
+def grepClusterOk (plain joined : String) : List Char → Bool
+  | [] => true
+  | c :: cs => if plain.contains c then grepClusterOk plain joined cs
+               else if joined.contains c then !cs.isEmpty
+               else false
+
+/-- Options of `grep`.  Like `optionsOk`, except a separate `-e` value may
+start with `-`: it is a pattern, not a flag, and `grepFiles` skips it.
+After `--` the first operand is the pattern when no `-e` has been seen,
+so a dash-leading pattern there is accepted while dash-leading files
+stay refused. -/
+def grepOptionsOk (args : List String) : Bool :=
+  let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
+  let plain := if (grepFiles args).isEmpty then plain else plain ++ "rR"
+  let rec go (hasPattern : Bool) : List String → Bool
+    | [] => true
+    | "--" :: rest => match rest with
+      | [] => false
+      | p :: fs => (!hasPattern || !p.startsWith "-") && !fs.isEmpty &&
+          fs.all fun b => !b.startsWith "-"
+    | "-e" :: _ :: rest => go true rest
+    | "-e" :: [] => false
+    | "-m" :: v :: rest => valueOk 'm' v && go hasPattern rest
+    | "-m" :: [] => false
+    | "-A" :: v :: rest => valueOk 'A' v && go hasPattern rest
+    | "-A" :: [] => false
+    | "-B" :: v :: rest => valueOk 'B' v && go hasPattern rest
+    | "-B" :: [] => false
+    | "-C" :: v :: rest => valueOk 'C' v && go hasPattern rest
+    | "-C" :: [] => false
+    | a :: rest => match a.toList with
+      | ['-'] => false
+      | '-' :: cs => grepClusterOk plain "ABCm" cs && go hasPattern rest
+      | _ => go true rest
+  go false args
+
 /-- `find` actions the specification does not describe: commands run per
 matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a
 named file (`-fprintf`, `-fls`, `-fprint0`).  These are refused; the
@@ -514,10 +562,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "ls" => optionsOk "aAbBcCdDfFgGhHiklLmnNopqQrRsStuUvxXZ1" "" "" true args
   | "sort" => optionsOk "bcCdfghiMmnRrsuVz" "kotS" "ktS" true args
   | "uniq" => optionsOk "cdDiuz" "fsw" "fsw" false args
-  | "grep" =>
-    let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
-    optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
-      "eABCm" "ABCm" false args
+  | "grep" => grepOptionsOk args
   | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
   | "find" => findActionOk args
   | "sed" => optionsOk "n" "e" "" true args && !(sedScripts args).isEmpty &&

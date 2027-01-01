@@ -65,6 +65,9 @@ The frontend passes the arguments of `cat`, `wc`, `grep`, `head`, `tail`,
 checker accepts a fixed set of short options for each, in `toolOptionsOk`.
 Long options, and options that name another file such as `grep -f`, are
 opaque. `sort -o out data` is accepted with a separate output path only.
+A separate `grep -e` pattern may start with `-`, and after `--` the first
+operand is the pattern, so `grep -h -- '--policy' out/help` reads only
+`out/help`; dash-leading file operands after `--` stay opaque.
 
 For `python3 -m json.tool out/shell.json > out/request.txt`, the frontend
 records a read of `out/shell.json` and leaves the write to `out/request.txt`

@@ -94,7 +94,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
-    ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
+    ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]),
+    ("grep", ["-e", "--policy", "out/help"]),
+    ("grep", ["-h", "--", "--checker", "out/check-help", "out/bench-help"]),
+    ("grep", ["-e", "-n", "data"]), ("grep", ["--", "-n", "data"]),
+    ("grep", ["-n", "-e", "-x", "data"]), ("grep", ["-e", "a", "-e", "-n", "data"]),
+    ("uniq", ["-c"]),
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
@@ -109,6 +114,28 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("mkdir", ["-p", "a/b"]), ("mkdir", ["-m", "755", "d"]),
     ("mkdir", ["-m755", "d"])].all
   fun (cmd, args) => toolOptionsOk cmd args
+
+-- Dash-leading `grep -e` patterns and dash-leading patterns after `--`
+-- are patterns, not files; the file operands stay exactly the files.
+#guard [("grep", ["-e", "--policy", "out/help"]),
+    ("grep", ["-h", "--", "--checker", "out/check-help", "out/bench-help"]),
+    ("grep", ["-e", "-n", "data"]), ("grep", ["--", "-n", "data"]),
+    ("grep", ["-e", "a", "-e", "-n", "data"])].all fun (cmd, args) => toolOptionsOk cmd args
+#guard [("grep", ["-efoo", "data"]), ("grep", ["-f", "list", "data"]),
+    ("grep", ["a", "--", "-n", "data"]), ("grep", ["--", "-n", "-x", "data"]),
+    ("grep", ["-A", "-n", "a", "data"]), ("grep", ["--"]), ("grep", ["--", "-n"]),
+    ("grep", ["-e"]), ("grep", ["-e", "a", "--", "-n", "data"]),
+    ("grep", ["-m", "-n", "a", "data"])].all fun (cmd, args) => !toolOptionsOk cmd args
+#guard [(["-e", "--policy", "out/help"], [["w", "out", "help"]]),
+    (["-h", "--", "--checker", "out/check-help", "out/bench-help"],
+      [["w", "out", "check-help"], ["w", "out", "bench-help"]]),
+    (["-e", "-n", "data"], [["w", "data"]]), (["--", "-n", "data"], [["w", "data"]]),
+    (["-n", "-e", "-x", "data"], [["w", "data"]]),
+    (["-e", "a", "-e", "-n", "data"], [["w", "data"]]),
+    (["-nE", "-A", "1", "a", "data"], [["w", "data"]]),
+    (["-e", "a", "-m1", "data"], [["w", "data"]])].all
+  fun (args, paths) => reprStr (cmdEventsList ["w"] "grep" args) ==
+    reprStr (paths.map OsEvent.read)
 
 -- `cp`/`mv` with `-t` read the one source and write the target directory;
 -- `mkdir -m` reads no mode file.

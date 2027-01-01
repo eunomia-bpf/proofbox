@@ -478,6 +478,44 @@ fn git_history_queries_preserve_literals() -> Result<()> {
 }
 
 #[test]
+fn grep_dash_leading_patterns_preserve_literals_and_refuse_other_shapes() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, args) in [
+        (
+            "grep -e '--policy' out/help",
+            json!([{"lit": "-e"}, {"lit": "--policy"}, {"lit": "out/help"}]),
+        ),
+        (
+            "grep -h -- '--checker' out/check-help out/bench-help",
+            json!([
+                {"lit": "-h"},
+                {"lit": "--"},
+                {"lit": "--checker"},
+                {"lit": "out/check-help"},
+                {"lit": "out/bench-help"}
+            ]),
+        ),
+        (
+            "grep -e -n data",
+            json!([{"lit": "-e"}, {"lit": "-n"}, {"lit": "data"}]),
+        ),
+        (
+            "grep -- -n data",
+            json!([{"lit": "--"}, {"lit": "-n"}, {"lit": "data"}]),
+        ),
+    ] {
+        let ast = f.ast("sh", code)?;
+        assert_eq!(ast["op"], "simple", "{code}");
+        assert_eq!(ast["args"], args, "{code}");
+    }
+    // The frontend passes grep arguments through unchecked, so attached
+    // `-e` values, `-f` files and dash-leading files after `--` reach
+    // the checker and stay opaque there; the Lean guards pin those
+    // refusals in verification/Verish/Sh/ToolOptions.lean.
+    Ok(())
+}
+
+#[test]
 fn awk_reports_preserve_program_and_input_order() -> Result<()> {
     let f = Fixture::new()?;
     let source = "NR > 1 { total += $3 } END { print total }";
