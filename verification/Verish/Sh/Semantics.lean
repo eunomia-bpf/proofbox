@@ -98,13 +98,14 @@ def awkFiles (args : List String) : List String :=
 def hostOf (u : String) : String :=
   (u.splitOn "://").drop 1 |>.headD u |>.splitOn "/" |>.headD u
 
-/-- `find` predicates whose next argument is a value, not a predicate.  The
+/-- `find` flags whose next argument is a value, not a predicate.  The
 value is consumed so a pattern such as `-name -exec` is not read as an
-action. -/
+action.  `-printf` takes a format only and writes to stdout, like
+`-print`, so its value is consumed here too and never read as a root. -/
 def findValueFlags : List String :=
   ["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type",
    "-maxdepth", "-mindepth", "-size", "-mtime", "-atime", "-ctime",
-   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links"]
+   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-printf"]
 
 /-- Files whose timestamps `find` compares with. -/
 def findNewerFiles : List String → List String
@@ -293,8 +294,9 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
 /-- `find` actions the specification does not describe: commands run per
 matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a
 named file (`-fprintf`, `-fls`, `-fprint0`).  These are refused; the
-predicates the model does describe (`-print`, `-ls`, `-prune`, `-delete`)
-stay.  A missing value for a predicate is refused too. -/
+predicates the model does describe (`-print`, `-ls`, `-prune`, `-delete`,
+and `-printf`, whose format writes to stdout) stay.  A missing value for
+a predicate or `-printf` is refused too. -/
 def findActionOk : List String → Bool
   | [] => true
   | "--" :: _ => true
