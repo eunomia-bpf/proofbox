@@ -61,6 +61,8 @@ structure GitConfigSnap where
   pager : Option String := none
   diffExternal : Option String := none
   hooksPath : Option String := none
+  /-- hook files present in the effective hooks directory. -/
+  hooks : List String := []
   filters : List String := []
   attributesPresent : Bool := false
   deriving Repr, Inhabited
@@ -146,11 +148,7 @@ def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
   s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
   !s.interp.pyvenvModified &&
   s.git.fsmonitor.isNone && s.git.pager.isNone && s.git.diffExternal.isNone &&
-  s.git.hooksPath.isNone && s.git.filters.isEmpty && !s.git.attributesPresent
-
-/-- Well-formedness predicate: the decidable precondition. -/
-def EnvWellFormed (s : LiveEnvSnapshot) (_P : Policy) : Prop :=
-  checkEnvPrecondition s = true
+  s.git.hooksPath.isNone && s.git.hooks.isEmpty && s.git.filters.isEmpty && !s.git.attributesPresent
 
 /-- A loader preload hook fails the precondition. -/
 theorem checkEnv_false_of_preload (s : LiveEnvSnapshot)
@@ -213,7 +211,7 @@ theorem checkEnv_eq_watchlist (s : LiveEnvSnapshot) :
         s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
         !s.interp.pyvenvModified &&
         s.git.fsmonitor.isNone && s.git.pager.isNone && s.git.diffExternal.isNone &&
-        s.git.hooksPath.isNone && s.git.filters.isEmpty && !s.git.attributesPresent)) := by
+        s.git.hooksPath.isNone && s.git.hooks.isEmpty && s.git.filters.isEmpty && !s.git.attributesPresent)) := by
   unfold checkEnvPrecondition
   rfl
 

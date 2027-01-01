@@ -10,7 +10,7 @@ import Verish.Sh.Semantics
 import Verish.Sh.ToolSpec
 import Verish.Sh.Analyzer
 import Verish.Py.Analyzer
-import Verish.OS.Soundness
+import Verish.OS.Witness
 
 /-!
 # Verish verified core
@@ -45,7 +45,19 @@ def auditedTheorems : List Name :=
   , `Verish.checkPolicy_secret_net
   , `Verish.OS.native_execution_sound
   , `Verish.OS.native_py_sound
-  , `Verish.OS.envWellFormed_iff
+  , `Verish.OS.capture_captures
+  , `Verish.OS.precond_hooks
+  , `Verish.OS.payloads_nil
+  , `Verish.OS.snapshot_sound
+  , `Verish.OS.ready_run_sound
+  , `Verish.OS.no_hijack
+  , `Verish.OS.preload_dirty
+  , `Verish.OS.bashEnv_dirty
+  , `Verish.OS.pythonPath_dirty
+  , `Verish.OS.gitHook_dirty
+  , `Verish.OS.echo_clean
+  , `Verish.OS.commit_clean
+  , `Verish.OS.py_clean
   , `Verish.OS.precond_toctou
   , `Verish.OS.precond_tools
   , `Verish.OS.precond_libraryPath
