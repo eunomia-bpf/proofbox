@@ -31,6 +31,21 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "import os, sys\nsys.stdout.write(os.environ['TOKEN'])"
   ["flow __env__/TOKEN __stdout__"]
 
+-- Standard input is taint only: no file event, and a print of it flows
+-- from `__stdin__` to stdout, through both `read` and `readline`.
+#guard accepts "import sys\nprint(sys.stdin.read())"
+  ["flow __stdin__ __stdout__"]
+#guard accepts "import sys\nprint(sys.stdin.readline())"
+  ["flow __stdin__ __stdout__"]
+#guard accepts "import sys\nprint(sys.stdin.readlines())"
+  ["flow __stdin__ __stdout__"]
+#guard accepts "import sys\nx = sys.stdin.read()\nprint(x)"
+  ["flow __stdin__ __stdout__"]
+-- A non-`sys` stream, a sized read, or a bare `sys.stdin` value stays opaque.
+#guard rejects "import sys\nprint(sys.stdin.read(5))"
+#guard rejects "import sys\nprint(sys.stdin)"
+#guard rejects "import sys\nprint(sys.stdout.read())"
+
 -- Statements after a `with` block are still checked.
 #guard accepts "with open('a') as f:\n    pass\nopen('/etc/shadow')" ["read w/a", "read etc/shadow"]
 #guard rejects "with open('a') as f:\n    pass\neval('1')"

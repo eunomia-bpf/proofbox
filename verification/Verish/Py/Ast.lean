@@ -14,6 +14,9 @@ inductive PyExpr : Type where
   | pathWrite : PyExpr → PyExpr → PyExpr
   | pathDelete : PyExpr → PyExpr
   | envRead : PyExpr → PyExpr
+  /-- A read of the process's standard input: no file event, but its
+  contents taint the result, as for an environment read. -/
+  | stdinRead : PyExpr
   | netCall : PyExpr → Nat → PyExpr → PyExpr
   | subproc : List PyExpr → Bool → Option PyExpr → PyExpr
   | stdout : PyExpr → PyExpr

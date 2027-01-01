@@ -38,6 +38,7 @@ pub enum Value {
     PathWrite { path: Box<Value>, val: Box<Value> },
     PathDelete { path: Box<Value> },
     EnvRead { key: Box<Value> },
+    StdinRead,
     Stdout { val: Box<Value> },
     CallPure { args: Vec<Value> },
 }
@@ -562,6 +563,7 @@ fn report_text(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     match (&input, method) {
         (Value::LitStr { .. } | Value::Var { .. }, None)
         | (Value::EnvRead { .. }, Some("getenv"))
+        | (Value::StdinRead, Some("read" | "readline"))
         | (Value::PathRead { .. }, Some("read_text")) => Ok(input),
         (Value::Open { mode, .. }, Some("read")) if mode == "r" => Ok(input),
         _ => bail!("expected a text input"),
@@ -708,6 +710,22 @@ fn method(
     }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
+    // `sys.stdin` is the process's standard input, already wired by the
+    // shell pipeline. Reading it names no file; its contents are taint,
+    // exactly as for an environment read, so a redirect or a file write
+    // downstream still carries the dependency. A bare `sys.stdin` value
+    // (as in `sys.stdin.read()`) is not a read by itself, so only the
+    // `read` / `readline` / `readlines` calls lower here.
+    if (method == "read" || method == "readline" || method == "readlines")
+        && args.is_empty()
+        && keywords.is_empty()
+        && let Expr::Attribute(stream) = attr.value.as_ref()
+        && stream.attr.as_str() == "stdin"
+        && let Expr::Name(module) = stream.value.as_ref()
+        && module.id.as_str() == "sys"
+    {
+        return Ok(Value::StdinRead);
+    }
     if method == "count" {
         let [needle] = args else {
             bail!("expected one substring")

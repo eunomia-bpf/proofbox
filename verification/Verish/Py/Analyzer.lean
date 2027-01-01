@@ -125,6 +125,19 @@ theorem runPy_join_read_undetermined (cwd : NormPath) (a : String) :
     runPy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .var "x"]))]⟩ = none := by
   simp [runPy, execStmts, evalExpr, joinStrs, PEnv.get]
 
+/-- Reading standard input emits no file event but taints the value, so
+printing it flows `__stdin__` to stdout. -/
+theorem runPy_stdin_read (cwd : NormPath) :
+    runPy cwd ⟨[.expr (.stdout .stdinRead)]⟩
+      = some [.flow ["__stdin__"] stdoutPath] := by
+  simp [runPy, execStmts, evalExpr]
+
+/-- A standard-input read is not a file read: it carries no `read`
+event under any working directory. -/
+theorem runPy_stdin_read_no_event (cwd : NormPath) :
+    runPy cwd ⟨[.expr .stdinRead]⟩ = some [] := by
+  simp [runPy, execStmts, evalExpr]
+
 /-- A read through a join with an absolute tail is rejected by every
 policy. -/
 theorem analyzePy_join_absolute_rejected (cwd : NormPath) (a b : String) (P : Policy)

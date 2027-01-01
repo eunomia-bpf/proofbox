@@ -110,6 +110,7 @@ another type is given.
 | `path_read`, `path_delete` | `path` |
 | `path_write` | `path`, `val` |
 | `env_read` | `key` |
+| `stdin_read` | none |
 | `net_call` | `host`, numeric `port`, `payload` |
 | `subproc` | `argv` array, boolean `shell`, nullable shell tree `embedded_sh` |
 | `stdout`, `call_pure` | `val`, or `args` array |
@@ -189,6 +190,17 @@ The table lists arguments in evaluation order for the
 | `csv.reader`, `csv.DictReader` | Text `open`, then a `lit_str` for an explicit delimiter |
 | Sample suffix in a statistic | Named sequence, then the starting offset expression |
 | Map, list, sort, reductions, JSON projections | One iterable expression per transformation |
+
+### Standard input
+
+`sys.stdin.read()`, `sys.stdin.readline()` and `sys.stdin.readlines()`
+emit `stdin_read` with no fields. The checker adds no file event for it:
+the stream is wired by the shell pipeline, so the preceding stage's
+reads already carry the dependency. The value is tainted with the
+pseudo-path `__stdin__`, exactly as an environment read is tainted with
+`__env__/<key>`, so printing it or writing it to a file records a flow
+from `__stdin__`. A sized read, a bare `sys.stdin` value, a read on
+another stream, or a read through a bound name stays opaque.
 
 For byte equality, `call_pure([open("a", "rb"), open("b", "rb")])`
 retains both reads. A checker must propagate the combined taint even

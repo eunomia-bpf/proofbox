@@ -229,8 +229,13 @@ print(sys.version)
 print(sys.version_info)
 ```
 
-Other `sys` attributes, including `sys.stdin`, remain opaque. The frontend
-does not consult an installed interpreter to produce these reports.
+`sys.stdin.read()`, `sys.stdin.readline()` and `sys.stdin.readlines()`
+lower to `stdin_read`: no file event, but the value is tainted with
+`__stdin__`, so the shell's preceding stage stays visible through the
+pipeline. A sized read, a bare `sys.stdin` value, a read on another
+stream, or a read through a bound name remains opaque, as do other
+`sys` attributes. The frontend does not consult an installed
+interpreter to produce these reports.
 
 A report can print a literal string label followed by one or more
 supported expressions. The only optional keyword is a literal string

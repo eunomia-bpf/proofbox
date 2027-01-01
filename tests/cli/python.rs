@@ -1454,7 +1454,6 @@ fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result
         "print(other.version)",
         "print(sys.version_info[0])",
         "print(sys.version, file=dest)",
-        "print(sys.stdin.read())",
         "print(sys.argv)",
         "print(sys.path)",
         "sys = other",
@@ -1470,6 +1469,52 @@ fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result
             "opaque",
             "{stmt}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_stdin_reads_emit_stdin_read_and_refuse_other_streams() -> Result<()> {
+    let f = Fixture::new()?;
+    let stdin = json!({"e": "stdin_read"});
+    for source in [
+        "import sys; print(sys.stdin.read())",
+        "import sys; print(sys.stdin.readline())",
+        "import sys; print(sys.stdin.readlines())",
+        "import sys; data = sys.stdin.read(); print(data)",
+        "import sys; print(sys.stdin.read().splitlines())",
+    ] {
+        let tree = f.ast("py", source)?;
+        // An assignment keeps the read in its own statement; a print of
+        // the bound name lowers to that name, so check the read there.
+        let mut found = false;
+        if let Some(stmts) = tree["stmts"].as_array() {
+            for stmt in stmts {
+                let Some(expr) = stmt.get("expr") else {
+                    continue;
+                };
+                found |= *expr == stdin
+                    || expr["val"] == stdin
+                    || expr["val"]["args"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&stdin));
+            }
+        }
+        assert!(found, "{source}");
+    }
+    // The same lowering reaches the checker through an embedded program.
+    let tree = f.ast("sh", "python3 -c 'import sys; print(sys.stdin.read())'")?;
+    assert_eq!(tree["embedded_py"]["stmts"][1]["expr"]["val"], stdin);
+    for code in [
+        "import sys; print(sys.stdin.read(5))",
+        "import sys; print(sys.stdin.read(), file=dest)",
+        "import sys; print(sys.stdin)",
+        "import sys; print(sys.stdout.read())",
+        "import os; print(os.stdin.read())",
+        "import sys; stream = sys.stdin; print(stream.read())",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
     Ok(())
 }

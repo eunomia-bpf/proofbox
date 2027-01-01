@@ -118,6 +118,8 @@ def evalExpr (cwd : NormPath) (env : PEnv) : PyExpr → Option (PVal × List OsE
       match v.str with
       | none => none
       | some k => some ({ str := none, taint := [["__env__", k]] }, ev)
+  | .stdinRead =>
+    some ({ str := none, taint := [["__stdin__"]] }, [])
   | .netCall host _port payload =>
     match evalExpr cwd env host, evalExpr cwd env payload with
     | some (hv, eh), some (pv, ep) =>

@@ -125,6 +125,17 @@ def target (Γ : Scope) (n : Nat) (write : Bool) (e : Ast) : Option String :=
     | _ => none
   | _ => (openCall Γ n e).bind fun (p, m) => if ok m then some p else none
 
+/-- A `read` / `readline` / `readlines` on `sys.stdin` is a
+standard-input read; any other receiver is a bound file handle or
+direct `open`. -/
+def stdinOrTarget (Γ : Scope) (n : Nat) (recv : Ast) : Option PyExpr :=
+  match recv with
+  | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident s :: _) _ =>
+    match Γ.lookup (text m), text s with
+    | some .sysMod, "stdin" => some .stdinRead
+    | _, _ => (target Γ n false recv).map fun p => .pathRead (.litStr p)
+  | _ => (target Γ n false recv).map fun p => .pathRead (.litStr p)
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -155,7 +166,9 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
-      | "read", [] => (target Γ n false recv).map fun p => .pathRead (.litStr p)
+      | "read", [] => stdinOrTarget Γ n recv
+      | "readline", [] => stdinOrTarget Γ n recv
+      | "readlines", [] => stdinOrTarget Γ n recv
       | "read_text", [] | "read_bytes", [] =>
         ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
       | "getenv", [key] =>
