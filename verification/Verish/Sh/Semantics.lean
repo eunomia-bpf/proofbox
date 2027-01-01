@@ -418,11 +418,17 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
           | some (c', t) => go ws c' (acc ++ t)
           | none => none
     go items cwd []
-  | .ifElse _ t e =>
-    match evalShCwd env cwd t, evalShCwd env cwd e with
-    | some (ct, tt), some (ce, te) =>
-      if ct == ce then some (ct, tt ++ te) else none
-    | _, _ => none
+  | .ifElse c t e =>
+    -- The condition runs first: its effects and directory change apply to
+    -- both branches. Its events are part of the trace, so a condition that
+    -- reads or writes cannot hide behind the branches.
+    match evalShCwd env cwd c with
+    | none => none
+    | some (cc, tc) =>
+      match evalShCwd env cc t, evalShCwd env cc e with
+      | some (ct, tt), some (ce, te) =>
+        if ct == ce then some (ct, tc ++ tt ++ te) else none
+      | _, _ => none
 
 /-- Concrete word evaluation over a string environment, resolving redirects. -/
 def evalSh (env : List (String × String)) (cwd : NormPath) (ast : ShAst) :
