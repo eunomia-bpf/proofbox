@@ -39,6 +39,7 @@ inductive ShAst : Type where
   | or : ShAst → ShAst → ShAst
   | forIn : String → List Word → ShAst → ShAst
   | ifElse : ShAst → ShAst → ShAst → ShAst
+  | whileDo : ShAst → ShAst → ShAst
   | opaque : String → ShAst
   deriving Repr, Inhabited
 

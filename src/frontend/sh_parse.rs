@@ -70,6 +70,10 @@ pub enum Sh {
         then_branch: Box<Sh>,
         else_branch: Box<Sh>,
     },
+    WhileDo {
+        cond: Box<Sh>,
+        body: Box<Sh>,
+    },
     Opaque {
         reason: String,
     },
@@ -208,6 +212,29 @@ impl Parser {
                 then_branch,
                 else_branch,
             });
+        }
+        // `while`/`until` are both a condition followed by a body.
+        // `until` runs the body while the condition fails, so it is the
+        // same node with the condition negated: `!` changes only the
+        // exit status, never the effects the checker reports.
+        if self.keyword("until") {
+            let cond = Box::new(self.sequence(&["do"])?);
+            ensure!(self.keyword("do"), "expected do");
+            self.take(";");
+            let body = Box::new(self.sequence(&["done"])?);
+            ensure!(self.keyword("done"), "expected done");
+            return Ok(Sh::WhileDo {
+                cond: Box::new(Sh::Neg { child: cond }),
+                body,
+            });
+        }
+        if self.keyword("while") {
+            let cond = Box::new(self.sequence(&["do"])?);
+            ensure!(self.keyword("do"), "expected do");
+            self.take(";");
+            let body = Box::new(self.sequence(&["done"])?);
+            ensure!(self.keyword("done"), "expected done");
+            return Ok(Sh::WhileDo { cond, body });
         }
 
         let mut env_assigns = Vec::new();

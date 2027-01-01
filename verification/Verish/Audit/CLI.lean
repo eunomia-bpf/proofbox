@@ -212,6 +212,10 @@ partial def parseShAst (j : Json) : Option Sh.ShAst :=
       J.field? j "else_branch" >>= parseShAst with
     | some c, some t, some e => some (.ifElse c t e)
     | _, _, _ => none
+  | some "while_do" =>
+    match J.field? j "cond" >>= parseShAst, J.field? j "body" >>= parseShAst with
+    | some c, some b => some (.whileDo c b)
+    | _, _ => none
   | some "opaque" => some (.opaque "opaque")
   | _ => none
 where

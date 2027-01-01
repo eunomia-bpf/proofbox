@@ -136,6 +136,16 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
         | none => simp [hc, hl, hr] at he
         | some b =>
           rw [ihc h hc]; simp only; rw [iht h hl, ihf h hr]; simpa [hc, hl, hr] using he
+  | whileDo c body ihc ihb =>
+    intro e e' cwd res h he
+    simp only [evalShCwd] at he ⊢
+    cases hc : evalShCwd e cwd c with
+    | none => simp [hc] at he
+    | some k =>
+      cases hb : evalShCwd e k.1 body with
+      | none => simp [hc, hb] at he
+      | some b =>
+        rw [ihc h hc]; simp only; rw [ihb h hb]; simpa [hc, hb] using he
   | forIn v items body ih =>
     intro e e' cwd res h he
     simp only [evalShCwd] at he ⊢

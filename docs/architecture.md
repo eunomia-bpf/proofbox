@@ -26,8 +26,10 @@ then sequences separated by semicolons or newlines. A leading whole-word
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. It represents single
 and double quotes, simple escapes, named variables, concatenation, literal
-assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
-`if …; then …; else …; fi`. Variables remain symbolic. There is no runtime
+assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done`,
+`if …; then …; else …; fi` and `while …; do …; done` /
+`until …; do …; done` (the latter lowers to a negated condition).
+Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
