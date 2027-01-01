@@ -77,6 +77,10 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 
 #guard [("find", [".", "-name", "-exec"]), ("find", [".", "-type", "f", "-print"]),
     ("find", [".", "-name", "*.log", "-delete"]), ("find", ["--", "-exec"]),
+    ("find", ["src", "-maxdepth", "2", "-type", "f", "-name", "*.rs"]),
+    ("find", [".", "-iname", "*.txt", "-size", "+1k", "-mtime", "-7", "-print"]),
+    ("find", [".", "-ls"]), ("find", [".", "-prune"]),
+    ("find", [".", "-name", "x", "-delete"]),
     ("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
@@ -99,6 +103,16 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     "{w p", "$!p"].all (!sedScriptOk ·)
 #guard !toolOptionsOk "sed" ["-e", "p", "-e", "w out", "data"]
 #guard !toolOptionsOk "sed" ["-n"]
+-- The frontend scan and the checker's predicate scan agree on what a
+-- predicate consumes, so a bare `-exec` reached as a value is a pattern,
+-- while a bare `-exec` or `-fprintf` action is refused. Unknown flags
+-- and extra roots are the frontend's refusals: the checker reads them
+-- as roots, which over-approximates the read.
+#guard [("find", [".", "-exec", "rm", "{}"]), ("find", [".", "-execdir", "rm", "{}"]),
+    ("find", [".", "-ok", "rm", "{}"]), ("find", [".", "-fprintf", "out", "%p"]),
+    ("find", [".", "-fls", "out"]), ("find", [".", "-fprint0", "out"]),
+    ("find", [".", "-name"]), ("find", [".", "-type"])].all
+  fun (cmd, args) => !toolOptionsOk cmd args
 
 -- `git grep` reads the working tree unless it searches the index.
 #guard [(["-n", "a"], ["."]), (["a", "secret"], ["."]), (["-e", "--cached"], ["."]),

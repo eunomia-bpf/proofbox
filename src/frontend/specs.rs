@@ -1,4 +1,5 @@
 mod awk;
+mod find;
 mod git;
 mod lines;
 
@@ -43,11 +44,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             ensure!(awk::report(&args), "unsupported awk program or flags");
         }
         "find" => {
-            ensure!(
-                matches!(args.as_slice(), [dir] | [dir, "-print"] | [dir, "-name", _] |
-                [dir, "-type", "f" | "d"] if !dir.starts_with('-')),
-                "unsupported find action"
-            );
+            ensure!(find::report(&args), "unsupported find action");
         }
         "git" => {
             ensure!(git::query(&args), "unsupported git subcommand or flags");
