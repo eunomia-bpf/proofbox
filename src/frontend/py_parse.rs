@@ -31,6 +31,7 @@ pub enum Value {
     LitStr { v: String },
     LitOther,
     Var { name: String },
+    JoinPath { parts: Vec<Value> },
     Binop { left: Box<Value>, right: Box<Value> },
     Open { path: Box<Value>, mode: String },
     PathRead { path: Box<Value> },
@@ -272,6 +273,10 @@ fn value(expr: &Expr) -> Result<Value> {
             left: boxed(&b.left)?,
             right: boxed(&b.right)?,
         }),
+        // `Path('d') / 'f'` joins path components. The checker folds the
+        // parts only when every one is determined, and rejects a part
+        // that is absolute or undetermined, so chained joins stay sound.
+        Expr::BinOp(b) if b.op == ast::Operator::Div => join_parts(&b.left, &b.right),
         // Check the numerator before lowering erases the method name.
         Expr::BinOp(b)
             if b.op == ast::Operator::FloorDiv
@@ -412,6 +417,36 @@ fn read_open(expr: &Expr, modes: &[&str]) -> Result<Value> {
     Ok(input)
 }
 
+// Lower a path join. A leading `Path(...)` receiver or an `os.path.join`
+// call is flattened, so `Path('d') / 'f'` and `os.path.join('d', 'f')`
+// share the checker's `joinPath` folding. Only a `Path(...)` base is
+// accepted, so a plain string division (`x / 2`) never becomes a join.
+fn join_parts(left: &Expr, right: &Expr) -> Result<Value> {
+    // Walk the left spine, collecting components right-to-left, then
+    // reverse once so the `Path(...)` base comes first.
+    let mut parts = Vec::new();
+    let mut cur = left;
+    loop {
+        match cur {
+            Expr::Call(call) if name(&call.func)? == "Path" && call.keywords.is_empty() => {
+                let [single] = call.args.as_slice() else {
+                    bail!("unsupported path join")
+                };
+                parts.push(value(single)?);
+                break;
+            }
+            Expr::BinOp(b) if b.op == ast::Operator::Div => {
+                parts.push(value(&b.right)?);
+                cur = &b.left;
+            }
+            _ => bail!("unsupported path join"),
+        }
+    }
+    parts.reverse();
+    parts.push(value(right)?);
+    Ok(Value::JoinPath { parts })
+}
+
 fn boxed(expr: &Expr) -> Result<Box<Value>> {
     Ok(Box::new(value(expr)?))
 }
@@ -540,6 +575,21 @@ fn method(attr: &ast::ExprAttribute, args: &[Expr], keywords: &[ast::Keyword]) -
             _ => bail!("unsupported split arguments"),
         }
         return Ok(Value::CallPure { args: inputs });
+    }
+    // `os.path.join(...)` joins path components. The checker folds the
+    // parts only when every one is determined, and rejects a part that
+    // is absolute or undetermined, so an escape through a later absolute
+    // part stays opaque instead of discarding the prefix.
+    if method == "join"
+        && keywords.is_empty()
+        && !args.is_empty()
+        && let Expr::Attribute(module) = attr.value.as_ref()
+        && module.attr.as_str() == "path"
+        && name(&module.value)? == "os"
+    {
+        return Ok(Value::JoinPath {
+            parts: args.iter().map(value).collect::<Result<Vec<_>>>()?,
+        });
     }
     if let Expr::Call(call) = attr.value.as_ref() {
         ensure!(call.keywords.is_empty(), "unsupported method receiver");
