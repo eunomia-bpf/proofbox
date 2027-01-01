@@ -495,11 +495,12 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
         if c == "cd" then
-          match as with
-          | [d] =>
+          -- A redirection would name a file the trace does not record.
+          match as, rs with
+          | [d], [] =>
             if d.isEmpty then none
             else some (joinPath cwd d, [])
-          | _ => none
+          | _, _ => none
         else
           match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
           | some pe =>
