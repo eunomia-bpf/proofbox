@@ -360,13 +360,18 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
       if script.startsWith "-" then []
       else [.read (joinPath cwd script)]
     | _ => []
-  | "diff" | "cmp" =>
-    let fs := filesOf args
+  | "diff" =>
+    let fs := operandsSkipping ["-U", "-W", "-x"] args
     match fs with
     | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
     | fs => fs.map (fun a => .read (joinPath cwd a))
   | "comm" =>
-    let fs := filesOf args
+    let fs := operandsSkipping [] args
+    match fs with
+    | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
+    | fs => fs.map (fun a => .read (joinPath cwd a))
+  | "cmp" =>
+    let fs := operandsSkipping ["-n", "-i"] args
     match fs with
     | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
     | fs => fs.map (fun a => .read (joinPath cwd a))
@@ -502,6 +507,43 @@ def sedScripts (args : List String) : List String :=
   if args.contains "-e" then values args else (args.filter (!·.startsWith "-")).take 1
 
 
+/-- Every character of `s` is an ASCII digit, and `s` is nonempty. -/
+def isDigitStr (s : String) : Bool :=
+  !s.isEmpty && s.toList.all Char.isDigit
+
+/-- Every operand after the first `--` is a plain name, so the operand
+scan never skips one. -/
+def compareAfterDashDash : List String → Bool
+  | [] => true
+  | "--" :: rest => rest.all fun a => !a.startsWith "-"
+  | _ :: rest => compareAfterDashDash rest
+
+/-- Separate numeric values (`-n 5`, `-i 3`) are decimal. -/
+def compareValuesOk : List String → Bool
+  | [] => true
+  | [_] => true
+  | a :: v :: rest => if a == "-n" || a == "-i" then isDigitStr v && compareValuesOk rest
+      else compareValuesOk (v :: rest)
+
+/-- `diff`, `cmp` and `comm` compare exactly two named operands, and no
+option of them names a file. `diff -U`/`-W`/`-x` and `cmp -n`/`-i` take a
+numeric value; `-` as an operand is stdin for `cmp`, which the read model
+does not describe. Long options are refused. -/
+def compareOk (cmd : String) (args : List String) : Bool :=
+  let bad := args.any (fun a => a.startsWith "--" && a.length > 2) ||
+    args.contains "-" || !compareAfterDashDash args
+  match cmd with
+  | "diff" =>
+    !bad && optionsOk "bcBiwqrsyuzt" "UWx" "UW" false args &&
+      (operandsSkipping ["-U", "-W", "-x"] args).length == 2
+  | "cmp" =>
+    !bad && optionsOk "lsv" "ni" "ni" false args &&
+      (operandsSkipping ["-n", "-i"] args).length == 2 && compareValuesOk args
+  | "comm" =>
+    !bad && optionsOk "123z" "" "" false args &&
+      (operandsSkipping [] args).length == 2
+  | _ => false
+
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
 Recursive `grep`, and `rg`, search the working directory without an operand. -/
@@ -535,6 +577,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       optionsOk "pv" "m" "m" false args && !dirs.isEmpty &&
         dirs.all fun d => !(d.splitOn "/").contains ".."
   | "test" | "[" => testExprOk cmd args
+  | "diff" | "cmp" | "comm" => compareOk cmd args
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and

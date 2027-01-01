@@ -1,6 +1,75 @@
 use super::{Fixture, Result, fs, json, report};
 
 #[test]
+fn compare_tools_preserve_two_operands_and_refuse_file_naming_options() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "diff -u a.txt b.txt",
+            "diff",
+            json!([{"lit": "-u"}, {"lit": "a.txt"}, {"lit": "b.txt"}]),
+        ),
+        (
+            "diff -U 3 a.txt b.txt",
+            "diff",
+            json!([{"lit": "-U"}, {"lit": "3"}, {"lit": "a.txt"}, {"lit": "b.txt"}]),
+        ),
+        (
+            "diff -U3 -- a.txt b.txt",
+            "diff",
+            json!([{"lit": "-U3"}, {"lit": "--"}, {"lit": "a.txt"}, {"lit": "b.txt"}]),
+        ),
+        (
+            "diff a.txt -U 3 b.txt",
+            "diff",
+            json!([{"lit": "a.txt"}, {"lit": "-U"}, {"lit": "3"}, {"lit": "b.txt"}]),
+        ),
+        (
+            "cmp -n 5 a.bin b.bin",
+            "cmp",
+            json!([{"lit": "-n"}, {"lit": "5"}, {"lit": "a.bin"}, {"lit": "b.bin"}]),
+        ),
+        (
+            "cmp -n5 a.bin b.bin",
+            "cmp",
+            json!([{"lit": "-n5"}, {"lit": "a.bin"}, {"lit": "b.bin"}]),
+        ),
+        (
+            "comm -12 a.txt b.txt",
+            "comm",
+            json!([{"lit": "-12"}, {"lit": "a.txt"}, {"lit": "b.txt"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    for code in [
+        "diff a.txt",
+        "diff a.txt b.txt c.txt",
+        "diff -U a.txt b.txt",
+        "diff -U x a.txt b.txt",
+        "diff -U3",
+        "diff --from-file a.txt b.txt",
+        "diff --label a a.txt b.txt",
+        "diff --stat a.txt b.txt",
+        "diff -- -a b.txt",
+        "cmp -n x a.bin b.bin",
+        "cmp -n 5 a.bin",
+        "cmp - a.bin",
+        "cmp a.bin b.bin c.bin",
+        "comm -1 a.txt",
+        "comm --nocheck-order a.txt b.txt",
+        "comm -4 a.txt b.txt",
+        "diff $a b.txt",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn negation_preserves_the_pipeline_and_refuses_bare_and_argument_forms() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast("sh", "! grep -q needle data")?;

@@ -181,6 +181,29 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["rev-parse", "--show-prefix"], [OsEvent.read ["w", ".git"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
 
+-- `diff`, `cmp` and `comm` read exactly the two operands; an option
+-- value is never an operand, and no option names a file.
+#guard [(("diff", ["-u", "a", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (("diff", ["-U", "3", "a", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (("diff", ["-U3", "a", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (("cmp", ["-n", "5", "a", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
+    (("comm", ["-12", "a", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
+  fun ((cmd, args), evs) => reprStr (cmdEventsList ["w"] cmd args) == reprStr evs
+#guard [("diff", ["-u", "a", "b"]), ("diff", ["-U", "3", "a", "b"]),
+    ("diff", ["-U3", "a", "b"]), ("diff", ["--", "a", "b"]),
+    ("diff", ["-r", "a", "b"]), ("cmp", ["-n", "5", "a", "b"]),
+    ("cmp", ["-n5", "a", "b"]), ("cmp", ["-l", "a", "b"]),
+    ("comm", ["-12", "a", "b"]), ("comm", ["--", "a", "b"]),
+    ("diff", ["a", "-U", "3", "b"])].all fun (cmd, args) => toolOptionsOk cmd args
+#guard [("diff", ["a"]), ("diff", ["a", "b", "c"]), ("diff", ["-U", "a", "b"]),
+    ("diff", ["-U", "3", "a"]), ("diff", ["-x", "a", "b"]),
+    ("diff", ["--from-file", "a", "b"]), ("diff", ["--label", "x", "a", "b"]),
+    ("diff", ["--stat", "a", "b"]), ("diff", ["--", "-a", "b"]),
+    ("cmp", ["-n", "x", "a", "b"]), ("cmp", ["-n", "5", "a"]),
+    ("cmp", ["-", "a"]), ("cmp", ["-s", "a", "b", "c"]),
+    ("comm", ["-1", "a"]), ("comm", ["--nocheck-order", "a", "b"]),
+    ("comm", ["-4", "a", "b"])].all fun (cmd, args) => !toolOptionsOk cmd args
+
 -- `test` / `[` file primaries report reads of their operands, in order;
 -- string, integer and `-t` primaries report none.  Negation, parentheses
 -- and `-a` / `-o` joins pass through.

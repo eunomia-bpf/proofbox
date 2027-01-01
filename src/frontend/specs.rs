@@ -1,4 +1,5 @@
 mod awk;
+mod compare;
 mod find;
 mod git;
 mod lines;
@@ -35,7 +36,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
-        "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
+        "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" | "diff" | "cmp" | "comm" => (),
         _ => bail!("unsupported command"),
     }
     let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
@@ -71,6 +72,12 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "test" | "[" => {
             ensure!(test::report(cmd, &args), "unsupported test expression");
+        }
+        "diff" | "cmp" | "comm" => {
+            ensure!(
+                compare::report(cmd, &args),
+                "unsupported diff, cmp or comm form"
+            );
         }
         _ => bail!("unsupported command"),
     }

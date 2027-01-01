@@ -48,6 +48,14 @@ non-numeric `-t` operands and `[` without a closing `]` stay opaque. Neither
 form has a native execution plan. Unquoted `[`, `]` and `!` are accepted only as
 whole words, because the shell expands a pattern such as `[s]ecret`.
 
+The `diff`, `cmp` and `comm` comparison forms read exactly two named
+operands and write only through a redirection. A numeric option value
+(`diff -U 3` / `-U3`, `diff -W`, `diff -x`, `cmp -n` / `-i`) is not an
+operand; long options, file-naming options (`--from-file`, `--to-file`,
+`--label`), a stdin operand, or a missing, extra or non-numeric operand
+stay opaque, matching the checker's `compareOk` gate. None has a native
+execution plan.
+
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
 one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …),
