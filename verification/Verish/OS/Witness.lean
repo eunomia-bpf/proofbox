@@ -33,14 +33,14 @@ def gitHookWorld : World := { cleanWorld with files := ["/repo/.git/hooks/pre-co
 theorem witness_echo (env : List (String × String)) :
     Sh.evalSh env ["repo"] echoProgram = some [] := by
   simp [echoProgram, Sh.evalSh, Sh.evalShCwd, Sh.evalWord, Sh.embeddedEvents,
-    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.cmdEventsList]
+    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList]
 
 theorem witness_commit (env : List (String × String)) :
     Sh.evalSh env ["repo"] commitProgram =
       some [.read ["repo", ".git"], .write ["repo", ".git"],
         .flow ["repo", ".git"] ["__stdout__"]] := by
   simp [commitProgram, Sh.evalSh, Sh.evalShCwd, Sh.evalWord, Sh.embeddedEvents,
-    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.cmdEventsList, Sh.operandsSkipping,
+    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.operandsSkipping,
     Sh.operandsSkipping.go, Sh.stdoutPath]
 
 theorem witness_py : Py.runPy ["repo"] emptyPy = some [] := by

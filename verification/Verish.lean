@@ -11,6 +11,7 @@ import Verish.Sh.ToolSpec
 import Verish.Sh.Analyzer
 import Verish.Sh.Pipeline
 import Verish.Sh.EmbeddedRedirect
+import Verish.Sh.ToolOptions
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
@@ -47,6 +48,9 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.redirectedPython_summary
   , `Verish.Sh.redirectedPython_rejected
   , `Verish.Sh.redirectedPython_open_rejected
+  , `Verish.Sh.cmdEvents_options
+  , `Verish.Sh.evalSh_options
+  , `Verish.Sh.analyzeSh_options_rejected
   , `Verish.Py.analyzePy_sound
   , `Verish.Py.analyzePy_safe
   , `Verish.Py.analyzePy_stuck_rejected

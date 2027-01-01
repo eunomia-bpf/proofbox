@@ -201,6 +201,59 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     files.map (fun a => .read (joinPath cwd a))
   | _ => []
 
+/-- A cluster of short options.  A letter in `joined` takes the nonempty rest
+of the cluster as its value. -/
+def clusterOk (plain joined : String) : List Char → Bool
+  | [] => true
+  | c :: cs => (plain.contains c && clusterOk plain joined cs) ||
+      (joined.contains c && !cs.isEmpty)
+
+/-- A separate option value.  One that looks like an option is refused, because
+the operand functions above could read it as one.  `-5` and `-` are plain values,
+except as the output file of `sort -o`. -/
+def valueOk (flag : Char) (v : String) : Bool :=
+  match v.toList with
+  | '-' :: rest => flag != 'o' && (match rest with | [] => true | d :: _ => d.isDigit)
+  | _ => true
+
+/-- Accept only options whose file effects the specification describes: letters
+without a value (`plain`), with a separate value (`apart`) or with an attached
+one (`joined`).  Long options are refused, and so is a file named like an option
+after `--`.  `dash` permits `-` as an operand. -/
+def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a == "--" then rest.all fun b => !b.startsWith "-" || (dash && b == "-") else
+    match a.toList with
+    | ['-'] => dash && optionsOk plain apart joined dash rest
+    | ['-', c] =>
+      if apart.contains c then
+        match rest with
+        | [] => false
+        | v :: t => valueOk c v && optionsOk plain apart joined dash t
+      else plain.contains c && optionsOk plain apart joined dash rest
+    | '-' :: cs => clusterOk plain joined cs && optionsOk plain apart joined dash rest
+    | _ => optionsOk plain apart joined dash rest
+
+/-- Options of the tools whose arguments the shell frontend passes on unchecked.
+`grep` and `uniq` give operands a meaning by position, so `-` is refused there.
+Recursive `grep`, and `rg`, search the working directory without an operand. -/
+def toolOptionsOk (cmd : String) (args : List String) : Bool :=
+  match cmd with
+  | "cat" => optionsOk "AbeEnstTuv" "" "" true args
+  | "wc" => optionsOk "clmwL" "" "" true args
+  | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
+  | "cut" => optionsOk "nsz" "bcdf" "bcdf" true args
+  | "ls" => optionsOk "aAbBcCdDfFgGhHiklLmnNopqQrRsStuUvxXZ1" "" "" true args
+  | "sort" => optionsOk "bcCdfghiMmnRrsuVz" "kotS" "ktS" true args
+  | "uniq" => optionsOk "cdDiuz" "fsw" "fsw" false args
+  | "grep" =>
+    let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
+    optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
+      "eABCm" "ABCm" false args
+  | "rg" => !(grepFiles args).isEmpty && optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
+  | _ => true
+
 /-- Does `cmd args` have an audited specification?  Unknown commands and
 unsupported `python3` argument shapes are rejected (fail-closed). -/
 def cmdSpecOk (cmd : String) (args : List String) : Bool :=
@@ -222,7 +275,7 @@ audited tool specification is `none` (fail-closed: the whole program becomes
 opaque instead of silently assuming no effects). -/
 def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) :
     Option (List OsEvent) :=
-  if cmdSpecOk cmd args then some (cmdEventsList cwd cmd args) else none
+  if cmdSpecOk cmd args && toolOptionsOk cmd args then some (cmdEventsList cwd cmd args) else none
 
 /-- stdout pseudo-path for content emitted by a command. -/
 def stdoutPath : NormPath := ["__stdout__"]
