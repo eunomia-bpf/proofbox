@@ -288,10 +288,7 @@ def check_find(cli, checker, root):
 
 def check_directories(cli, checker, root):
     """A command after `cd` is judged only if its directory is certain."""
-    root.mkdir()
-    policy = root / "policy.yaml"
-    policy.write_text("read_allow: [pub]\nwrite_allow: []\n")
-    cases = {
+    check_sources(cli, checker, root, "read_allow: [pub]\nwrite_allow: []\n", {
         "PROVED": ["cd pub && cat secret", "echo x; cd pub && cat secret | wc -l",
                    "cd pub && cd sub && cat ../secret"],
         "VIOLATION": ["cat secret", "cd pub && cat ../secret"],
@@ -299,7 +296,25 @@ def check_directories(cli, checker, root):
                    "echo x | cd pub; cat secret", "cd - && cat secret", "cd -P && cat secret",
                    "if cd pub; then echo a; else cat secret; fi",
                    "CDPATH=/ cd pub && cat secret"],
-    }
+    })
+    print("Commands after an uncertain cd are opaque")
+
+
+def check_copies(cli, checker, root):
+    """`cp`, `mv` and `mkdir` report every path they change, or are opaque."""
+    check_sources(cli, checker, root, "read_allow: [in]\nwrite_allow: [out]\n", {
+        "PROVED": ["cp in/a out/x", "cp -t out in/a", "mkdir -p out/p/q"],
+        "VIOLATION": ["mv in/a out/x", "mv -t out in/a", "cp -t other in/a", "rm in/a"],
+        "OPAQUE": ["cp -tother in/a out/x", "mv -b in/a out/x", "cp -S.bak in/a out/x",
+                   "cp -l in/a out/l && echo NEW > out/l", "mkdir -p new/../out/z"],
+    })
+    print("Copies and moves report every changed path")
+
+
+def check_sources(cli, checker, root, rules, cases):
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text(rules)
     for verdict, sources in cases.items():
         for source in sources:
             result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
@@ -308,7 +323,6 @@ def check_directories(cli, checker, root):
             observed = json.loads(result.stdout)["verdict"]
             if observed != verdict:
                 raise ValueError(f"unexpected verdict {observed} for {source!r}")
-    print("Commands after an uncertain cd are opaque")
 
 
 def run_example(cli, checker, root, case, policy, expected, payload):
@@ -425,5 +439,6 @@ if __name__ == "__main__":
     check_variables(cli, checker, evidence / "variables")
     check_find(cli, checker, evidence / "find")
     check_directories(cli, checker, evidence / "directories")
+    check_copies(cli, checker, evidence / "copies")
     if args.check_execution:
         check_execution(cli, checker, evidence)

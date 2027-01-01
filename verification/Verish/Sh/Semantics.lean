@@ -176,17 +176,14 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     (roots ++ findNewerFiles args).map (fun r => .read (joinPath cwd r)) ++
       (if args.contains "-delete" then roots.map (fun r => .delete (joinPath cwd r)) else [])
   | "cp" | "mv" =>
-    match targetDir args with
-    | some dst =>
-      match operandsSkipping ["-t"] args with
-      | [src] => [.read (joinPath cwd src), .write (joinPath cwd dst),
-                  .flow (joinPath cwd src) (joinPath cwd dst)]
-      | _ => []
-    | none =>
-      match files with
-      | [s, d] => [.read (joinPath cwd s), .write (joinPath cwd d),
-                   .flow (joinPath cwd s) (joinPath cwd d)]
-      | _ => []
+    let operands := match targetDir args with
+      | some dst => operandsSkipping ["-t"] args ++ [dst]
+      | none => files
+    match operands with
+    | [s, d] =>
+      [.read (joinPath cwd s), .write (joinPath cwd d), .flow (joinPath cwd s) (joinPath cwd d)] ++
+        (if cmd == "mv" then [.delete (joinPath cwd s)] else [])
+    | _ => []
   | "rm" => files.map (fun a => .delete (joinPath cwd a))
   | "mkdir" =>
     (operandsSkipping ["-m"] args).map (fun a => .write (joinPath cwd a))
@@ -395,11 +392,16 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       (sedScripts args).all sedScriptOk
   | "curl" => fetchOptionsOk args
   | "wget" => false
-  | "cp" => optionsOk "adfHhLlnPprsvx" "tS" "tS" false args && copyOperandsOk args
-  | "mv" => optionsOk "bfhHinv" "t" "t" false args && copyOperandsOk args
+  -- Backups (`-b`, `-S`) write a second file. After `cp -l` or `cp -s`, a write
+  -- to the new name changes the source. `targetDir` needs `-t` and its value apart.
+  | "cp" => optionsOk "adfHhLnPprvx" "t" "" false args && copyOperandsOk args
+  | "mv" => optionsOk "fhHinv" "t" "" false args && copyOperandsOk args
   | "rm" => optionsOk "dfirRv" "" "" false args && !(filesOf args).isEmpty
-  | "mkdir" => optionsOk "pv" "m" "m" false args &&
-      !(operandsSkipping ["-m"] args).isEmpty
+  -- `mkdir -p new/../d` also creates `new`.
+  | "mkdir" =>
+      let dirs := operandsSkipping ["-m"] args
+      optionsOk "pv" "m" "m" false args && !dirs.isEmpty &&
+        dirs.all fun d => !(d.splitOn "/").contains ".."
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and
