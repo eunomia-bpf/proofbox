@@ -83,12 +83,16 @@ impl LiveEnvSnapshot {
         let mut dirs = Vec::new();
         let mut entries = Vec::new();
         for item in env::split_paths(&path) {
-            // Preserve search order, including empty components denoting cwd.
-            let dir = if item.as_os_str().is_empty() {
-                cwd.to_owned()
-            } else {
-                cwd.join(item)
-            };
+            // toolOk appends a literal slash to each directory. Trim only
+            // trailing separators, keeping symlink and .. traversal intact.
+            // Joining an empty component selects cwd. Spell the root as /.
+            // so the checked prefix also matches the path used at launch.
+            let dir = cwd.join(item);
+            let dir = dir
+                .to_str()
+                .context("non-UTF-8 PATH entry")?
+                .trim_end_matches('/');
+            let dir = PathBuf::from(if dir.is_empty() { "/." } else { dir });
             let meta = dir.metadata().ok().filter(fs::Metadata::is_dir);
             // Keep unavailable entries in order and uncertified. Never turn
             // a missing or inaccessible directory into a trusted search path.

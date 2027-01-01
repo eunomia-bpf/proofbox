@@ -29,15 +29,17 @@ import hashlib
 s = request["env_snapshot"]
 assert os.environ["TEST_INHERITED"] == "present"
 assert "TEST_INHERITED" not in json.dumps(s)
-assert [e["dir"] for e in s["path"]["entries"]] == os.environ["PATH"].split(":")
+entries = [e["dir"] for e in s["path"]["entries"]]
+bin_dir = os.path.join(os.environ["VIRTUAL_ENV"], "bin")
+assert entries == [bin_dir, os.getcwd(), bin_dir, "/."]
 tool, = s["tools"]
 assert tool["name"] == "echo"
-assert tool["path"] == os.path.join(os.environ["VIRTUAL_ENV"], "bin", "echo")
+assert tool["path"] == entries[0] + "/echo"
 assert tool["sha"] == hashlib.sha256(open(tool["path"], "rb").read()).hexdigest()
 assert tool["in_certified_dir"] and s["home_ok"]
 "#,
     )?;
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
+    let path = format!("{}/::venv/bin///:/", bin.display());
     let out = f
         .cli()
         .env("PATH", &path)
