@@ -23,6 +23,88 @@ fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "test -f data",
+            "test",
+            json!([{"lit": "-f"}, {"lit": "data"}]),
+        ),
+        (
+            "[ -s out/meta.json ]",
+            "[",
+            json!([{"lit": "-s"}, {"lit": "out/meta.json"}, {"lit": "]"}]),
+        ),
+        (
+            "test a -nt b",
+            "test",
+            json!([{"lit": "a"}, {"lit": "-nt"}, {"lit": "b"}]),
+        ),
+        (
+            "test -f a -a -d b -o 1 -eq 1",
+            "test",
+            json!([
+                {"lit": "-f"},
+                {"lit": "a"},
+                {"lit": "-a"},
+                {"lit": "-d"},
+                {"lit": "b"},
+                {"lit": "-o"},
+                {"lit": "1"},
+                {"lit": "-eq"},
+                {"lit": "1"}
+            ]),
+        ),
+        (
+            "test ! -e a -a -t 1",
+            "test",
+            json!([
+                {"lit": "!"},
+                {"lit": "-e"},
+                {"lit": "a"},
+                {"lit": "-a"},
+                {"lit": "-t"},
+                {"lit": "1"}
+            ]),
+        ),
+        (
+            "test -n x -a a = b",
+            "test",
+            json!([
+                {"lit": "-n"},
+                {"lit": "x"},
+                {"lit": "-a"},
+                {"lit": "a"},
+                {"lit": "="},
+                {"lit": "b"}
+            ]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    for code in [
+        "test",
+        "test -f",
+        "test -Q a",
+        "test 1 -eq x",
+        "test -t fd",
+        "test -f a -f b",
+        "test -f a -a",
+        "[ -f a",
+        "[ -f a x",
+        "[ -f a ] extra",
+        "test $file -f",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [
