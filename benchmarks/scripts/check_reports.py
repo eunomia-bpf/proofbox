@@ -286,6 +286,31 @@ def check_find(cli, checker, root):
     print("Find predicates are checked")
 
 
+def check_directories(cli, checker, root):
+    """A command after `cd` is judged only if its directory is certain."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [pub]\nwrite_allow: []\n")
+    cases = {
+        "PROVED": ["cd pub && cat secret", "echo x; cd pub && cat secret | wc -l",
+                   "cd pub && cd sub && cat ../secret"],
+        "VIOLATION": ["cat secret", "cd pub && cat ../secret"],
+        "OPAQUE": ["cd pub; cat secret", "cd pub || cat secret", "cd pub | cat secret",
+                   "echo x | cd pub; cat secret", "cd - && cat secret", "cd -P && cat secret",
+                   "if cd pub; then echo a; else cat secret; fi",
+                   "CDPATH=/ cd pub && cat secret"],
+    }
+    for verdict, sources in cases.items():
+        for source in sources:
+            result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                     "-c", source], cwd=root, text=True, capture_output=True,
+                                    timeout=15)
+            observed = json.loads(result.stdout)["verdict"]
+            if observed != verdict:
+                raise ValueError(f"unexpected verdict {observed} for {source!r}")
+    print("Commands after an uncertain cd are opaque")
+
+
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
     for path in case.reads:
@@ -399,5 +424,6 @@ if __name__ == "__main__":
     check_if_conditions(cli, checker, evidence / "if-conditions")
     check_variables(cli, checker, evidence / "variables")
     check_find(cli, checker, evidence / "find")
+    check_directories(cli, checker, evidence / "directories")
     if args.check_execution:
         check_execution(cli, checker, evidence)

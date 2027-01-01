@@ -43,6 +43,10 @@ the inert actions `-print`, `-ls` and `-prune`, and `-delete`; actions
 that run commands (`-exec`, `-ok`, …) or name files (`-fprintf`, `-fls`,
 …) stay opaque, matching the checker's predicate scan. Git and awk
 accept the queries described below.
+`cd` takes one literal directory. The checker accepts commands after it only
+when they are joined with `&&`, since a failed `cd` leaves the directory
+unchanged. `cd` in a pipeline, loop or `if` is opaque. An inherited `CDPATH`
+is assumed unset, and paths are resolved without following symlinks.
 These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.

@@ -169,9 +169,14 @@ theorem checked_shell_sound (P : Policy) {E : EffectSummary} (hcap : Captures s 
     (∃ full, evalOS w (.sh ast) = some full ∧ Sh.summaryOf full = E) ∧
     ∀ τ, RunPrefix w (.sh ast) τ → TraceSafe τ P := by
   obtain ⟨full, hfull, rfl⟩ := Option.map_eq_some_iff.mp he
+  have hcd : Sh.cdOk ast = true := by
+    cases h : Sh.cdOk ast with
+    | true => rfl
+    | false => simp [Sh.evalSh_cd_refused h] at hfull
+  rw [Sh.evalSh_of_cdOk hcd] at hfull
   obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hfull
   have hw : Sh.evalSh w.envp w.cwd ast = some r.2 := by
-    rw [Sh.evalSh, Sh.evalShCwd_extends ast (Sh.extends_nil _) hr]; rfl
+    rw [Sh.evalSh_of_cdOk hcd, Sh.evalShCwd_extends ast (Sh.extends_nil _) hr]; rfl
   refine ⟨⟨r.2, ?_, rfl⟩, fun τ hrun => ?_⟩
   · simp [evalOS, bodyEvents, hw, hookEvents_nil w _ _ (payloads_nil s w hcap henv)]
   · apply native_execution_sound s w P ast τ hcap henv hrun

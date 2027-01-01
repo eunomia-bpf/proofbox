@@ -106,7 +106,8 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
     mapM_evalRedir_lit_map (env ++ env) redirs
   have hargs : List.mapM (evalWord (env ++ env)) (args.map Word.lit) = some args :=
     mapM_evalWord_lit (env ++ env) args
-  unfold evalSh evalShCwd
+  rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
+  unfold evalShCwd
   simp only [List.mapM_nil]
   show Option.map (fun p => p.2)
     (match (pure ([] : List (String × String))) with
@@ -155,7 +156,8 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
       | some v => some (kv.fst, v) | none => none)
       [(name, .lit val)] = some [(name, val)] := by
     simp [evalWord]
-  unfold evalSh evalShCwd
+  rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
+  unfold evalShCwd
   show Option.map (fun p => p.2)
     (match List.mapM (fun (kv : String × Word) =>
         match evalWord env kv.snd with
@@ -198,7 +200,10 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
     {name v : String} (hv : evalWord env (.var v) = none) :
     evalSh env cwd (.simple (.lit cmd) (args.map .lit)
         (redirs.map fun r => ⟨r.1, .lit r.2⟩) [(name, .var v)] none) = none := by
-  unfold evalSh evalShCwd
+  unfold evalSh
+  split
+  case isFalse => rfl
+  unfold evalShCwd
   show Option.map (fun p => p.2)
     (match List.mapM (fun (kv : String × Word) =>
         match evalWord env kv.snd with
@@ -236,23 +241,25 @@ variable {env : List (String × String)} {cwd : NormPath}
   {t₁ t₂ t₃ : List OsEvent} {a b : NormPath}
 
 /-- A read in the first stage flows to a write in the second stage. -/
-theorem analyzeSh_pipe3_first_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem analyzeSh_pipe3_first_flow (ok : cdOk (.pipe (.pipe l m) r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hm : evalShCwd env mid m = some (mid2, t₂))
     (hr : evalShCwd env mid2 r = some (final, t₃))
     (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₂) :
     EventMem (analyzeSh env cwd (.pipe (.pipe l m) r)) (.flow a b) :=
-  analyzeSh_eventMem (evalSh_pipe3 hl hm hr)
+  analyzeSh_eventMem (evalSh_pipe3 ok hl hm hr)
     (List.mem_append_left _
       (List.mem_append_left _
         (List.mem_append_right _ (crossFlows_mem hread hwrite))))
 
 /-- A read in the second stage flows to a write in the third stage. -/
-theorem analyzeSh_pipe3_second_flow (hl : evalShCwd env cwd l = some (mid, t₁))
+theorem analyzeSh_pipe3_second_flow (ok : cdOk (.pipe (.pipe l m) r) = true)
+    (hl : evalShCwd env cwd l = some (mid, t₁))
     (hm : evalShCwd env mid m = some (mid2, t₂))
     (hr : evalShCwd env mid2 r = some (final, t₃))
     (hread : .read a ∈ t₂) (hwrite : .write b ∈ t₃) :
     EventMem (analyzeSh env cwd (.pipe (.pipe l m) r)) (.flow a b) :=
-  analyzeSh_eventMem (evalSh_pipe3 hl hm hr)
+  analyzeSh_eventMem (evalSh_pipe3 ok hl hm hr)
     (List.mem_append_right _
       (crossFlows_mem
         (List.mem_append_left _ (List.mem_append_right _ hread)) hwrite))
