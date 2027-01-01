@@ -95,10 +95,12 @@ path, even when a checker approves the request.
   an optional count and format. Use `--follow --` with one literal path
   to track a file across renames.
 
-  Diff summaries accept two revision names or a two- or three-dot range, a
-  single revision compared with the working tree, or no revision for the
-  working tree against the index, with optional path filters after `--`.
-  This includes `--name-status`, `--check` and `--dirstat=files,0`. The
+  Diffs accept a two- or three-dot range, or two revision names of which
+  the second is `HEAD` or an ancestor of it, with optional path filters
+  after `--`. With a path filter, the second name can be any revision.
+  Diffs that read the working tree, such as `git diff` and `git diff HEAD`,
+  are refused because the report does not list the files they read.
+  Summary modes include `--name-status`, `--check` and `--dirstat=files,0`. The
   staged form accepts `git diff --cached` with any summary mode and optional
   path filters. The parser checks syntax only. It does not resolve
   revisions, inspect Git configuration or authorize a host Git process.

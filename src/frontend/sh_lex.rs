@@ -61,10 +61,12 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 }
                 lit.push(escaped);
             }
-            // `~` and `^` are literal mid-word: a bare `~` would be a
-            // home-directory expansion, but `HEAD~1` and `v1^` name a
-            // revision, not a path. A leading `~` stays refused below.
-            (None, '~' | '^') if lit.is_empty() && parts.is_empty() => {
+            // `~` and `^` are literal mid-word, as in `HEAD~1` and `v1^`.
+            // Bash expands `~` at the start of a word and in an argument
+            // that looks like an assignment, such as `a=~/f`.
+            (None, '~' | '^')
+                if parts.is_empty() && (lit.is_empty() || lit.ends_with(['=', ':'])) =>
+            {
                 bail!("unsupported shell metacharacter")
             }
             (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {

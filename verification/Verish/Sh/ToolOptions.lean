@@ -167,10 +167,8 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 -- Every `git` report form the frontend admits reads only `.git` (the
 -- `--dirty` describe form above is the one working-tree exception).
 -- Summary diffs, log walks and show dumps differ only in their report.
-#guard [(["diff", "--stat"], [OsEvent.read ["w", ".git"]]),
-    (["diff", "--stat", "HEAD~1", "HEAD"], [OsEvent.read ["w", ".git"]]),
+#guard [(["diff", "--stat", "HEAD~1", "HEAD"], [OsEvent.read ["w", ".git"]]),
     (["diff", "--cached", "--stat"], [OsEvent.read ["w", ".git"]]),
-    (["diff", "HEAD", "--", "src"], [OsEvent.read ["w", ".git"]]),
     (["log", "--oneline", "-3"], [OsEvent.read ["w", ".git"]]),
     (["log", "--format=%h", "-3"], [OsEvent.read ["w", ".git"]]),
     (["log", "--stat"], [OsEvent.read ["w", ".git"]]),
