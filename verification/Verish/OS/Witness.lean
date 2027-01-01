@@ -43,7 +43,7 @@ theorem witness_commit (env : List (String × String)) :
   unfold Sh.evalSh Sh.evalShCwd
   simp [commitProgram, Sh.cdOk, Sh.evalWord, Sh.embeddedEvents, Sh.simpleEvents, Sh.cmdEvents,
     Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.operandsSkipping,
-    Sh.operandsSkipping.go, Sh.stdoutPath]
+    Sh.stdoutPath]
 
 theorem witness_py : Py.runPy ["repo"] emptyPy = some [] := by
   simp [emptyPy, Py.runPy, Py.execStmts]

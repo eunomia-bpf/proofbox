@@ -79,6 +79,14 @@ checker accepts a fixed set of short options for each, in `toolOptionsOk`.
 Long options, and options that name another file such as `grep -f`, are
 opaque. `sort -o out data` is accepted with a separate output path only.
 
+`tee` and `touch` also take only literal arguments in the frontend and
+are gated by `toolOptionsOk` in the checker. `tee` writes each file
+operand (appending under `-a`); a pipeline join supplies the flow from
+an upstream read. `touch` writes each named file under the valueless
+options `-a`, `-c`, `-f`, `-h`, `-L`, `-m`, `-n`. Options that name a
+reference file (`-r`) or take a value (`-t`, `-d`), and long options,
+stay opaque. Neither tool has a native execution plan.
+
 For `python3 -m json.tool out/shell.json > out/request.txt`, the frontend
 records a read of `out/shell.json` and leaves the write to `out/request.txt`
 on the shell command. It builds the [embedded Python tree](ir-schema.md#shell)

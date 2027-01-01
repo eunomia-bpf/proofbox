@@ -38,7 +38,8 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // The checker gates these tools' options (`toolOptionsOk`), so
         // the frontend only requires literal arguments. None has a
         // native lowering, so `run` still refuses.
-        "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" => {
+        "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" | "tee"
+        | "touch" => {
             for a in args {
                 a.literal()?;
             }

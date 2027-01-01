@@ -342,6 +342,70 @@ fn file_report_tools_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn tee_and_touch_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "tee -a out/log out/extra",
+            "tee",
+            json!([{"lit": "-a"}, {"lit": "out/log"}, {"lit": "out/extra"}]),
+        ),
+        ("tee out/log", "tee", json!([{"lit": "out/log"}])),
+        (
+            "touch -c out/log",
+            "touch",
+            json!([{"lit": "-c"}, {"lit": "out/log"}]),
+        ),
+        (
+            "touch -m data",
+            "touch",
+            json!([{"lit": "-m"}, {"lit": "data"}]),
+        ),
+        ("touch a b", "touch", json!([{"lit": "a"}, {"lit": "b"}])),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic operands stay opaque at the frontend.
+    for code in ["tee $out", "touch $file"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Options whose file effects the checker does not model pass the
+    // frontend as literal arguments and are refused by the checker's
+    // `toolOptionsOk` gate instead (pinned by the Lean #guards):
+    // `-r` names a reference file and `-t`/`-d` take values for
+    // `touch`; `--append` and `-x` are not `tee` options.
+    for code in [
+        "touch -r ref out/log",
+        "touch -t 202701010101 data",
+        "touch -d '2027-01-01' data",
+        "tee --append out/log",
+        "tee -x out/log",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn tee_and_touch_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["tee out/log", "tee -a out/log", "touch out/log"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+        assert!(!f.0.path().join("out/log").exists(), "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn file_report_tools_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;

@@ -21,14 +21,15 @@ def filesOf (args : List String) : List String :=
 
 /-- Non-flag operands, skipping values of flags that take a separate argument. -/
 def operandsSkipping (valFlags : List String) (args : List String) : List String :=
-  let rec go : List String → List String
-    | [] => []
-    | a :: rest =>
-      if valFlags.contains a then
-        match rest with | [] => [] | _ :: t => go t
-      else if a.startsWith "-" then go rest
-      else a :: go rest
-  go args
+  match args with
+  | [] => []
+  | a :: rest =>
+    if valFlags.contains a then
+      match rest with | [] => [] | _ :: t => operandsSkipping valFlags t
+    else if a.startsWith "-" then operandsSkipping valFlags rest
+    else a :: operandsSkipping valFlags rest
+
+theorem operandsSkipping_nil (valFlags : List String) : operandsSkipping valFlags [] = [] := rfl
 
 /-- `head`/`tail` operands: skip `-n`/`-c` values. -/
 def headTailFiles (args : List String) : List String :=
@@ -350,6 +351,14 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "rm" => files.map (fun a => .delete (joinPath cwd a))
   | "mkdir" =>
     (operandsSkipping ["-m"] args).map (fun a => .write (joinPath cwd a))
+  | "tee" =>
+    -- Copies stdin to each file operand. A pipeline join supplies
+    -- the flow from an upstream read; an input redirection adds
+    -- its own read through `simpleEvents`.
+    (operandsSkipping [] args).map (fun a => .write (joinPath cwd a))
+  | "touch" =>
+    -- Updates timestamps or creates each named file.
+    (operandsSkipping ["-d", "-t"] args).map (fun a => .write (joinPath cwd a))
   | "git" =>
     let gitDir := cwd ++ [".git"]
     match args with
@@ -587,6 +596,12 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
     optionsOk "abcDhHhLstx" "dBt" "dBt" true args &&
       !(operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
         args).isEmpty
+  -- `tee` writes exactly its file operands; a bare `-` is stdin,
+  -- which names no file. Long options are refused.
+  | "tee" => optionsOk "a" "" "" true args && !(filesOf args).isEmpty
+  -- `touch` writes each named file. `-r` names a reference file
+  -- whose timestamp is read, and `-t`/`-d` take values; all stay refused.
+  | "touch" => optionsOk "acfhLmn" "" "" false args && !(filesOf args).isEmpty
   -- `diff` reads exactly one or two file operands. The `-I`, `-D` and
   -- `-x` values are patterns and labels, not files; `--output` names a
   -- destination and `--` operands stay operands.
@@ -625,7 +640,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
-  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" => true
+  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -940,6 +955,48 @@ theorem cmdEvents_awk_bad_separator :
     cmdEvents ["w"] "awk" ["-F,,", "{print $1}", "data"] = none := by
   simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
     cmdSpecOk, toolOptionsOk]
+
+-- `tee` writes each file operand (appending under `-a`), and `touch`
+-- writes each named file; unmodelled options fail closed.
+theorem cmdEvents_tee_writes_operands :
+    cmdEvents ["w"] "tee" ["-a", "out/log", "out/extra"] =
+      some [.write (joinPath ["w"] "out/log"), .write (joinPath ["w"] "out/extra")] := by
+  have h1 : optionsOk "a" "" "" true ["-a", "out/log", "out/extra"] = true := by
+    simp [optionsOk]
+  have h2 : filesOf ["-a", "out/log", "out/extra"] = ["out/log", "out/extra"] := by
+    simp [filesOf]
+  have h3 : operandsSkipping [] ["-a", "out/log", "out/extra"] = ["out/log", "out/extra"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3]
+
+theorem cmdEvents_tee_bad_option :
+    cmdEvents ["w"] "tee" ["-x", "out/log"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk]
+
+theorem cmdEvents_tee_no_operand :
+    cmdEvents ["w"] "tee" ["-a"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, filesOf]
+
+theorem cmdEvents_touch_writes_operands :
+    cmdEvents ["w"] "touch" ["-c", "out/log", "data"] =
+      some [.write (joinPath ["w"] "out/log"), .write (joinPath ["w"] "data")] := by
+  have h1 : optionsOk "acfhLmn" "" "" false ["-c", "out/log", "data"] = true := by
+    simp [optionsOk]
+  have h2 : filesOf ["-c", "out/log", "data"] = ["out/log", "data"] := by
+    simp [filesOf]
+  have h3 : operandsSkipping ["-d", "-t"] ["-c", "out/log", "data"] = ["out/log", "data"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3]
+
+theorem cmdEvents_touch_reference :
+    cmdEvents ["w"] "touch" ["-r", "ref", "out/log"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk]
+
+theorem cmdEvents_touch_value_option :
+    cmdEvents ["w"] "touch" ["-t", "202701010101", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk]
 
 theorem cmdEvents_awk_option_after_program :
     cmdEvents ["w"] "awk" ["{print $1}", "-F,", "data"] = none := by
