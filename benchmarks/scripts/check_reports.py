@@ -232,6 +232,26 @@ def check_variables(cli, checker, root):
         if observed != verdict:
             raise ValueError(f"unexpected verdict {observed} for {source!r}")
     print("Words with unknown variables are opaque")
+
+
+def check_bindings(cli, checker, root):
+    """A bound path keeps the value its variables had when it was bound."""
+    source = "from pathlib import Path\n{}".format
+    check_sources(cli, checker, root, "read_allow: [pub]\nwrite_allow: [out]\n"
+                  "delete_allow: [out]\n", {
+        "PROVED": [source("d = 'pub'\np = Path(d) / 'f'\nx = 'secret'\nprint(p.read_text())"),
+                   source("d = 'out/f'\nf = open(d, 'w')\nf.write('x')")],
+        "VIOLATION": [source("d = 'secret'\np = Path(d)\nprint(p.read_text())")],
+        "OPAQUE": [source("d = 'secret'\np = Path(d)\nd = 'pub/f'\nprint(p.read_text())"),
+                   source("d = '.'\np = Path(d) / 'secret'\nq = p\nd = 'pub'\nprint(q.read_text())"),
+                   source("d = 'pub'\nf = open(d)\nd = 'pub/f'\nprint(f.read())"),
+                   source("d = 'secret'\np = Path(d)\nd = 'out/f'\np.write_text('x')"),
+                   source("d = 'secret'\np = Path(d)\nd = 'out/f'\np.unlink()"),
+                   source("p = 'pub'\np = Path(p) / 'f'\nprint(p.read_text())")],
+    }, ["--lang", "py"])
+    print("Paths bound to a reassigned variable are opaque")
+
+
 def check_find(cli, checker, root):
     """Predicate forms the checker models must reach it; actions that run
     commands or name files must not. `find` reads the root, and `-delete`
@@ -463,6 +483,7 @@ if __name__ == "__main__":
     check_tool_options(cli, checker, evidence / "tool-options")
     check_if_conditions(cli, checker, evidence / "if-conditions")
     check_variables(cli, checker, evidence / "variables")
+    check_bindings(cli, checker, evidence / "bindings")
     check_find(cli, checker, evidence / "find")
     check_directories(cli, checker, evidence / "directories")
     check_copies(cli, checker, evidence / "copies")

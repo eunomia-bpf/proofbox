@@ -159,15 +159,33 @@ fn lookup<'a>(bindings: &'a Bindings, name: &str) -> Option<&'a Binding> {
     bindings.iter().find(|(n, _)| n == name).map(|(_, b)| b)
 }
 
+impl Binding {
+    /// Does assigning `var` change what the lowered path refers to? The
+    /// checker evaluates the path at its use, not where it was bound.
+    fn depends_on(&self, var: &str) -> bool {
+        fn mentions(path: &Value, var: &str) -> bool {
+            match path {
+                Value::LitStr { .. } => false,
+                Value::Var { name } => name == var,
+                Value::JoinPath { parts } => parts.iter().any(|part| mentions(part, var)),
+                _ => true,
+            }
+        }
+        let (Self::File { path, .. } | Self::Path { value: path }) = self;
+        mentions(path, var)
+    }
+}
+
 /// Record what an assignment binds, after its right-hand side has been
 /// lowered against the previous bindings. Any other right-hand side
 /// drops the name's binding, so a rebinding never keeps a stale path.
+/// Bindings whose path uses the assigned name are dropped as well.
 fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
     let propagated = match rhs {
         Expr::Name(n) if n.id.as_str() != var => lookup(bindings, &n.id).cloned(),
         _ => None,
     };
-    bindings.retain(|(name, _)| name != var);
+    bindings.retain(|(name, binding)| name != var && !binding.depends_on(var));
     let bound = propagated.or_else(|| match rhs {
         Expr::Call(call) if call.keywords.is_empty() && name(&call.func).ok() == Some("open") => {
             if let Value::Open { path, mode } = lowered {
@@ -197,7 +215,7 @@ fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
         }
         _ => None,
     });
-    if let Some(bound) = bound {
+    if let Some(bound) = bound.filter(|bound| !bound.depends_on(var)) {
         bindings.insert(0, (var.to_owned(), bound));
     }
 }
