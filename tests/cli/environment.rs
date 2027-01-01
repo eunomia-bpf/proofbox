@@ -1,5 +1,46 @@
 use super::*;
 
+fn install_script(root: &std::path::Path, name: &str, body: &str) -> Result<()> {
+    let source = root.join("script");
+    fs::write(&source, format!("#!/bin/sh\n{body}\n"))?;
+    ensure!(
+        Command::new("install")
+            .args(["-m", "700"])
+            .arg(source)
+            .arg(root.join(name))
+            .status()?
+            .success()
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_path_audits_cwd_and_unset_path_has_no_fallback() -> Result<()> {
+    let f = Fixture::new()?;
+    install_script(f.0.path(), "cat", r#"printf '<%s>' "${PATH-unset}""#)?;
+    f.peer_with(
+        &report("PROVED").to_string(),
+        0,
+        r#"
+assert os.environ["PATH"] == ""
+s = request["env_snapshot"]
+entry, = s["path"]["entries"]
+assert entry["dir"] == os.getcwd()
+tool, = s["tools"]
+assert tool["path"] == os.path.join(os.getcwd(), "cat")
+"#,
+    )?;
+    let mut cmd = f.cli();
+    cmd.args(["run", "-c", "cat"]);
+    let empty = cmd.env("PATH", "").output()?;
+    ensure!(empty.status.success(), "{empty:?}");
+    assert_eq!(empty.stdout, b"<>");
+    let missing = cmd.env_remove("PATH").output()?;
+    ensure!(!missing.status.success());
+    assert!(String::from_utf8(missing.stderr)?.contains("missing or invalid PATH"));
+    Ok(())
+}
+
 #[test]
 fn audited_launch_preserves_command_name_in_diagnostics() -> Result<()> {
     let f = Fixture::new()?;
@@ -22,21 +63,11 @@ fn approved_path_and_environment_reach_both_processes() -> Result<()> {
     let root = f.0.path();
     let bin = root.join("venv/bin");
     fs::create_dir_all(&bin)?;
-    let script = root.join("echo.sh");
-    fs::write(
-        &script,
-        r#"#!/bin/sh
-printf '%s\n' "$PATH" "$HOME" "$VIRTUAL_ENV" "$TEST_INHERITED" "$1"
-"#,
+    install_script(
+        root,
+        "venv/bin/echo",
+        r#"printf '%s\n' "$PATH" "$HOME" "$VIRTUAL_ENV" "$TEST_INHERITED" "$1""#,
     )?;
-    ensure!(
-        Command::new("install")
-            .args(["-m", "700"])
-            .arg(script)
-            .arg(bin.join("echo"))
-            .status()?
-            .success()
-    );
     f.peer_with(
         &report("PROVED").to_string(),
         0,
@@ -99,15 +130,7 @@ with open(tool["path"], "a") as f: f.write("changed\n")
     let missing = run()?;
     ensure!(!missing.status.success());
     assert!(String::from_utf8(missing.stderr)?.contains("command not on PATH"));
-    fs::write(root.join("script"), "#!/bin/sh\nexit 0\n")?;
-    ensure!(
-        Command::new("install")
-            .args(["-m", "700"])
-            .arg(root.join("script"))
-            .arg(root.join("echo"))
-            .status()?
-            .success()
-    );
+    install_script(root, "echo", "exit 0")?;
     let changed = run()?;
     ensure!(!changed.status.success());
     assert!(String::from_utf8(changed.stderr)?.contains("environment changed"));

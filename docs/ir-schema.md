@@ -40,6 +40,11 @@ The [environment precondition](../verification/Verish/OS/EnvModel.lean)
 returns an opaque decision on failure. The request contains selected
 startup inputs and can be sensitive.
 
+An empty component of `PATH` denotes the working directory, including
+when `PATH` is the empty string. The snapshot records its absolute path
+and applies the same directory checks as for other entries. Children
+inherit the original string. An unset `PATH` stops native execution.
+
 `check`, `check --emit-ir` and `replay` describe static analysis and omit
 the snapshot. Their reports cannot authorize a subsequent launch. Each
 `run` requires a fresh decision.

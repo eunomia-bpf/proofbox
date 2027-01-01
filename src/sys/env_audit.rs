@@ -79,14 +79,13 @@ impl LiveEnvSnapshot {
     ) -> Result<Self> {
         ensure!(cwd.to_str().is_some(), "non-UTF-8 working directory");
         let path = env::var("PATH").context("missing or invalid PATH")?;
-        ensure!(!path.is_empty(), "empty PATH");
         let mut dirs = Vec::new();
         let mut entries = Vec::new();
+        // An empty PATH is one empty component, which selects cwd.
         for item in env::split_paths(&path) {
             // toolOk appends a literal slash to each directory. Trim only
             // trailing separators, keeping symlink and .. traversal intact.
-            // Joining an empty component selects cwd. Spell the root as /.
-            // so the checked prefix also matches the path used at launch.
+            // Use `/.` for root so the checked prefix matches the launch path.
             let dir = cwd.join(item);
             let dir = dir
                 .to_str()
