@@ -160,7 +160,7 @@ general regular expressions and dynamic operands remain opaque.
 The IR keeps every argument in order. For the first example, the
 arguments are `[{"lit":"-n"},{"lit":"1,20p"},{"lit":"src/main.rs"}]`.
 The checker must account for reads of all file operands, pipeline data
-and separate redirects. Neither utility runs through `verish run`.
+and separate redirects. Neither utility runs through `proofbox run`.
 
 ### Python reports
 
@@ -217,7 +217,7 @@ This report lists synchronous function definitions, including nested ones.
 
 ```python
 import ast
-tree = ast.parse(open("benchmarks/report.py").read())
+tree = ast.parse(open("benchmarks/scripts/report.py").read())
 print([node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)])
 ```
 
@@ -471,7 +471,7 @@ The frontend recognizes a single synchronous generator in these reports.
 ```python
 lines = open("README.md").read().splitlines()
 print(sum(bool(line.strip()) for line in lines))
-print(sum(1 for line in open("README.md") if "verish" in line))
+print(sum(1 for line in open("README.md") if "proofbox" in line))
 print(all(line.strip() for line in lines))
 print(any("Linux" in line for line in lines))
 ```

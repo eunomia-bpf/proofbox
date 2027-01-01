@@ -50,7 +50,7 @@ class Controls(unittest.TestCase):
                 root = Path(tmp) / "example"
                 policy = "writable" if verdict == "PROVED" else "readable"
                 expected = POLICIES[policy][1]["redirect"]
-                args = ("verish", "checker", root, CASES["redirect"], policy, expected, b"ready\n")
+                args = ("proofbox", "checker", root, CASES["redirect"], policy, expected, b"ready\n")
                 if valid:
                     run_example(*args)
                 else:
@@ -123,7 +123,7 @@ class Controls(unittest.TestCase):
             return subprocess.CompletedProcess(args, status, output, b"")
 
         with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", replay):
-            results = checker_controls("verish", "checker", Path(tmp))
+            results = checker_controls("proofbox", "checker", Path(tmp))
             self.assertEqual(sum(map(len, results.values())), 9)
             self.assertEqual(results["no-access"]["read"], "VIOLATION")
             self.assertEqual(results["readable"]["redirect"], "VIOLATION")
@@ -193,7 +193,7 @@ class Controls(unittest.TestCase):
             return rows, {}, {}, 0
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.replay_batch", replay):
-            results = check_reports("verish", "checker", Path(tmp))
+            results = check_reports("proofbox", "checker", Path(tmp))
             self.assertEqual(set(results), {*POLICIES, "write-only"})
             self.assertEqual(results["readable"]["csv"], "PROVED")
             self.assertEqual(results["classified"]["csv"], "VIOLATION")
@@ -220,7 +220,7 @@ class Controls(unittest.TestCase):
         batch = subprocess.CompletedProcess([], 0, output, b"")
         with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", return_value=batch):
             with self.assertRaisesRegex(ValueError, "readable/redirect: expected VIOLATION"):
-                checker_controls("verish", "checker", Path(tmp))
+                checker_controls("proofbox", "checker", Path(tmp))
             log = Path(tmp) / "controls/readable.reports.jsonl"
             self.assertEqual(log.read_bytes(), output)
 
@@ -228,6 +228,6 @@ class Controls(unittest.TestCase):
         failed = subprocess.CompletedProcess([], 1, b"", b"checker exited")
         with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", return_value=failed):
             with self.assertRaisesRegex(RuntimeError, "checker exited"):
-                checker_controls("verish", "checker", Path(tmp))
+                checker_controls("proofbox", "checker", Path(tmp))
             log = Path(tmp) / "controls/readable.reports.stderr"
             self.assertEqual(log.read_bytes(), failed.stderr)

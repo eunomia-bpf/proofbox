@@ -9,7 +9,7 @@ def check(package):
     if not (package / "lean-toolchain").is_file():
         raise SystemExit(f"Missing Lean toolchain in {package}")
     subprocess.run(["lake", "build"], cwd=package, check=True)
-    subprocess.run(["lake", "build", "verish-check"], cwd=package, check=True)
+    subprocess.run(["lake", "build", "proofbox-check"], cwd=package, check=True)
 
 
 if __name__ == "__main__":

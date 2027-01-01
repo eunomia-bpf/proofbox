@@ -1,5 +1,5 @@
 use crate::frontend::{Program, policy::Policy};
-use crate::sys::env_audit::LiveEnvSnapshot;
+use crate::runtime::env_audit::LiveEnvSnapshot;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,13 +65,13 @@ pub fn check(path: &Path, request: &Request<'_>) -> Result<Report> {
     if let Some(reason) = request.program.rejection() {
         return Ok(Report::opaque(reason.to_owned()));
     }
-    ensure!(path.is_absolute(), "verish-check path must be absolute");
+    ensure!(path.is_absolute(), "proofbox-check path must be absolute");
     let input = serde_json::to_vec(request)?;
     let mut child = Command::new(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .context("cannot start verish-check")?;
+        .context("cannot start proofbox-check")?;
     let mut stdin = child.stdin.take().context("missing checker input")?;
     let sent = stdin.write_all(&input);
     drop(stdin);
@@ -79,7 +79,7 @@ pub fn check(path: &Path, request: &Request<'_>) -> Result<Report> {
     sent?;
     ensure!(
         output.status.success(),
-        "verish-check failed: {}",
+        "proofbox-check failed: {}",
         output.status
     );
     let report: Report =

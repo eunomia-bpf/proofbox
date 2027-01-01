@@ -1,6 +1,6 @@
 mod bridge;
 mod frontend;
-mod sys {
+mod runtime {
     pub mod env_audit;
     pub mod exec;
 }
@@ -25,7 +25,7 @@ struct Cli {
     /// YAML or TOML policy. Relative policy paths resolve from cwd.
     #[arg(long, global = true)]
     policy: Option<PathBuf>,
-    /// Absolute path to the trusted verish-check executable (default beside verish).
+    /// Absolute path to the trusted proofbox-check executable (default beside proofbox).
     #[arg(long, global = true)]
     checker: Option<PathBuf>,
 }
@@ -132,7 +132,7 @@ fn main() -> Result<ExitCode> {
     let policy = Policy::load(&cli.policy.context("missing --policy")?, &cwd)?;
     let checker = cli
         .checker
-        .unwrap_or(env::current_exe()?.with_file_name("verish-check"));
+        .unwrap_or(env::current_exe()?.with_file_name("proofbox-check"));
     let ctx = ContextData {
         cwd,
         policy,
@@ -159,7 +159,7 @@ fn main() -> Result<ExitCode> {
             if let Some(reason) = program.rejection() {
                 bail!("run rejected: {reason}");
             }
-            let plan = sys::exec::Pipeline::build(&program)?;
+            let plan = runtime::exec::Pipeline::build(&program)?;
             let snapshot = plan.snapshot(&ctx.cwd, &ctx.policy)?;
             let request = Request {
                 env_snapshot: Some(&snapshot),

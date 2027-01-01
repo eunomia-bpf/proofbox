@@ -170,7 +170,7 @@ fn git_history_reports_keep_filters_ranges_and_output() -> Result<()> {
     for args in [
         "log --merges --oneline",
         "log --no-merges -2 --format=%s -- docs",
-        "log --oneline --follow -- benchmarks/run_benchmark.py",
+        "log --oneline --follow -- benchmarks/scripts/run_benchmark.py",
         "diff --name-status d02beb2 HEAD",
         "diff --check origin/main...HEAD -- src",
         "diff --dirstat=files,0 d02beb2 HEAD",

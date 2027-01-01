@@ -2,7 +2,7 @@
 
 2026-12-31 UTC on Linux 6.8.0-124-generic x86_64, Python 3.13.5,
 bubblewrap 0.12.0, strace 6.13.
-See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/README.md).
+See the [method](benchmarks.md) and [corpus provenance](../benchmarks/traces/repo/README.md).
 
 CLI SHA-256 `652547e4b629dcb4d08425d70272824a611e5fbca50e485d0f8a5a382b52921b`
 
@@ -74,7 +74,7 @@ Each input contributes once per policy. Missing checker errors are excluded.
 **40/40 (100.00%)** benign inputs were refused as expected.
 No workload process started, stdout was empty and the test directory
 snapshot was unchanged in each case.
-The positive process control used verish run.
+The positive process control used the measured CLI's run command.
 This includes 6 policy and executor cases.
 
 ## Wall-clock latency
@@ -85,6 +85,6 @@ Successful executions printed the same line. Times include process startup.
 | Execution | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: |
 | native | 1.377 | 2.400 |
-| verish run | 54.539 | 76.076 |
+| CLI run | 54.539 | 76.076 |
 | bwrap | 6.197 | 9.409 |
 | strace | 6.140 | 9.915 |

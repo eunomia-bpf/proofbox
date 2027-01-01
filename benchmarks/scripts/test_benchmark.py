@@ -57,8 +57,8 @@ class Accounting(unittest.TestCase):
 
     def test_refusal_timing_is_separate(self):
         latency = dict(warmups=5, repetitions=50, unavailable={"bwrap": "missing"},
-                       milliseconds={"verish refusal": {"50": 1, "95": 2}})
+                       milliseconds={"proofbox refusal": {"50": 1, "95": 2}})
         output = "\n".join(timings(latency, False))
         self.assertIn("bwrap unavailable", output)
         self.assertIn("refusal took 1.000 ms", output)
-        self.assertNotIn("| verish", output)
+        self.assertNotIn("| proofbox", output)

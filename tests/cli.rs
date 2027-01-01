@@ -24,10 +24,10 @@ impl Fixture {
     }
 
     fn cli(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_verish"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_proofbox"));
         cmd.current_dir(self.0.path())
             .args(["--policy", "rules.yaml", "--checker"])
-            .arg(self.0.path().join("verish-check"));
+            .arg(self.0.path().join("proofbox-check"));
         cmd
     }
 
@@ -78,7 +78,7 @@ sys.exit({exit})
         let status = Command::new("install")
             .args(["-m", "700"])
             .arg(source)
-            .arg(self.0.path().join("verish-check"))
+            .arg(self.0.path().join("proofbox-check"))
             .status()?;
         ensure!(status.success(), "could not install test peer");
         Ok(())
@@ -263,7 +263,7 @@ fn toml_replay_is_analysis_only() -> Result<()> {
 {"kind":"py","source":"unknown()"}
 "#,
     )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_verish"))
+    let output = Command::new(env!("CARGO_BIN_EXE_proofbox"))
         .current_dir(path)
         .args([
             "replay",
@@ -272,7 +272,7 @@ fn toml_replay_is_analysis_only() -> Result<()> {
             "rules.toml",
             "--checker",
         ])
-        .arg(path.join("verish-check"))
+        .arg(path.join("proofbox-check"))
         .output()?;
     assert_eq!(output.status.code(), Some(2));
     let lines = String::from_utf8(output.stdout)?
@@ -354,24 +354,24 @@ fn observed_refusals_with_protocol_fixture() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
     let traces = tempfile::Builder::new()
-        .prefix("verish-observations-")
+        .prefix("proofbox-observations-")
         .tempdir()?
         .keep();
     eprintln!("Process traces in {}", traces.display());
     let out = Command::new("python3")
         .args([
             "tests/redteam/refusals.py",
-            "--verish",
-            env!("CARGO_BIN_EXE_verish"),
+            "--proofbox",
+            env!("CARGO_BIN_EXE_proofbox"),
             "--checker",
         ])
-        .arg(f.0.path().join("verish-check"))
+        .arg(f.0.path().join("proofbox-check"))
         .arg("--evidence")
         .arg(traces.join("observations"))
         .output()?;
     ensure!(out.status.success(), "{out:?}");
     let result: Value = serde_json::from_slice(&out.stdout)?;
-    assert_eq!(result["control"], "verish run");
+    assert_eq!(result["control"], "proofbox run");
     assert_eq!(result["guarded"], 6);
     assert_eq!(result["passed"], result["total"]);
     Ok(())

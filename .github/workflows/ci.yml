@@ -17,7 +17,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --release -- -D warnings
       - run: cargo test --workspace
-      - run: python3 -m unittest discover -s benchmarks
+      - run: python3 -m unittest discover -s benchmarks/scripts
+      - run: python3 -m unittest discover -s .github/scripts
       - run: python3 .github/scripts/check_rust_style.py --self-test
       - run: python3 tests/checks/check_lines.py
       - uses: leanprover/lean-action@v1
@@ -29,9 +30,11 @@ jobs:
       - name: Build proofs and checker
         if: hashFiles('verification/lean-toolchain') != ''
         run: python3 tests/checks/check_proofs.py verification
+      - run: python3 verification/check_py_source.py
+      - run: make -C tools/c-filter test verify
       - name: Check reports and native execution through the Rust CLI
         if: hashFiles('verification/lean-toolchain') != ''
         run: |
           cargo build --locked
-          python3 benchmarks/check_reports.py --verish target/debug/verish \
-            --checker verification/.lake/build/bin/verish-check --check-execution
+          python3 benchmarks/scripts/check_reports.py --proofbox target/debug/proofbox \
+            --checker verification/.lake/build/bin/proofbox-check --check-execution

@@ -3,7 +3,7 @@ import Verish
 import Verish.OS.EnvModel
 
 /-!
-# `verish-check` CLI
+# `proofbox-check` CLI
 
 Reads one v1 JSON request on stdin and prints one v1 JSON report on stdout.
 The shell and Python analyzers produce a summary that is checked against the
