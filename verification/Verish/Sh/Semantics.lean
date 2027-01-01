@@ -524,6 +524,29 @@ def sedScriptsOf (args : List String) : List String :=
   if args.contains "-e" then sedScripts args else (args.filter (!·.startsWith "-")).take 1
 
 
+/-- `sed` options: a single bare `-i` may appear among the leading flags,
+before the first script or file; `-i` with a suffix names a backup file
+the model does not describe, and a second `-i` is not a flag in GNU
+`sed`.  Options after the first file stay refused, and at least one
+file operand is required, so `sed -i 'p' -` names no file to edit. -/
+-- `seenI` records the single bare `-i`; `seenE` records that `-e` scripts
+-- have started, so the first non-flag after them is a file, not a script.
+private def sedFlags : Bool → Bool → List String → Bool
+  | _, _, [] => false
+  | true, _, "-i" :: _ => false
+  | _, seenE, "-i" :: rest => sedFlags true seenE rest
+  | seenI, seenE, "-n" :: rest => sedFlags seenI seenE rest
+  | seenI, _, "-e" :: s :: rest => sedScriptOk s && sedFlags seenI true rest
+  | _, true, a :: rest =>
+    if a.startsWith "-" then false
+    else rest.all (fun f => !f.startsWith "-")
+  | seenI, false, a :: rest =>
+    if a.startsWith "-" then false
+    else sedScriptOk a && (!seenI || !rest.isEmpty) &&
+      rest.all (fun f => !f.startsWith "-")
+
+def sedOptionsOk (args : List String) : Bool := sedFlags false false args
+
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
 Recursive `grep`, and `rg`, search the working directory without an operand. -/
@@ -541,8 +564,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
     optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
       "eABCm" "ABCm" false args
   | "find" => findActionOk args
-  | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&
-      (sedScriptsOf args).all sedScriptOk
+  | "sed" => sedOptionsOk args
   | "curl" => fetchOptionsOk args
   | "wget" => false
   -- Backups (`-b`, `-S`) write a second file. After `cp -l` or `cp -s`, a write
@@ -875,24 +897,50 @@ theorem cmdEvents_sed_multi_e :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "4p", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
-    toolOptionsOk, sedScriptOk, sedAddress,
+    toolOptionsOk, sedOptionsOk, sedFlags, sedScriptOk, sedAddress,
     optionsOk, cmdSpecOk, valueOk]
 
 theorem cmdEvents_sed_multi_e_subst :
     cmdEvents ["w"] "sed" ["-e", "s/a/b/", "-e", "s/c/d/", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
-    toolOptionsOk, sedScriptOk, sedAddress, sedSegment,
+    toolOptionsOk, sedOptionsOk, sedFlags, sedScriptOk, sedAddress, sedSegment,
     optionsOk, cmdSpecOk, valueOk]
+
+-- An in-place edit reads and writes every file operand, in order.
+theorem cmdEvents_sed_in_place :
+    cmdEvents ["w"] "sed" ["-i", "s/a/b/", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
+    toolOptionsOk, sedOptionsOk, sedFlags, sedScriptOk, sedAddress, sedSegment,
+    optionsOk, cmdSpecOk, valueOk, operandsSkipping, operandsSkipping.go]
+
+theorem cmdEvents_sed_in_place_multi_e :
+    cmdEvents ["w"] "sed" ["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data", "other"] =
+      some [OsEvent.read (joinPath ["w"] "data"), OsEvent.read (joinPath ["w"] "other"),
+        OsEvent.write (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "other")] := by
+  simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
+    toolOptionsOk, sedOptionsOk, sedFlags, sedScriptOk, sedAddress, sedSegment,
+    optionsOk, cmdSpecOk, valueOk, operandsSkipping]
+
+-- A backup suffix, a second `-i`, an option after the files, and a
+-- stdin operand all stay refused.
+theorem cmdEvents_sed_in_place_refused :
+    cmdEvents ["w"] "sed" ["-i.bak", "s/a/b/", "data"] = none ∧
+    cmdEvents ["w"] "sed" ["-i", "-i", "s/a/b/", "data"] = none ∧
+    cmdEvents ["w"] "sed" ["-i", "s/a/b/", "data", "-i"] = none ∧
+    cmdEvents ["w"] "sed" ["-i", "s/a/b/", "-"] = none := by
+  simp [cmdEvents, toolOptionsOk, sedOptionsOk, sedFlags, sedScriptOk,
+    sedAddress, sedSegment, optionsOk, clusterOk]
 
 theorem cmdEvents_sed_multi_e_bad_script :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "2p;6p", "data"] = none := by
-  simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
+  simp [cmdEvents, toolOptionsOk, sedOptionsOk, sedFlags, sedScriptOk,
     sedAddress, sedSegment, optionsOk, clusterOk]
 
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
-  simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
+  simp [cmdEvents, toolOptionsOk, sedOptionsOk, sedFlags, sedScriptOk,
     sedAddress, sedSegment, optionsOk, clusterOk]
 
 #guard [.seq (cd "sub") catData, .seq (.and (cd "sub") (cd "..")) catData, .or (cd "sub") catData,

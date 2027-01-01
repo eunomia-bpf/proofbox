@@ -61,16 +61,24 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             _ => bail!("unsupported python3 arguments"),
         },
         "sed" => {
-            // Repeated `-n` / `-e` pairs before the file operands: each
-            // script is checked by the same `lines::sed_script` as a bare
-            // positional script, and the checker validates every `-e`
-            // script and reads every file operand. A bare positional
-            // script mixed with `-e`, a missing script, or an option
-            // after the files stays opaque.
+            // A single bare `-i` may appear among the leading flags,
+            // before the first script or file. The checker validates
+            // every script and reports reads and writes of every file
+            // operand. A suffix (`-i.bak`), a second `-i`, a bare
+            // positional script mixed with `-e`, a missing script, or
+            // an option after the files stays opaque.
+            ensure!(
+                args.iter().filter(|a| **a == "-i").count() <= 1,
+                "unsupported sed script or flags"
+            );
             let mut rest = args.as_slice();
+            let mut in_place = false;
             let mut scripts = 0;
             while let Some((flag, tail)) = rest.split_first() {
-                if matches!(*flag, "-n") {
+                if *flag == "-i" {
+                    in_place = true;
+                    rest = tail;
+                } else if matches!(*flag, "-n") {
                     rest = tail;
                 } else if *flag == "-e" {
                     let Some((code, tail)) = tail.split_first() else {
@@ -89,7 +97,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             );
             let paths = if scripts > 0 { rest } else { &rest[1..] };
             ensure!(
-                paths.iter().all(|p| !p.starts_with('-')),
+                paths.iter().all(|p| !p.starts_with('-')) && (!in_place || !paths.is_empty()),
                 "unsupported sed script or flags"
             );
         }

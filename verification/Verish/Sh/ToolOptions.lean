@@ -64,7 +64,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("curl", ["http://h", "-o", "out"]), ("wget", ["-O", "out", "http://h/f"]),
     ("wget", ["http://h", "-q"]), ("wget", ["http://h/f"]),
     ("curl", ["localhost:8080/x"]), ("curl", ["-L", "http://h/f"]), ("curl", ["-sSL", "http://h/f"]),
-    ("sort", ["data", "-o"]), ("sed", ["-i", "s/a/b/", "data"]),
+    ("sort", ["data", "-o"]),
+    ("sed", ["-i", "-i", "s/a/b/", "data"]), ("sed", ["-i", "s/a/b/", "data", "-i"]),
+    ("sed", ["-i", "s/a/b/"]), ("sed", ["-i", "s/a/b/", "-"]), ("sed", ["-i", "-e", "s/a/b/"]),
     ("du", ["--output=out", "a"]), ("du", ["--files-from", "list"]), ("du", ["-d"]),
     ("du", ["-d", "-x", "a"]), ("diff", ["--output=out", "a", "b"]), ("diff", ["-o", "out", "a", "b"]),
     ("diff", ["-r", "a", "b", "c"]), ("cmp", ["a"]), ("cmp", ["-i", "1", "a", "b"]),
@@ -112,6 +114,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
+    ("sed", ["-i", "s/a/b/", "data"]), ("sed", ["-i", "-n", "1,2p", "data"]),
+    ("sed", ["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data"]), ("sed", ["-n", "-i", "1,2p", "data"]),
+    ("sed", ["-i", "s/a/b/", "data", "other"]),
     ("curl", ["http://h/f"]), ("curl", ["-sS", "http://h/f"]),
     ("curl", ["-s", "-S", "https://h/f"]), ("curl", ["--", "http://h/f"]),
     ("cut", ["-d:", "-f1", "data"]),
@@ -173,6 +178,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     "{w p", "$!p"].all (!sedScriptOk ·)
 #guard !toolOptionsOk "sed" ["-e", "p", "-e", "w out", "data"]
 #guard !toolOptionsOk "sed" ["-n"]
+-- An in-place edit reads and writes each file operand, and nothing else.
+#guard [(["-i", "s/a/b/", "data"], [OsEvent.read ["w", "data"], OsEvent.write ["w", "data"]]),
+    (["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data", "other"],
+      [OsEvent.read ["w", "data"], OsEvent.read ["w", "other"],
+       OsEvent.write ["w", "data"], OsEvent.write ["w", "other"]]),
+    (["-n", "-i", "1,2p", "data"], [OsEvent.read ["w", "data"], OsEvent.write ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "sed" args) == reprStr evs
 -- The frontend scan and the checker's predicate scan agree on what a
 -- predicate consumes, so a bare `-exec` reached as a value is a pattern,
 -- while a bare `-exec` or `-fprintf` action is refused. Unknown flags

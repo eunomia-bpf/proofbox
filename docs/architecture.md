@@ -204,7 +204,10 @@ precede `p`. A single substitution can match a literal prefix after
 optional leading spaces. Only an empty flag field or `g` is supported.
 Repeated `-n` / `-e` pairs before the file operands apply several such
 scripts, each checked the same way; a bare positional script mixed with
-`-e` stays opaque.
+`-e` stays opaque. A single bare `-i` among the leading flags edits each
+literal file operand in place, so the checker reports reads and writes
+of every operand. A suffix (`-i.bak`), a second `-i`, and `-i` with no
+file operand stay opaque.
 For `awk`, two patterns separated by a comma use the default print
 action. One pattern can guard a record or field print. Extra commands,
 general regular expressions and dynamic operands remain opaque.

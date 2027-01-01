@@ -150,7 +150,7 @@ fn unsupported_constructs_are_opaque() -> Result<()> {
         "eval x",
         "echo a |",
         "echo '",
-        "sed -i 's/a/b/' data",
+        "sed -i.bak 's/a/b/' data",
         "awk 'getline'",
         "find . -exec rm {} ;",
         "find . -name",

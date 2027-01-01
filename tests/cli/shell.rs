@@ -983,6 +983,38 @@ fn sed_multi_e_preserves_each_script_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn sed_in_place_preserves_operands_and_refuses_suffixes_and_stdin() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "sed -i 's/a/b/' data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-i"}, {"lit": "s/a/b/"}, {"lit": "data"}])
+    );
+    for code in [
+        "sed -i -n '1,2p' data",
+        "sed -n -i '1,2p' data",
+        "sed -i -e 's/a/b/' -e 's/c/d/' data other",
+        "sed -i 's/a/b/' data other",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    // A backup suffix, a second `-i`, an option after the files, and
+    // stdin name no modelable edit.
+    for code in [
+        "sed -i.bak 's/a/b/' data",
+        "sed -i -i 's/a/b/' data",
+        "sed -i 's/a/b/' data -i",
+        "sed -i 's/a/b/' -",
+        "sed -i 's/a/b/'",
+        "sed -i -e 's/a/b/'",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_require_one_complete_program() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
