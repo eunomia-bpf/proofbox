@@ -37,7 +37,9 @@ ordered `path.entries`, distinct `tools` with absolute paths and SHA-256
 digests, `loader`, `interp`, repository-local `git` settings, watched
 `symlinks`, `home_ok`, `unique_tools` and the `no_toctou` host assumption.
 The [environment precondition](../verification/Verish/OS/EnvModel.lean)
-returns an opaque decision on failure. The request contains selected
+returns an opaque decision on failure. `loader.output` lists which of
+`LD_DEBUG`, `LD_DEBUG_OUTPUT`, `LD_PROFILE` and `LD_PROFILE_OUTPUT` are set,
+by name only. Any entry fails the precondition. The request contains selected
 startup inputs and can be sensitive.
 
 An empty component of `PATH` denotes the working directory, including

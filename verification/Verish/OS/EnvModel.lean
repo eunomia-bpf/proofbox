@@ -39,6 +39,9 @@ structure LoaderEnv where
   tzDir : String := ""
   hostAliases : String := ""
   rpath : List String := []
+  /-- `LD_DEBUG`, `LD_DEBUG_OUTPUT`, `LD_PROFILE` and `LD_PROFILE_OUTPUT` when
+  set. They make the loader print to stderr or create files at startup. -/
+  output : List String := []
   deriving Repr, Inhabited
 
 /-- Interpreter startup hooks (Bash and Python). -/
@@ -143,6 +146,7 @@ def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
   s.loader.preload.isEmpty && s.loader.audit.isEmpty && s.loader.libraryPath.isEmpty &&
   s.loader.etcPreload.isEmpty && s.loader.gconvPath.isEmpty && s.loader.locPath.isEmpty &&
   s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
+  s.loader.output.isEmpty &&
   s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.bashFuncs.isEmpty &&
   s.interp.pythonPath.isEmpty && !s.interp.pythonWritesSysPath &&
   s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
@@ -153,6 +157,11 @@ def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
 /-- A loader preload hook fails the precondition. -/
 theorem checkEnv_false_of_preload (s : LiveEnvSnapshot)
     (h : s.loader.preload = ["x.so"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+/-- Loader diagnostics write outside the policy, so any setting fails. -/
+theorem checkEnv_false_of_output (s : LiveEnvSnapshot)
+    (h : s.loader.output ≠ []) : checkEnvPrecondition s = false := by
   simp [checkEnvPrecondition, h]
 
 /-- A Python path hook fails the precondition. -/
@@ -206,6 +215,7 @@ theorem checkEnv_eq_watchlist (s : LiveEnvSnapshot) :
         s.loader.preload.isEmpty && s.loader.audit.isEmpty && s.loader.libraryPath.isEmpty &&
         s.loader.etcPreload.isEmpty && s.loader.gconvPath.isEmpty && s.loader.locPath.isEmpty &&
         s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
+        s.loader.output.isEmpty &&
         s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.bashFuncs.isEmpty &&
         s.interp.pythonPath.isEmpty && !s.interp.pythonWritesSysPath &&
         s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
