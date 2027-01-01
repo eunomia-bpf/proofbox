@@ -479,6 +479,91 @@ fn git_plain_report_forms_preserve_arguments() -> Result<()> {
 }
 
 #[test]
+fn git_ref_listings_preserve_flags_and_patterns() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "git branch --list 'feat/*' | wc -l > out/log")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(
+        tree["left"]["args"],
+        json!([{"lit":"branch"}, {"lit":"--list"}, {"lit":"feat/*"}])
+    );
+    assert_eq!(tree["right"]["redirects"][0]["target"]["lit"], "out/log");
+    for args in [
+        "branch",
+        "branch -a",
+        "branch --remotes -v",
+        "branch -r",
+        "branch --merged",
+        "branch --merged HEAD",
+        "branch --no-merged HEAD~1",
+        "branch --contains d02beb2",
+        "branch --points-at HEAD",
+        "branch --sort=-committerdate",
+        "branch --list feat",
+        "branch -l 'feat/*'",
+        "branch --list",
+        "branch --all --list 'feat/*'",
+        "branch --sort=committerdate --contains HEAD",
+        "tag",
+        "tag -l",
+        "tag --list",
+        "tag --list 'v1.*'",
+        "tag -l v1.0 v2",
+        "tag --no-column -l",
+        "tag --sort=-creatordate",
+        "tag --format='%{refname:short} %{objectname}'",
+        "tag --contains HEAD -l",
+        "remote",
+        "remote -v",
+        "remote --verbose",
+        "remote get-url origin",
+        "remote get-url --push upstream",
+    ] {
+        assert_eq!(
+            f.ast("sh", &format!("git {args}"))?["op"],
+            "simple",
+            "{args}"
+        );
+    }
+    for args in [
+        "branch feat",
+        "branch --show-current",
+        "branch --all feat",
+        "branch --merged HEAD extra",
+        "branch --merged ../x",
+        "branch --contains",
+        "branch --sort=unknown",
+        "branch --list ../feat",
+        "branch --list 'feat/*' 'rel/*'",
+        "branch --list 'feat/*' HEAD",
+        "branch -d feat",
+        "branch -m feat",
+        "branch --track feat origin/feat",
+        "tag v1.0",
+        "tag -l ../v1",
+        "tag --sort=unknown",
+        "tag --format=%{committerdate}",
+        "tag --format=%{refname}",
+        "tag -d v1.0",
+        "tag --contains",
+        "remote show origin",
+        "remote add origin https://example.test/r.git",
+        "remote remove origin",
+        "remote set-url origin https://example.test/r.git",
+        "remote prune origin",
+        "remote get-url",
+        "remote get-url --push",
+        "remote get-url ../origin",
+        "remote -v origin",
+        "remote get-url origin extra",
+    ] {
+        let code = format!("git {args} | wc -l > out/report");
+        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
     let f = Fixture::new()?;
     let pattern = r"/^\[dependencies\]/,/^$/p";

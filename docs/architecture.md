@@ -106,6 +106,17 @@ path, even when a checker approves the request.
   `git --version`, `git show --name-only` / `--name-status` with a
   revision, and the metadata queries below.
 
+  Read-only ref listings use display flags only: `git branch` accepts
+  `-a` / `-r` / `--remotes`, `-v`, `--merged` / `--no-merged` with one
+  revision, `--contains` / `--points-at` with one revision, a
+  whitelisted `--sort=`, and a `--list` pattern (a bare name would
+  create a branch, so it stays refused); `git tag` accepts `-l` with
+  patterns, `--no-column`, the same revision filters, a whitelisted
+  `--sort=` and a `--format=` over refname / object fields; `git
+  remote` accepts only the bare listing, `-v` and `get-url` for a
+  literal name (including `--push`). `git remote show`, `add`,
+  `remove`, `set-url` and `prune` stay refused.
+
   ```sh
   git rev-list --count HEAD
   git rev-list --count main..HEAD

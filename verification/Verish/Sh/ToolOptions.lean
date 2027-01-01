@@ -176,6 +176,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["log", "--stat"], [OsEvent.read ["w", ".git"]]),
     (["log", "HEAD~2"], [OsEvent.read ["w", ".git"]]),
     (["show", "--name-only", "HEAD"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--list"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--list", "feat"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--merged", "HEAD"], [OsEvent.read ["w", ".git"]]),
+    (["tag", "-l"], [OsEvent.read ["w", ".git"]]),
+    (["tag", "--list", "v1.*"], [OsEvent.read ["w", ".git"]]),
+    (["remote"], [OsEvent.read ["w", ".git"]]),
+    (["remote", "get-url", "origin"], [OsEvent.read ["w", ".git"]]),
     (["rev-parse", "--abbrev-ref", "HEAD"], [OsEvent.read ["w", ".git"]]),
     (["rev-parse", "--git-dir"], [OsEvent.read ["w", ".git"]]),
     (["rev-parse", "--show-prefix"], [OsEvent.read ["w", ".git"]])].all

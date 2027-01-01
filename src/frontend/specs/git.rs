@@ -338,6 +338,137 @@ fn diff(args: &[&str]) -> bool {
     }
 }
 
+// A `--list` / `-l` pattern is a ref-name filter: slash-separated
+// components of name characters plus `*` / `?` wildcards. It names
+// refs only, never a path, so `..` and leading dots stay refused.
+fn pattern(value: &str) -> bool {
+    !value.is_empty()
+        && value.split('/').all(|part| {
+            !part.is_empty()
+                && !matches!(part, "." | "..")
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-.*?".contains(&c))
+        })
+}
+
+// Display flags only. `--contains` / `--points-at` name a revision to
+// compare against; `--sort=` names an inert key. A positional is a
+// branch pattern only with `--list` (a bare name would create a
+// branch) and a revision only with `--merged` / `--no-merged`.
+fn branch(args: &[&str]) -> bool {
+    const SORT_KEYS: &[&str] = &[
+        "-committerdate",
+        "committerdate",
+        "-authordate",
+        "authordate",
+        "-creatordate",
+        "creatordate",
+        "-refname",
+        "refname",
+    ];
+    let mut rest = args;
+    let mut list = false;
+    let mut merged = false;
+    while let Some(first) = rest.first() {
+        match *first {
+            "--list" | "-l" => list = true,
+            "--all" | "-a" | "--remotes" | "-r" | "--remote" | "-v" | "--verbose" => {}
+            "--merged" => merged = true,
+            "--no-merged" => merged = true,
+            "--contains" | "--points-at" => match rest.get(1) {
+                Some(rev) if revision(rev) => {
+                    rest = &rest[2..];
+                    continue;
+                }
+                _ => return false,
+            },
+            _ if first
+                .strip_prefix("--sort=")
+                .is_some_and(|key| SORT_KEYS.contains(&key)) => {}
+            _ => break,
+        }
+        rest = &rest[1..];
+    }
+    match rest {
+        // No positional: all branches, or (with `--merged` / `--no-merged`)
+        // those merged into HEAD.
+        [] => true,
+        [glob] if list && pattern(glob) => true,
+        [rev] if merged && revision(rev) => true,
+        _ => false,
+    }
+}
+
+// Tag display only. A positional is a tag pattern only with `-l` /
+// `--list` (a bare name would create a tag). `--format` fields are
+// drawn from a small inert whitelist, like the log formats.
+fn tag_format(arg: &str) -> bool {
+    arg.strip_prefix("--format=").is_some_and(|format| {
+        !format.is_empty()
+            && format.split(' ').all(|field| {
+                matches!(
+                    field,
+                    "%{refname}"
+                        | "%{refname:short}"
+                        | "%{objectname}"
+                        | "%{objecttype}"
+                        | "%{*objectname}"
+                )
+            })
+    })
+}
+
+fn tag(args: &[&str]) -> bool {
+    const SORT_KEYS: &[&str] = &[
+        "-creatordate",
+        "creatordate",
+        "-refname",
+        "refname",
+        "-taggerdate",
+        "taggerdate",
+    ];
+    let mut rest = args;
+    let mut list = false;
+    while let Some(first) = rest.first() {
+        match *first {
+            "-l" | "--list" => list = true,
+            "--no-column" => {}
+            "--contains" | "--points-at" => match rest.get(1) {
+                Some(rev) if revision(rev) => {
+                    rest = &rest[2..];
+                    continue;
+                }
+                _ => return false,
+            },
+            _ if first
+                .strip_prefix("--sort=")
+                .is_some_and(|key| SORT_KEYS.contains(&key)) => {}
+            _ if tag_format(first) => {}
+            _ => break,
+        }
+        rest = &rest[1..];
+    }
+    match rest {
+        [] => true,
+        patterns if list && patterns.iter().all(|p| pattern(p)) => true,
+        _ => false,
+    }
+}
+
+// Only the listings and the config lookup. `show` contacts the remote
+// by default, and `add` / `remove` / `set-url` / `prune` write.
+fn remote(args: &[&str]) -> bool {
+    match args {
+        [] => true,
+        ["-v"] | ["--verbose"] => true,
+        ["get-url", remote_name] if name(remote_name) => true,
+        ["get-url", "--push", remote_name] if name(remote_name) => true,
+        _ => false,
+    }
+}
+
 pub(super) fn query(args: &[&str]) -> bool {
     match args {
         ["--version"]
@@ -360,6 +491,9 @@ pub(super) fn query(args: &[&str]) -> bool {
         ] => true,
         ["rev-parse", "--git-dir"] => true,
         ["rev-parse", "--show-prefix"] => true,
+        ["branch", rest @ ..] => branch(rest),
+        ["tag", rest @ ..] => tag(rest),
+        ["remote", rest @ ..] => remote(rest),
         ["log", rest @ ..] => log(rest),
         ["diff", rest @ ..] => diff(rest),
         ["grep", rest @ ..] => grep(rest),
