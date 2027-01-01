@@ -39,14 +39,17 @@ def concatStr : Option String → Option String → Option String
   | _, _ => none
 
 /-- Join path parts and collect taint.  The result is undetermined if a part is,
-or if a later part is absolute (which would discard the parts before it). -/
+if a later part is absolute (which would discard the parts before it), or if a
+part is empty: Python adds no `/` after an empty part, so `join("", "f")` is the
+relative path `f`. -/
 def joinStrs : List PVal → Option String × List NormPath
   | [] => (some "", [])
   | [v] => (v.str, v.taint)
   | v :: rest =>
     let (s, t) := joinStrs rest
     let joined := match v.str, s with
-      | some a, some b => if b.startsWith "/" then none else some (a ++ "/" ++ b)
+      | some a, some b =>
+        if a.isEmpty || b.isEmpty || b.startsWith "/" then none else some (a ++ "/" ++ b)
       | _, _ => none
     (joined, v.taint ++ t)
 

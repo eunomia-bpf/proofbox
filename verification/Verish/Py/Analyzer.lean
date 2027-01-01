@@ -100,11 +100,18 @@ theorem runPy_concat_read (cwd : NormPath) (a b : String) :
       = some [.read (joinPath cwd (a ++ b))] := by
   simp [runPy, execStmts, evalExpr, concatStr]
 
-/-- A join of two determined relative parts folds to the joined path. -/
-theorem runPy_join_read (cwd : NormPath) (a b : String) (hb : ¬ b.startsWith "/") :
+/-- A join of two determined nonempty parts, the second relative, folds to the
+joined path. -/
+theorem runPy_join_read (cwd : NormPath) (a b : String) (ha : a ≠ "") (hn : b ≠ "")
+    (hb : ¬ b.startsWith "/") :
     runPy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .litStr b]))]⟩
       = some [.read (joinPath cwd (a ++ "/" ++ b))] := by
-  simp [runPy, execStmts, evalExpr, joinStrs, hb]
+  simp [runPy, execStmts, evalExpr, joinStrs, ha, hn, hb]
+
+/-- A join with an empty part has no run. -/
+theorem runPy_join_read_empty (cwd : NormPath) (a b : String) (h : a = "" ∨ b = "") :
+    runPy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .litStr b]))]⟩ = none := by
+  rcases h with rfl | rfl <;> simp [runPy, execStmts, evalExpr, joinStrs]
 
 /-- An absolute part after the first makes the join undetermined: the
 checker refuses instead of discarding the prefix, as `os.path.join`
