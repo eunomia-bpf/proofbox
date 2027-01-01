@@ -81,12 +81,13 @@ def awkFiles (args : List String) : List String :=
 def hostOf (u : String) : String :=
   (u.splitOn "://").drop 1 |>.headD u |>.splitOn "/" |>.headD u
 
-/-- Concrete command event list given evaluated strings. -/
-def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
+/-- Events of a tool with an audited specification. -/
+def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
+  | "echo" | "printf" | "true" | "false" | "pwd" => []
   | "cat" | "wc" =>
-    files.map (fun a => .read (joinPath cwd a))
+    files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
     (operandsSkipping ["-d", "-b", "-c", "-f", "--output-delimiter"] args).map
       (fun a => .read (joinPath cwd a))
@@ -193,12 +194,35 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) : List OsEven
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
   | "c_filter" =>
-    -- The project's own ProofCert-verified filter utility
+    -- The project's own verified filter utility
     -- (`tools/c-filter/verification/Cfilter/FilterProof.lean`): it filters a
     -- line stream by a prefix byte, reading the file operands (or stdin) and
     -- emitting filtered lines on stdout (flow added by `simpleEvents`).
     files.map (fun a => .read (joinPath cwd a))
   | _ => []
+
+/-- Does `cmd args` have an audited specification?  Unknown commands and
+unsupported `python3` argument shapes are rejected (fail-closed). -/
+def cmdSpecOk (cmd : String) (args : List String) : Bool :=
+  match cmd with
+  | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
+  | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
+  | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
+  | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" => true
+  | "python3" | "python" =>
+    match args with
+    | ["-c", _] => true
+    | "-m" :: "json.tool" :: (_ :: _) => true
+    | [script] => !script.startsWith "-"
+    | _ => false
+  | _ => false
+
+/-- Concrete command event list given evaluated strings.  A command with no
+audited tool specification is `none` (fail-closed: the whole program becomes
+opaque instead of silently assuming no effects). -/
+def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) :
+    Option (List OsEvent) :=
+  if cmdSpecOk cmd args then some (cmdEventsList cwd cmd args) else none
 
 /-- stdout pseudo-path for content emitted by a command. -/
 def stdoutPath : NormPath := ["__stdout__"]
@@ -212,37 +236,40 @@ def isNullTarget (r : RedirKind × String) : Bool :=
     && r.2 == "/dev/null"
 
 def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
-    (redirs : List (RedirKind × String)) : List OsEvent :=
-  let base :=
-    (redirs.flatMap fun r =>
-      match r.1 with
-      | .inRedir => [.read (joinPath cwd r.2)]
-      | .outRedir =>
-        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-      | .append =>
-        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-      | .errOut =>
-        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-      | .errAppend =>
-        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-      | .errMerge => []) ++ cmdEvents cwd cmd args
-  let reads := (base.filterMap fun ev => match ev with
-    | .read p => some p
-    | _ => none)
-  let outTargets : List NormPath :=
-    let outs := redirs.filterMap fun r => match r.1 with
-      | .outRedir => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-      | .append => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-      | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-      | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-      | .inRedir => none
-      | .errMerge => some stdoutPath
-    let stdout :=
-      if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
-      then [] else [stdoutPath]
-    stdout ++ outs
-  let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
-  base ++ flows
+    (redirs : List (RedirKind × String)) : Option (List OsEvent) :=
+  match cmdEvents cwd cmd args with
+  | none => none
+  | some cevs =>
+    let base :=
+      (redirs.flatMap fun r =>
+        match r.1 with
+        | .inRedir => [.read (joinPath cwd r.2)]
+        | .outRedir =>
+          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+        | .append =>
+          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+        | .errOut =>
+          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+        | .errAppend =>
+          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+        | .errMerge => []) ++ cevs
+    let reads := (base.filterMap fun ev => match ev with
+      | .read p => some p
+      | _ => none)
+    let outTargets : List NormPath :=
+      let outs := redirs.filterMap fun r => match r.1 with
+        | .outRedir => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+        | .append => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+        | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+        | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+        | .inRedir => none
+        | .errMerge => some stdoutPath
+      let stdout :=
+        if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
+        then [] else [stdoutPath]
+      stdout ++ outs
+    let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
+    some (base ++ flows)
 
 /-- Retarget embedded-Python stdout flows to the command's output redirections. -/
 def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
@@ -312,7 +339,10 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
           | _ => none
         else
           match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
-          | some pe => some (cwd, simpleEvents cwd c as rs ++ pe)
+          | some pe =>
+            match simpleEvents cwd c as rs with
+            | some se => some (cwd, se ++ pe)
+            | none => none
           | none => none
       | _, _, _, _ => none
   | .pipe l r | .seq l r | .and l r | .or l r =>
