@@ -405,10 +405,10 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
     match envs.mapM (fun kv => match evalWord env kv.2 with
       | some v => some (kv.1, v) | none => none) with
     | none => none
-    | some newEnv =>
-      let env' := newEnv ++ env
-      match evalWord env' cmd, args.mapM (evalWord env'),
-        redirs.mapM (fun r => match evalWord env' r.target with
+    | some _ =>
+      -- The shell expands these words before the assignments take effect.
+      match evalWord env cmd, args.mapM (evalWord env),
+        redirs.mapM (fun r => match evalWord env r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
         if c == "cd" then

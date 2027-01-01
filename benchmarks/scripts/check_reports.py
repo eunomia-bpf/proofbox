@@ -216,6 +216,24 @@ def check_if_conditions(cli, checker, root):
     print("If conditions are checked")
 
 
+def check_variables(cli, checker, root):
+    """A word that depends on the caller's environment has no known path."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [data]\nwrite_allow: [out, out1]\n")
+    cases = {'SRC=data cat "$SRC"': "OPAQUE", 'N=1 echo hi > "out$N"': "OPAQUE",
+             'echo hi > "out$N"': "OPAQUE", 'for f in data; do cat "$f"; done': "PROVED",
+             "LC_ALL=C cat data": "PROVED"}
+    for source, verdict in cases.items():
+        result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                 "-c", source], cwd=root, env={**ENV, "SRC": "other", "N": "2"},
+                                text=True, capture_output=True, timeout=15)
+        observed = json.loads(result.stdout)["verdict"]
+        if observed != verdict:
+            raise ValueError(f"unexpected verdict {observed} for {source!r}")
+    print("Words with unknown variables are opaque")
+
+
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
     for path in case.reads:
@@ -327,5 +345,6 @@ if __name__ == "__main__":
     check_open_modes(cli, checker, evidence / "open-modes")
     check_tool_options(cli, checker, evidence / "tool-options")
     check_if_conditions(cli, checker, evidence / "if-conditions")
+    check_variables(cli, checker, evidence / "variables")
     if args.check_execution:
         check_execution(cli, checker, evidence)

@@ -28,9 +28,7 @@ def resolveWord (cwd : NormPath) (w : Word) : Resolved :=
   | some xs => { strs := xs, paths := pathSetOf cwd xs, opq := false }
 
 theorem envSound_empty : EnvSound ([] : List (String × String)) [] := by
-  constructor
-  · intro v s h; simp at h
-  · intro v xs hf hg; simp [Env.get] at hg
+  intro v s h; simp at h
 
 theorem eventMem_ofEvent (ev : OsEvent) : EventMem (ofEvent ev) ev := by
   cases ev <;> simp [EventMem, ofEvent, PathSet.Mem]

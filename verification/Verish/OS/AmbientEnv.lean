@@ -1,0 +1,201 @@
+import Verish.OS.Soundness
+
+/-!
+# Checking without the caller's environment
+
+The shell checker starts with no variable values.  A word that needs one is
+opaque there, so a summary it does return holds in every environment.
+-/
+namespace Verish.Sh
+
+/-- Every binding visible in `e` is visible in `e'` with the same value. -/
+def Extends (e e' : List (String × String)) : Prop :=
+  ∀ x kv, e.find? (fun p => p.1 == x) = some kv → e'.find? (fun p => p.1 == x) = some kv
+
+theorem extends_nil (env : List (String × String)) : Extends [] env := by
+  intro x kv h; simp at h
+
+theorem Extends.bind {e e' : List (String × String)} (h : Extends e e') (v s : String) :
+    Extends ((v, s) :: e.filter (fun p => p.1 != v)) ((v, s) :: e'.filter (fun p => p.1 != v)) := by
+  intro x kv hx
+  by_cases hv : v = x
+  · subst hv; simpa using hx
+  · have key (l : List (String × String)) :
+        (l.filter (fun p => p.1 != v)).find? (fun p => p.1 == x) =
+          l.find? (fun p => p.1 == x) := by
+      rw [List.find?_filter]
+      congr 1; funext p
+      by_cases hp : p.1 = x <;> simp [hp, Ne.symm hv]
+    have miss : (v == x) = false := by simpa using hv
+    simp only [List.find?_cons, miss, key] at hx ⊢
+    exact h x kv hx
+
+theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
+    ∀ (n : Nat) (w : Word) (s : String), sizeOf w < n → evalWord e w = some s →
+      evalWord e' w = some s := by
+  intro n
+  induction n with
+  | zero => intro w s hw; omega
+  | succ n ih =>
+    intro w s hw he
+    cases w with
+    | lit => simpa [evalWord] using he
+    | opaqueWord => simp [evalWord] at he
+    | var x =>
+      simp only [evalWord] at he ⊢
+      cases hf : e.find? (fun p => p.1 == x) with
+      | none => simp [hf] at he
+      | some kv => rw [h x kv hf]; simpa [hf] using he
+    | concat ws =>
+      have go : ∀ (ws' : List Word) (pre : String), (∀ w ∈ ws', w ∈ ws) →
+          concatConcrete e ws' pre = some s → concatConcrete e' ws' pre = some s := by
+        intro ws'
+        induction ws' with
+        | nil => intro pre _ hc; exact hc
+        | cons w ws' ihw =>
+          intro pre sub hc
+          have small := List.sizeOf_lt_of_mem (sub w List.mem_cons_self)
+          simp only [concatConcrete] at hc ⊢
+          cases ha : evalWord e w with
+          | none => simp [ha] at hc
+          | some a =>
+            rw [ih w a (by simp only [Word.concat.sizeOf_spec] at hw; omega) ha]
+            exact ihw _ (fun w hw => sub w (List.mem_cons_of_mem _ hw)) (by simpa [ha] using hc)
+      simp only [evalWord] at he ⊢
+      rw [foldl_concatConcrete_eq] at he ⊢
+      exact go ws "" (fun _ hw => hw) he
+
+private theorem mapM_extends {α β : Type} {f g : α → Option β}
+    (h : ∀ x y, f x = some y → g x = some y) :
+    ∀ (xs : List α) (ys : List β), xs.mapM f = some ys → xs.mapM g = some ys := by
+  intro xs
+  induction xs with
+  | nil => intro ys hx; exact hx
+  | cons x xs ih =>
+    intro ys hx
+    rw [List.mapM_cons] at hx ⊢
+    cases hf : f x with
+    | none => simp [hf] at hx
+    | some y =>
+      cases ht : xs.mapM f with
+      | none => simp [hf, ht] at hx
+      | some t => rw [h x y hf, ih t ht]; simpa [hf, ht] using hx
+
+/-- An evaluation that succeeds keeps its directory and events when the
+environment gains variables. -/
+theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {cwd : NormPath}
+    {r : NormPath × List OsEvent}, Extends e e' →
+    evalShCwd e cwd ast = some r → evalShCwd e' cwd ast = some r := by
+  induction ast with
+  | «opaque» => intro e e' cwd r _ he; simp [evalShCwd] at he
+  | simple cmd args rs envs py =>
+    intro e e' cwd r h he
+    have word {w : Word} {s : String} (hw : evalWord e w = some s) : evalWord e' w = some s :=
+      evalWord_extends h _ w s (Nat.lt_succ_self _) hw
+    unfold evalShCwd at he ⊢
+    split at he
+    · simp at he
+    · rename_i bound hb
+      rw [mapM_extends (fun kv y hk => by
+        cases hv : evalWord e kv.2 with
+        | none => simp [hv] at hk
+        | some v => rw [word hv]; simpa [hv] using hk) envs bound hb]
+      split at he
+      · rename_i c as rs' hc ha hr
+        simp only
+        rw [word hc, mapM_extends (fun _ _ => word) args as ha,
+          mapM_extends (fun r y hk => by
+            cases hv : evalWord e r.target with
+            | none => simp [hv] at hk
+            | some v => rw [word hv]; simpa [hv] using hk) rs rs' hr]
+        exact he
+      · simp at he
+  | pipe l r ihl ihr | seq l r ihl ihr | and l r ihl ihr | or l r ihl ihr =>
+    intro e e' cwd res h he
+    simp only [evalShCwd] at he ⊢
+    cases hl : evalShCwd e cwd l with
+    | none => simp [hl] at he
+    | some a =>
+      cases hr : evalShCwd e a.1 r with
+      | none => simp [hl, hr] at he
+      | some b => rw [ihl h hl]; simp only; rw [ihr h hr]; simpa [hl, hr] using he
+  | ifElse c t f ihc iht ihf =>
+    intro e e' cwd res h he
+    simp only [evalShCwd] at he ⊢
+    cases hc : evalShCwd e cwd c with
+    | none => simp [hc] at he
+    | some k =>
+      cases hl : evalShCwd e k.1 t with
+      | none => simp [hc, hl] at he
+      | some a =>
+        cases hr : evalShCwd e k.1 f with
+        | none => simp [hc, hl, hr] at he
+        | some b =>
+          rw [ihc h hc]; simp only; rw [iht h hl, ihf h hr]; simpa [hc, hl, hr] using he
+  | forIn v items body ih =>
+    intro e e' cwd res h he
+    simp only [evalShCwd] at he ⊢
+    have go : ∀ (is : List Word) (cur : NormPath) (acc : List OsEvent),
+        evalShCwd.go e v body is cur acc = some res →
+        evalShCwd.go e' v body is cur acc = some res := by
+      intro is
+      induction is with
+      | nil => intro cur acc hg; simpa [evalShCwd.go] using hg
+      | cons w ws ihw =>
+        intro cur acc hg
+        simp only [evalShCwd.go] at hg ⊢
+        cases hv : evalWord e w with
+        | none => simp [hv] at hg
+        | some val =>
+          rw [evalWord_extends h _ w val (Nat.lt_succ_self _) hv]
+          simp only [hv] at hg ⊢
+          cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+          | none => simp [hb] at hg
+          | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+    exact go items cwd [] he
+
+end Verish.Sh
+
+namespace Verish.OS
+
+variable {s : LiveEnvSnapshot} {w : World} {ast : Sh.ShAst}
+
+/-- The checker evaluates without the caller's variables. A summary it accepts
+is the summary of the modeled run in the caller's world, and every prefix of
+that run is safe. No condition on the program's variables is needed. -/
+theorem checked_shell_sound (P : Policy) {E : EffectSummary} (hcap : Captures s w)
+    (henv : checkEnvPrecondition s = true)
+    (he : Sh.evalShSummary [] w.cwd ast = some E) (hc : checkPolicy E P = true) :
+    (∃ full, evalOS w (.sh ast) = some full ∧ Sh.summaryOf full = E) ∧
+    ∀ τ, RunPrefix w (.sh ast) τ → TraceSafe τ P := by
+  obtain ⟨full, hfull, rfl⟩ := Option.map_eq_some_iff.mp he
+  obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hfull
+  have hw : Sh.evalSh w.envp w.cwd ast = some r.2 := by
+    rw [Sh.evalSh, Sh.evalShCwd_extends ast (Sh.extends_nil _) hr]; rfl
+  refine ⟨⟨r.2, ?_, rfl⟩, fun τ hrun => ?_⟩
+  · simp [evalOS, bodyEvents, hw, hookEvents_nil w _ _ (payloads_nil s w hcap henv)]
+  · apply native_execution_sound s w P ast τ hcap henv hrun
+    rwa [Sh.analyzeSh, hw]
+
+-- `SRC=data cat "$SRC"` reads the caller's `SRC`, and a target with an unknown
+-- part has no path. A loop binds its variable before the body is expanded.
+private def assigned : Sh.ShAst :=
+  .simple (.lit "cat") [.var "SRC"] [] [("SRC", .lit "data")] none
+private def target : Sh.ShAst :=
+  .simple (.lit "echo") [.lit "hi"] [⟨.outRedir, .concat [.lit "out", .var "N"]⟩] [] none
+private def loop : Sh.ShAst :=
+  .forIn "f" [.lit "data"] (.simple (.lit "cat") [.var "f"] [] [] none)
+
+private def paths (env : List (String × String)) (ast : Sh.ShAst) :
+    Option (List NormPath × List NormPath) :=
+  (Sh.evalSh env ["w"] ast).map fun es =>
+    (es.filterMap (fun | .read p => some p | _ => none),
+      es.filterMap (fun | .write p => some p | _ => none))
+
+#guard (paths [] assigned).isNone
+#guard paths [("SRC", "other")] assigned == some ([["w", "other"]], [])
+#guard (paths [] target).isNone
+#guard paths [("N", "2")] target == some ([], [["w", "out2"]])
+#guard paths [] loop == some ([["w", "data"]], [])
+
+end Verish.OS

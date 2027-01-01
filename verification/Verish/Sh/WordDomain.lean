@@ -19,13 +19,14 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
-/-- Concrete evaluation of a word over string-valued variables. -/
+/-- Concrete evaluation of a word over string-valued variables.  A variable
+missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
   | .lit s => some s
   | .var v =>
     match env.find? (fun kv => kv.1 == v) with
     | some kv => some kv.2
-    | none => some ""
+    | none => none
   | .concat ws =>
     ws.foldl (fun acc w => match acc, evalWord env w with
       | some a, some b => some (a ++ b)
@@ -65,10 +66,8 @@ def WordSound (env : List (String × String)) (aenv : Env) (w : Word) : Prop :=
 /-- Relational soundness of an abstract variable environment: every concrete
 binding is among the abstract candidates of the same variable. -/
 def EnvSound (env : List (String × String)) (aenv : Env) : Prop :=
-  (∀ v s, env.find? (fun kv => kv.1 == v) = some (v, s) →
-    ∃ xs, Env.get aenv v = some xs ∧ s ∈ xs) ∧
-  (∀ v xs, env.find? (fun kv => kv.1 == v) = none →
-    Env.get aenv v = some xs → "" ∈ xs)
+  ∀ v s, env.find? (fun kv => kv.1 == v) = some (v, s) →
+    ∃ xs, Env.get aenv v = some xs ∧ s ∈ xs
 
 theorem flatmap_map_len (preL ys : List String) :
     (preL.flatMap fun x => ys.map fun y => x ++ y).length = preL.length * ys.length := by
@@ -212,8 +211,7 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
       simp only [evalWord] at hc
       cases hf : env.find? (fun kv => kv.1 == v) with
       | none =>
-        rw [hf] at hc; simp at hc; subst hc
-        exact hs.2 v xs hf ha
+        simp [hf] at hc
       | some kv =>
         rw [hf] at hc
         simp at hc
@@ -222,7 +220,7 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
           have := List.find?_some hf
           simpa using this
         have hkv : (v, kv.2) = kv := Prod.ext hp.symm rfl
-        have h := hs.1 v kv.2 (by rw [hf]; rw [← hkv])
+        have h := hs v kv.2 (by rw [hf]; rw [← hkv])
         rcases h with ⟨xs', hxs', hmem⟩
         rw [ha] at hxs'
         cases hxs'
