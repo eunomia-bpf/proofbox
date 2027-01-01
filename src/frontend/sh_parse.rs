@@ -230,6 +230,12 @@ impl Parser {
             };
             redirects.push(Redir { kind, target });
         }
+        // The checker threads `cd`'s directory and drops its redirections,
+        // so a redirected `cd` must never reach it.
+        ensure!(
+            cmd.literal()? != "cd" || redirects.is_empty(),
+            "redirected cd"
+        );
         let embedded_py = specs::inspect(cmd.literal()?, &args)?;
         Ok(Sh::Simple {
             cmd,

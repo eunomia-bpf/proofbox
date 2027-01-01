@@ -15,6 +15,16 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
             return Ok(None);
         }
+        // The checker threads the directory into later commands
+        // (evalShCwd), so one nonempty literal argument is all it needs.
+        // `cd` has no native lowering, so `run` still refuses it.
+        "cd" => {
+            ensure!(
+                matches!(args, [dir] if !dir.literal()?.is_empty()),
+                "unsupported cd arguments"
+            );
+            return Ok(None);
+        }
         "python3" | "sed" | "awk" | "find" | "git" => (),
         _ => bail!("unsupported command"),
     }

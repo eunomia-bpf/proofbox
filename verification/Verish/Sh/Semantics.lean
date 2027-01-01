@@ -503,11 +503,12 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
         if c == "cd" then
-          match as with
-          | [d] =>
+          -- A redirection would name a file the trace does not record.
+          match as, rs with
+          | [d], [] =>
             if d.isEmpty then none
             else some (joinPath cwd d, [])
-          | _ => none
+          | _, _ => none
         else
           match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
           | some pe =>
@@ -552,5 +553,48 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
 def evalSh (env : List (String × String)) (cwd : NormPath) (ast : ShAst) :
     Option (List OsEvent) :=
   (evalShCwd env cwd ast).map (fun p => p.2)
+
+-- `cd` accepts one nonempty directory and threads it into the next
+-- command; extra arguments, no argument and an empty directory are
+-- refused, matching the frontend's single-literal-argument check.
+theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") :
+    evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [] [] none)
+      = some (joinPath cwd d, []) := by
+  unfold evalShCwd
+  simp [evalWord, hd]
+
+theorem evalShCwd_cd_no_arg (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "cd") [] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_cd_empty (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "cd") [.lit ""] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_cd_two_args (cwd : NormPath) (a b : String) :
+    evalShCwd [] cwd (.simple (.lit "cd") [.lit a, .lit b] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+-- A single redirection evaluates to either `none` or a one-element list,
+-- so the `cd` refusal arm (`[d], []`) can never be reached.
+theorem mapM_single_redir (env : List (String × String)) (r : Redir) :
+    ([r].mapM (fun (r : Redir) => match evalWord env r.target with
+      | some t => some (r.kind, t) | none => none))
+      = none ∨ ∃ t, ([r].mapM (fun (r : Redir) => match evalWord env r.target with
+      | some t => some (r.kind, t) | none => none)) = some [(r.kind, t)] := by
+  cases h : evalWord env r.target with
+  | none => left; simp [h]
+  | some t => right; exact ⟨t, by simp [h]⟩
+
+theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
+    evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [r] [] none) = none := by
+  unfold evalShCwd
+  simp only [evalWord, List.mapM_cons, List.mapM_nil]
+  cases h : evalWord [] r.target with
+  | none => simp
+  | some t => simp
 
 end Verish.Sh

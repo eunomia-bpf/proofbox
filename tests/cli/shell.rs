@@ -1,6 +1,41 @@
 use super::{Fixture, Result, fs, json, report};
 
 #[test]
+fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "cd sub; cat data")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "cd"}));
+    assert_eq!(tree["left"]["args"], json!([{"lit": "sub"}]));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    for code in [
+        "cd",
+        "cd ''",
+        "cd a b",
+        "cd $dir",
+        "cd sub > out/log",
+        "cd sub 2>out/err",
+        "cd sub 2>&1",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cd_has_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let out = f.cli().args(["run", "-c", "cd sub; cat data"]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stderr)?.contains("unsupported native control flow"));
+    let out = f.cli().args(["run", "-c", "cd sub"]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stderr)?.contains("unsupported native invocation"));
+    Ok(())
+}
+
+#[test]
 fn json_tool_preserves_the_file_read_and_shell_output() -> Result<()> {
     let f = Fixture::new()?;
     let file = "data/team's report.json";
