@@ -1,6 +1,6 @@
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::{
-    Mode, Parse,
+    Mode, Parse, Tok,
     ast::{self, Constant, Expr, Ranged, Stmt},
     lexer,
 };
@@ -104,6 +104,15 @@ pub fn parse(source: &str) -> Python {
     for token in lexer::lex(source, Mode::Module) {
         if tokens.len() >= 256 {
             return Python::opaque(1, "Python source too complex");
+        }
+        // An f-string is one token, but its expressions are parsed too. Each
+        // nesting level takes at least one byte, so bound their length.
+        if let Ok((Tok::String { value, kind, .. }, span)) = &token
+            && kind.is_any_fstring()
+            && let (Some(first), Some(last)) = (value.find('{'), value.rfind('}'))
+            && last.saturating_sub(first) > 1024
+        {
+            return Python::opaque(line(span.start().to_usize()), "formatted string too long");
         }
         tokens.push(token);
     }

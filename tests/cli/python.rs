@@ -1615,3 +1615,22 @@ fn python_f_strings_keep_each_parts_reads() -> Result<()> {
     assert_eq!(tree["op"], "opaque");
     Ok(())
 }
+
+#[test]
+fn python_f_strings_bound_their_expressions() -> Result<()> {
+    let f = Fixture::new()?;
+    // Text outside the braces is data. Long expressions would overflow the
+    // stack, also when a quoted brace seems to end the interpolation.
+    let text = "+1".repeat(5000);
+    let tree = f.ast("py", &format!("print(f'{text}{{x}}{text}')"))?;
+    assert_eq!(tree["stmts"][0]["expr"]["e"], "stdout");
+    for code in [
+        format!("print(f'{{x{text}}}')"),
+        format!("print(f'''{{\"}}\"{text}}}''')"),
+        format!("print(f'{{{}x}}')", "not ".repeat(5000)),
+    ] {
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["reason"], "formatted string too long");
+    }
+    Ok(())
+}

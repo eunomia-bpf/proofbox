@@ -207,7 +207,8 @@ An f-string without a format spec lowers to a `call_pure` over its
 parts, matching the Lean frontend, so a read inside an interpolation
 reaches the checker. A conversion flag (`!s`, `!r` or `!a`) keeps only
 the interpolated value. A format spec, which can select a representation
-the semantics does not model, makes the whole script opaque.
+the semantics does not model, makes the whole script opaque. So does an
+f-string with more than 1024 bytes from its first `{` to its last `}`.
 
 For interpreter metadata, a single-argument `print` can report either
 version field. Both describe the interpreter itself. Neither requires
