@@ -46,4 +46,31 @@ theorem envWellFormed_iff (s : LiveEnvSnapshot) (P : Policy) :
     EnvWellFormed s P ↔ checkEnvPrecondition s = true :=
   Iff.rfl
 
+/-- In a passing snapshot every tool satisfies `toolOk`. -/
+theorem precond_toolOk (s : LiveEnvSnapshot) (t : ResolvedTool)
+    (h : checkEnvPrecondition s = true) (hm : t ∈ s.tools) : toolOk s t = true := by
+  cases hc : s.tools.all (toolOk s) with
+  | true => exact List.all_eq_true.mp hc t hm
+  | false => simp [checkEnvPrecondition, hc] at h
+
+/-- Every tool in a passing snapshot lies under a certified `PATH` entry. -/
+theorem precond_tool_under (s : LiveEnvSnapshot) (t : ResolvedTool)
+    (h : checkEnvPrecondition s = true) (hm : t ∈ s.tools) :
+    ∃ pe ∈ s.path, pe.ownerOk = true ∧ pe.writableByOthers = false ∧
+      t.path.startsWith (pe.dir ++ "/") = true :=
+  toolOk_under (precond_toolOk s t h hm)
+
+/-- A PATH tool outside every certified directory is rejected. -/
+theorem precond_tool_outside (s : LiveEnvSnapshot) (t : ResolvedTool)
+    (hm : t ∈ s.tools)
+    (hout : ∀ pe ∈ s.path, pe.ownerOk = true → pe.writableByOthers = false →
+      t.path.startsWith (pe.dir ++ "/") = false) :
+    checkEnvPrecondition s = false := by
+  cases h : checkEnvPrecondition s with
+  | false => rfl
+  | true =>
+    rcases precond_tool_under s t h hm with ⟨pe, hmem, ho, hw, hst⟩
+    rw [hout pe hmem ho hw] at hst
+    cases hst
+
 end Verish.OS

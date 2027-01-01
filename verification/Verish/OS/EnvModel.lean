@@ -88,10 +88,39 @@ structure LiveEnvSnapshot where
   uniqueTools : Bool := true
   deriving Repr, Inhabited
 
-/-- A resolved tool has an absolute path inside a certified, non-world-writable
-`PATH` directory. -/
-def toolOk (_s : LiveEnvSnapshot) (t : ResolvedTool) : Bool :=
-  t.path.startsWith "/" && t.inCertifiedDir
+/-- A resolved tool has an absolute, certified path directly under a
+non-world-writable entry of `PATH` (`pe.dir ++ "/"` prefix). -/
+def toolOk (s : LiveEnvSnapshot) (t : ResolvedTool) : Bool :=
+  t.path.startsWith "/" && t.inCertifiedDir &&
+    s.path.any (fun pe =>
+      pe.ownerOk && !pe.writableByOthers && t.path.startsWith (pe.dir ++ "/"))
+
+/-- A tool accepted by `toolOk` has an absolute path. -/
+theorem toolOk_abs {s : LiveEnvSnapshot} {t : ResolvedTool} (h : toolOk s t = true) :
+    t.path.startsWith "/" = true := by
+  unfold toolOk at h
+  simp only [Bool.and_eq_true] at h
+  exact h.1.1
+
+/-- A tool accepted by `toolOk` lies under some certified `PATH` entry. -/
+theorem toolOk_under {s : LiveEnvSnapshot} {t : ResolvedTool} (h : toolOk s t = true) :
+    ∃ pe ∈ s.path,
+      pe.ownerOk = true ∧ pe.writableByOthers = false ∧
+        t.path.startsWith (pe.dir ++ "/") = true := by
+  unfold toolOk at h
+  rcases (Bool.and_eq_true _ _).mp h with ⟨h1, h2⟩
+  rcases (Bool.and_eq_true _ _).mp h1 with ⟨h11, h12⟩
+  obtain ⟨pe, hmem, hp⟩ := List.any_eq_true.mp h2
+  rcases (Bool.and_eq_true _ _).mp hp with ⟨hown, hrest⟩
+  rcases (Bool.and_eq_true _ _).mp hown with ⟨ho, hw⟩
+  have hw' : pe.writableByOthers = false := by simpa using hw
+  exact ⟨pe, hmem, ho, hw', hrest⟩
+
+/-- Every certified tool inherits the `PATH`-entry hygiene. -/
+theorem toolOk_dir_ok {s : LiveEnvSnapshot} {t : ResolvedTool} (h : toolOk s t = true) :
+    ∃ pe ∈ s.path, pe.ownerOk = true ∧ pe.writableByOthers = false := by
+  rcases toolOk_under h with ⟨pe, hmem, h1, h2, _⟩
+  exact ⟨pe, hmem, h1, h2⟩
 
 /-- Executable environment precondition check. -/
 def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
