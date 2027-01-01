@@ -43,6 +43,8 @@ def auditedTheorems : List Name :=
   , `Verish.Py.analyzePy_sound
   , `Verish.Py.analyzePy_safe
   , `Verish.Py.analyzePy_stuck_rejected
+  , `Verish.Py.open_unknown_mode
+  , `Verish.Py.analyzePy_unknown_mode_rejected
   , `Verish.Py.analyzePy_secret_flow
   , `Verish.Py.analyzePy_secret_net
   , `Verish.Py.Source.analyzeSource_sound

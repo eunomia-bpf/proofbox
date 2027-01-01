@@ -55,6 +55,24 @@ theorem open_undetermined (cwd : NormPath) (env : PEnv) (path : PyExpr) (mode : 
     (hu : v.str = none) : evalExpr cwd env (.open path mode) = none := by
   simp [evalExpr, h, hu]
 
+/-- Only the modes of the IR schema have a run. -/
+theorem open_unknown_mode (cwd : NormPath) (env : PEnv) (path : PyExpr) (mode : String)
+    (h : mode ∉ ["r", "rb", "w", "a", "wb"]) : evalExpr cwd env (.open path mode) = none := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at h
+  simp only [evalExpr]
+  split
+  · rfl
+  · split <;> simp [h]
+
+/-- Printing a file opened in an unknown mode is rejected by every policy. -/
+theorem analyzePy_unknown_mode_rejected (cwd : NormPath) (path : PyExpr) (mode : String)
+    (P : Policy) (h : mode ∉ ["r", "rb", "w", "a", "wb"]) :
+    checkPolicy (analyzePy cwd ⟨[.expr (.stdout (.open path mode))]⟩) P = false := by
+  apply analyzePy_opaque_rejected
+  have stuck := open_unknown_mode cwd [] path mode h
+  simp only [runPy, execStmts]
+  rw [evalExpr, stuck]
+
 /-- A program that reads through an undetermined path is rejected by every
 policy. -/
 theorem analyzePy_undetermined_read_rejected (cwd : NormPath) (path : PyExpr)
