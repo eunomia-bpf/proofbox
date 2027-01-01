@@ -86,6 +86,20 @@ def auditedTheorems : List Name :=
   , `Verish.OS.closed_pipeline_sound
   , `Verish.OS.native_py_sound
   , `Verish.OS.capture_captures
+  , `Verish.OS.captures_reject_of_ifs
+  , `Verish.OS.captures_reject_of_en
+  , `Verish.OS.captures_reject_of_libraryPath
+  , `Verish.OS.captures_reject_of_output
+  , `Verish.OS.captures_reject_of_fsmonitor
+  , `Verish.OS.captures_reject_of_pager
+  , `Verish.OS.captures_reject_of_diffExternal
+  , `Verish.OS.captures_reject_of_attributes
+  , `Verish.OS.captures_reject_of_bashFuncs
+  , `Verish.OS.captures_reject_of_filters
+  , `Verish.OS.preloadEntries_split
+  , `Verish.OS.colonFields_keep_empty
+  , `Verish.OS.dirty_watchlist_ifs
+  , `Verish.OS.dirty_watchlist_libraryPath
   , `Verish.OS.precond_hooks
   , `Verish.OS.payloads_nil
   , `Verish.OS.snapshot_sound

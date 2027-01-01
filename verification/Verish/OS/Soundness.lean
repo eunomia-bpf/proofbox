@@ -39,6 +39,59 @@ theorem precond_hooks (s : LiveEnvSnapshot) (h : checkEnvPrecondition s = true) 
     Option.isNone_iff_eq_none] at h
   simp [h]
 
+/-- A faithful snapshot of a world with a set watchlist field fails the
+precondition: the Rust audit and the Lean model read the same source, and
+`Captures` carries that equality. -/
+theorem captures_reject_of_ifs (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.ifs = some " ,") :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_ifs s (by rw [hcap.ifs, h])
+
+theorem captures_reject_of_en (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.en = some "startup") :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_en s (by rw [hcap.en, h])
+
+theorem captures_reject_of_libraryPath (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : colonFields (w.getenv "LD_LIBRARY_PATH") = ["lib"]) :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_libraryPath s (by rw [hcap.libraryPath, h])
+
+theorem captures_reject_of_output (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.output = ["LD_PROFILE"]) :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_output s (by rw [hcap.output, h]; simp)
+
+theorem captures_reject_of_fsmonitor (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.fsmonitor = some "true") :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_fsmonitor s (by rw [hcap.fsmonitor, h])
+
+theorem captures_reject_of_pager (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.pager = some "less") :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_pager s (by rw [hcap.pager, h])
+
+theorem captures_reject_of_diffExternal (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.diffExternal = some "diff") :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_diffExternal s (by rw [hcap.diffExternal, h])
+
+theorem captures_reject_of_attributes (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.attributesPresent = true) :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_attributes s (by rw [hcap.attributesPresent, h])
+
+theorem captures_reject_of_bashFuncs (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.bashFuncs = ["BASH_FUNC_foo%%"]) :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_bashFuncs s (by rw [hcap.bashFuncs, h])
+
+theorem captures_reject_of_filters (s : LiveEnvSnapshot) (w : World)
+    (hcap : Captures s w) (h : w.filters ≠ []) :
+    checkEnvPrecondition s = false :=
+  checkEnv_false_of_gitfilter s (by rw [hcap.filters]; exact h)
+
 /-- A faithful, passing snapshot means the world has nothing to inject. -/
 theorem payloads_nil (s : LiveEnvSnapshot) (w : World) (hcap : Captures s w)
     (henv : checkEnvPrecondition s = true) : payloads w = [] := by

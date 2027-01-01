@@ -244,6 +244,69 @@ assert git["hooks"] == [os.path.join(common, "hooks", name) for name in ("pre-co
 }
 
 #[test]
+fn watchlist_reports_loader_and_git_startup_hooks() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.0.path();
+    fs::create_dir(root.join(".git"))?;
+    fs::write(
+        root.join(".git/config"),
+        "[core]\n fsmonitor = true\n pager = less\n[diff]\n external = /usr/bin/diff\n[filter \"x\"]\n process = filter\n",
+    )?;
+    fs::write(root.join(".gitattributes"), "* text\n")?;
+    f.peer_with(
+        &report("OPAQUE").to_string(),
+        0,
+        r#"
+s = request["env_snapshot"]
+assert s["loader"]["preload"] == ["a.so", "b.so", "c.so", "d.so"]
+assert s["loader"]["audit"] == ["audit.so"]
+assert s["loader"]["library_path"] == ["lib"]
+assert s["loader"]["gconv_path"] == ["conv"]
+assert s["loader"]["loc_path"] == ["loc"]
+assert s["loader"]["tzdir"] == "tz"
+assert s["loader"]["hostaliases"] == "hosts"
+assert s["loader"]["rpath"] == ["run"]
+assert s["loader"]["output"] == ["LD_DEBUG_OUTPUT", "LD_PROFILE"]
+assert s["interp"]["en"] == "startup-env"
+assert s["interp"]["ifs"] == " ,"
+assert any(k.startswith("BASH_FUNC_") for k in s["interp"]["bash_funcs"])
+assert s["git"]["fsmonitor"] in ("true", True)
+assert s["git"]["pager"] == "less"
+assert s["git"]["diff_external"] == "/usr/bin/diff"
+assert s["git"]["filters"]
+assert s["git"]["attributes_present"] is True
+"#,
+    )?;
+    let out = f
+        .cli()
+        .env("LD_PRELOAD", "a.so\tb.so\nc.so::d.so")
+        .env("LD_AUDIT", "audit.so")
+        .env("LD_LIBRARY_PATH", "lib")
+        .env("GCONV_PATH", "conv")
+        .env("LOCPATH", "loc")
+        .env("TZDIR", "tz")
+        .env("HOSTALIASES", "hosts")
+        .env("LD_RUN_PATH", "run")
+        .env("LD_DEBUG_OUTPUT", "trace")
+        .env("LD_PROFILE", "")
+        .env("ENV", "startup-env")
+        .env("IFS", " ,")
+        .env("BASH_FUNC_foo%%", "x")
+        .args(["run", "-c", "echo hi > out/log"])
+        .output()?;
+    ensure!(!out.status.success());
+    // The loader reports the fake preload and audit objects on stderr before
+    // proofbox runs; the fixture rejection is the last line.
+    let stderr = String::from_utf8(out.stderr)?;
+    assert!(
+        stderr.trim_end().ends_with("Error: run rejected: fixture"),
+        "{stderr}"
+    );
+    assert!(!root.join("out/log").exists());
+    Ok(())
+}
+
+#[test]
 fn hooks_and_secret_link_are_reported_before_execution() -> Result<()> {
     let f = Fixture::new()?;
     let root = f.0.path();

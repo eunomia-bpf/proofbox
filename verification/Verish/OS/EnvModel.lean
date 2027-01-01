@@ -48,6 +48,8 @@ structure LoaderEnv where
 structure InterpStartup where
   bashEnv : Option String := none
   en : Option String := none
+  /-- `IFS`, when set.  Any value changes word splitting. -/
+  ifs : Option String := none
   bashFuncs : List String := []
   pythonPath : List String := []
   pythonExe : String := ""
@@ -147,16 +149,81 @@ def checkEnvPrecondition (s : LiveEnvSnapshot) : Bool :=
   s.loader.etcPreload.isEmpty && s.loader.gconvPath.isEmpty && s.loader.locPath.isEmpty &&
   s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
   s.loader.output.isEmpty &&
-  s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.bashFuncs.isEmpty &&
+  s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.ifs.isNone &&
+  s.interp.bashFuncs.isEmpty &&
   s.interp.pythonPath.isEmpty && !s.interp.pythonWritesSysPath &&
   s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
   !s.interp.pyvenvModified &&
   s.git.fsmonitor.isNone && s.git.pager.isNone && s.git.diffExternal.isNone &&
   s.git.hooksPath.isNone && s.git.hooks.isEmpty && s.git.filters.isEmpty && !s.git.attributesPresent
 
+/-- An exported shell function fails the precondition. -/
+theorem checkEnv_false_of_bashFuncs (s : LiveEnvSnapshot)
+    (h : s.interp.bashFuncs = ["BASH_FUNC_foo%%"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
 /-- A loader preload hook fails the precondition. -/
 theorem checkEnv_false_of_preload (s : LiveEnvSnapshot)
     (h : s.loader.preload = ["x.so"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+/-- Any `LD_AUDIT`, `LD_LIBRARY_PATH`, `GCONV_PATH`, `LOCPATH` or
+`LD_RUN_PATH` entry fails the precondition. -/
+theorem checkEnv_false_of_audit (s : LiveEnvSnapshot)
+    (h : s.loader.audit = ["a.so"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_libraryPath (s : LiveEnvSnapshot)
+    (h : s.loader.libraryPath = ["lib"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_gconvPath (s : LiveEnvSnapshot)
+    (h : s.loader.gconvPath = ["conv"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_locPath (s : LiveEnvSnapshot)
+    (h : s.loader.locPath = ["loc"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_rpath (s : LiveEnvSnapshot)
+    (h : s.loader.rpath = ["run"]) : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+/-- A nonzero `TZDIR` or `HOSTALIASES` fails the precondition. -/
+theorem checkEnv_false_of_tzDir (s : LiveEnvSnapshot)
+    (h : s.loader.tzDir = "tz") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_hostAliases (s : LiveEnvSnapshot)
+    (h : s.loader.hostAliases = "hosts") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+/-- A set `ENV` or `IFS` fails the precondition. -/
+theorem checkEnv_false_of_en (s : LiveEnvSnapshot)
+    (h : s.interp.en = some "startup") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_ifs (s : LiveEnvSnapshot)
+    (h : s.interp.ifs = some " ,") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+/-- A Git `core.fsmonitor`, `core.pager` or `diff.external` setting fails the
+precondition. -/
+theorem checkEnv_false_of_fsmonitor (s : LiveEnvSnapshot)
+    (h : s.git.fsmonitor = some "true") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_pager (s : LiveEnvSnapshot)
+    (h : s.git.pager = some "less") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+theorem checkEnv_false_of_diffExternal (s : LiveEnvSnapshot)
+    (h : s.git.diffExternal = some "diff") : checkEnvPrecondition s = false := by
+  simp [checkEnvPrecondition, h]
+
+/-- Present `.gitattributes` rules fail the precondition. -/
+theorem checkEnv_false_of_attributes (s : LiveEnvSnapshot)
+    (h : s.git.attributesPresent = true) : checkEnvPrecondition s = false := by
   simp [checkEnvPrecondition, h]
 
 /-- Loader diagnostics write outside the policy, so any setting fails. -/
@@ -171,7 +238,7 @@ theorem checkEnv_false_of_pythonpath (s : LiveEnvSnapshot)
 
 /-- A Git filter fails the precondition. -/
 theorem checkEnv_false_of_gitfilter (s : LiveEnvSnapshot)
-    (h : s.git.filters = ["f"]) : checkEnvPrecondition s = false := by
+    (h : s.git.filters ≠ []) : checkEnvPrecondition s = false := by
   simp [checkEnvPrecondition, h]
 
 /-- Losing the no-TOCTOU assumption fails the precondition. -/
@@ -216,7 +283,8 @@ theorem checkEnv_eq_watchlist (s : LiveEnvSnapshot) :
         s.loader.etcPreload.isEmpty && s.loader.gconvPath.isEmpty && s.loader.locPath.isEmpty &&
         s.loader.tzDir == "" && s.loader.hostAliases == "" && s.loader.rpath.isEmpty &&
         s.loader.output.isEmpty &&
-        s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.bashFuncs.isEmpty &&
+        s.interp.bashEnv.isNone && s.interp.en.isNone && s.interp.ifs.isNone &&
+        s.interp.bashFuncs.isEmpty &&
         s.interp.pythonPath.isEmpty && !s.interp.pythonWritesSysPath &&
         s.interp.pythonPth.isEmpty && s.interp.siteCustomize.isNone &&
         !s.interp.pyvenvModified &&

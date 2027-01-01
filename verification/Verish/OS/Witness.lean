@@ -105,6 +105,66 @@ theorem gitHook_dirty : DirtyWitness gitHookWorld (.sh commitProgram) repoPolicy
   have h : bodyEvents gitHookWorld (.sh commitProgram) = some _ := witness_commit _
   rw [evalOS, h]; rfl
 
+/-- `LD_PRELOAD` splitting: colons, tabs and newlines separate entries, empty
+fields are dropped, and a space separates too. -/
+theorem preloadEntries_split :
+    preloadEntries (some "a.so\tb.so\nc.so::d.so") = ["a.so", "b.so", "c.so", "d.so"] := by
+  decide
+
+theorem preloadEntries_empty : preloadEntries (some "") = [] := by decide
+
+theorem preloadEntries_unset : preloadEntries none = [] := by decide
+
+/-- `:`-split lists keep empty fields, like the Rust `list` helper. -/
+theorem colonFields_keep_empty : colonFields (some "lib::other") = ["lib", "", "other"] := by
+  decide
+
+theorem colonFields_empty : colonFields (some "") = [] := by decide
+
+theorem colonFields_unset : colonFields none = [] := by decide
+
+/-- The Rust audit reports `LD_PRELOAD`, `LD_LIBRARY_PATH` and `IFS` for the
+world below, and the faithful snapshot of that world fails the precondition. -/
+theorem dirty_watchlist_ifs : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with ifs := some " ," }) = false := by
+  exact captures_reject_of_ifs _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_en : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with en := some "startup" }) = false := by
+  exact captures_reject_of_en _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_libraryPath : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with envp := [("LD_LIBRARY_PATH", "lib")] }) = false := by
+  exact captures_reject_of_libraryPath _ _ (capture_captures _ _) (by decide)
+
+theorem dirty_watchlist_output : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with output := ["LD_PROFILE"] }) = false := by
+  exact captures_reject_of_output _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_fsmonitor : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with fsmonitor := some "true" }) = false := by
+  exact captures_reject_of_fsmonitor _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_pager : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with pager := some "less" }) = false := by
+  exact captures_reject_of_pager _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_diffExternal : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with diffExternal := some "diff" }) = false := by
+  exact captures_reject_of_diffExternal _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_attributes : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with attributesPresent := true }) = false := by
+  exact captures_reject_of_attributes _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_bashFuncs : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with bashFuncs := ["BASH_FUNC_foo%%"] }) = false := by
+  exact captures_reject_of_bashFuncs _ _ (capture_captures _ _) rfl
+
+theorem dirty_watchlist_filters : checkEnvPrecondition (capture witnessBase
+    { cleanWorld with filters := ["process"] }) = false := by
+  exact captures_reject_of_filters _ _ (capture_captures _ _) (by decide)
+
 /-- The clean side: the snapshot is faithful and passes, analysis accepts the
 program, and its complete run is policy-safe. -/
 def CleanWitness (w : World) (prog : Program) (E : EffectSummary) (P : Policy) : Prop :=
