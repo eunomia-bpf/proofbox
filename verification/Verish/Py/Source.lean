@@ -156,6 +156,18 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
       | "read", [] => (target Γ n false recv).map fun p => .pathRead (.litStr p)
+      -- Existence and type are weaker than the size and identity
+      -- metadata, so the same read gate covers them.
+      | "getsize", [a] | "exists", [a] | "isfile", [a] | "isdir", [a] |
+          "lexists", [a] | "islink", [a] =>
+        match recv with
+        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident p :: _) _ =>
+          match Γ.lookup (text m), text p with
+          | some .osMod, "path" => ((constStr Γ n a).bind plainPath).map fun p => .pathRead (.litStr p)
+          | _, _ => none
+        | _ => none
+      | "exists", [] | "is_file", [] | "is_dir", [] | "is_symlink", [] =>
+        ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
       | "read_text", [] | "read_bytes", [] =>
         ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
       | "getenv", [key] =>

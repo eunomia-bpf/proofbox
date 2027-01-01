@@ -614,6 +614,11 @@ fn bound_method(
         (Binding::File { .. }, "read" | "readline" | "write", _) => {
             bail!("unsupported file handle method")
         }
+        (Binding::Path { value }, "exists" | "is_file" | "is_dir" | "is_symlink", []) => {
+            Ok(Value::PathRead {
+                path: Box::new(value.clone()),
+            })
+        }
         (Binding::Path { value }, "read_text" | "read_bytes", []) => Ok(Value::PathRead {
             path: Box::new(value.clone()),
         }),
@@ -676,11 +681,14 @@ fn method(
         ("dumps", [input], _) if name(&attr.value)? == "json" => {
             return reports::json_format(input, keywords);
         }
-        ("getsize", [path], [])
+        ("getsize" | "exists" | "isfile" | "isdir" | "lexists" | "islink", [path], [])
             if let Expr::Attribute(module) = attr.value.as_ref()
                 && module.attr.as_str() == "path"
                 && name(&module.value)? == "os" =>
         {
+            // Existence and type are weaker than the size and identity
+            // metadata above, so the same read and taint is a sound
+            // over-approximation for them too.
             return metadata_read(bindings, path);
         }
         (_, _, []) => (),
@@ -778,6 +786,7 @@ fn method(
         }
         let path = boxed(bindings, path)?;
         return match (method, args) {
+            ("exists" | "is_file" | "is_dir" | "is_symlink", []) => Ok(Value::PathRead { path }),
             ("read_text" | "read_bytes", []) => Ok(Value::PathRead { path }),
             ("write_text" | "write_bytes", [v]) => Ok(Value::PathWrite {
                 path,
