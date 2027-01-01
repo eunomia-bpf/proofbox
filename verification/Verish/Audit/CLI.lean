@@ -306,6 +306,8 @@ def evalProgram (cwd : NormPath) (kind : String) (ast : Json) : Option EffectSum
     match parsePyAst ast with
     | none => none
     | some p => (Py.runPy cwd p).map Sh.summaryOf
+  | "py_source" =>
+    (J.str? ast "source").bind fun src => (Py.Source.runSource cwd src).map Sh.summaryOf
   | _ => none
 
 /-- Path-set to JSON string array. -/

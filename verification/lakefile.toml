@@ -13,3 +13,7 @@ root = "Verish.Audit.AxiomGate"
 [[lean_exe]]
 name = "verish-check"
 root = "Verish.Audit.CLI"
+
+[[lean_lib]]
+name = "PyLean"
+globs = ["PyLean.+"]
