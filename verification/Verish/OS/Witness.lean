@@ -105,11 +105,15 @@ theorem gitHook_dirty : DirtyWitness gitHookWorld (.sh commitProgram) repoPolicy
   have h : bodyEvents gitHookWorld (.sh commitProgram) = some _ := witness_commit _
   rw [evalOS, h]; rfl
 
-/-- `LD_PRELOAD` splitting: colons, tabs and newlines separate entries, empty
-fields are dropped, and a space separates too. -/
+/-- `LD_PRELOAD` splitting: colons and spaces separate entries and empty fields
+are dropped.  A tab or newline stays in the name. -/
 theorem preloadEntries_split :
-    preloadEntries (some "a.so\tb.so\nc.so::d.so") = ["a.so", "b.so", "c.so", "d.so"] := by
+    preloadEntries (some "a.so\tb.so\nc.so::d.so e.so") =
+      ["a.so\tb.so\nc.so", "d.so", "e.so"] := by
   decide
+
+/-- The loader looks for an object named by a lone tab, so the entry is kept. -/
+theorem preloadEntries_tab : preloadEntries (some "\t") = ["\t"] := by decide
 
 theorem preloadEntries_empty : preloadEntries (some "") = [] := by decide
 

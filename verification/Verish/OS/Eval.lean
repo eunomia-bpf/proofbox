@@ -63,12 +63,11 @@ def World.getenv (w : World) (k : String) : Option String :=
 def fields (p : Char → Bool) (s : String) : List String :=
   (s.toList.splitOnP p).map String.ofList
 
-/-- `LD_PRELOAD` entries: separated by colons or ASCII whitespace (the
-loader's `isspace` set), empty fields dropped.  Rust reports the same split
-in `loader()` (`is_ascii_whitespace`). -/
+/-- `LD_PRELOAD` entries: separated by colons or spaces, empty fields dropped.
+Other whitespace is part of a name, as in `ld.so`.  Rust reports the same split
+in `loader()`. -/
 def preloadEntries (v : Option String) : List String :=
-  (fields (fun c => c == ':' || c == ' ' || c == '\t' || c == '\n' ||
-    c == '\x0c' || c == '\r') (v.getD "")).filter (· != "")
+  (fields (fun c => c == ':' || c == ' ') (v.getD "")).filter (· != "")
 
 /-- `PYTHONPATH` entries; an empty entry of a nonempty value is kept. -/
 def searchEntries (v : Option String) : List String :=

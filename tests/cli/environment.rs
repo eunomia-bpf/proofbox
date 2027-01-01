@@ -258,7 +258,7 @@ fn watchlist_reports_loader_and_git_startup_hooks() -> Result<()> {
         0,
         r#"
 s = request["env_snapshot"]
-assert s["loader"]["preload"] == ["a.so", "b.so", "c.so", "d.so"]
+assert s["loader"]["preload"] == ["a.so\tb.so\nc.so", "d.so", "e.so"]
 assert s["loader"]["audit"] == ["audit.so"]
 assert s["loader"]["library_path"] == ["lib"]
 assert s["loader"]["gconv_path"] == ["conv"]
@@ -279,7 +279,7 @@ assert s["git"]["attributes_present"] is True
     )?;
     let out = f
         .cli()
-        .env("LD_PRELOAD", "a.so\tb.so\nc.so::d.so")
+        .env("LD_PRELOAD", "a.so\tb.so\nc.so::d.so e.so")
         .env("LD_AUDIT", "audit.so")
         .env("LD_LIBRARY_PATH", "lib")
         .env("GCONV_PATH", "conv")
