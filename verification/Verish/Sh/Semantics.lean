@@ -740,7 +740,8 @@ def cdOk : ShAst → Bool
       | .lit d => !d.startsWith "-"
       | _ => false)
     | _ => true
-  | .neg inner => cdOk inner
+  -- `! cd d && c` runs `c` only when `cd` fails, so in the old directory.
+  | .neg inner => !usesCd inner
   | .and l r => cdOk l && cdOk r
   | .seq l r => !usesCd l && cdOk r
   | .pipe l r | .or l r => !usesCd l && !usesCd r

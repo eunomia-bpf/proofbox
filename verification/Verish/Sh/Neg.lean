@@ -4,9 +4,10 @@ import Verish.Sh.Analyzer
 # Shell `!` negation
 
 `!` negates only the exit status of the pipeline that follows it.  The
-effects and the working directory are unchanged, so the checker
-evaluates the operand directly: a negated read or write stays visible
-to the policy exactly as the unnegated one.
+effects are unchanged, so the checker evaluates the operand directly: a
+negated read or write stays visible to the policy exactly as the
+unnegated one.  A negated `cd` is refused, because the next command in a
+`&&` list would run only when `cd` fails.
 -/
 namespace Verish.Sh
 
@@ -33,16 +34,14 @@ theorem analyzeSh_neg_eventMem (ok : cdOk (.neg inner) = true)
 #guard reprStr (evalSh [] ["work"] (.neg (.simple (.lit "cat") [.lit "data"] [] [] none)))
     == reprStr (evalSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [] [] none))
 #guard (match evalSh [] ["work"] (.neg (.opaque "x")) with | none => true | _ => false)
-#guard cdOk (.neg (.simple (.lit "cd") [.lit "sub"] [] [] none)) = true
+#guard cdOk (.neg (.simple (.lit "cd") [.lit "sub"] [] [] none)) = false
 #guard cdOk (.pipe (.neg (.simple (.lit "cd") [.lit "sub"] [] [] none))
     (.simple (.lit "cat") [.lit "data"] [] [] none)) = false
 
--- A negated `cd` still threads the directory, so a later read is
--- reported from the new directory and not from the old one.
-#guard reprStr (evalSh [] ["work"] (.and (.neg (.simple (.lit "cd") [.lit "sub"] [] [] none))
-    (.simple (.lit "cat") [.lit "data"] [] [] none)))
-    == reprStr (some [OsEvent.read ["work", "sub", "data"],
-      OsEvent.flow ["work", "sub", "data"] stdoutPath])
+-- The command after `! cd sub &&` runs only when `cd` fails, in the original
+-- directory, so the program is refused.
+#guard (evalSh [] ["work"] (.and (.neg (.simple (.lit "cd") [.lit "sub"] [] [] none))
+    (.simple (.lit "cat") [.lit "data"] [] [] none))).isNone
 
 -- A secret read under `!` is still rejected by a policy that only
 -- allows `data`, and a flow from it to stdout is still rejected by a

@@ -20,8 +20,7 @@ fn negation_preserves_the_pipeline_and_refuses_bare_and_argument_forms() -> Resu
     assert_eq!(tree["op"], "neg");
     assert_eq!(tree["child"]["op"], "neg");
     assert_eq!(tree["child"]["child"]["cmd"], json!({"lit": "cat"}));
-    // Negation still composes with &&, and a negated cd threads the
-    // directory into the right-hand command.
+    // Negation still composes with &&. The checker refuses a negated cd.
     let tree = f.ast("sh", "! cd sub && cat data")?;
     assert_eq!(tree["op"], "and");
     assert_eq!(tree["left"]["op"], "neg");
