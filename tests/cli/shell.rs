@@ -1146,3 +1146,93 @@ fn subshells_and_brace_groups_desugar_to_the_inner_sequence() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn heredocs_feed_literal_stdin_without_a_file_read() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "cat <<EOF\nhello\nworld\nEOF")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    assert_eq!(
+        tree["redirects"],
+        json!([{
+            "kind": "heredoc",
+            "target": {"lit": "EOF"},
+            "data": {"body": "hello\nworld\n", "quoted": false}
+        }])
+    );
+    // A quoted delimiter makes the body literal, expansions included.
+    let tree = f.ast("sh", "cat <<'EOF'\n$HOME `date`\nEOF")?;
+    assert_eq!(
+        tree["redirects"][0]["data"],
+        json!({"body": "$HOME `date`\n", "quoted": true})
+    );
+    // `<<-` strips leading tabs from body lines and the terminator.
+    let tree = f.ast("sh", "cat <<-EOF\n\tindented\n\tEOF")?;
+    assert_eq!(
+        tree["redirects"][0]["data"],
+        json!({"body": "indented\n", "quoted": false})
+    );
+    // A heredoc on the left stage of a pipe feeds that stage.
+    let tree = f.ast("sh", "grep needle <<EOF | wc -l\nneedle\nEOF")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["redirects"][0]["kind"], "heredoc");
+    assert_eq!(tree["right"]["redirects"], json!([]));
+    // A second stdin redirect replaces the first, as in the shell.
+    let tree = f.ast("sh", "cat <<A <<B\none\nA\ntwo\nB")?;
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "B"}));
+    let tree = f.ast("sh", "cat <<EOF < data\nx\nEOF")?;
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "in", "target": {"lit": "data"}}])
+    );
+    // Dynamic bodies, missing terminators, herestrings, descriptor
+    // forms and a heredoc after the pipe stay opaque.
+    for code in [
+        "cat <<EOF\n$HOME\nEOF",
+        "cat <<EOF\n`date`\nEOF",
+        "cat <<EOF\nhello",
+        "cat <<< hi",
+        "cat <<EOF\nx\nEOF | wc -l",
+        "cat <<$X\nx\nEOF",
+        "cat <<EOF\nx\nEOF <<EOF",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn quoted_heredoc_runs_through_native_pipeline() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let out = f
+        .cli()
+        .args(["run", "-c", "cat <<'EOF' > out/log\nhello\nworld\nEOF"])
+        .output()?;
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(f.0.path().join("out/log"))?,
+        "hello\nworld\n"
+    );
+    let out = f
+        .cli()
+        .args([
+            "run",
+            "-c",
+            "grep needle <<'EOF' > out/log\nneedle\nother\nEOF",
+        ])
+        .output()?;
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(f.0.path().join("out/log"))?, "needle\n");
+    // An unquoted heredoc is checker-only: native execution refuses
+    // before opening the output.
+    let out = f
+        .cli()
+        .args(["run", "-c", "cat <<EOF > out/raw\nhello\nEOF"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8(out.stderr)?.contains("unsupported heredoc"));
+    assert!(!f.0.path().join("out/raw").exists());
+    Ok(())
+}

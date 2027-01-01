@@ -31,6 +31,17 @@ impl Word {
 pub struct Redir {
     pub kind: &'static str,
     pub target: Word,
+    /// Body of a `heredoc` redirect, and whether its delimiter was
+    /// quoted (a literal body, safe to feed to native execution).
+    /// Absent for every other redirect kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<HeredocData>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct HeredocData {
+    pub body: String,
+    pub quoted: bool,
 }
 
 #[derive(Serialize)]
@@ -366,7 +377,39 @@ impl Parser {
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.tokens.peek().cloned() {
+            // A heredoc supplies literal stdin text. It reads no
+            // file, so the checker records no `in` read for it; the
+            // body travels with the redirect and native execution
+            // feeds it as stdin bytes only when the delimiter was
+            // quoted. `<<-` strips leading tabs from every line.
+            if let Token::Heredoc {
+                delimiter,
+                body,
+                strip_tabs,
+                quoted,
+            } = token
+            {
+                // A second stdin redirect replaces the first, as in
+                // the shell: only the last one feeds the command.
+                redirects.retain(|r: &Redir| r.kind != "in" && r.kind != "heredoc");
+                self.tokens.next();
+                let body = if strip_tabs {
+                    body.lines()
+                        .map(|line| line.trim_start_matches('\t'))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        + "\n"
+                } else {
+                    body
+                };
+                redirects.push(Redir {
+                    kind: "heredoc",
+                    target: Word::Lit(delimiter),
+                    data: Some(HeredocData { body, quoted }),
+                });
+                continue;
+            }
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -379,6 +422,7 @@ impl Parser {
                     args.push(self.word()?);
                     continue;
                 }
+                Token::Heredoc { .. } => unreachable!("handled above"),
             };
             self.tokens.next();
             ensure!(
@@ -386,6 +430,11 @@ impl Parser {
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
                 "duplicate stderr redirection"
             );
+            if kind == "in" {
+                // A second stdin redirect replaces the first, as in
+                // the shell: only the last one feeds the command.
+                redirects.retain(|r: &Redir| r.kind != "in" && r.kind != "heredoc");
+            }
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
             } else {
@@ -398,7 +447,11 @@ impl Parser {
                 );
                 target
             };
-            redirects.push(Redir { kind, target });
+            redirects.push(Redir {
+                kind,
+                target,
+                data: None,
+            });
         }
         // The checker threads `cd`'s directory and drops its redirections,
         // so a redirected `cd` must never reach it.

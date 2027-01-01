@@ -49,6 +49,14 @@ change what the next stage reads. A literal assignment prefix such as
 `FOO=bar cmd` is recorded in `env_assigns`; the checker evaluates the
 prefix words and then runs the command with the same events.
 
+Heredocs `<<DELIM`, `<<-DELIM` and quoted delimiters feed literal
+stdin text: the lexer collects the body as data after the command
+line, the checker records no read or write for the redirect (a
+heredoc-fed `cat` has the empty trace), and the native pipeline feeds
+only quoted-delimiter bodies as stdin bytes, since an unquoted body
+may expand. An unquoted body containing `$` or a backtick, a missing
+terminator, a herestring `<<<` and a `<<` after a pipe stay opaque.
+
 The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 `-d`, `-s`, `-r`, `-w`, `-x`, `-L`, `-h`, `-O`, `-G`, `-N`, `-b`, `-c`, `-p`,
 `-S`, `-nt`, `-ot`, `-ef`), which report reads of their literal operands, and

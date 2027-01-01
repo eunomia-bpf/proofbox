@@ -15,6 +15,7 @@ import Verish.Sh.EmbeddedRedirect
 import Verish.Sh.ToolOptions
 import Verish.Sh.IfElse
 import Verish.Sh.Neg
+import Verish.Sh.Heredoc
 import Verish.Sh.RedirectAssign
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
@@ -81,6 +82,8 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.simpleEvents_errOut
   , `Verish.Sh.simpleEvents_errAppend
   , `Verish.Sh.simpleEvents_errMerge
+  , `Verish.Sh.simpleEvents_heredoc
+  , `Verish.Sh.simpleEvents_heredoc_with_read
   , `Verish.Sh.simpleEvents_outRedir_eq_append
   , `Verish.Sh.evalSh_simple_literal
   , `Verish.Sh.evalSh_assignPrefix

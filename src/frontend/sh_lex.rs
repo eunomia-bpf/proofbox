@@ -3,10 +3,20 @@ use anyhow::{Result, bail, ensure};
 use std::iter::Peekable;
 use std::str::Chars;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Token {
     Word(Word),
     Op(&'static str),
+    /// A heredoc redirect `<<DELIM` or `<<-DELIM` with its body.
+    /// `strip_tabs` marks `<<-`; `quoted` marks a quoted delimiter,
+    /// whose body is literal data. An unquoted body containing `$`
+    /// or a backtick stays opaque at lex time.
+    Heredoc {
+        delimiter: String,
+        body: String,
+        strip_tabs: bool,
+        quoted: bool,
+    },
 }
 
 pub fn identifier(s: &str) -> bool {
@@ -155,6 +165,92 @@ fn stderr_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<&'static st
     Ok(Some(op))
 }
 
+/// Read the delimiter word of a heredoc after `<<` or `<<-`. The
+/// delimiter may be quoted in whole or in part (`<<'EOF'`,
+/// `<<"EOF"`, `<<E'OF'`); a quoted delimiter makes the body literal.
+/// An empty delimiter, or one containing a word-expansion character,
+/// stays opaque.
+fn heredoc_delimiter(chars: &mut Peekable<Chars<'_>>) -> Result<(String, bool)> {
+    let mut delim = String::new();
+    let mut quoted = false;
+    let mut saw = false;
+    while let Some(&c) = chars.peek() {
+        if " \t\n;|&<>()".contains(c) {
+            break;
+        }
+        saw = true;
+        chars.next();
+        match c {
+            '\'' | '"' => {
+                quoted = true;
+                let mut closed = false;
+                for inner in chars.by_ref() {
+                    if inner == c {
+                        closed = true;
+                        break;
+                    }
+                    ensure!(!" \t\n;|&<>()".contains(inner), "heredoc delimiter");
+                    delim.push(inner);
+                }
+                ensure!(closed, "unterminated heredoc delimiter");
+            }
+            '$' | '`' | '\\' => bail!("heredoc delimiter"),
+            _ => delim.push(c),
+        }
+    }
+    ensure!(saw && !delim.is_empty(), "heredoc delimiter");
+    Ok((delim, quoted))
+}
+
+/// Read a heredoc body: lines until a line whose content (after
+/// stripping leading tabs for `<<-`) equals the delimiter. The body
+/// is the lines joined by `\n` with a trailing `\n`, exactly as the
+/// shell feeds stdin. A missing terminator stays opaque, and an
+/// unquoted body containing `$` or a backtick stays opaque: those
+/// are expansions and command substitutions, not literal data.
+fn heredoc_body(
+    source: &str,
+    start: usize,
+    delimiter: &str,
+    strip_tabs: bool,
+    quoted: bool,
+) -> Result<(String, usize)> {
+    let mut body = String::new();
+    let mut offset = start;
+    while offset <= source.len() {
+        let rest = &source[offset..];
+        let Some(nl) = rest.find('\n') else {
+            // The terminator may be the last line, with no trailing
+            // newline.
+            let content = if strip_tabs {
+                rest.trim_start_matches('\t')
+            } else {
+                rest
+            };
+            if content == delimiter {
+                return Ok((body, source.len()));
+            }
+            bail!("unterminated heredoc");
+        };
+        let line = &rest[..nl];
+        let content = if strip_tabs {
+            line.trim_start_matches('\t')
+        } else {
+            line
+        };
+        if content == delimiter {
+            return Ok((body, offset + nl + 1));
+        }
+        if !quoted && (line.contains('$') || line.contains('`')) {
+            bail!("dynamic heredoc body");
+        }
+        body.push_str(line);
+        body.push('\n');
+        offset += nl + 1;
+    }
+    bail!("unterminated heredoc")
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>> {
     ensure!(
         source.len() <= 65536 && !source.contains('\0'),
@@ -163,14 +259,69 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
     let mut chars = source.chars().peekable();
     let mut tokens = Vec::new();
     let mut operators = 0;
+    // Heredocs pending: their bodies start at the next newline, in
+    // the order the `<<` operators appear on the command line. Each
+    // entry records the token index of its `<<`, so the finished
+    // heredoc is inserted where the operator appeared and the parser
+    // attaches it to the command that declared it, even in a pipe.
+    let mut pending: Vec<(usize, String, bool, bool)> = Vec::new();
     while let Some(&c) = chars.peek() {
         ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
         if c == ' ' || c == '\t' {
             chars.next();
             continue;
         }
+        // A heredoc body is data, not syntax: collect every pending
+        // body in order once the newline ending the command line is
+        // seen, before the next command is lexed.
+        if c == '\n' && !pending.is_empty() {
+            let mut next_pos =
+                source.len() - chars.clone().map(|ch| ch.len_utf8()).sum::<usize>() + 1;
+            chars.next();
+            let mut built = Vec::with_capacity(pending.len());
+            for (at, delimiter, strip_tabs, quoted) in pending.drain(..) {
+                let (body, after) = heredoc_body(source, next_pos, &delimiter, strip_tabs, quoted)?;
+                built.push((
+                    at,
+                    Token::Heredoc {
+                        delimiter,
+                        body,
+                        strip_tabs,
+                        quoted,
+                    },
+                ));
+                next_pos = after;
+            }
+            // Insert in reverse index order so earlier insertions do
+            // not shift the recorded positions of later ones.
+            for (at, token) in built.into_iter().rev() {
+                tokens.insert(at, token);
+            }
+            // The newline after the last terminator ends the command
+            // line, exactly as a newline after an ordinary command.
+            if next_pos < source.len() {
+                tokens.push(Token::Op(";"));
+                operators += 1;
+            }
+            // Resync the char iterator to the byte position after
+            // the last terminator line.
+            chars = source[next_pos..].chars().peekable();
+            continue;
+        }
         if let Some(op) = stderr_operator(&mut chars)? {
             tokens.push(Token::Op(op));
+            operators += 1;
+            continue;
+        }
+        // A heredoc operator `<<` or `<<-` starts a pending heredoc;
+        // `<<<` is a herestring and stays opaque.
+        if c == '<' && chars.clone().nth(1) == Some('<') {
+            ensure!(chars.clone().nth(2) != Some('<'), "herestring");
+            chars.next();
+            chars.next();
+            let strip_tabs = chars.next_if_eq(&'-').is_some();
+            let (delimiter, quoted) = heredoc_delimiter(&mut chars)?;
+            pending.push((tokens.len(), delimiter, strip_tabs, quoted));
             operators += 1;
             continue;
         }
@@ -237,5 +388,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         tokens.push(Token::Op(op));
         operators += 1;
     }
+    ensure!(pending.is_empty(), "unterminated heredoc");
     Ok(tokens)
 }

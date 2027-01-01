@@ -45,6 +45,10 @@ pub struct Pipeline<'a> {
     commands: Vec<Invocation<'a>>,
     input: Option<&'a str>,
     output: Option<(&'a str, bool)>,
+    /// Inline stdin bytes for the first stage, from a quoted
+    /// heredoc. Unquoted heredocs are checker-only: their bodies
+    /// may expand, so native execution never feeds them.
+    stdin_data: Option<&'a str>,
 }
 
 impl<'a> Pipeline<'a> {
@@ -106,9 +110,30 @@ impl<'a> Pipeline<'a> {
         // change what the next stage reads.
         let mut stderr_file: Option<(&str, bool)> = None;
         for redir in redirects {
+            if redir.kind == "heredoc" {
+                // A heredoc is the pipeline's first-stage stdin, like
+                // `<FILE`. Only a quoted delimiter gives literal
+                // bytes; an unquoted body may expand, so it stays
+                // checker-only.
+                ensure!(
+                    self.commands.is_empty()
+                        && self.input.is_none()
+                        && self.stdin_data.is_none()
+                        && redir.data.as_ref().is_some_and(|d| d.quoted),
+                    "unsupported heredoc",
+                );
+                let Some(data) = redir.data.as_ref() else {
+                    bail!("unsupported heredoc");
+                };
+                self.stdin_data = Some(data.body.as_str());
+                continue;
+            }
             let path = redir.target.literal()?;
             match redir.kind {
-                "in" => self.input(path)?,
+                "in" => {
+                    ensure!(self.stdin_data.is_none(), "ambiguous input");
+                    self.input(path)?
+                }
                 "out" | "append" if self.output.is_none() => {
                     self.output = Some((path, redir.kind == "append"))
                 }
@@ -133,9 +158,25 @@ impl<'a> Pipeline<'a> {
         commands: &mut [Command],
         mut stderr_files: Vec<Option<Stdio>>,
         children: &mut Vec<Child>,
-        mut input: Stdio,
+        input: Stdio,
         output: Stdio,
+        stdin_data: Option<&str>,
     ) -> Result<()> {
+        // A heredoc feeds the first stage's stdin as bytes through a
+        // pipe, written after spawn so a large body cannot deadlock
+        // against a full pipe buffer.
+        let stdin_pipe = stdin_data
+            .map(|data| {
+                let (r, mut w) = std::io::pipe()?;
+                let data = data.to_owned();
+                std::thread::spawn(move || {
+                    use std::io::Write as _;
+                    let _ = w.write_all(data.as_bytes());
+                });
+                Ok::<_, anyhow::Error>(Stdio::from(r))
+            })
+            .transpose()?;
+        let mut input = stdin_pipe.unwrap_or(input);
         let (last, rest) = commands.split_last_mut().context("empty pipeline")?;
         let (last_err, rest_err) = stderr_files.split_last_mut().context("empty pipeline")?;
         for (cmd, err) in rest.iter_mut().zip(rest_err.iter_mut()) {
@@ -201,7 +242,14 @@ impl<'a> Pipeline<'a> {
         };
 
         let mut children = Vec::new();
-        let started = Pipeline::spawn(&mut commands, stderr_files, &mut children, input, output);
+        let started = Pipeline::spawn(
+            &mut commands,
+            stderr_files,
+            &mut children,
+            input,
+            output,
+            self.stdin_data,
+        );
         drop(commands);
         if started.is_err() {
             for child in &mut children {
