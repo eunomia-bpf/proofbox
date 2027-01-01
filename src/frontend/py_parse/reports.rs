@@ -129,7 +129,11 @@ pub(super) fn text_fields(dict: &ast::ExprDict) -> Result<Value> {
 }
 
 // The only use of the handle must be the operation on the opened file.
-// A literal path and a named or literal payload have no nested effects.
+// A literal path, or a join of determined parts lowered to `JoinPath`,
+// and a named or literal payload have no nested effects. The checker
+// folds a join only when every part is determined, nonempty and
+// relative, and refuses an absolute or undetermined part, so a joined
+// path keeps the same fail-closed gate as a literal one.
 pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
     let ([item], [ast::Stmt::Expr(body)]) = (block.items.as_slice(), block.body.as_slice()) else {
         bail!("expected one file and one operation")
@@ -145,8 +149,8 @@ pub(super) fn file_context(block: &ast::StmtWith) -> Result<Value> {
         bail!("expected a direct file open")
     };
     ensure!(
-        matches!(*path, Value::LitStr { .. }),
-        "expected a literal file path"
+        matches!(&*path, Value::LitStr { .. } | Value::JoinPath { .. }),
+        "expected a literal or joined file path"
     );
     if mode == "r" {
         let [read] = call.args.as_slice() else {

@@ -50,6 +50,12 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import os\nopen(os.environ['F'])"
 #guard rejects "open('d/../x')"
 #guard accepts "import os\nprint(open(os.path.join('a', 'b')))" ["read w/a/b", "flow w/a/b __stdout__"]
+-- A `with` context on a joined constant path lowers through the same
+-- open gate as a literal one; an absolute or empty part is rejected.
+#guard accepts "import os\nwith open(os.path.join('d', 'f')) as h:\n    d = h.read()" ["read w/d/f", "read w/d/f"]
+#guard rejects "import os\nwith open(os.path.join('d', '/etc/passwd')) as h:\n    d = h.read()"
+#guard rejects "import os\nwith open(os.path.join('', 'f')) as h:\n    d = h.read()"
+#guard rejects "import os\nwith open(os.path.join('d', x)) as h:\n    d = h.read()"
 #guard rejects "import os\nos.path.join('a', '/etc/passwd')\nopen(os.path.join('a', '/etc/passwd'))"
 #guard rejects "import os\nprint(open(os.path.join('a', 'b')))\nprint(open(os.path.join('a', '/etc/passwd')))"
 -- Control flow is outside the subset.

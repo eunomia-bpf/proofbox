@@ -125,6 +125,30 @@ theorem runPy_join_read_undetermined (cwd : NormPath) (a : String) :
     runPy cwd ⟨[.expr (.pathRead (.joinPath [.litStr a, .var "x"]))]⟩ = none := by
   simp [runPy, execStmts, evalExpr, joinStrs, PEnv.get]
 
+/-- An open through a join of two determined nonempty parts, the second
+relative, folds to the joined path. The `with` lowering in `Source`
+emits exactly this shape, so the same fold covers a joined context. -/
+theorem runPy_join_open (cwd : NormPath) (a b : String) (ha : a ≠ "") (hn : b ≠ "")
+    (hb : ¬ b.startsWith "/") :
+    runPy cwd ⟨[.expr (.open (.joinPath [.litStr a, .litStr b]) "r")]⟩
+      = some [.read (joinPath cwd (a ++ "/" ++ b))] := by
+  simp [runPy, execStmts, evalExpr, joinStrs, ha, hn, hb]
+
+/-- An open through a join with an absolute part has no run. -/
+theorem runPy_join_open_absolute (cwd : NormPath) (a b : String) (hb : b.startsWith "/") :
+    runPy cwd ⟨[.expr (.open (.joinPath [.litStr a, .litStr b]) "r")]⟩ = none := by
+  simp [runPy, execStmts, evalExpr, joinStrs, hb]
+
+/-- An open through a join with an undetermined part has no run. -/
+theorem runPy_join_open_undetermined (cwd : NormPath) (a : String) :
+    runPy cwd ⟨[.expr (.open (.joinPath [.litStr a, .var "x"]) "r")]⟩ = none := by
+  simp [runPy, execStmts, evalExpr, joinStrs, PEnv.get]
+
+/-- An open through a join with an empty part has no run. -/
+theorem runPy_join_open_empty (cwd : NormPath) (a b : String) (h : a = "" ∨ b = "") :
+    runPy cwd ⟨[.expr (.open (.joinPath [.litStr a, .litStr b]) "r")]⟩ = none := by
+  rcases h with rfl | rfl <;> simp [runPy, execStmts, evalExpr, joinStrs]
+
 /-- A read through a join with an absolute tail is rejected by every
 policy. -/
 theorem analyzePy_join_absolute_rejected (cwd : NormPath) (a b : String) (P : Policy)
