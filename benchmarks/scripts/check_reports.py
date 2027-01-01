@@ -216,6 +216,60 @@ def check_if_conditions(cli, checker, root):
     print("If conditions are checked")
 
 
+def check_find(cli, checker, root):
+    """Predicate forms the checker models must reach it; actions that run
+    commands or name files must not. `find` reads the root, and `-delete`
+    deletes the root, so both stay under the matching policy list."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [data]\nwrite_allow: [out]\ndelete_allow: []\n")
+    cases = {
+        "OPAQUE": [
+            "find . -exec rm {} ;",
+            "find . -execdir rm {} ;",
+            "find . -ok rm {} +",
+            "find . -fprintf out %p",
+            "find . -fls out",
+            "find . -fprint0 out",
+            "find . -name",
+            "find . -unknown",
+            "find . -print extra",
+        ],
+        "VIOLATION": [
+            "find data -delete",
+            "find data -type f -delete",
+            "find data -name '*.tmp' -delete",
+        ],
+        "PROVED": [
+            "find data",
+            "find data -print",
+            "find data -name '*.log'",
+            "find data -type f -name '*.rs' -print",
+            "find data -maxdepth 2 -type f -print",
+            "find data -iname '*.txt' -size +1k -mtime -7 -print",
+            "find data -name -exec",
+        ],
+    }
+    for verdict, sources in cases.items():
+        for source in sources:
+            result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                     "-c", source], cwd=root, text=True, capture_output=True,
+                                     timeout=15)
+            observed = json.loads(result.stdout)
+            if observed["verdict"] != verdict:
+                raise ValueError(f"unexpected verdict {observed['verdict']} for {source!r}")
+            if verdict == "PROVED" and str(root / "data") not in observed["effects"]["reads"]:
+                raise ValueError(f"find root read missing from report for {source!r}")
+    policy.write_text("read_allow: [data]\nwrite_allow: [out]\ndelete_allow: [data]\n")
+    result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                             "-c", "find data -delete"], cwd=root, text=True,
+                             capture_output=True, timeout=15)
+    observed = json.loads(result.stdout)
+    if observed["verdict"] != "PROVED" or str(root / "data") not in observed["effects"]["deletes"]:
+        raise ValueError(f"find -delete missing from report: {observed}")
+    print("Find predicates are checked")
+
+
 def run_example(cli, checker, root, case, policy, expected, payload):
     root.mkdir()
     for path in case.reads:
@@ -327,5 +381,6 @@ if __name__ == "__main__":
     check_open_modes(cli, checker, evidence / "open-modes")
     check_tool_options(cli, checker, evidence / "tool-options")
     check_if_conditions(cli, checker, evidence / "if-conditions")
+    check_find(cli, checker, evidence / "find")
     if args.check_execution:
         check_execution(cli, checker, evidence)

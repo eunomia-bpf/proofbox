@@ -152,7 +152,10 @@ fn unsupported_constructs_are_opaque() -> Result<()> {
         "echo '",
         "sed -i 's/a/b/' data",
         "awk 'getline'",
-        "find . -delete",
+        "find . -exec rm {} ;",
+        "find . -name",
+        "find . -type f -fprintf out %p",
+        "find . -unknown",
         "git push",
         "python3 -c 'exec(x)'",
     ] {
@@ -465,6 +468,42 @@ fn awk_reports_preserve_program_and_input_order() -> Result<()> {
 }
 
 #[test]
+fn find_predicates_preserve_order_and_refuse_actions() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "find .",
+        "find . -print",
+        "find . -name '*.log'",
+        "find . -type f -name '*.log' -print",
+        "find src -maxdepth 2 -type f -name '*.rs'",
+        "find . -iname '*.txt' -size +1k -mtime -7 -print",
+        "find . -delete",
+        "find . -type f -delete",
+        "find . -name '*.tmp' -delete",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in [
+        "find . -exec rm {} ;",
+        "find . -execdir rm {} ;",
+        "find . -ok rm {} +",
+        "find . -fprintf out %p",
+        "find . -fls out",
+        "find . -fprint0 out",
+        "find . -name",
+        "find . -type",
+        "find . -unknown",
+        "find . -print extra",
+        "find",
+        "find -name x",
+        "find . -name x -o -print",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
@@ -474,6 +513,8 @@ fn analysis_only_reports_stop_before_output_creation() -> Result<()> {
         "git rev-list --count d02beb2..HEAD | wc -c > out/log",
         "sed -n '2,4p' data",
         "sed -n '/start/,/end/p' data > out/log",
+        "find . -type f -name '*.log' -print > out/log",
+        "find . -delete",
         "awk '/start/,/end/' data > out/log",
         "echo sample | sed 's/^ *sample//' > out/log",
         "awk 'NF {count++} END {print count}' data > out/log",
