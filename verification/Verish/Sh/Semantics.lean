@@ -370,6 +370,78 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) :
     Option (List OsEvent) :=
   if cmdSpecOk cmd args && toolOptionsOk cmd args then some (cmdEventsList cwd cmd args) else none
 
+/-- Directory prefixes of glob arguments.  Each placeholder stands for
+every file the expansion may name, so the read is charged to the whole
+directory subtree rather than to one file. -/
+def globReads (cwd : NormPath) (args : List String) : List OsEvent :=
+  args.filterMap (fun a => match globPrefix a with
+    | none => none
+    | some p => some (OsEvent.read (joinPath cwd (globPlaceholder p))))
+
+/-- Only these read-only operand commands take glob file arguments.
+Everything else (`python3`, `sed`, `find`, `git`, writers) never
+widens, whatever its argument strings contain. -/
+def globCommand (cmd : String) : Bool :=
+  cmd == "cat" || cmd == "wc" || cmd == "grep" || cmd == "rg" ||
+    cmd == "head" || cmd == "tail" || cmd == "cut" || cmd == "sort" ||
+    cmd == "uniq" || cmd == "ls" || cmd == "echo" || cmd == "printf" ||
+    cmd == "true" || cmd == "false" || cmd == "pwd" || cmd == "jq" ||
+    cmd == "comm" || cmd == "du" || cmd == "diff" || cmd == "cmp" ||
+    cmd == "sha256sum" || cmd == "md5sum" || cmd == "sha1sum"
+
+/-- Widen a read-only command's events with the directory reads its
+glob arguments may name.  The extra reads feed the same flow
+derivation as ordinary reads, so a secret directory reached through
+a glob is refused by a policy that denies secret output. -/
+def globExpand (cwd : NormPath) (cmd : String) (args : List String)
+    (cevs : List OsEvent) : List OsEvent :=
+  if globCommand cmd then
+    let reads := globReads cwd args
+    let readPaths := reads.filterMap fun ev => match ev with
+      | .read p => some p
+      | _ => none
+    let outTargets := cevs.filterMap fun ev => match ev with
+      | .write p => some p
+      | _ => none
+    reads ++ readPaths.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
+  else []
+
+/-- A literal argument with no magic character has no glob prefix. -/
+theorem findIdx?_eq_none_of_all_false {α : Type} (p : α → Bool) (l : List α)
+    (h : ∀ c ∈ l, p c = false) : l.findIdx? p = none := by
+  induction l with
+  | nil => rfl
+  | cons c cs ih =>
+    rw [List.findIdx?_cons]
+    have hc : p c = false := h c List.mem_cons_self
+    rw [ite_eq_right (by simp [hc])]
+    rw [ih (fun d hd => h d (List.mem_cons_of_mem _ hd))]
+    rfl
+
+theorem globPrefix_eq_none_of_no_magic {s : String}
+    (h : ∀ c ∈ s.toList, c ≠ '*' ∧ c ≠ '?' ∧ c ≠ '[') :
+    globPrefix s = none := by
+  unfold globPrefix globFixed
+  have hnone : s.toList.findIdx? (fun c => c == '*' || c == '?' || c == '[') = none :=
+    findIdx?_eq_none_of_all_false _ _ (fun c hc => by
+      have hcc := h c hc
+      simp [hcc.1, hcc.2.1, hcc.2.2])
+  simp [hnone]
+
+/-- No glob argument means no widening, whatever the command events. -/
+theorem globExpand_nil_of_no_glob {cwd : NormPath} {cmd : String} {args : List String}
+    (h : ∀ a ∈ args, globPrefix a = none) (cevs : List OsEvent) :
+    globExpand cwd cmd args cevs = [] := by
+  by_cases hg : globCommand cmd = true
+  · have hreads : globReads cwd args = [] := by
+      simp only [globReads]
+      rw [List.filterMap_eq_nil_iff]
+      intro a ha
+      simp [h a ha]
+    simp [globExpand, hg, hreads]
+  · simp [globExpand, hg]
+
+
 /-- stdout pseudo-path for content emitted by a command. -/
 def stdoutPath : NormPath := ["__stdout__"]
 
@@ -415,7 +487,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         then [] else [stdoutPath]
       stdout ++ outs
     let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
-    some (base ++ flows)
+    some (base ++ flows ++ globExpand cwd cmd args base)
 
 /-- Retarget embedded-Python stdout flows to the command's output redirections. -/
 def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)

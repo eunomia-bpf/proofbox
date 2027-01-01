@@ -25,7 +25,10 @@ then sequences separated by semicolons or newlines. It represents single
 and double quotes, simple escapes, named variables, concatenation, literal
 assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done` and
 `if …; then …; else …; fi`. Variables remain symbolic. There is no runtime
-word splitting or pathname expansion.
+word splitting. An unquoted glob in a read-only file command's operand
+position is checked as a read of its literal directory prefix; a glob
+without a slash before its first magic character, in a flag value, or in
+`grep`'s pattern position stays opaque.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts a

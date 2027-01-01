@@ -11,6 +11,9 @@ inductive Word : Type where
   | var : String → Word
   | concat : List Word → Word
   | opaqueWord : String → Word
+  /-- Unquoted pathname expansion. The payload is the whole word;
+  only its literal directory prefix is modelled. -/
+  | glob : String → Word
   deriving Repr, Inhabited
 
 inductive RedirKind : Type where

@@ -19,8 +19,27 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
-/-- Concrete evaluation of a word over string-valued variables.  A variable
-missing from `env` has no value, since the caller's environment may set it. -/
+/-- Placeholder string for a glob word: its directory prefix plus one
+extra component. `joinPath` treats `*` as an ordinary component, so
+the placeholder names a path strictly under the prefix directory. -/
+def globPlaceholder (p : String) : String := p ++ "/*"
+
+/-- The fixed text of a word before its first pathname-expansion
+character (`*`, `?` or `[`). `none` when the word has none. -/
+def globFixed (s : String) : Option String :=
+  match s.toList.findIdx? (fun c => c == '*' || c == '?' || c == '[') with
+  | none => none
+  | some i => some (s.take i |>.toString)
+
+/-- Literal directory prefix of a glob word: the fixed text cut at
+its last slash, or `none` when the first magic character precedes
+any slash. -/
+def globPrefix (s : String) : Option String :=
+  (globFixed s).bind fun fixed =>
+    if fixed.contains '/' then
+      some (String.intercalate "/" (fixed.splitOn "/" |>.dropLast))
+    else none
+
 def evalWord (env : List (String × String)) : Word → Option String
   | .lit s => some s
   | .var v =>
@@ -32,8 +51,12 @@ def evalWord (env : List (String × String)) : Word → Option String
       | some a, some b => some (a ++ b)
       | _, _ => none) (some "")
   | .opaqueWord _ => none
+  | .glob s => (globPrefix s).map globPlaceholder
 
-/-- Variables in scope: variable name -> word value. -/
+/-- Concrete evaluation of a word over string-valued variables.  A variable
+missing from `env` has no value, since the caller's environment may set it.
+A glob evaluates to its placeholder, never to a real filename: the
+abstract evaluation uses the same placeholder, so the two agree. -/
 abbrev Env := List (String × WordVal)
 
 def Env.get (env : Env) (x : String) : WordVal :=
@@ -58,6 +81,7 @@ def evalWordAbstract (env : Env) : Word → WordVal
         | none => none
         | some ys => concatStep xs ys) (some [""])
   | .opaqueWord _ => none
+  | .glob s => (globPrefix s).map fun p => [globPlaceholder p]
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
 def WordSound (env : List (String × String)) (aenv : Env) (w : Word) : Prop :=
@@ -244,5 +268,17 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
       intro xs ha s hc
       simp only [evalWord] at hc
       cases hc
+    | glob g =>
+      intro xs ha s hc
+      cases hp : globPrefix g with
+      | none => simp [evalWordAbstract, hp] at ha hc
+      | some p =>
+        simp only [evalWordAbstract, hp, Option.map] at ha
+        simp only [evalWord, hp, Option.map] at hc
+        injection ha with hxs
+        injection hc with hs
+        subst hxs
+        subst hs
+        simp
 
 end Verish.Sh

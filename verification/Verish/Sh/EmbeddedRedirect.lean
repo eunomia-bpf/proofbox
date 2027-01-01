@@ -34,9 +34,12 @@ theorem evalSh_redirectedPython (src : String)
     evalSh env cwd (redirectedPython src py k target) =
       some (.write (joinPath cwd path) :: (τ ++ retargetFlows [(k, path)] cwd τ)) := by
   have hc : cmdEvents cwd "python3" ["-c", src] = some [] := by rfl
+  have hglob : ∀ cevs, globExpand cwd "python3" ["-c", src] cevs = [] := by
+    intro cevs
+    simp [globExpand, globCommand]
   have he : simpleEvents cwd "python3" ["-c", src] [(k, path)] =
       some [.write (joinPath cwd path)] := by
-    rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn]
+    rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn, hglob]
   simp [redirectedPython, evalSh, evalShCwd, evalWord, embeddedEvents, hp, ht, he]
 
 /-- Both the original stdout dependency and its file destination occur

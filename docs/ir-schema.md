@@ -65,8 +65,11 @@ the snapshot. Their reports cannot authorize a subsequent launch. Each
 ## Shell
 
 A word has one key, `lit` for literal text, `var` for a name, `concat` for
-a list of words or `opaque_word` for a reason. A redirect has a `kind`
-of `in`, `out` or `append` and a `target` word.
+a list of words, `glob` for an unquoted pathname pattern, or `opaque_word`
+for a reason. A `glob` word appears only as an operand of a read-only file
+command and only when a `/` precedes the first magic character; the
+checker reads the literal directory prefix before that slash. A redirect
+has a `kind` of `in`, `out` or `append` and a `target` word.
 
 | Node tag in `op` | Other fields |
 | --- | --- |

@@ -32,8 +32,12 @@ def gitHookWorld : World := { cleanWorld with files := ["/repo/.git/hooks/pre-co
 
 theorem witness_echo (env : List (String × String)) :
     Sh.evalSh env ["repo"] echoProgram = some [] := by
+  have hglob : ∀ cevs, Sh.globExpand ["repo"] "echo" ["hi"] cevs = [] :=
+    fun cevs => Sh.globExpand_nil_of_no_glob (fun a ha => by
+      simp only [List.mem_singleton] at ha; subst ha
+      exact Sh.globPrefix_eq_none_of_no_magic (by decide)) cevs
   simp [echoProgram, Sh.evalSh, Sh.evalShCwd, Sh.evalWord, Sh.embeddedEvents,
-    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList]
+    Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, hglob]
 
 theorem witness_commit (env : List (String × String)) :
     Sh.evalSh env ["repo"] commitProgram =
@@ -41,7 +45,7 @@ theorem witness_commit (env : List (String × String)) :
         .flow ["repo", ".git"] ["__stdout__"]] := by
   simp [commitProgram, Sh.evalSh, Sh.evalShCwd, Sh.evalWord, Sh.embeddedEvents,
     Sh.simpleEvents, Sh.cmdEvents, Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.operandsSkipping,
-    Sh.operandsSkipping.go, Sh.stdoutPath]
+    Sh.operandsSkipping.go, Sh.stdoutPath, Sh.globExpand, Sh.globCommand]
 
 theorem witness_py : Py.runPy ["repo"] emptyPy = some [] := by
   simp [emptyPy, Py.runPy, Py.execStmts]

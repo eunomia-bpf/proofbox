@@ -169,10 +169,11 @@ theorem simpleEvents_write_mem {cmd : String} {args : List String} {cevs : List 
   have hnd : (path == "/dev/null") = false := by simp [hn]
   rcases hk with rfl | rfl | rfl | rfl <;>
     rw [simpleEvents, hc] <;>
-    simp only [List.flatMap_cons, List.flatMap_nil] <;>
-    rw [hnd] <;>
-    refine ⟨_, rfl, List.mem_append_left _ ?_⟩ <;>
-    simp
+    simp only [List.flatMap_cons, List.flatMap_nil, hnd] <;>
+    refine ⟨_, rfl, ?_⟩ <;>
+      simp only [List.mem_append, List.mem_cons, List.mem_nil_iff,
+        reduceCtorEq, ite_false] <;>
+      exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inl trivial))))
 
 /-- A read in the command's own events flows to a redirected output
 target, for each output redirection kind. -/
@@ -190,7 +191,7 @@ theorem simpleEvents_flow_mem {cmd : String} {args : List String} {cevs : List O
     simp only [List.flatMap_cons, List.flatMap_nil] <;>
     rw [hnd]
   all_goals
-    refine ⟨_, rfl, List.mem_append_right _ ?_⟩
+    refine ⟨_, rfl, List.mem_append_left _ (List.mem_append_right _ ?_)⟩
     simp only [List.mem_flatMap, List.mem_map]
     refine ⟨joinPath cwd src, ?_, joinPath cwd path, ?_, rfl⟩
     · simp only [List.mem_filterMap]
@@ -274,6 +275,14 @@ private def classified : Policy := { allowed with secretReads := allowed.reads }
   [(["work", "data"], ["work", "out"])]
 #guard !checkPolicy (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"]
     [⟨.append, .lit "out"⟩] [] none)) classified
+
+-- A glob operand reads its literal directory prefix: `grep -h x
+-- docs/*.md` reads `docs/*` under the working directory, and a glob
+-- under a secret directory is refused by a denying policy.
+#guard (analyzeSh [] ["work"] (.simple (.lit "grep") [.lit "-h", .lit "x", .glob "docs/*.md"]
+    [] [] none)).reads.mem ["work", "docs", "*"]
+#guard !checkPolicy (analyzeSh [] ["work"] (.simple (.lit "grep") [.lit "-h", .lit "x",
+    .glob "docs/*.md"] [] [] none)) { allowed with secretReads := .single ["work", "docs"] }
 
 -- Prefix assignments do not change the command's effects; an
 -- unresolvable assignment makes the command opaque.

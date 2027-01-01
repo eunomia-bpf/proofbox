@@ -14,9 +14,13 @@ pub fn identifier(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn flush(lit: &mut String, parts: &mut Vec<Word>) {
+fn flush(lit: &mut String, parts: &mut Vec<Word>, glob: bool) {
     if !lit.is_empty() {
-        parts.push(Word::Lit(std::mem::take(lit)));
+        parts.push(if glob {
+            Word::Glob(std::mem::take(lit))
+        } else {
+            Word::Lit(std::mem::take(lit))
+        });
     }
 }
 
@@ -37,6 +41,8 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     let mut lit = String::new();
     let mut parts = Vec::new();
     let mut quote = None;
+    let mut glob = false;
+    let mut any_glob = false;
     while let Some(&c) = chars.peek() {
         if quote.is_none() && " \t\n;|&<>".contains(c) {
             break;
@@ -47,7 +53,8 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
             (None, '\'' | '"') => quote = Some(c),
             (Some('\''), _) => lit.push(c),
             (_, '$') => {
-                flush(&mut lit, &mut parts);
+                flush(&mut lit, &mut parts, glob);
+                glob = false;
                 parts.push(variable(chars)?);
             }
             (_, '`') => bail!("command substitution"),
@@ -61,7 +68,21 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 }
                 lit.push(escaped);
             }
-            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-".contains(c) => {
+            (None, '*') | (None, '?') | (None, '[') => {
+                glob = true;
+                any_glob = true;
+                lit.push(c);
+            }
+            (Some(_), '*') | (Some(_), '?') | (Some(_), '[') => {
+                // Quoted magic characters stay literal.
+                lit.push(c);
+            }
+            (None, ']') => {
+                // Only a bracket that closes an unquoted class is
+                // literal; the class itself is the magic character.
+                lit.push(c);
+            }
+            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-]".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
             _ => lit.push(c),
@@ -75,9 +96,13 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
                 || !lit.bytes().all(|c| c.is_ascii_digit()),
             "descriptor redirection"
         );
-        return Ok(Word::Lit(lit));
+        return Ok(if any_glob {
+            Word::Glob(lit)
+        } else {
+            Word::Lit(lit)
+        });
     }
-    flush(&mut lit, &mut parts);
+    flush(&mut lit, &mut parts, glob);
     if parts.len() == 1 {
         Ok(parts.remove(0))
     } else {

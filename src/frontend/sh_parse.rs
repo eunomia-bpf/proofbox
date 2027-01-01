@@ -13,6 +13,22 @@ pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
+    /// Unquoted pathname expansion. The payload is the whole word;
+    /// the checker treats the word as a read of its literal
+    /// directory prefix only, and the frontend rejects it for
+    /// commands that can write.
+    Glob(String),
+}
+
+impl Word {
+    /// Whether the word contains an unquoted pathname expansion.
+    pub fn has_glob(&self) -> bool {
+        match self {
+            Word::Glob(_) => true,
+            Word::Concat(parts) => parts.iter().any(Word::has_glob),
+            _ => false,
+        }
+    }
 }
 
 impl Word {
@@ -22,6 +38,39 @@ impl Word {
             _ => bail!("dynamic word"),
         }
     }
+
+    /// The literal directory prefix of a glob word, relative to the
+    /// working directory: every fixed part before the first magic
+    /// character, cut at the last slash. A variable before the first
+    /// magic character makes the prefix unknown.
+    pub fn glob_prefix(&self) -> Option<String> {
+        let parts: Vec<&Word> = match self {
+            Word::Glob(_) => return single_prefix(self),
+            Word::Concat(parts) => parts.iter().collect(),
+            _ => return None,
+        };
+        let mut prefix = String::new();
+        for part in parts {
+            match part {
+                Word::Lit(text) => prefix.push_str(text),
+                Word::Glob(text) => {
+                    prefix.push_str(&text[..text.find(['*', '?', '['])?]);
+                    return prefix.rsplit_once('/').map(|(d, _)| d.to_owned());
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+}
+
+fn single_prefix(word: &Word) -> Option<String> {
+    let text = match word {
+        Word::Glob(text) => text,
+        _ => return None,
+    };
+    let magic = text.find(['*', '?', '['])?;
+    text[..magic].rsplit_once('/').map(|(d, _)| d.to_owned())
 }
 
 #[derive(Serialize)]

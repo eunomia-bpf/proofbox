@@ -377,6 +377,43 @@ fn line_metrics_require_complete_operands() -> Result<()> {
 }
 
 #[test]
+fn glob_operands_keep_their_literal_directory_prefix() -> Result<()> {
+    let f = Fixture::new()?;
+    assert_eq!(
+        f.ast("sh", "wc -l src/*.rs src/*/*.rs")?["args"],
+        json!([{"lit":"-l"}, {"glob":"src/*.rs"}, {"glob":"src/*/*.rs"}])
+    );
+    assert_eq!(
+        f.ast("sh", r#"grep -h "^# " docs/*.md"#)?["args"],
+        json!([{"lit":"-h"}, {"lit":"^# "}, {"glob":"docs/*.md"}])
+    );
+    assert_eq!(
+        f.ast("sh", "grep -h x docs/[a-z]*.md")?["args"],
+        json!([{"lit":"-h"}, {"lit":"x"}, {"glob":"docs/[a-z]*.md"}])
+    );
+    // Quoted or escaped magic stays literal, never a glob.
+    assert_eq!(
+        f.ast("sh", r#"wc -l "docs/*.md""#)?["args"],
+        json!([{"lit":"-l"}, {"lit":"docs/*.md"}])
+    );
+    assert_eq!(
+        f.ast("sh", r"wc -l docs/\*.rs")?["args"],
+        json!([{"lit":"-l"}, {"lit":"docs/*.rs"}])
+    );
+    for code in [
+        // No slash before the first magic character.
+        "wc -l *.rs",
+        "wc -l $dir/*.rs",
+        // Glob in a flag value or in grep's pattern position.
+        "sort -o docs/*.md data",
+        "grep *.rs docs/*.md",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_require_one_complete_program() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
