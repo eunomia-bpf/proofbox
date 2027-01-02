@@ -95,7 +95,9 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "round" | "int" | "float" | "str" | "sum" | "next" => some (1, 2)
   | "min" | "max" | "zip" => some (1, 1000000)
   | "enumerate" => some (1, 2)
-  | "reversed" | "any" | "all" | "iter" => some (1, 1)
+  | "reversed" | "any" | "all" | "iter" | "memoryview" => some (1, 1)
+  | "slice" => some (1, 3)
+  | "dir" | "vars" => some (0, 1)
   | "tuple" => some (0, 1)
   | _ => none
 
@@ -114,7 +116,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance"].contains x
+    "iter", "isinstance", "slice", "memoryview", "dir", "vars"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
