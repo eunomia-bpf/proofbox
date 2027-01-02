@@ -201,15 +201,34 @@ impl Parser {
 
 impl Parser {
     fn arith_token(&mut self) -> Option<String> {
-        match self.tokens.next_if(|t| matches!(t, Token::Arith(_))) {
-            Some(Token::Arith(expr)) => Some(expr),
+        match self.tokens.front() {
+            Some(Token::Arith(_)) => match self.tokens.pop_front() {
+                Some(Token::Arith(expr)) => Some(expr),
+                _ => None,
+            },
             _ => None,
+        }
+    }
+
+    /// The body of a heredoc, as the next token. The lexer collects
+    /// the body at the newline ending the command line; a quoted
+    /// delimiter keeps it literal. An unquoted body containing `$`,
+    /// a backtick or a backslash would be expanded by bash, so it
+    /// stays opaque rather than being read as data.
+    fn heredoc_target(&mut self) -> Result<Word> {
+        match self.tokens.pop_front() {
+            Some(Token::Heredoc(_, quoted, body))
+                if quoted || !body.chars().any(|c| matches!(c, '$' | '`' | '\\')) =>
+            {
+                Ok(Word::Lit(body))
+            }
+            _ => bail!("unsupported heredoc body"),
         }
     }
 
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.tokens.front() {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -217,9 +236,10 @@ impl Parser {
                 Token::Op("2>") => "err_out",
                 Token::Op("2>>") => "err_append",
                 Token::Op("2>&1") => "err_merge",
+                Token::Op("heredoc") => "heredoc",
                 _ => break,
             };
-            self.tokens.next();
+            self.tokens.pop_front();
             ensure!(
                 !kind.starts_with("err_")
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
@@ -227,6 +247,8 @@ impl Parser {
             );
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
+            } else if kind == "heredoc" {
+                self.heredoc_target()?
             } else {
                 self.word()?
             };
@@ -734,12 +756,13 @@ impl Parser {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op("herestring") => "herestring",
+                Token::Op("heredoc") => "heredoc",
                 Token::Op(">") => "out",
                 Token::Op(">>") => "append",
                 Token::Op("2>") => "err_out",
                 Token::Op("2>>") => "err_append",
                 Token::Op("2>&1") => "err_merge",
-                Token::Op(_) | Token::Arith(_) => break,
+                Token::Op(_) | Token::Arith(_) | Token::Heredoc(..) => break,
                 Token::Word(_) => {
                     args.push(self.word()?);
                     continue;
@@ -753,6 +776,8 @@ impl Parser {
             );
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
+            } else if kind == "heredoc" {
+                self.heredoc_target()?
             } else {
                 self.word()?
             };
@@ -849,6 +874,35 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
+                // `python3 -` reads its program from stdin, so a
+                // heredoc on the command is the program: parse its
+                // body with the Python frontend, exactly as a
+                // `python3 -c` source. Any other stdin source, or a
+                // heredoc on another command, falls through to the
+                // ordinary gate below.
+                if cmd.literal()? == "python3" && args.len() == 1 && args[0].literal()? == "-" {
+                    let heredocs: Vec<&Redir> =
+                        redirects.iter().filter(|r| r.kind == "heredoc").collect();
+                    let stdin_conflict = redirects
+                        .iter()
+                        .any(|r| r.kind == "in" || r.kind == "herestring");
+                    if heredocs.len() == 1 && !stdin_conflict {
+                        let Word::Lit(body) = &heredocs[0].target else {
+                            bail!("unsupported heredoc body")
+                        };
+                        let py = super::py_parse::parse(body);
+                        if let Some(reason) = py.rejection() {
+                            bail!("embedded Python: {reason}")
+                        }
+                        return Ok(Sh::Simple {
+                            cmd,
+                            args,
+                            redirects,
+                            env_assigns,
+                            embedded_py: Some(py),
+                        });
+                    }
+                }
                 let embedded_py = specs::inspect(cmd.literal()?, &args)?;
                 // A positional parameter that survives expansion was
                 // never bound: either it was a call argument (the
@@ -1070,8 +1124,14 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
                 .ok_or_else(|| anyhow::anyhow!("missing function argument"))
         }
         Word::Var(_) => Ok(word.clone()),
-        // A trim or a length takes a variable name, never a parameter.
-        Word::Lit(_) | Word::Glob(_) | Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
+        // A trim, length, substring or case conversion takes a
+        // variable name, never a parameter.
+        Word::Lit(_)
+        | Word::Glob(_)
+        | Word::Trim { .. }
+        | Word::Length { .. }
+        | Word::Sub { .. }
+        | Word::Case { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,
@@ -1100,7 +1160,11 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
         Word::Lit(_) | Word::Glob(_) => false,
-        Word::Var(name) | Word::Trim { name, .. } | Word::Length { name } => name == var,
+        Word::Var(name)
+        | Word::Trim { name, .. }
+        | Word::Length { name }
+        | Word::Sub { name, .. }
+        | Word::Case { name, .. } => name == var,
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
         Word::Default {
             name, replacement, ..

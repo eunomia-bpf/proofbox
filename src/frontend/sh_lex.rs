@@ -12,6 +12,14 @@ pub enum Token {
     /// command substitution and unbalanced parentheses; the parser
     /// splits and validates each clause.
     Arith(String),
+    /// A heredoc body collected at the end of its command line:
+    /// `(delimiter, quoted, body)`. `quoted` records whether any
+    /// part of the delimiter was quoted, which keeps the body
+    /// literal in bash; an unquoted body is rejected by the parser
+    /// when it contains `$`, a backtick or a backslash, since bash
+    /// would expand it. The parser pairs this token with the
+    /// preceding `heredoc` operator in token order.
+    Heredoc(String, bool, String),
 }
 
 pub fn identifier(s: &str) -> bool {
@@ -474,6 +482,12 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
     let mut chars = source.chars().peekable();
     let mut tokens = Vec::new();
     let mut operators = 0;
+    // Heredocs pending collection, in order:
+    // (delimiter, quoted, strip_tabs, index of the `heredoc` token).
+    // Bodies are read when the newline ending the command line is
+    // reached, and each body token is spliced directly after its
+    // operator so later words on the line do not separate them.
+    let mut pending: Vec<(String, bool, bool, usize)> = Vec::new();
     while let Some(&c) = chars.peek() {
         ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
         if c == ' ' || c == '\t' {
@@ -569,6 +583,19 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             tokens.push(Token::Word(word(&mut chars)?));
             continue;
         }
+        // A heredoc operator is handled here, not by the generic match:
+        // the delimiter is read now, and the body is collected when the
+        // newline ending this command line is reached.
+        if c == '<' && chars.clone().nth(1) == Some('<') && chars.clone().nth(2) != Some('<') {
+            chars.next();
+            chars.next();
+            let strip_tabs = chars.next_if_eq(&'-').is_some();
+            let (delim, quoted) = heredoc_delimiter(&mut chars)?;
+            tokens.push(Token::Op("heredoc"));
+            pending.push((delim, quoted, strip_tabs, tokens.len() - 1));
+            operators += 1;
+            continue;
+        }
         chars.next();
         let op = match c {
             // `<<<` is a herestring: it feeds one word plus a newline on
@@ -579,6 +606,31 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
                 } else {
                     bail!("unsupported shell metacharacter")
                 }
+            }
+            // A newline ends the command line: collect every pending
+            // heredoc body, in order, before the `;` token is emitted.
+            // A blank line with no pending heredocs stays skipped.
+            '\n' if !pending.is_empty() => {
+                let queued = std::mem::take(&mut pending);
+                // Collect bodies in operator order, then splice
+                // each directly after its `heredoc` token, last
+                // first so earlier insertions do not shift indices.
+                let mut bodies = Vec::with_capacity(queued.len());
+                for (delim, quoted, strip_tabs, at) in &queued {
+                    bodies.push((
+                        *at,
+                        *quoted,
+                        delim.clone(),
+                        collect_heredoc(&mut chars, delim, *strip_tabs)?,
+                    ));
+                }
+                for (at, quoted, delim, body) in bodies.into_iter().rev() {
+                    tokens.insert(at + 1, Token::Heredoc(delim, quoted, body));
+                }
+                if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) {
+                    continue;
+                }
+                ";"
             }
             '\n' if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) => continue,
             ';' => {
@@ -606,5 +658,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         tokens.push(Token::Op(op));
         operators += 1;
     }
+    // A heredoc whose command line never ends is malformed.
+    ensure!(pending.is_empty(), "unterminated heredoc");
     Ok(tokens)
 }

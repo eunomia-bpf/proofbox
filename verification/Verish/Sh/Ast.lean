@@ -45,6 +45,8 @@ inductive RedirKind : Type where
   | errMerge : RedirKind
   /-- `<<<WORD` (herestring: the word plus a newline on stdin). -/
   | herestring : RedirKind
+  /-- `<<DELIM` / `<<-DELIM` (heredoc: the body lines on stdin). -/
+  | heredoc : RedirKind
   deriving Repr, Inhabited, DecidableEq
 
 structure Redir where

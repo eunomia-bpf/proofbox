@@ -302,6 +302,19 @@ theorem analyzeSh_herestring_no_events {cwd : NormPath} {cmd : String}
           [.flow src stdoutPath]) ++ []) :=
   evalSh_simple (by simp) rfl (simpleEvents_herestring hc) hcd
 
+/-- A heredoc adds no read and no flow source: `cat <<EOF` records only
+the command's own effects plus their stdout flows, never a read of a
+file named by the body. -/
+theorem analyzeSh_heredoc_no_events {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {body : String}
+    (hcd : cmd ≠ "cd") (hc : cmdEvents cwd cmd args = some cevs) :
+    evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
+      [⟨.heredoc, .lit body⟩] [] none) =
+      some ((cevs ++ (cevs.filterMap fun ev => match ev with
+        | .read p => some p | _ => none).flatMap fun src =>
+          [.flow src stdoutPath]) ++ []) :=
+  evalSh_simple (by simp) rfl (simpleEvents_heredoc hc) hcd
+
 /-- A command read flows to stdout under `2>&1`. -/
 theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} (hcd : cmd ≠ "cd")
