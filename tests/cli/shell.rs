@@ -1840,6 +1840,84 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
 }
 
 #[test]
+fn function_bodies_keep_named_expansions_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Named-variable expansions inside a function body survive
+    // call expansion unchanged: a trim, a length, a substring and
+    // a case conversion name a variable, never a positional
+    // parameter, so the checker decides them from the environment
+    // it binds, exactly as outside a function.
+    let tree = f.ast(
+        "sh",
+        "greet() { for f in datapath; do cat ${f#data}; done; }; greet x",
+    )?;
+    assert_eq!(tree["right"]["op"], "for_in");
+    assert_eq!(
+        tree["right"]["body"]["args"][0],
+        trim_word("f", true, false, "data")
+    );
+    let tree = f.ast("sh", "greet() { cat ${f%txt}; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"][0],
+        trim_word("f", false, false, "txt")
+    );
+    let tree = f.ast("sh", "greet() { cat ${#f}; }; greet x")?;
+    assert_eq!(tree["right"]["args"][0], json!({"length": {"name": "f"}}));
+    let tree = f.ast("sh", "greet() { cat ${f:1:2}; }; greet x")?;
+    assert_eq!(tree["right"]["args"][0], sub_word("f", 1, Some(2)));
+    let tree = f.ast("sh", "greet() { cat ${f^^}; }; greet x")?;
+    assert_eq!(tree["right"]["args"][0], case_word("f", true, true));
+    let tree = f.ast("sh", "greet() { cat pre${f#data}post; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"][0],
+        json!({"concat": [
+            {"lit": "pre"},
+            trim_word("f", true, false, "data"),
+            {"lit": "post"},
+        ]})
+    );
+    // A named expansion next to a substituted positional keeps
+    // both forms, so the checker sees the argument and the
+    // expansion.
+    let tree = f.ast(
+        "sh",
+        "greet() { cat $1 ${f#data} ${f:1} ${#f}; }; greet data",
+    )?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([
+            {"lit": "data"},
+            trim_word("f", true, false, "data"),
+            sub_word("f", 1, None),
+            {"length": {"name": "f"}},
+        ])
+    );
+    // Glob patterns, expansions in the pattern, arithmetic bounds
+    // and a missing positional argument stay opaque inside a body
+    // too.
+    for code in [
+        "greet() { cat ${f#*.}; }; greet x",
+        "greet() { cat ${f#${g}}; }; greet x",
+        "greet() { cat ${f:1+1}; }; greet x",
+        "greet() { cat $1 $2; }; greet data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A call argument that reads the loop variable of the body
+    // stays opaque: Bash expands the argument before the loop
+    // binds the name, so `${f#data}` as an argument is decided
+    // before the body runs, not from the loop item.
+    assert_eq!(
+        f.ast(
+            "sh",
+            "greet() { for f in a; do cat $1; done; }; greet ${f#data}"
+        )?["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
 fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     let f = Fixture::new()?;
     // A definition lowers to the inert `true` command, and a call
