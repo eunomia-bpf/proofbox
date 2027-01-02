@@ -358,6 +358,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(hex(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(oct(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+-- A subscript only selects a value: the container and the key
+-- decide through the generic `callPure` rule, so a read in either
+-- reaches the checker. Slices stay refused.
+#guard accepts "print(rows[open('a').read()])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read()['k'])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(rows['targets'])" []
+#guard accepts "if rows['targets']:\n    print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "if rows[open('a').read()]:\n    pass"
+#guard rejects "print(rows[1:3])"
+#guard rejects "print(rows[:])"
 #guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "print(int(open('a').read(), base=2))"
 #guard rejects "print(int(open('a').read(), 2))"

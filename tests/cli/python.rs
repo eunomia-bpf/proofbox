@@ -1323,7 +1323,6 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "statistics.median(xs[n:m])",
         "statistics.median(xs[n::stride])",
         "statistics.median(xs[offset():])",
-        "statistics.median(xs[config[key]:])",
         "statistics.median(xs[config()[0]:])",
         "statistics.median(xs[True:])",
         "statistics.median(xs[-1:])",
@@ -1341,7 +1340,6 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "min(rows, key=lambda min: float(min[0]))",
         "min(rows, key=lambda r=other: float(r[0]))",
         "max(rows, key=lambda float: float(float[0]))",
-        "max(rows, key=lambda r: len(r[True]))",
         "sum(int(r[-1]) for r in rows)",
         "float = other",
     ] {
@@ -3228,6 +3226,104 @@ fn python_string_assembly_decides_receiver_and_arguments() -> Result<()> {
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_subscripts_decide_container_and_key_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |args: Vec<Value>| json!({"e":"call_pure","args":args});
+    let rows = json!({"e":"var","name":"rows"});
+    let lit = |v: &str| json!({"e":"lit_str","v":v});
+    for (code, expected) in [
+        (
+            r#"print(rows[open("data").read()])"#,
+            pure(vec![rows.clone(), file.clone()]),
+        ),
+        (
+            r#"print(open("data").read()[open("data").read()])"#,
+            pure(vec![file.clone(), file.clone()]),
+        ),
+        (
+            r#"print(rows["targets"])"#,
+            pure(vec![rows.clone(), lit("targets")]),
+        ),
+        (
+            r#"print(rows[0])"#,
+            pure(vec![rows.clone(), json!({"e":"lit_other"})]),
+        ),
+        (
+            r#"print(rows[-1])"#,
+            pure(vec![rows.clone(), pure(vec![json!({"e":"lit_other"})])]),
+        ),
+        (
+            r#"print(rows[open("data").read() + "x"])"#,
+            pure(vec![
+                rows.clone(),
+                json!({"e":"binop","left":file.clone(),"right":lit("x")}),
+            ]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A subscript in a guard decides its container only when pure:
+    // the `pure` gate rejects a read in the container or the key.
+    let tree = f.ast("py", "if rows['targets']:\n    pass")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if open('a').read()['x']:\n    pass",
+        "if rows[open('a').read()]:\n    pass",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_subscripts_keep_slices_and_undecided_forms_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        // A slice keeps its own gate, which only the `splitlines()[:N]`
+        // prefix accepts; a general slice stays opaque.
+        r#"print(rows[1:3])"#,
+        r#"print(rows[:])"#,
+        r#"print(text[1:])"#,
+        r#"print(open("data").read()[:5])"#,
+        // A tuple key is a single key value, not a slice: it decides
+        // through the generic rule like any other key.
+        r#"print(rows[1, 2])"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        let expected = if code == r#"print(rows[1, 2])"# {
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"rows"},
+                {"e":"call_pure","args":[{"e":"lit_other"},{"e":"lit_other"}]}
+            ]})
+        } else {
+            json!("opaque")
+        };
+        if expected == json!("opaque") {
+            assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        } else {
+            assert_eq!(
+                tree["stmts"][0]["expr"],
+                json!({"e":"stdout","val":expected}),
+                "{code}"
+            );
+        }
     }
     Ok(())
 }

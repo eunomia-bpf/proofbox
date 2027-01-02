@@ -314,11 +314,21 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- do. The target binds nothing, so `targetsUnused` refuses any other
     -- use of its name.
     | .node .NamedExpr [_target, v] _ => (expr Γ n v).map fun e => .callPure [e]
-    | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
-        key :: _) _ =>
-      match Γ.lookup (text m), text a with
-      | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
-      | _, _ => none
+    -- Indexing only selects a value: the container and the key
+    -- decide through the generic `callPure` rule, as for a
+    -- comparison, so a read in either reaches the checker. A
+    -- slice is a `.node .Slice` in the key, which `expr` does not
+    -- lower, so slices stay refused. `os.environ` keeps its
+    -- environment-read gate.
+    | .node .Subscript [recv, key, _] _ =>
+      match recv with
+      | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ =>
+        match Γ.lookup (text m), text a with
+        | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
+        | _, _ => (expr Γ n recv).bind fun v => (expr Γ n key).map fun k => .callPure [v, k]
+      | _ => match expr Γ n recv, expr Γ n key with
+        | some v, some k => some (.callPure [v, k])
+        | _, _ => none
     | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
@@ -519,9 +529,13 @@ def assign (Γ : Scope) (n : Nat) (x : String) (v : Ast) : Option (Scope × List
 /-- Is a condition or iterable effect-free? The checker decides only the
 branches of an `if` and one iteration of a loop, so an effect nested in
 the test or iterable would be dropped. A call to `open` or `print`, a
-method that reads or writes, or any subscript (including an environment
-read) is rejected; pure builtins and string methods with pure arguments
-stay. An assignment expression is rejected, since it rebinds a name. -/
+method that reads or writes, or an environment read is rejected; pure
+builtins and string methods with pure arguments stay. A subscript
+stays only when its container and key are pure and the container
+is not an attribute, as in the Rust frontend's `pure` gate: an
+attribute container is a module read such as `os.environ`, so it
+stays rejected.
+An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
@@ -534,6 +548,8 @@ def pureTest : Nat → Ast → Bool
       (assemblySeq (text meth) args && !isAttribute recv) ||
       (stringValueAritySeq (text meth) args && !isAttribute recv)) &&
       pureTest n recv && pureTest n args && pureTest n kws
+  | n + 1, .node .Subscript [recv, key, _] _ =>
+    !isAttribute recv && pureTest n recv && pureTest n key
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
   | n + 1, .seq xs => xs.all (pureTest n)
