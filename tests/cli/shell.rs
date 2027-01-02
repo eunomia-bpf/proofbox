@@ -2868,6 +2868,47 @@ fn set_options_and_colon_are_analysis_only() -> Result<()> {
 }
 
 #[test]
+fn coproc_desugars_to_a_subshell_around_its_command() -> Result<()> {
+    let f = Fixture::new()?;
+    // `coproc` runs its command in a subshell, so the IR is a
+    // subshell around the wrapped pipeline, exactly as for a
+    // `&` backgrounding.
+    for (code, child) in [
+        ("coproc cat data", "simple"),
+        ("coproc { cat data; }", "simple"),
+        ("coproc (cat data)", "subshell"),
+        ("coproc myname { cat data; }", "simple"),
+        ("coproc myname (cat data)", "subshell"),
+        ("coproc myname if cat data; then echo x; fi", "if_else"),
+        ("coproc myname [[ -f data ]]", "simple"),
+        ("coproc cat data | grep needle", "pipe"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "subshell", "{code}");
+        assert_eq!(tree["child"]["op"], child, "{code}");
+    }
+    // A simple command's first word is the command itself:
+    // `coproc cat data` is the subshell around `cat`, and it is
+    // byte-identical to the explicit subshell form.
+    assert_eq!(f.ast("sh", "coproc cat data")?, f.ast("sh", "(cat data)")?);
+    let tree = f.ast("sh", "coproc cat data > out")?;
+    assert_eq!(tree["child"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["child"]["redirects"][0]["kind"], "out");
+    // A named coproc still runs in a subshell, and a following
+    // command is a sibling, not part of the coproc.
+    let tree = f.ast("sh", "coproc cat data; echo after")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "subshell");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "echo"}));
+    // A bare `coproc`, a name before a simple command (the name
+    // would be the command word, which does not exist), and a
+    // dynamic name stay opaque.
+    for code in ["coproc", "coproc myname echo hi", "coproc $name { cat; }"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+#[test]
 fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     // `time`, `command` and `builtin` only change how the wrapped
