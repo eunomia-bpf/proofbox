@@ -117,6 +117,26 @@ fn umask_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `dirs` arguments: none, or clusters of `v` and `l` under
+/// `-` only. `dirs` only prints the shell's directory stack, so it
+/// reports no effects, like the other report-only builtins. `-c`
+/// clears the stack, `-p` prints with a separator, a bare or signed
+/// index selects one entry of state the checker does not model, and
+/// `pushd`/`popd` mutate the stack and the working directory, so all
+/// of those stay opaque.
+fn dirs_ok(args: &[Word]) -> Result<()> {
+    for word in args {
+        let value = word.literal()?;
+        ensure!(
+            value.len() > 1
+                && value.starts_with('-')
+                && value.bytes().skip(1).all(|c| c == b'v' || c == b'l'),
+            "unsupported dirs arguments"
+        );
+    }
+    Ok(())
+}
+
 /// `ulimit` forms the checker accepts (`ulimitOk`): mode flags
 /// `-H`/`-S`/`-h` in any number, at most one `-x` resource flag and
 /// at most one numeric, `unlimited`, `hard` or `soft` value. A bare
@@ -275,6 +295,16 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "ulimit" => {
             ulimit_ok(args)?;
+            return Ok(None);
+        }
+        // `dirs` only prints the shell's directory stack: it opens no
+        // file and moves nowhere. It is analysis-only and has no
+        // native lowering, so `run` still refuses it. `pushd` and
+        // `popd` stay opaque: they mutate the stack and the working
+        // directory, which the checker's directory threading does
+        // not model yet.
+        "dirs" => {
+            dirs_ok(args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and

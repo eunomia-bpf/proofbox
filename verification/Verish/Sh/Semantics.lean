@@ -412,8 +412,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -856,6 +856,20 @@ def shiftOk : List String → Bool
   | [a] => isDigitsStr a
   | _ => false
 
+/-- `dirs` only prints the shell's directory stack, so it opens no file
+and moves nowhere. Only the report forms are accepted: `-v` (numbered)
+and `-l` (long), in clusters such as `-vl`. `-c` clears the stack and
+`-p` prints with a separator, and a bare or signed index selects one
+entry of state the checker does not model, so all of those stay
+refused, as does any other flag-like word. `pushd` and `popd` mutate
+the stack and the working directory, so they stay opaque. -/
+def dirsOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    match a.toList with
+    | '-' :: cs => !cs.isEmpty && cs.all (fun c => c == 'v' || c == 'l') && dirsOk rest
+    | _ => false
+
 /-- `type` only reports where a name would be found, so it opens no
 file. At least one name is required: a bare flag form lists aliases
 or functions, which the model does not track. Only the report forms
@@ -897,6 +911,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
   | "shift" => shiftOk args
+  | "dirs" => dirsOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
@@ -1013,7 +1028,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1697,6 +1712,28 @@ theorem cmdEvents_ulimit_resource :
 theorem cmdEvents_ulimit_unknown_resource :
     cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
   simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
+
+-- `dirs` prints only the directory stack: no events. `-c`, `-p`,
+-- a bare or signed index and any other flag stay refused.
+theorem cmdEvents_dirs_bare :
+    cmdEvents ["w"] "dirs" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_verbose_long :
+    cmdEvents ["w"] "dirs" ["-vl"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_clear_refused :
+    cmdEvents ["w"] "dirs" ["-c"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_dirs_index_refused :
+    cmdEvents ["w"] "dirs" ["+1"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_dirs_bare_index_refused :
+    cmdEvents ["w"] "dirs" ["0"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by

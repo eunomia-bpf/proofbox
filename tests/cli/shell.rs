@@ -3004,6 +3004,41 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
+    // `dirs` only prints the shell's directory stack, so it reaches
+    // the checker as a simple command. `-c`, `-p`, a bare or signed
+    // index and any other flag stay opaque, as do `pushd` and `popd`,
+    // which mutate the stack and the working directory.
+    for code in [
+        "dirs",
+        "dirs -v",
+        "dirs -l",
+        "dirs -vl",
+        "dirs -lv",
+        "dirs -v -l",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    for code in [
+        "dirs -c",
+        "dirs -p",
+        "dirs -n",
+        "dirs -x",
+        "dirs -cv",
+        "dirs 0",
+        "dirs +1",
+        "dirs -1",
+        "dirs -",
+        "dirs --",
+        "dirs -vl x",
+        "dirs $x",
+        "pushd",
+        "pushd sub",
+        "popd",
+        "popd 1",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // Non-octal or symbolic masks, unknown resources, bad values,
     // clustered forms, extra operands and dynamic words stay
     // opaque. `fg -n` and `bg %cat` parse as simple commands;

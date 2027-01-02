@@ -441,6 +441,15 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 
 -- `umask` prints or sets the file creation mask only, so it reports no
 -- events; symbolic modes, non-octal words and extra operands refuse.
+#guard [("dirs", []), ("dirs", ["-v"]), ("dirs", ["-l"]), ("dirs", ["-vl"]),
+    ("dirs", ["-lv"]), ("dirs", ["-v", "-l"])].all
+  fun (cmd, args) => toolOptionsOk cmd args
+#guard [("dirs", ["-c"]), ("dirs", ["-p"]), ("dirs", ["-n"]), ("dirs", ["-x"]),
+    ("dirs", ["-cv"]), ("dirs", ["0"]), ("dirs", ["+1"]), ("dirs", ["-1"]),
+    ("dirs", ["-"]), ("dirs", ["--"]), ("dirs", ["-vl", "x"])].all
+  fun (cmd, args) => !toolOptionsOk cmd args
+#guard cmdSpecOk "dirs" [] && !cmdSpecOk "pushd" [] && !cmdSpecOk "popd" []
+
 #guard [("umask", []), ("umask", ["022"]), ("umask", ["077"]), ("umask", ["0"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
 #guard [("umask", ["8"]), ("umask", ["0228"]), ("umask", ["u=rwx,go=rx"]),
