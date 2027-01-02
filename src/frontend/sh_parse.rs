@@ -1128,6 +1128,40 @@ impl Parser {
                 embedded_py: None,
             });
         }
+        // `let expr …` evaluates each argument as an arithmetic
+        // expression, exactly as `(( expr ))` does: names, numeric
+        // literals, operators and balanced parentheses only. A
+        // dynamic word would be expanded before `let` sees it, and
+        // an argument that is not an expression is an error in
+        // bash, so both stay opaque. The names a `let` mentions are
+        // recorded like an arithmetic command's, so changing a loop
+        // variable or `IFS` through `let` is refused. Redirects on
+        // `let` stay on the simple command and record their effects
+        // through the existing redirect rules.
+        if self.keyword("let") {
+            let mut any = false;
+            while let Some(Token::Word(_)) = self.tokens.front() {
+                let word = self.word()?;
+                let lit = word.literal()?;
+                ensure!(valid_arith(lit), "unsupported arithmetic");
+                self.arith.push_str(lit);
+                self.arith.push(' ');
+                any = true;
+            }
+            ensure!(any, "unsupported let");
+            // No arguments are kept: `true` with no arguments is the
+            // inert form native execution already lowers, and the
+            // expressions have been validated and their names
+            // recorded above.
+            let redirects = self.arith_redirects()?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects,
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
 
         // Redirections may precede the command word (`> out cat data`),
         // assignments and all: Bash sets each one up in the caller's
