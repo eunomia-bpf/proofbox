@@ -1235,7 +1235,12 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "all"
             | "any"
             | "bool"
+            | "bytearray"
+            | "bytes"
+            | "complex"
+            | "dict"
             | "float"
+            | "frozenset"
             | "int"
             | "len"
             | "list"
@@ -1248,6 +1253,7 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "sorted"
             | "str"
             | "sum"
+            | "tuple"
     ) || MODULES.contains(&id)
 }
 
@@ -1267,6 +1273,10 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "Counter",
         "Path",
         "abs",
+        "bytearray",
+        "bytes",
+        "complex",
+        "dict",
         "format",
         "all",
         "any",
@@ -1274,6 +1284,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "bool",
         "chr",
         "float",
+        "frozenset",
         "hex",
         "hash",
         "callable",
@@ -1295,6 +1306,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "sorted",
         "str",
         "sum",
+        "tuple",
         "type",
     ];
     ensure!(
@@ -2269,20 +2281,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        // Single-argument, value-only builtins carry no effect of
-        // their own: only the operand's effects reach the checker,
-        // through the one generic `call_pure` rule. A second
-        // argument names a base, digit count or default that is not
-        // modeled, and keywords stay unmodeled too, so those forms
-        // stay opaque below.
-        (
-            "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
-            | "ord" | "hex" | "oct" | "bin" | "type" | "hash" | "callable" | "id",
-            [v],
-            [],
-        ) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
         // `format(value, spec)` renders a value with a format spec:
         // both inputs decide through the generic `call_pure` rule,
         // as for an f-string's parts. One argument (the bare
@@ -2306,13 +2304,51 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
         }
+        // Single-argument, value-only builtins carry no effect of
+        // their own: only the operand's effects reach the checker,
+        // through the one generic `call_pure` rule. A second
+        // argument names a base, digit count, default, encoding or
+        // real/imaginary part that is not modeled, and keywords
+        // stay unmodeled too, so those forms stay opaque below.
+        // After the generator reduction above, so a `set(genexp)`
+        // keeps its field-shape gate; after the CSV and line-set
+        // rules, so those keep their own lowering.
+        (
+            "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
+            | "ord" | "hex" | "oct" | "bin" | "type" | "hash" | "callable" | "id" | "tuple"
+            | "frozenset" | "bytes" | "bytearray" | "dict" | "complex",
+            [v],
+            [],
+        ) => Ok(Value::CallPure {
+            args: vec![value(bindings, v)?],
+        }),
         ("map", [callback, input], []) => reductions::mapped(callback, input),
         ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
             Ok(Value::CallPure {
                 args: vec![value(bindings, input)?],
             })
         }
-        ("list" | "sum", [input], []) => reductions::transform(input),
+        // A `list`/`set` of a plain name or a bare `open` keeps the
+        // narrow data-source shape; every other operand is a
+        // value-only conversion through the generic rule above.
+        ("list" | "set", [input], []) => {
+            // A plain name or a bare `open` keeps the narrow
+            // data-source shape; every other operand is a value-only
+            // conversion through the generic rule.
+            let bare_open = matches!(
+                input,
+                Expr::Call(call)
+                    if matches!(call.func.as_ref(), Expr::Name(n) if n.id.as_str() == "open")
+            );
+            if matches!(input, Expr::Name(_)) || bare_open {
+                reductions::transform(input)
+            } else {
+                Ok(Value::CallPure {
+                    args: vec![value(bindings, input)?],
+                })
+            }
+        }
+        ("sum", [input], []) => reductions::transform(input),
         (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
             reductions::keyed(op, input, &kw.value)
         }

@@ -77,6 +77,34 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "from pathlib import Path\nprint(Path('src').glob('*.rs'))" ["read w/src", "flow w/src __stdout__"]
 #guard accepts "from pathlib import Path\nprint(Path('tests').rglob('*.rs'))" ["read w/tests", "flow w/tests __stdout__"]
 #guard accepts "from pathlib import Path\np = Path('a') / 'b'\nprint(p.iterdir())" ["read w/a/b", "flow w/a/b __stdout__"]
+-- Single-argument container and numeric conversions carry no
+-- effect of their own: the operand's read reaches the checker
+-- through the one generic `callPure` rule. A second argument or a
+-- keyword stays refused, as does rebinding a gated name.
+#guard accepts "print(list(open('a.txt').read().splitlines()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(tuple(open('a.txt').read().splitlines()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(set(open('a.txt').read().splitlines()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(frozenset(open('a.txt').read().splitlines()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(bytes(open('a.txt', 'rb').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(bytearray(open('a.txt', 'rb').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(dict(open('a.txt').read().splitlines()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(complex(open('a.txt').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "if list(rows):\n    pass" []
+#guard rejects "if list(open('a.txt').read()):\n    pass"
+#guard rejects "print(bytes('a', 'utf-8'))"
+#guard rejects "print(dict(**rows))"
+#guard rejects "print(complex(1, 2))"
+#guard rejects "print(set(rows, key=other))"
+#guard rejects "list = rows"
+
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: len(s)))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: s.upper()))"

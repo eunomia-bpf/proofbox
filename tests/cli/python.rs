@@ -1464,7 +1464,6 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         "set = rows",
-        "set(rows)",
         "sorted(set())",
         "sorted(set(rows, other))",
         "sorted(set(rows, key=other))",
@@ -1767,7 +1766,7 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"set(open("a")) - set(open("b","w"))"#,
         r#"set(open("a")) - set(open("b").read())"#,
         r#"set(rows) - set(rows, key=k)"#,
-        r#"set(rows) - other"#,
+        r#"set(rows) - set(rows, extra)"#,
         // Dictionary literals decide their keys and values through
         // the generic `call_pure` rule now, including a `**`
         // unpacking and non-text values; see
@@ -3213,12 +3212,46 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
+    // Container and numeric conversions decide the same way: a
+    // read through the operand reaches the checker through the
+    // one generic `call_pure` rule, in the embedded Python
+    // lowering as in the direct one.
+    for op in [
+        "list",
+        "tuple",
+        "set",
+        "frozenset",
+        "bytes",
+        "bytearray",
+        "dict",
+        "complex",
+    ] {
+        let code = format!(r#"print({op}(open("data").read().splitlines()))"#);
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(vec![pure(vec![file("data")])])}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
     // A second argument names a base, digit count or default that is
     // not modeled, keywords stay opaque, and rebinding a gated name
     // stays opaque.
     for code in [
         r#"print(int(open("data"), 2))"#,
         r#"print(int(open("data"), base=2))"#,
+        r#"print(bytes('data', 'utf-8'))"#,
+        r#"print(dict(**rows))"#,
+        r#"print(complex(1, 2))"#,
+        r#"print(tuple(rows, other))"#,
+        r#"print(list(rows, extra))"#,
+        r#"print(set(rows, key=other))"#,
+        r#"print(set(rows, extra))"#,
         r#"print(round(open("data"), 2))"#,
         r#"print(type(open("data"), int))"#,
         r#"print(hash(open("data"), 2))"#,
@@ -3231,6 +3264,14 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         r#"int = 1"#,
         r#"repr = 1"#,
         r#"round = 1"#,
+        r#"list = rows"#,
+        r#"tuple = rows"#,
+        r#"set = rows"#,
+        r#"frozenset = rows"#,
+        r#"bytes = rows"#,
+        r#"bytearray = rows"#,
+        r#"dict = rows"#,
+        r#"complex = rows"#,
         r#"chr = 1"#,
         r#"ord = 1"#,
         r#"hex = 1"#,
