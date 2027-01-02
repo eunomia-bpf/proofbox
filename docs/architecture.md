@@ -568,9 +568,10 @@ frontends: they carry no effect of their own, so only the operand's effects
 reach the checker. Multi-argument, value-only builtins join the same rule
 over every argument, under one argument-count range per name: `pow`,
 `divmod`, `isinstance` and `issubclass` take two or three, `hasattr`
-takes two, `round`, `int`, `float`, `str`, `sum` and `next` take one
-or two, `min`, `max` and `zip` take at least one, `enumerate` takes
-one or two, `reversed`, `any`, `all`, `iter` and `ascii` take one, and
+takes two, `getattr` takes two or three, `round`, `int`, `float`,
+`str`, `sum` and `next` take one or two, `min`, `max` and `zip` take
+at least one, `enumerate` takes one or two, `reversed`, `any`, `all`,
+`iter` and `ascii` take one, and
 `tuple` takes at most one. A count outside a name's range, a second
 argument for a name outside those ranges, and keyword forms stay
 opaque, and rebinding a gated name is refused. The `isinstance` and

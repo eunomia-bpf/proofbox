@@ -98,6 +98,9 @@ so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
   | "pow" | "divmod" | "isinstance" | "issubclass" => some (2, 3)
   | "hasattr" => some (2, 2)
+  -- The three-argument form carries a default value, which
+  -- decides through the same rule as the other arguments.
+  | "getattr" => some (2, 3)
   | "ascii" => some (1, 1)
   -- `int()`, `float()` and `str()` are valid zero-argument calls;
   -- `round`, `sum` and `next` raise with none.
@@ -143,7 +146,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "range", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
+    "iter", "isinstance", "issubclass", "hasattr", "getattr", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a

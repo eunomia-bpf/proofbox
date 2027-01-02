@@ -165,7 +165,6 @@ fn unsupported_constructs_are_opaque() -> Result<()> {
         "exec(x)",
         "eval(x)",
         "compile(x)",
-        "getattr(x,y)",
         "setattr(x,y,z)",
         "x.__class__",
         "'x'.format()",

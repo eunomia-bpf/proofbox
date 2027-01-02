@@ -3648,6 +3648,14 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
             pure(vec![file("data"), file("b")]),
         ),
         (
+            r#"print(getattr(open("data").read(), "read"))"#,
+            pure(vec![file("data"), json!({"e": "lit_str", "v": "read"})]),
+        ),
+        (
+            r#"print(getattr(open("data").read(), open("b").read(), open("c").read()))"#,
+            pure(vec![file("data"), file("b"), file("c")]),
+        ),
+        (
             r#"print(sum(open("data").read(), open("b").read()))"#,
             pure(vec![file("data"), file("b")]),
         ),
@@ -3698,6 +3706,7 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
     for code in [
         "if isinstance(1, str):\n    print(1)",
         "if next(x, 0):\n    print(1)",
+        "if getattr(x, 'read'):\n    print(1)",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
@@ -3717,6 +3726,12 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
         r#"print(hasattr(open("a").read(), "x", "y"))"#,
         r#"print(hasattr(open("a").read(), name="x"))"#,
         r#"hasattr = 1"#,
+        r#"print(getattr(open("a").read()))"#,
+        r#"print(getattr(open("a").read(), "x", "y", "z"))"#,
+        r#"print(getattr(open("a").read(), name="x"))"#,
+        r#"print(getattr(open("a").read(), "x", default="y"))"#,
+        r#"getattr = 1"#,
+        r#"print(setattr(open("a").read(), "x", "y"))"#,
         r#"issubclass = 1"#,
         r#"print(isinstance(open("a").read(), str, open("b").read().splitlines()))"#,
         r#"print(isinstance(open("a").read()))"#,
