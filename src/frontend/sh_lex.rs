@@ -213,6 +213,22 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             operators += 1;
             continue;
         }
+        // `[[` and `]]` are reserved words only as whole tokens, like
+        // `{` and `}`: a doubled bracket followed by a delimiter
+        // becomes an operator, while `[s]ecret` stays a word.
+        if (c == '[' || c == ']')
+            && chars.clone().nth(1) == Some(c)
+            && chars
+                .clone()
+                .nth(2)
+                .is_none_or(|d| " \t\n;|&<>(){}".contains(d))
+        {
+            chars.next();
+            chars.next();
+            tokens.push(Token::Op(if c == '[' { "[[" } else { "]]" }));
+            operators += 1;
+            continue;
+        }
         // `[`, `]` and `!` are literal as whole words. Within a word they can
         // form a pattern that the shell expands, such as `[s]ecret`.
         let mut rest = chars.clone();

@@ -241,6 +241,68 @@ fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
 }
 
 #[test]
+fn double_brackets_desugar_to_test_and_refuse_operators() -> Result<()> {
+    let f = Fixture::new()?;
+    // `[[ ... ]]` lowers to the `test` node for the same
+    // expression, so the checker records the same file reads.
+    for (code, args) in [
+        ("[[ -f data ]]", json!([{"lit": "-f"}, {"lit": "data"}])),
+        (
+            "[[ -s out/meta.json -a -d out ]]",
+            json!([
+                {"lit": "-s"},
+                {"lit": "out/meta.json"},
+                {"lit": "-a"},
+                {"lit": "-d"},
+                {"lit": "out"}
+            ]),
+        ),
+        (
+            "[[ a -nt b ]]",
+            json!([{"lit": "a"}, {"lit": "-nt"}, {"lit": "b"}]),
+        ),
+        (
+            "if [[ -f data ]]; then cat data; fi",
+            json!([{"lit": "-f"}, {"lit": "data"}]),
+        ),
+        (
+            "[[ ! -f data ]]",
+            json!([{"lit": "!"}, {"lit": "-f"}, {"lit": "data"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        let node = if tree["op"] == "if_else" {
+            &tree["cond"]
+        } else {
+            &tree
+        };
+        assert_eq!(node["op"], "simple", "{code}");
+        assert_eq!(node["cmd"], json!({"lit": "test"}), "{code}");
+        assert_eq!(node["args"], args, "{code}");
+        assert_eq!(node["redirects"], json!([]), "{code}");
+    }
+    // Operators inside the brackets, dynamic words, globs, a
+    // redirect, a missing `]]` and an empty bracket pair stay
+    // opaque, as does `[[` used as an ordinary word.
+    for code in [
+        "[[ -f data",
+        "[[ ]]",
+        "[[ -f data && -d out ]]",
+        "[[ -f data || -d out ]]",
+        "[[ ( -f data ) ]]",
+        "[[ -f $file ]]",
+        "[[ -f data* ]]",
+        "[[ -f data ]] > out/log",
+        "[[ -Q data ]]",
+        "cat [[",
+        "cat [[ data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

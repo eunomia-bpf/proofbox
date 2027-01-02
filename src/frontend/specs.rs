@@ -109,6 +109,8 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             ensure!(git::query(&args), "unsupported git subcommand or flags");
         }
         "test" | "[" => {
+            // `[[ ... ]]` reaches here only through its desugar to
+            // `test`, so one gate decides every spelling.
             ensure!(test::report(cmd, &args), "unsupported test expression");
         }
         _ => bail!("unsupported command"),

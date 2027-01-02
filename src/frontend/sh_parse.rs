@@ -143,6 +143,13 @@ impl Parser {
         self.resolve(word)
     }
 
+    /// A word already taken from the token stream, with the same
+    /// glob and expansion resolution as `word`.
+    fn word_from(&mut self, word: Word) -> Result<Word> {
+        ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
+        self.resolve(word)
+    }
+
     /// Desugar `${name:-word}` and its siblings when `name` is a
     /// loop variable, which the checker always binds to a literal
     /// item, so the value is never empty: the `-` forms take the
@@ -462,6 +469,35 @@ impl Parser {
             let body = Box::new(self.sequence(&["done"])?);
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::WhileDo { cond, body });
+        }
+        // `[[ ... ]]` desugars to the `test` node for the same
+        // expression: the checker already records file primaries
+        // as reads, and only the exit status differs. The parser
+        // collects words and the shared `test` gate decides the
+        // shape, so no new IR node is needed. Operators such as
+        // `&&`, `||`, `!` and `(` inside the brackets stay opaque,
+        // as do dynamic words and a missing `]]`.
+        if self.take("[[") {
+            let mut args: Vec<Word> = Vec::new();
+            loop {
+                match self.tokens.next() {
+                    Some(Token::Op("]]")) => break,
+                    Some(Token::Word(word)) => args.push(self.word_from(word)?),
+                    _ => bail!("unsupported [[ expression"),
+                }
+            }
+            ensure!(!args.is_empty(), "unsupported [[ expression");
+            // The same gate as a `test` command decides the shape
+            // and refuses dynamic words, so the desugar cannot
+            // widen what `test` accepts.
+            let embedded_py = specs::inspect("test", &args)?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("test".to_owned()),
+                args,
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py,
+            });
         }
 
         let mut env_assigns = Vec::new();

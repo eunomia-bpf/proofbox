@@ -100,6 +100,7 @@ fn expr(args: &[&str], i: &mut usize) -> bool {
 }
 
 /// Whether `cmd args` is a supported `test` or `[` expression.
+/// `[[ ... ]]` is desugared to `test` before this gate runs.
 pub fn report(cmd: &str, args: &[&str]) -> bool {
     let body: &[&str] = match cmd {
         "test" => args,
