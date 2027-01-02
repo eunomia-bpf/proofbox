@@ -354,7 +354,7 @@ def sedInPlace (args : List String) : Bool := args.contains "-i"
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" | "shift" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -709,12 +709,22 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- A `shift` invocation: bare, or one non-empty decimal count.
+Bash drops that many positional parameters and names no file, so it
+reports no events. A flag, a negative or non-decimal count, or a
+second word stays refused. -/
+def shiftOk : List String → Bool
+  | [] => true
+  | [c] => !c.isEmpty && c.toList.all Char.isDigit
+  | _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "shift" => shiftOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -828,7 +838,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" => true
+  | ":" | "set" | "unset" | "read" | "shift" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1476,6 +1486,26 @@ theorem cmdEvents_regex_match_leading :
 theorem cmdEvents_regex_match_dangling :
     cmdEvents ["w"] "test" ["data", "=~"] = none := by
   decide +kernel
+
+theorem cmdEvents_shift_no_events :
+    cmdEvents ["w"] "shift" [] = some [] := by
+  decide
+
+theorem cmdEvents_shift_count_no_events :
+    cmdEvents ["w"] "shift" ["2"] = some [] := by
+  decide
+
+theorem cmdEvents_shift_negative :
+    cmdEvents ["w"] "shift" ["-1"] = none := by
+  decide
+
+theorem cmdEvents_shift_word_count :
+    cmdEvents ["w"] "shift" ["x"] = none := by
+  decide
+
+theorem cmdEvents_shift_two_counts :
+    cmdEvents ["w"] "shift" ["1", "2"] = none := by
+  decide
 
 theorem cmdEvents_unset_no_events :
     cmdEvents ["w"] "unset" ["FOO", "-v", "x_1"] = some [] := by

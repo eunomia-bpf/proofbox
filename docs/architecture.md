@@ -220,7 +220,7 @@ These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
-The `:` null builtin evaluates its literal words and exits 0, and `set`
+The `shift` builtin drops positional parameters and reports no effects: a bare `shift`, or `shift N` with a non-empty decimal literal count. A flag, a negative or non-decimal count, a second word or a dynamic word stays opaque, as does `shift` inside a function body, where the frontend substitutes `$1`..`$9` statically at call sites. It has no native execution plan. The `:` null builtin evaluates its literal words and exits 0, and `set`
 toggles only the shell options `e`, `u`, `f`, `x` (clusters under `-`
 or `+`) and `-o`/`+o pipefail`. Both report no effects and have no
 native execution plan. `set` forms that read or assign state — a bare
