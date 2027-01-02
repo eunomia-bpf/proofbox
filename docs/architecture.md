@@ -54,7 +54,11 @@ a definition that Bash may skip or makes in a subshell, a program that
 also uses `command` or `builtin`, the names `test` and `true`, and an
 argument that uses a loop variable which the body binds again.
 Variables remain symbolic. There is no runtime
-word splitting or pathname expansion.
+word splitting or pathname expansion. A `${!name}` indirect expansion
+is one generic word form: the checker follows the binding of `name`
+to the variable it names, so both bindings must be known; an unbound
+index or target, a digit name, and the `${!prefix*}` / `${!prefix@}`
+name-listing forms stay opaque.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
