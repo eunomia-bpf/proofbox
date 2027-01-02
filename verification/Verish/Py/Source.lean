@@ -459,18 +459,27 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- Indexing only selects a value: the container and the key
     -- decide through the generic `callPure` rule, as for a
     -- comparison, so a read in either reaches the checker. A
-    -- slice is a `.node .Slice` in the key, which `expr` does not
-    -- lower, so slices stay refused. `os.environ` keeps its
-    -- environment-read gate.
+    -- slice decides the container and each present bound through
+    -- the same rule, in order; an absent bound contributes
+    -- nothing. `os.environ` keeps its constant-key
+    -- environment-read gate, so a slice on it stays refused.
     | .node .Subscript [recv, key, _] _ =>
       match recv with
       | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ =>
         match Γ.lookup (text m), text a with
         | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
         | _, _ => (expr Γ n recv).bind fun v => (expr Γ n key).map fun k => .callPure [v, k]
-      | _ => match expr Γ n recv, expr Γ n key with
-        | some v, some k => some (.callPure [v, k])
-        | _, _ => none
+      | _ => match key with
+        | .node .Slice [lower, upper, step] _ =>
+          (expr Γ n recv).bind fun v =>
+            ([lower, upper, step].foldl (fun acc b => match b, acc with
+              | .null, some xs => some xs
+              | _, some xs => (expr Γ n b).map fun e => xs ++ [e]
+              | _, none => none) (some [] : Option (List PyExpr))).map
+              fun bounds => .callPure (v :: bounds)
+        | _ => match expr Γ n recv, expr Γ n key with
+          | some v, some k => some (.callPure [v, k])
+          | _, _ => none
     | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m

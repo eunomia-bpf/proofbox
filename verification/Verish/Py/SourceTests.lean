@@ -467,8 +467,10 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 -- A subscript only selects a value: the container and the key
 -- decide through the generic `callPure` rule, so a read in either
--- reaches the checker. Slices stay refused. `os.environ` with a
--- constant key reads one environment entry, exactly as
+-- reaches the checker. A slice decides the container and each
+-- present bound through the same rule; an absent bound contributes
+-- nothing, and a slice on `os.environ` stays refused. `os.environ`
+-- with a constant key reads one environment entry, exactly as
 -- `os.getenv` does; a key the frontend cannot determine stays
 -- refused.
 #guard accepts "import os\nprint(os.environ['TOKEN'])" ["flow __env__/TOKEN __stdout__"]
@@ -503,8 +505,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(rows['targets'])" []
 #guard accepts "if rows['targets']:\n    print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "if rows[open('a').read()]:\n    pass"
-#guard rejects "print(rows[1:3])"
-#guard rejects "print(rows[:])"
+#guard accepts "print(rows[1:3])" []
+#guard accepts "print(rows[:])" []
+#guard accepts "print(open('a').read()[1:open('b').read():open('c').read()])"
+  ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
+#guard accepts "print(open('a').read().splitlines()[:5])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().splitlines()[:open('b').read()])"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "if rows[1:open('a').read()]:\n    pass"
+#guard rejects "import os\nprint(os.environ[:2])"
 #guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(hash(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(callable(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
