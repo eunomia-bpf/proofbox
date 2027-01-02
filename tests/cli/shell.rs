@@ -4229,3 +4229,74 @@ fn brace_expansions_fan_out_to_literal_words() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn declaration_builtins_desugar_to_inert_true() -> Result<()> {
+    let f = Fixture::new()?;
+    // Assignment-only statements name no file, so they become the
+    // inert `true` carrying the assignments in `env_assigns`.
+    let tree = f.ast("sh", "X=1")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["args"], json!([]));
+    assert_eq!(tree["env_assigns"], json!([["X", {"lit": "1"}]]));
+    let tree = f.ast("sh", "A=1 B=two")?;
+    assert_eq!(
+        tree["env_assigns"],
+        json!([["A", {"lit": "1"}], ["B", {"lit": "two"}]])
+    );
+    // A dynamic value stays in `env_assigns` for the checker, which
+    // leaves it opaque against the caller's environment.
+    let tree = f.ast("sh", "X=$HOME")?;
+    assert_eq!(tree["env_assigns"], json!([["X", {"var": "HOME"}]]));
+    // Prefix assignments before a real command are unchanged.
+    let tree = f.ast("sh", "X=1 echo hi")?;
+    assert_eq!(tree["cmd"], json!({"lit": "echo"}));
+    assert_eq!(tree["env_assigns"], json!([["X", {"lit": "1"}]]));
+    // Declarations with only flag bundles and assignments desugar
+    // the same way, flag order included.
+    for (code, assigns) in [
+        ("export FOO=bar", json!([["FOO", {"lit": "bar"}]])),
+        ("readonly -a x=1", json!([["x", {"lit": "1"}]])),
+        ("declare -r x=1", json!([["x", {"lit": "1"}]])),
+        ("local x=1", json!([["x", {"lit": "1"}]])),
+        ("typeset -i n=3", json!([["n", {"lit": "3"}]])),
+        ("export -x FOO=bar", json!([["FOO", {"lit": "bar"}]])),
+        ("declare -ri x=3", json!([["x", {"lit": "3"}]])),
+        ("declare -A m=x", json!([["m", {"lit": "x"}]])),
+        ("export -- FOO=bar", json!([["FOO", {"lit": "bar"}]])),
+        ("export FOO=$HOME", json!([["FOO", {"var": "HOME"}]])),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+        assert_eq!(tree["env_assigns"], assigns, "{code}");
+    }
+    // Namerefs, printing, bare names, non-integer `-i` values and
+    // redirections stay opaque, as do array literals.
+    for code in [
+        "export -p",
+        "export FOO",
+        "readonly x",
+        "declare -n ref=x",
+        "declare -P ref=x",
+        "declare -l x=1",
+        "export -n x=1",
+        "declare -i x=abc",
+        "typeset -i n=$X",
+        "local -a arr=(1 2)",
+        "export FOO=bar > out",
+        "declare -F name",
+        "declare -f name",
+        "declare -A m=(1)",
+        "declare -a arr=()",
+        "declare -A m",
+        "declare -u x=1",
+        "declare -g x=1 extra",
+        "export -- -p",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

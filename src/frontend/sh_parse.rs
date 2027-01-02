@@ -630,6 +630,106 @@ fn inert_true() -> Sh {
     }
 }
 
+/// Desugar a declaration builtin (`export`, `readonly`, `declare`,
+/// `local`, `typeset`) whose arguments are only flag bundles and
+/// assignments to the inert `true` carrying every assignment in
+/// `env_assigns`. The flags kept are the ones that change only how
+/// the binding is recorded, never what it names: arrays (`-a`, `-A`),
+/// integer (`-i`, only for a literal integer value), readonly
+/// (`-r`), export (`-x`), global (`-g`) and trace (`-t`). Namerefs
+/// (`-n`, `-P`), case folding (`-l`, `-u`), printing (`-p`) and
+/// function names (`-F`, `-f`) stay opaque, as do bare names, which
+/// bind nothing. A redirection would name a file the inert `true`
+/// does not record, so it stays opaque too.
+fn declaration(redirects: Vec<Redir>, prefix: &[(String, Word)], args: Vec<Word>) -> Result<Sh> {
+    ensure!(redirects.is_empty(), "redirected declaration");
+    let mut integer = false;
+    let mut assigns: Vec<(String, Word)> = prefix.to_vec();
+    let mut seen_separator = false;
+    for arg in &args {
+        // A non-literal word is still an assignment when its first
+        // literal part ends in `=` (e.g. `FOO=$HOME`); anything else
+        // names nothing the checker can evaluate.
+        if !seen_separator && let Ok(flag) = arg.literal() {
+            if flag == "--" {
+                seen_separator = true;
+                continue;
+            }
+            if flag.starts_with('-') && flag.len() > 1 {
+                for ch in flag[1..].chars() {
+                    match ch {
+                        'a' | 'A' | 'r' | 'x' | 'g' | 't' => {}
+                        'i' => integer = true,
+                        _ => bail!("unsupported declaration flag"),
+                    }
+                }
+                continue;
+            }
+        }
+        let Some((name, val)) = split_assignment(arg) else {
+            bail!("unsupported declaration argument");
+        };
+        ensure!(identifier(&name), "invalid assignment");
+        if integer {
+            let Word::Lit(text) = &val else {
+                bail!("non-literal integer declaration");
+            };
+            let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+            ensure!(
+                !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()),
+                "non-integer declaration value"
+            );
+        }
+        assigns.push((name, val));
+    }
+    ensure!(!assigns.is_empty(), "declaration without assignment");
+    Ok(Sh::Simple {
+        cmd: Word::Lit("true".to_owned()),
+        args: Vec::new(),
+        redirects: Vec::new(),
+        env_assigns: assigns,
+        embedded_py: None,
+    })
+}
+
+/// Split a leading `name=value` word into its name and value. The `=`
+/// must sit in the first literal part, so `X=$HOME` and `X="a b"`
+/// split while a word whose first part is an expansion does not. A
+/// word without such an `=` is not an assignment.
+fn split_assignment(word: &Word) -> Option<(String, Word)> {
+    fn join(parts: Vec<Word>) -> Word {
+        let mut parts = parts.into_iter();
+        match (parts.next(), parts.next()) {
+            (None, None) => Word::Lit(String::new()),
+            (Some(first), None) => first,
+            (Some(first), Some(second)) => Word::Concat(
+                std::iter::once(first)
+                    .chain(std::iter::once(second))
+                    .chain(parts)
+                    .collect(),
+            ),
+            (None, Some(_)) => unreachable!(),
+        }
+    }
+    match word.clone().unsplit() {
+        Word::Lit(text) => text
+            .split_once('=')
+            .map(|(name, val)| (name.to_owned(), Word::Lit(val.to_owned()))),
+        Word::Concat(parts) => {
+            let (first, rest) = parts.split_first()?;
+            let Word::Lit(text) = first else { return None };
+            let (name, head) = text.split_once('=')?;
+            let mut value: Vec<Word> = Vec::new();
+            if !head.is_empty() {
+                value.push(Word::Lit(head.to_owned()));
+            }
+            value.extend(rest.iter().cloned());
+            Some((name.to_owned(), join(value)))
+        }
+        _ => None,
+    }
+}
+
 /// The placeholder word a process substitution leaves behind in the
 /// enclosing command. It names no file: the checker refuses the
 /// sentinel as a command word, a redirect target, a loop item or an
@@ -1867,6 +1967,14 @@ impl Parser {
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
         );
+        if let Ok(name) = cmd.literal()
+            && matches!(
+                name,
+                "export" | "readonly" | "declare" | "local" | "typeset"
+            )
+        {
+            return declaration(redirects, &env_assigns, args);
+        }
         // `specs::inspect` runs in `validate`, after function calls
         // have been expanded and their arguments substituted.
         Ok(wrap_proc_subst(
