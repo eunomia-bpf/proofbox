@@ -158,6 +158,85 @@ fn while_and_until_preserve_condition_and_body() -> Result<()> {
 }
 
 #[test]
+fn break_and_continue_lower_to_inert_true_inside_loops() -> Result<()> {
+    let f = Fixture::new()?;
+    // Inside a loop, `break` and `continue` only steer the iteration
+    // the checker already evaluates once, and name no file, so both
+    // lower to the inert `true` command.
+    for code in [
+        "for f in a b; do break; done",
+        "for f in a b; do continue; done",
+        "while grep -q needle data; do break; done",
+        "until grep -q needle data; do continue; done",
+        "for ((i=0;i<3;i++)); do break; done",
+        "select f in a b; do continue; done",
+        "for f in a; do if test -n \"$f\"; then break; fi; done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+        let body = &tree["body"];
+        let leaf = if body["op"] == "simple" {
+            body.clone()
+        } else {
+            body["then_branch"].clone()
+        };
+        assert_eq!(leaf["op"], "simple", "{code}");
+        assert_eq!(leaf["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(leaf["args"], json!([]), "{code}");
+    }
+    // A level steers that many enclosing loops; `1` is the bare form.
+    for code in [
+        "for f in a; do for g in b; do break 2; done; done",
+        "for f in a; do continue 1; done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    // A redirect on the form keeps its write.
+    let tree = f.ast("sh", "for f in a; do break > out/log; done")?;
+    assert_eq!(tree["body"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["body"]["redirects"][0]["kind"], "out");
+    assert_eq!(
+        tree["body"]["redirects"][0]["target"],
+        json!({"lit": "out/log"})
+    );
+    // Outside every loop, a bad level, a second word or a dynamic
+    // word stays opaque, as does a form in a subshell's own sequence.
+    for code in [
+        "break",
+        "continue",
+        "if true; then break; fi",
+        "for f in a; do break 0; done",
+        "for f in a; do break -1; done",
+        "for f in a; do break x; done",
+        "for f in a; do break 1 2; done",
+        "for f in a; do break $n; done",
+        "for f in a; do (break); done",
+        // A function body runs where it is called, not in the loop
+        // holding its definition, so its `break` has no loop.
+        "for f in a; do g() { break; }; done; g",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A `break` in a function body is refused wherever the function
+    // is called, since the body is parsed outside every loop.
+    assert_eq!(
+        f.ast("sh", "g() { break; }; for f in a; do g; done")?["op"],
+        "opaque"
+    );
+    // No native lowering for a loop with `break` in it.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let out = f
+        .cli()
+        .args(["run", "-c", "for f in a; do break; done"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(stderr.contains("unsupported native"), "stderr: {stderr}");
+    Ok(())
+}
+
+#[test]
 fn select_desugars_to_for_in_with_an_empty_binding() -> Result<()> {
     let f = Fixture::new()?;
     // `select` is a `for` over the listed words, plus one run with
