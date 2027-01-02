@@ -75,6 +75,39 @@ fn read_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `mapfile`/`readarray` options and array name: only the
+/// valueless flags `-r` (keep backslashes literal) and `-t` (strip
+/// the trailing delimiter) and one plain identifier. Every other
+/// flag takes a value that changes what is read (`-d` delimiter,
+/// `-n` count, `-O` origin, `-s` skip, `-u` descriptor) or names a
+/// callback (`-C`/`-c`), which can run commands, so those forms
+/// stay opaque. The builtin consumes stdin and binds one array,
+/// which the checker does not track, so it reports no effects of
+/// its own; a `<` redirect records the input read through the
+/// redirect rules. `mapfile` and `readarray` are the same builtin.
+fn mapfile_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported mapfile arguments");
+    let mut rest = args;
+    let mut names = 0;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        match flag {
+            "-r" | "-t" => rest = &rest[1..],
+            _ if flag.starts_with('-') => bail!("unsupported mapfile arguments"),
+            _ => {
+                ensure!(
+                    super::sh_lex::identifier(flag),
+                    "unsupported mapfile arguments"
+                );
+                names += 1;
+                rest = &rest[1..];
+            }
+        }
+    }
+    ensure!(names == 1, "unsupported mapfile arguments");
+    Ok(())
+}
+
 /// Literal shell variable names for the `unset` builtin: each argument
 /// is a plain identifier. `unset` only drops bindings from the shell
 /// environment, which the checker does not track, so it reports no
@@ -241,6 +274,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // has no native lowering.
         "read" => {
             read_ok(args)?;
+            return Ok(None);
+        }
+        // `mapfile` and `readarray` consume stdin and bind one array,
+        // which the checker does not track: no file effect of their
+        // own. A `<` redirect records the input read through the
+        // redirect rules, and a herestring names no file. The gate
+        // mirrors the checker (`mapfileOk`): only the valueless
+        // `-r` and `-t` flags and one literal array name. It is
+        // analysis-only and has no native lowering.
+        "mapfile" | "readarray" => {
+            mapfile_ok(args)?;
             return Ok(None);
         }
         // `wait`, `jobs`, `disown`, `fg` and `bg` only inspect,
