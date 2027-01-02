@@ -295,6 +295,19 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
+-- Single-argument `abs`, `float` and `bool` conversions decide only
+-- their operand through the generic `callPure` rule, as `len` and
+-- `str` do; a second argument (a base or default) stays rejected,
+-- and rebinding a conversion name is refused.
+#guard accepts "print(abs(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(float(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bool(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(int(open('a').read(), 2))"
+#guard rejects "print(float(open('a').read(), 2))"
+#guard rejects "print(bool(open('a').read(), True))"
+#guard rejects "abs = 1"
+#guard rejects "float = 1"
+#guard rejects "bool = 1"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

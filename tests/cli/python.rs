@@ -2796,3 +2796,57 @@ fn python_bool_ternary_and_unary_decide_every_operand() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `abs`, `float` and `bool` with one argument carry no effect of
+    // their own: only the operand's read reaches the checker, exactly
+    // as for `len`, `str` and `int`. The shell-embedded form lowers
+    // identically.
+    for (op, code) in [
+        ("abs", r#"print(abs(open("data").read()))"#),
+        ("float", r#"print(float(open("data").read()))"#),
+        ("bool", r#"print(bool(open("data").read()))"#),
+        ("abs", r#"print(abs(-1))"#),
+    ] {
+        let tree = f.ast("py", code)?;
+        let expected = if op == "abs" && code.contains("-1") {
+            // The unary operand lowers to its own `call_pure` first.
+            pure(vec![pure(vec![json!({"e": "lit_other"})])])
+        } else {
+            pure(vec![file("data")])
+        };
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A second argument names a base or default that is not modeled,
+    // and rebinding a conversion name stays opaque.
+    for code in [
+        r#"print(int(open("data"), 2))"#,
+        r#"print(float(open("data"), 2))"#,
+        r#"print(bool(open("data"), True))"#,
+        r#"abs = 1"#,
+        r#"float = 1"#,
+        r#"bool = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard through a conversion still refuses, as the
+    // pure gate drops no effect behind a `call_pure`.
+    for code in [
+        "if abs(open('a').read()):\n    print(1)",
+        "if bool(open('a').read()):\n    print(1)",
+        "for x in float(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
