@@ -3851,7 +3851,6 @@ fn python_input_decides_prompt_through_call_pure() -> Result<()> {
     Ok(())
 }
 
-
 #[test]
 fn python_string_assembly_decides_receiver_and_arguments() -> Result<()> {
     let f = Fixture::new()?;
