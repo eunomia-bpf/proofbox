@@ -1,4 +1,4 @@
-use super::{Fixture, Result, fs, json, report};
+use super::{Fixture, Result, Value, fs, json, report};
 
 #[test]
 fn while_and_until_preserve_condition_and_body() -> Result<()> {
@@ -1382,57 +1382,81 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     Ok(())
 }
 
+fn default_word(name: &str, use_default: bool, colon: bool, replacement: Value) -> Value {
+    json!({"default": {"name": name, "use_default": use_default, "colon": colon, "replacement": replacement}})
+}
+
 #[test]
-fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
+fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
-    // A `for` item is a literal the checker binds, so the `-`
-    // forms take the variable and the `+` forms take the
-    // replacement, whatever the item.
+    // The expansion keeps its shape in the IR for every name; the
+    // checker decides it from the environment it binds, so a loop
+    // variable and a caller value take the same rule.
+    for (code, arg) in [
+        (
+            "cat ${f:-data}",
+            default_word("f", true, true, json!({"lit": "data"})),
+        ),
+        (
+            "cat ${f-data}",
+            default_word("f", true, false, json!({"lit": "data"})),
+        ),
+        (
+            "cat ${f:+data}",
+            default_word("f", false, true, json!({"lit": "data"})),
+        ),
+        (
+            "cat ${f+data}",
+            default_word("f", false, false, json!({"lit": "data"})),
+        ),
+        (
+            "cat ${HOME:-/tmp}",
+            default_word("HOME", true, true, json!({"lit": "/tmp"})),
+        ),
+        (
+            "cat pre${f:-/x}",
+            json!({"concat": [
+                {"lit": "pre"},
+                default_word("f", true, true, json!({"lit": "/x"}))
+            ]}),
+        ),
+        (
+            "cat ${f:-pre${f:+/x}}",
+            default_word(
+                "f",
+                true,
+                true,
+                json!({"concat": [
+                    {"lit": "pre"},
+                    default_word("f", false, true, json!({"lit": "/x"}))
+                ]}),
+            ),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["args"][0], arg, "{code}");
+    }
     for (code, arg) in [
         (
             "for f in data; do cat ${f:-other}; done",
-            json!({"var": "f"}),
-        ),
-        (
-            "for f in data; do cat ${f-other}; done",
-            json!({"var": "f"}),
+            default_word("f", true, true, json!({"lit": "other"})),
         ),
         (
             "for f in data; do cat ${f:+other}; done",
-            json!({"lit": "other"}),
+            default_word("f", false, true, json!({"lit": "other"})),
         ),
         (
-            "for f in data; do cat ${f+other}; done",
-            json!({"lit": "other"}),
-        ),
-        (
-            "for f in data; do cat pre${f:+/x}; done",
-            json!({"concat": [{"lit": "pre"}, {"lit": "/x"}]}),
-        ),
-        (
-            "for f in data; do cat ${f:-pre${f:+/x}}; done",
-            json!({"var": "f"}),
-        ),
-        (
-            "for f in data; do for g in sub; do cat ${f:+${g}}; done; done",
-            json!({"var": "g"}),
+            "for f in data; do cat ${g:-data}; done",
+            default_word("g", true, true, json!({"lit": "data"})),
         ),
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "for_in", "{code}");
-        let mut node = &tree["body"];
-        if node["op"] == "for_in" {
-            node = &node["body"];
-        }
-        assert_eq!(node["args"][0], arg, "{code}");
+        assert_eq!(tree["body"]["args"][0], arg, "{code}");
     }
-    // Outside a loop, or for a name the loop does not bind, the
-    // expansion may see a caller value, so it stays opaque. Other
-    // parameter operators, glob and command-substitution
-    // replacements, and unterminated expansions stay opaque too.
+    // Other parameter operators, glob and command-substitution
+    // replacements, and unterminated expansions stay opaque.
     for code in [
-        "cat ${f:-data}",
-        "for f in data; do cat ${g:-data}; done",
         "for f in data; do cat ${f#*.}; done",
         "for f in data; do cat ${f%.*}; done",
         "for f in data; do cat ${#f}; done",
@@ -1441,7 +1465,6 @@ fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
         "for f in data; do cat ${f:-$(echo x)}; done",
         "for f in data; do cat ${f:-data; done",
         "for f in data; do cat ${f:?}; done",
-        "cat ${HOME:-/tmp}",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "opaque", "{code}");

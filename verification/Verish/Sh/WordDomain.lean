@@ -31,7 +31,39 @@ def evalWord (env : List (String × String)) : Word → Option String
     ws.foldl (fun acc w => match acc, evalWord env w with
       | some a, some b => some (a ++ b)
       | _, _ => none) (some "")
+  | .default name useDefault colon repl =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      if colon && kv.2 == "" then
+        if useDefault then evalWord env repl else some ""
+      else if useDefault then some kv.2 else evalWord env repl
+    | none => none
   | .opaqueWord _ => none
+
+theorem evalWord_default_set (env : List (String × String)) (name val : String)
+    (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.default name true false (.lit "repl")) = some val ∧
+    evalWord env (.default name false false (.lit "repl")) = some "repl" ∧
+    evalWord env (.default name true true (.lit "repl")) = some val ∧
+    evalWord env (.default name false true (.lit "repl")) = some "repl" := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [hne]
+theorem evalWord_default_empty (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, "")) :
+    evalWord env (.default name true true (.lit "repl")) = some "repl" ∧
+    evalWord env (.default name false true (.lit "repl")) = some "" ∧
+    evalWord env (.default name true false (.lit "repl")) = some "" ∧
+    evalWord env (.default name false false (.lit "repl")) = some "repl" := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
+theorem evalWord_default_unset (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.default name true true (.lit "repl")) = none ∧
+    evalWord env (.default name false true (.lit "repl")) = none ∧
+    evalWord env (.default name true false (.lit "repl")) = none ∧
+    evalWord env (.default name false false (.lit "repl")) = none := by
+  simp only [evalWord, hf]
+  exact ⟨trivial, trivial, trivial, trivial⟩
 
 /-- Variables in scope: variable name -> word value. -/
 abbrev Env := List (String × WordVal)
@@ -57,6 +89,11 @@ def evalWordAbstract (env : Env) : Word → WordVal
         match evalWordAbstract env w with
         | none => none
         | some ys => concatStep xs ys) (some [""])
+  | .default name useDefault colon repl =>
+    match Env.get env name, evalWordAbstract env repl with
+    | some xs, some ys => some (if useDefault then xs ++ ys else ys ++ [""])
+    | none, _ => none
+    | _, none => none
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -240,6 +277,72 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         simp only [Word.concat.sizeOf_spec]
         omega
       exact ih w' (by omega)
+    | default name useDefault colon repl =>
+      intro xs ha s hc
+      have hsize : sizeOf repl < m := by
+        simp only [Word.default.sizeOf_spec] at hw
+        omega
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none =>
+        cases hga : Env.get aenv name with
+        | none => simp [evalWordAbstract, hga] at ha
+        | some _ =>
+          cases hrep : evalWordAbstract aenv repl with
+          | none => simp [evalWordAbstract, hga, hrep] at ha
+          | some ys =>
+            simp only [evalWordAbstract, hga, hrep, Option.some.injEq] at ha
+            simp only [evalWord] at hc
+            rw [hf] at hc
+            simp at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        cases hga : Env.get aenv name with
+        | none => simp [evalWordAbstract, hga] at ha
+        | some _ =>
+          simp only [evalWord] at hc
+          rw [hf] at hc
+          cases hrep : evalWordAbstract aenv repl with
+          | none => simp [evalWordAbstract, hxs', hrep] at ha
+          | some ys =>
+            simp only [evalWordAbstract, hxs', hrep, Option.some.injEq] at ha
+            by_cases hne : kv.2 = ""
+            · simp only [hne] at hc
+              by_cases hcond : (colon && ("" : String) == "") = true
+              · simp only [hcond] at hc
+                by_cases huse : useDefault = true
+                · simp only [huse] at hc ha
+                  rw [← ha]
+                  exact List.mem_append_right xs' (ih repl hsize ys hrep s hc)
+                · simp only [huse] at hc ha
+                  rw [← ha]
+                  simp at hc
+                  exact List.mem_append_right ys (by simp [hc])
+              · simp only [hcond] at hc
+                by_cases huse : useDefault = true
+                · simp only [huse] at hc ha
+                  rw [← ha]
+                  have hsk : kv.snd = s := by simp_all
+                  rw [hsk] at hmem
+                  exact List.mem_append_left ys hmem
+                · simp only [huse] at hc ha
+                  rw [← ha]
+                  have hc' : evalWord env repl = some s := by simpa using hc
+                  exact List.mem_append_left _ (ih repl hsize ys hrep s hc')
+            · by_cases huse : useDefault = true
+              · simp only [huse] at hc ha
+                rw [← ha]
+                have hsk : kv.snd = s := by simp_all
+                rw [hsk] at hmem
+                exact List.mem_append_left ys hmem
+              · simp only [huse] at hc ha
+                rw [← ha]
+                have hc' : evalWord env repl = some s := by simp_all
+                exact List.mem_append_left _ (ih repl hsize ys hrep s hc')
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc

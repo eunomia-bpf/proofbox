@@ -10,6 +10,10 @@ inductive Word : Type where
   | lit : String → Word
   | var : String → Word
   | concat : List Word → Word
+  /-- `${name:-word}`, `${name-word}`, `${name:+word}` or
+  `${name+word}`. `useDefault` is true for `-`, false for `+`;
+  `colon` is the `:` form, which also treats an empty value as unset. -/
+  | default : String → Bool → Bool → Word → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 
