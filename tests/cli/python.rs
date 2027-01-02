@@ -1770,6 +1770,60 @@ fn unsupported_substring_counts_reject_the_whole_report() -> Result<()> {
 }
 
 #[test]
+fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let file_b = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"b"}});
+    let rb = json!({"e":"open","mode":"rb","path":{"e":"lit_str","v":"data"}});
+    let splitlines = |inner| json!({"e":"call_pure","args":[inner]});
+    let read_set = |inner| json!({"e":"call_pure","args":[inner]});
+    let cases = [
+        (
+            "print(set(open('data').read().splitlines()).union({1}))",
+            json!({"e":"call_pure","args":[read_set(splitlines(file.clone())), json!({"e":"call_pure","args":[{"e":"lit_other"}]})]}),
+        ),
+        (
+            "print(set().intersection(open('data').read().splitlines()))",
+            json!({"e":"call_pure","args":[json!({"e":"call_pure","args":[]}), splitlines(file.clone())]}),
+        ),
+        (
+            "print(set(open('data').read().splitlines()).issubset(open('b').read().splitlines()))",
+            json!({"e":"call_pure","args":[read_set(splitlines(file.clone())), splitlines(file_b)]}),
+        ),
+        (
+            "print(open('data', 'rb').read().hex())",
+            json!({"e":"call_pure","args":[rb]}),
+        ),
+        (
+            "print(open('data').read().copy())",
+            json!({"e":"call_pure","args":[file.clone()]}),
+        ),
+    ];
+    for (source, expected) in cases {
+        let py = f.ast("py", source)?;
+        assert_eq!(
+            py["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{source}"
+        );
+    }
+    // Class constructors on a type name, a missing operand, a keyword
+    // and an attribute receiver stay opaque.
+    for source in [
+        "print(dict.fromkeys('ab'))",
+        "print(bytes.fromhex('aa'))",
+        "print(set().union())",
+        "print(set().union({1}, other={2}))",
+        "print(open('data').read().hex(sep='-'))",
+        "import os; print(os.path.union('data'))",
+    ] {
+        let py = f.ast("py", source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
     let f = Fixture::new()?;
     let source = r#"import os; n = len(open("data").read()); print("row", n, os.getenv("LABEL"), open("notes").read(), sep=",")"#;
