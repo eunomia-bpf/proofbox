@@ -1,4 +1,112 @@
 use super::{Fixture, Result, Value, fs, json, report};
+#[test]
+fn backslash_newline_continuations_join_words() -> Result<()> {
+    let f = Fixture::new()?;
+    // A continuation inside a word joins its halves into one word.
+    let tree = f.ast("sh", "echo foo\\\nbar")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["args"], json!([{"lit": "foobar"}]));
+    // Between tokens it separates nothing: the wrapped pipeline is
+    // the same tree as the joined source.
+    let tree = f.ast("sh", "cat data \\\n| grep needle")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "grep"}));
+    // Inside double quotes the pair is removed as well.
+    let tree = f.ast("sh", "echo \"a\\\nb\"")?;
+    assert_eq!(tree["args"], json!([{"lit": "ab"}]));
+    // A continuation can split a command name, a keyword boundary,
+    // and an assignment value alike.
+    let tree = f.ast("sh", "ec\\\nho done")?;
+    assert_eq!(tree["cmd"], json!({"lit": "echo"}));
+    let tree = f.ast("sh", "if cat data; then echo \\\nyes; fi")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["then_branch"]["args"], json!([{"lit": "yes"}]));
+    let tree = f.ast("sh", "x=fo\\\no echo $x")?;
+    assert_eq!(tree["env_assigns"], json!([["x", {"lit": "foo"}]]));
+    // A continuation between `$` and the name is removed too.
+    let tree = f.ast("sh", "echo $\\\nHOME")?;
+    assert_eq!(tree["args"], json!([{"var": "HOME"}]));
+    // Single quotes keep the backslash-newline literal, as in Bash.
+    let tree = f.ast("sh", "echo 'a\\\nb'")?;
+    assert_eq!(tree["args"], json!([{"lit": "a\\\nb"}]));
+    // A trailing backslash with no newline is still a refusal.
+    assert_eq!(f.ast("sh", "echo foo\\")?["op"], "opaque");
+    assert_eq!(f.ast("sh", "echo foo\\")?["reason"], "unfinished escape");
+    Ok(())
+}
+
+#[test]
+fn comments_terminate_the_line_and_mid_word_hash_is_literal() -> Result<()> {
+    let f = Fixture::new()?;
+    // A `#` at a word boundary discards the rest of the line, so the
+    // AST is exactly the uncommented program's AST.
+    let tree = f.ast("sh", "echo hi # comment")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "echo"}));
+    assert_eq!(tree["args"], json!([{"lit": "hi"}]));
+    assert_eq!(
+        f.ast("sh", "grep -n foo file.txt # search")?,
+        f.ast("sh", "grep -n foo file.txt")?
+    );
+    // A comment still separates the lines it ends: the command after
+    // the newline is a sequence element, not an argument.
+    let tree = f.ast("sh", "echo one # first\necho two")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["args"], json!([{"lit": "two"}]));
+    // Comments after operators and on their own lines behave the same.
+    assert_eq!(
+        f.ast("sh", "cat data; # between\necho done")?,
+        f.ast("sh", "cat data; echo done")?
+    );
+    assert_eq!(f.ast("sh", "# header\ncat data")?, f.ast("sh", "cat data")?);
+    assert_eq!(
+        f.ast("sh", "cat data | # pipe\ngrep needle")?,
+        f.ast("sh", "cat data | grep needle")?
+    );
+    assert_eq!(
+        f.ast("sh", "echo a && # and\necho b")?,
+        f.ast("sh", "echo a && echo b")?
+    );
+    // A trailing comment with no newline still ends the program.
+    assert_eq!(
+        f.ast("sh", "cat data # trailing")?,
+        f.ast("sh", "cat data")?
+    );
+    // Comments inside compound commands discard only their own line.
+    assert_eq!(
+        f.ast("sh", "if cat data; then # check\necho yes; fi")?,
+        f.ast("sh", "if cat data; then echo yes; fi")?
+    );
+    assert_eq!(
+        f.ast("sh", "for x in a b; do # items\necho $x; done")?,
+        f.ast("sh", "for x in a b; do echo $x; done")?
+    );
+    // A `#` inside `${...}` stays structural, not a comment.
+    assert_eq!(
+        f.ast("sh", "echo ${x#pat} # tail")?,
+        f.ast("sh", "echo ${x#pat}")?
+    );
+    // A mid-word `#` is literal text, and a quoted `#` is never a
+    // comment. Escaped `\#` stays literal too.
+    let tree = f.ast("sh", "echo a#b foo#bar.txt")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "a#b"}, {"lit": "foo#bar.txt"}])
+    );
+    let tree = f.ast("sh", "echo '#not comment' \"also#not\"")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "#not comment"}, {"lit": "also#not"}])
+    );
+    let tree = f.ast("sh", r"echo a\#b")?;
+    assert_eq!(tree["args"], json!([{"lit": "a#b"}]));
+    // A comment-only program has no command, as a blank line does.
+    for code in ["# only a comment", "# comment\n# another", "#"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
 
 #[test]
 fn while_and_until_preserve_condition_and_body() -> Result<()> {

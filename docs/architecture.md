@@ -21,7 +21,12 @@
 ## Analysis syntax
 
 The shell grammar orders pipelines above left-associative `&&` and `||`,
-then sequences separated by semicolons or newlines. A leading whole-word
+then sequences separated by semicolons or newlines. A backslash-newline
+pair is removed before tokenization (inside words, double quotes and
+between tokens; literal inside single quotes, as in Bash), and a `#` at
+the start of a word discards the rest of the line as a comment, while a
+mid-word, quoted or escaped `#` stays literal. A newline right after
+`|`, `&&` or `||` continues the pipeline. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
