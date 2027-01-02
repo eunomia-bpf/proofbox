@@ -116,7 +116,7 @@ another type is given.
 | --- | --- |
 | `lit_str`, `lit_other`, `var` | String `v`, no fields, or string `name`, respectively |
 | `join_path`, `binop` | `parts` array, or `left` and `right` |
-| `open` | `path`, string `mode` from `r`, `w`, `a`, `rb`, `wb`. The checker treats any other mode as opaque |
+| `open` | `path`, string `mode` from `r`, `rb`, `w`, normalised by both frontends from the text, binary, append and exclusive spellings (`rt`, `rb`, `a`, `ab`, `w`, `wb`, `x`, `xb`). The checker treats any other mode as opaque |
 | `path_read`, `path_delete` | `path` |
 | `path_write` | `path`, `val` |
 | `env_read` | `key` |

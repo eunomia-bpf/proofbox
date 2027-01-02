@@ -759,6 +759,9 @@ with open("out/report", "w") as report:
 ```
 
 Reading uses the default mode or `"r"`; writing uses `"w"` or `"a"`.
+Mode spellings normalise to the effect class: `rb` and `rt` read, and
+`wb`, `ab`, `x` and `xb` write, so a handle opened in any of those
+spellings takes the same read or write methods. A `+` mode stays opaque.
 The only optional formatting argument is an integer literal for
 `indent`. Several openings share one body, and a later opening may use
 an earlier handle. A handle is closed after the block, so a later use

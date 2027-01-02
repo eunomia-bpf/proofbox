@@ -1514,6 +1514,40 @@ fn with_open_decides_opening_and_body_in_order() -> Result<()> {
     // The opening and the body are decided in order through the
     // generic rules: an `open` read, then the body against the bound
     // handle. `f.read()` and `f.readline()` both read the opened path.
+    // Modes normalise to the effect class before lowering: `a`,
+    // `wb`, `ab` and `x` spellings open for writing, and `rt`
+    // spells a text read.
+    let tree = f.ast(
+        "py",
+        r#"with open("data", "ab") as f: f.write("x")
+with open("data", "xb") as g: g.write("y")
+with open("data", "rt") as h: print(h.read())"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op":"seq","stmts":[
+            {"op":"expr","expr":open("w")},
+            {"op":"expr","expr":write(json!({"e":"lit_str","v":"x"}))}
+        ]})
+    );
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"seq","stmts":[
+            {"op":"expr","expr":open("w")},
+            {"op":"expr","expr":write(json!({"e":"lit_str","v":"y"}))}
+        ]})
+    );
+    assert_eq!(
+        tree["stmts"][2],
+        json!({"op":"seq","stmts":[
+            {"op":"expr","expr":open("r")},
+            {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
+        ]})
+    );
+    for mode in ["r+", "w+", "a+", "r+b", "rw", ""] {
+        let code = format!(r#"with open("data", "{mode}") as f: print(f.read())"#);
+        assert_eq!(f.ast("py", &code)?["stmts"][0]["op"], "opaque", "{mode}");
+    }
     for (context, expected) in [
         (
             r#"open("data") as f: print(f.readline())"#,
@@ -1532,7 +1566,7 @@ fn with_open_decides_opening_and_body_in_order() -> Result<()> {
         (
             r#"open("data","a") as log: log.write("done\n")"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("a")},
+                {"op":"expr","expr":open("w")},
                 {"op":"expr","expr":write(json!({"e":"lit_str","v":"done\n"}))}
             ]}),
         ),
@@ -1548,7 +1582,7 @@ fn with_open_decides_opening_and_body_in_order() -> Result<()> {
         (
             r#"open("data","a") as f: f.write(open("other").read())"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("a")},
+                {"op":"expr","expr":open("w")},
                 {"op":"expr","expr":{"e":"path_write","path":path.clone(),"val":{"e":"open","mode":"r","path":{"e":"lit_str","v":"other"}}}}
             ]}),
         ),
@@ -1659,7 +1693,7 @@ fn with_open_rejects_unrepresented_bindings_and_operations() -> Result<()> {
         r#"open("data") as f: print(f.readline(1))"#,
         r#"open("data") as f: print(f.readline(),file=other)"#,
         r#"open("data","w") as f: print(f.readline())"#,
-        r#"open("data","wb") as f: f.write(text)"#,
+        r#"open("data","r") as f: f.write(text)"#,
         r#"open("data","a") as f: g.write(text)"#,
         r#"open("data","w") as f: json.dump(f,f)"#,
         r#"open("data","w") as f: json.dump(rows,g)"#,

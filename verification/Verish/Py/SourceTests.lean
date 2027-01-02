@@ -84,6 +84,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "f = open('a.txt')\nd = f.readline()\nprint(d)"
   ["read w/a.txt", "read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "g = open('out.txt', 'w')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
+-- Binary and append spellings normalise to the same write class as `w`,
+-- and `x` creates like `w`; `rt` reads like `r`. A `+` mode can both
+-- read and write and stays rejected.
+#guard accepts "g = open('out.txt', 'wb')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
+#guard accepts "g = open('out.txt', 'ab')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
+#guard accepts "g = open('out.txt', 'xb')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
+#guard accepts "print(open('a.txt', 'rt').read())" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard rejects "g = open('out.txt', 'r+')\ng.write('done')"
+#guard rejects "g = open('out.txt', 'w+')\ng.write('done')"
 -- A read handle never becomes a write, and a rebound handle loses its path.
 #guard rejects "f = open('a.txt')\nf.write('x')"
 #guard rejects "f = open('a.txt')\nf = 1\nprint(f.read())"

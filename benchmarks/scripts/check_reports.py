@@ -151,8 +151,11 @@ def check_open_modes(cli, checker, root):
     node = request["program"]["ast"]["stmts"][0]["expr"]["val"]
     if (node["e"], node["mode"]) != ("open", "r"):
         raise ValueError(f"unexpected IR {node}")
-    expected = {"r": "VIOLATION", "rb": "VIOLATION", "w": "PROVED", "a": "PROVED", "wb": "PROVED"}
-    for mode in [*expected, "r+", "w+", "a+", "rt", "r+b", "x", ""]:
+    # The frontends normalise every mode spelling to one of the three
+    # effect classes before the checker sees it, so only those reach
+    # the checker; every other spelling is opaque.
+    expected = {"r": "VIOLATION", "rb": "VIOLATION", "w": "PROVED"}
+    for mode in [*expected, "r+", "w+", "a+", "rt", "r+b", "x", "a", "wb", ""]:
         node["mode"] = mode
         result = subprocess.run([checker], input=json.dumps(request), text=True,
                                 capture_output=True, timeout=15)
