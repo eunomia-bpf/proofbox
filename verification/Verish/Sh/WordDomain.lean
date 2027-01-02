@@ -41,6 +41,47 @@ def caseMap (s : String) (upper all : Bool) : String :=
       let c' := if upper then c.toUpper else c.toLower
       String.mk [c'] ++ String.mk rest
 
+/-- The three-digit octal form of a byte below 256. -/
+def ofNat3 (n : Nat) : String :=
+  String.mk [Char.ofNat (48 + n / 64), Char.ofNat (48 + (n / 8) % 8), Char.ofNat (48 + n % 8)]
+
+/-- Whether a character forces the `$'…'` quoting form: a control
+character (below space, or DEL) in the ASCII range. Bash decides
+non-ASCII characters by its own locale tables, so quoting a
+value that holds one stays unknown here. -/
+def quoteNeedsAnsi (c : Char) : Bool :=
+  c.toNat < 32 || c.toNat == 127
+
+/-- One character of a `$'…'` quoting: a backslash for the
+escape, a single quote for `\'`, the short names Bash uses for
+tab, newline, carriage return, backspace, form feed and
+vertical tab, and a three-digit octal escape for every other
+control byte. Printable characters pass through unchanged. -/
+def ansiEscapeChar (c : Char) : String :=
+  if c == '\\' then "\\\\"
+  else if c == '\'' then "\\'"
+  else if c == '\t' then "\\t"
+  else if c == '\n' then "\\n"
+  else if c == '\r' then "\\r"
+  else if c.toNat == 8 then "\\b"
+  else if c.toNat == 12 then "\\f"
+  else if c.toNat == 11 then "\\v"
+  else if quoteNeedsAnsi c then "\\" ++ ofNat3 c.toNat
+  else String.mk [c]
+
+/-- The quoted form of a value, or `none` when Bash's choice
+would depend on a non-ASCII character, which its locale tables
+decide and this model does not. Single quotes wrap the value,
+with an embedded single quote written as `'\''`; a control
+character switches to the `$'…'` form with ANSI-C escapes. An
+empty value quotes to `''`. -/
+def quoteValue (s : String) : Option String :=
+  if s.data.any fun c => c.toNat >= 128 then none
+  else if s.data.any quoteNeedsAnsi then
+    some ("$'" ++ String.join (s.data.map ansiEscapeChar) ++ "'")
+  else
+    some ("'" ++ String.join (s.data.map (fun c => if c == '\'' then "'\\''" else String.mk [c])) ++ "'")
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -79,6 +120,10 @@ def evalWord (env : List (String × String)) : Word → Option String
   | .case name upper all =>
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (caseMap kv.2 upper all)
+    | none => none
+  | .quote name =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => quoteValue kv.2
     | none => none
   | .indirect name =>
     match env.find? (fun kv => kv.1 == name) with
@@ -156,6 +201,10 @@ def evalWordAbstract (env : Env) : Word → WordVal
     (Env.get env name).map fun xs => xs.map fun s => substr s offset length
   | .case name upper all =>
     (Env.get env name).map fun xs => xs.map fun s => caseMap s upper all
+  | .quote name =>
+    match Env.get env name with
+    | none => none
+    | some xs => xs.mapM quoteValue
   | .indirect name =>
     -- Each candidate value of `name` names a target variable; the
     -- abstract value is the union of every target's candidates,
@@ -569,6 +618,57 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         cases ha
         simp only [List.mem_map]
         exact ⟨kv.2, hmem, by simpa using hc⟩
+    | quote name =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        have hqval : quoteValue kv.2 = some s := hc
+        -- Prove by induction on the candidate list that every
+        -- candidate maps through `quoteValue`, and the concrete
+        -- value is among the mapped candidates whenever the
+        -- abstract evaluation succeeds. The head case uses the
+        -- abstract equality to expose the tail's evaluation.
+        have key : ∀ (ys : List String) (xs : List String)
+            (hys : ys.mapM quoteValue = some xs),
+            kv.2 ∈ ys → s ∈ xs := by
+          intro ys xs hys
+          induction ys generalizing xs with
+          | nil => intro hmem; simp at hmem
+          | cons a rest ih =>
+            intro hmem
+            cases hq : quoteValue a with
+            | none => simp [List.mapM_cons, hq] at hys
+            | some v =>
+              have hcons : (a :: rest).mapM quoteValue
+                  = (rest.mapM quoteValue).bind fun ys => some (v :: ys) := by
+                simp only [List.mapM_cons, hq]
+                cases h : rest.mapM quoteValue <;> rfl
+              rw [hcons] at hys
+              cases hrest : rest.mapM quoteValue with
+              | none => simp [hrest] at hys
+              | some ys =>
+                rw [hrest] at hys
+                simp only [Option.bind_some, Option.some.injEq] at hys
+                rcases List.mem_cons.mp hmem with hfirst | hmem'
+                · rw [hfirst] at hqval
+                  rw [hq] at hqval
+                  simp only [Option.some.injEq] at hqval
+                  subst hqval
+                  rw [← hys]
+                  exact List.mem_cons_self
+                · have htail : s ∈ ys := ih ys hrest hmem'
+                  rw [← hys]
+                  exact List.mem_cons_of_mem v htail
+        exact key xs' xs ha hmem
     | indirect name =>
       intro xs ha s hc
       cases hf : env.find? (fun kv => kv.1 == name) with

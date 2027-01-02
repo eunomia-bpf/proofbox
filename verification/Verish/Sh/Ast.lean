@@ -30,6 +30,8 @@ inductive Word : Type where
   form, which converts every character rather than only the
   first. -/
   | case : String → Bool → Bool → Word
+  /-- `${name@Q}`: Bash quotes the value as a shell word. -/
+  | quote : String → Word
   /-- `${!name}`: the value of the variable named by the value of
   `name`. Both bindings must be present for a single result. -/
   | indirect : String → Word

@@ -2059,6 +2059,59 @@ fn sub_word(name: &str, offset: i64, length: Option<i64>) -> Value {
 fn case_word(name: &str, upper: bool, all: bool) -> Value {
     json!({"case": {"name": name, "upper": upper, "all": all}})
 }
+fn quote_word(name: &str) -> Value {
+    json!({"quote": {"name": name}})
+}
+
+#[test]
+fn quoting_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // `${name@Q}` keeps its shape in the IR for every name; the
+    // checker decides it from the binding it creates, as with the
+    // case conversions above.
+    for (code, arg) in [
+        ("cat ${f@Q}", quote_word("f")),
+        (
+            "cat pre${f@Q}post",
+            json!({"concat": [
+                {"lit": "pre"},
+                quote_word("f"),
+                {"lit": "post"},
+            ]}),
+        ),
+        ("for f in data; do cat ${f@Q}; done", quote_word("f")),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+        } else {
+            assert_eq!(tree["args"][0], arg, "{code}");
+        }
+    }
+    // Inside a function body the word passes through positional
+    // substitution unchanged: it names a plain variable, so a
+    // call's arguments never enter it.
+    let tree = f.ast("sh", "show() { cat ${f@Q}; }; show x")?;
+    assert_eq!(tree["right"]["args"][0], quote_word("f"));
+    // The other `@` operators, a missing brace and a digit name
+    // stay opaque: none is a pure function of the bound value.
+    for code in [
+        "cat ${f@U}",
+        "cat ${f@L}",
+        "cat ${f@E}",
+        "cat ${f@P}",
+        "cat ${f@K}",
+        "cat ${f@A}",
+        "cat ${f@a}",
+        "cat ${f@}",
+        "cat ${f@Q",
+        "cat ${1@Q}",
+        "cat ${f@Q:1}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
 
 #[test]
 fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> {

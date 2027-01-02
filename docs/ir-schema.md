@@ -68,8 +68,9 @@ A word has one key, `lit` for literal text, `var` for a name, `concat` for
 a list of words or `opaque_word` for a reason. A `default` word carries a
 `name`, `use_default`, `colon` and `replacement` word; a `trim` word a
 `name`, `prefix`, `longest` and literal `pattern`; a `length` word a
-`name`; a `sub` word a `name`, integer `offset` and optional integer
-`length`; a `case` word a `name`, `upper` and `all`; an `indirect`
+`length`; a `sub` word a `name`, integer `offset` and optional integer
+`length`; a `case` word a `name`, `upper` and `all`; a `quote` word a
+`name`, for `${name@Q}`; an `indirect`
 word a `name` whose value names the target variable. The checker
 decides each expansion from the environment it binds. A redirect has a `kind`
 of `in`, `out`, `append`, `err_out`, `err_append`, `err_merge`,

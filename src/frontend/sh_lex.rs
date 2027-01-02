@@ -540,6 +540,15 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(chars.next() == Some('}'), "unsupported expansion");
         return Ok(Word::Case { name, upper, all });
     }
+    if chars.next_if_eq(&'@').is_some() {
+        // `${name@Q}` quotes the value for reuse as a shell word.
+        // Only `Q` is a pure function of the value alone; the
+        // other `@` operators depend on prompt state, key
+        // bindings or the set of attributes, so they stay opaque.
+        ensure!(chars.next() == Some('Q'), "unsupported expansion");
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Quote { name });
+    }
     if matches!(chars.peek(), Some(':')) && is_substring(chars) {
         // A substring: `${name:offset}` or `${name:offset:length}`,
         // with integer-literal bounds only. A `:` followed by
