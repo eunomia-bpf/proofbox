@@ -453,6 +453,23 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("ulimit", ["-H", "-n", "unlimited"]), ("ulimit", ["-S", "-u", "soft"]),
     ("ulimit", ["-h", "-f"]), ("ulimit", ["1024"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+-- `history` report forms only touch the in-memory history list, so
+-- they report no events; file-reading/writing forms, bad offsets and
+-- extra operands refuse.
+#guard [("history", []), ("history", ["10"]), ("history", ["-c"]),
+    ("history", ["-d", "3"]), ("history", ["-p", "echo hi"]),
+    ("history", ["-p", "-l", "echo hi"]), ("history", ["-s", "echo hi"]),
+    ("history", ["-s", "echo", "hi"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("history", ["-a"]), ("history", ["-a", "histfile"]), ("history", ["-n"]),
+    ("history", ["-r"]), ("history", ["-r", "histfile"]), ("history", ["-w"]),
+    ("history", ["-w", "histfile"]), ("history", ["-d"]), ("history", ["-d", "x"]),
+    ("history", ["-d", "3", "4"]), ("history", ["-p"]), ("history", ["-p", "-l"]),
+    ("history", ["-p", "-x"]), ("history", ["-s"]), ("history", ["-s", "-x"]),
+    ("history", ["1x"]), ("history", ["10", "20"]), ("history", ["-c", "x"]),
+    ("history", ["-l"]), ("history", ["-g", "5"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 #guard [("ulimit", ["-z", "1"]), ("ulimit", ["-n", "-1"]), ("ulimit", ["-n", "1x"]),
     ("ulimit", ["-n", "1", "2"]), ("ulimit", ["-HS", "-n"]), ("ulimit", ["-n", "1", "-u"]),
     ("ulimit", ["-n", "hard", "extra"])].all

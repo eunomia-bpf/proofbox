@@ -193,6 +193,60 @@ fn ulimit_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `history` report forms only: bare (list the in-memory
+/// history), one bare decimal count (the last `n` entries), `-c`
+/// (clear the in-memory list), `-d <digits>` (delete one in-memory
+/// entry), `-p [-l] string...` (print an expansion result) and
+/// `-s string...` (add to the in-memory list). All only touch the
+/// shell's in-memory history list and open no file. The forms that
+/// read or write the history file (`-a`, `-n`, `-r`, `-w`, with or
+/// without a filename), a non-decimal offset, a missing operand or a
+/// dynamic word stay opaque, mirroring the checker's `historyOk`.
+fn history_ok(args: &[Word]) -> Result<()> {
+    let mut rest = args;
+    if rest.is_empty() {
+        return Ok(());
+    }
+    let first = rest[0].literal()?;
+    match first {
+        "-c" => ensure!(rest.len() == 1, "unsupported history arguments"),
+        "-d" => {
+            let [_, offset] = rest else {
+                bail!("unsupported history arguments")
+            };
+            let offset = offset.literal()?;
+            ensure!(
+                !offset.is_empty() && offset.bytes().all(|b| b.is_ascii_digit()),
+                "unsupported history arguments"
+            );
+        }
+        "-p" | "-s" => {
+            rest = &rest[1..];
+            if first == "-p"
+                && rest
+                    .first()
+                    .is_some_and(|w| w.literal().is_ok_and(|v| v == "-l"))
+            {
+                rest = &rest[1..];
+            }
+            ensure!(
+                !rest.is_empty()
+                    && rest
+                        .iter()
+                        .all(|w| w.literal().is_ok_and(|v| !v.starts_with('-'))),
+                "unsupported history arguments"
+            );
+        }
+        _ => {
+            ensure!(
+                rest.len() == 1 && !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit()),
+                "unsupported history arguments"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -315,6 +369,14 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // native lowering.
         "umask" => {
             umask_ok(args)?;
+            return Ok(None);
+        }
+        // `history` report forms only list, clear, delete, print or
+        // append to the shell's in-memory history list: none opens a
+        // file. The forms that read or write the history file stay
+        // opaque. It is analysis-only and has no native lowering.
+        "history" => {
+            history_ok(args)?;
             return Ok(None);
         }
         "ulimit" => {

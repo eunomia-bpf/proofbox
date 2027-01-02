@@ -414,7 +414,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "mapfile" | "readarray"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "history" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -838,6 +838,27 @@ def ulimitResourceOk (a : String) : Bool :=
   | '-' :: c :: [] => "abcdefilmnpqrstuvx".contains c
   | _ => false
 
+/-- Operands of `history -p`: an optional leading `-l`, then at
+least one string that does not start with `-`. -/
+def historyPrintOk : List String → Bool
+  | [] => false
+  | "-l" :: rest => !rest.isEmpty && rest.all fun a => !a.startsWith "-"
+  | rest => rest.all fun a => !a.startsWith "-"
+
+/-- `history` report forms: bare, one bare decimal count, `-c`, `-d`
+with a decimal offset, `-p [-l] string...` and `-s string...`. All
+only touch the shell's in-memory history list and open no file. The
+forms that read or write the history file (`-a`, `-n`, `-r`, `-w`,
+with or without a filename), a non-decimal offset, a missing operand
+and any flag-like operand stay refused. -/
+def historyOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a || a == "-c"
+  | ["-d", a] => isDigitsStr a
+  | "-p" :: rest => historyPrintOk rest
+  | "-s" :: rest => !rest.isEmpty && rest.all fun a => !a.startsWith "-"
+  | _ => false
+
 /-- A `ulimit` limit value: a non-negative number, or the words
 `unlimited`, `hard` and `soft`. -/
 def ulimitValueOk (a : String) : Bool :=
@@ -911,6 +932,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fg" | "bg" => jobArgsOk [] args
   | "suspend" => suspendOk args
   | "umask" => umaskOk args
+  | "history" => historyOk args
   | "ulimit" => ulimitOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
@@ -1029,7 +1051,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "history" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1740,6 +1762,46 @@ theorem cmdEvents_umask_symbolic :
 theorem cmdEvents_umask_two_args :
     cmdEvents ["w"] "umask" ["022", "077"] = none := by
   simp [cmdEvents, toolOptionsOk, umaskOk]
+
+theorem cmdEvents_history_no_args :
+    cmdEvents ["w"] "history" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk]
+
+theorem cmdEvents_history_count :
+    cmdEvents ["w"] "history" ["10"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk, isDigitsStr]
+
+theorem cmdEvents_history_clear :
+    cmdEvents ["w"] "history" ["-c"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk]
+
+theorem cmdEvents_history_delete :
+    cmdEvents ["w"] "history" ["-d", "3"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk, isDigitsStr]
+
+theorem cmdEvents_history_print_list :
+    cmdEvents ["w"] "history" ["-p", "-l", "echo hi"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk, historyPrintOk]
+
+theorem cmdEvents_history_append_word :
+    cmdEvents ["w"] "history" ["-s", "echo hi"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk]
+
+theorem cmdEvents_history_read_file :
+    cmdEvents ["w"] "history" ["-r"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk, isDigitsStr]
+
+theorem cmdEvents_history_write_file :
+    cmdEvents ["w"] "history" ["-w", "histfile"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk]
+
+theorem cmdEvents_history_delete_bad_offset :
+    cmdEvents ["w"] "history" ["-d", "x"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk, isDigitsStr]
+
+theorem cmdEvents_history_delete_no_offset :
+    cmdEvents ["w"] "history" ["-d"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk, isDigitsStr]
 
 theorem cmdEvents_ulimit_resource :
     cmdEvents ["w"] "ulimit" ["-n", "1024"] = some [] := by

@@ -3004,6 +3004,44 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
+    // `history` report forms only touch the in-memory history list.
+    for code in [
+        "history",
+        "history 10",
+        "history -c",
+        "history -d 3",
+        "history -p echo hi",
+        "history -p -l echo hi",
+        "history -s echo hi",
+        "history -s echo hi there",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // File-reading/writing forms, bad offsets, missing operands and
+    // dynamic words stay opaque.
+    for code in [
+        "history -a",
+        "history -a histfile",
+        "history -n",
+        "history -r",
+        "history -r histfile",
+        "history -w",
+        "history -w histfile",
+        "history -d",
+        "history -d x",
+        "history -d 3 4",
+        "history -p",
+        "history -p -l",
+        "history -s",
+        "history -s -x",
+        "history 1x",
+        "history 10 20",
+        "history $x",
+        "history -d $x",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // Non-octal or symbolic masks, unknown resources, bad values,
     // clustered forms, extra operands and dynamic words stay
     // opaque. `fg -n` and `bg %cat` parse as simple commands;
