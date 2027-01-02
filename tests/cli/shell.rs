@@ -88,6 +88,13 @@ fn arithmetic_commands_and_c_style_for_loops_lower_to_inert_forms() -> Result<()
         "for ((i=0;i<3)); do cat data; done",
         "for ((i=0;i<3;i++)); cat data; done",
         "for ((i=0;i<3;i++)); do cat data",
+        // Arithmetic can change a loop variable, and it evaluates the
+        // text of its value, where an index can run a command.
+        "for f in data; do ((f=1)); cat $f; done",
+        "for f in 'a[$(cat data)]'; do ((f)); done",
+        "for f in data; do for ((f=1;f<2;f++)); do true; done; cat $f; done",
+        "((f++)); for f in data; do cat $f; done",
+        "count() { ((f++)); }; for f in data; do count; cat $f; done",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
@@ -1737,6 +1744,9 @@ fn constant_integer_arithmetic_folds_to_a_literal() -> Result<()> {
         "echo $((1 % 0))",
         "echo $((9223372036854775807 + 1))",
         "echo $((9223372036854775808))",
+        // Octal in Bash, or an error.
+        "echo $((010))",
+        "echo $((08))",
         "echo $((1 + 2)",
         "echo $((1 +))",
         "echo $(1 + 2)",

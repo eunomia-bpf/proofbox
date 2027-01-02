@@ -143,11 +143,24 @@ pub fn parse(source: &str) -> Sh {
             depth: 0,
             loops: Vec::new(),
             skips_functions: false,
+            loop_names: Vec::new(),
+            arith: String::new(),
         };
         let tree = parser.sequence(&[])?;
         ensure!(
             parser.tokens.pop_front().is_none(),
             "unexpected trailing syntax"
+        );
+        // An arithmetic command may assign a name, and Bash evaluates
+        // the text of a value as an expression, which can run commands.
+        // The checker models neither, so such a command may not use a
+        // name that a loop binds anywhere in the program.
+        ensure!(
+            !parser
+                .arith
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| parser.loop_names.iter().any(|name| name == word)),
+            "arithmetic on a loop variable"
         );
         let mut seen: Vec<(String, Sh)> = Vec::new();
         let tree = parser.define(tree, &mut seen)?;
@@ -177,6 +190,10 @@ struct Parser {
     /// Whether `command` or `builtin` occurred. They run a command
     /// even when a function has its name, but the tree drops them.
     skips_functions: bool,
+    /// Every `for` variable of the program.
+    loop_names: Vec<String>,
+    /// The text of all arithmetic commands and `for ((…))` headers.
+    arith: String,
 }
 
 impl Parser {
@@ -203,7 +220,11 @@ impl Parser {
     fn arith_token(&mut self) -> Option<String> {
         if matches!(self.tokens.front(), Some(Token::Arith(_))) {
             match self.tokens.pop_front() {
-                Some(Token::Arith(expr)) => Some(expr),
+                Some(Token::Arith(expr)) => {
+                    self.arith.push_str(&expr);
+                    self.arith.push(' ');
+                    Some(expr)
+                }
                 _ => None,
             }
         } else {
@@ -541,6 +562,7 @@ impl Parser {
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
             self.loops.push(var.clone());
+            self.loop_names.push(var.clone());
             let body = Box::new(self.sequence(&["done"])?);
             self.loops.pop();
             ensure!(self.keyword("done"), "expected done");
