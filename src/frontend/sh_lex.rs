@@ -734,11 +734,256 @@ fn collect_heredoc(
             body.push('\n');
         }
         body.push_str(&stored);
+/// Maximum number of words one brace expansion may fan a word into.
+/// Bash has no such cap; the bound keeps a huge range from turning
+/// one short source into an unbounded plan. An expansion past it is
+/// opaque.
+const BRACE_EXPANSION_LIMIT: usize = 64;
+
+/// Characters that keep a brace alternative from expanding as a
+/// literal: an expansion, a quote, an escape or a glob. A nested
+/// brace group is expanded by the caller instead.
+fn brace_dynamic(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '$' | '`' | '\\' | '\'' | '"' | '*' | '?'))
+}
+
+/// Split a brace body on its top-level commas. The split keeps
+/// nested groups whole, so a nested comma still expands on the
+/// next pass.
+fn split_top_commas(body: &str) -> Vec<String> {
+    let mut alts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0usize;
+    for c in body.chars() {
+        match c {
+            '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                cur.push(c);
+            }
+            ',' if depth == 0 => alts.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    alts.push(cur);
+    alts
+}
+
+/// Expand one brace body (the text between `{` and `}`) into its
+/// alternatives, or return `None` when the body is not a brace
+/// expansion in bash: no top-level comma and no integer range.
+/// A comma list must carry at least one top-level comma. An
+/// alternative that carries an expansion, a quote, an escape or a
+/// glob keeps the whole expansion opaque. The caller expands any
+/// nested group an alternative still holds.
+fn brace_body(body: &str) -> Result<Option<Vec<String>>> {
+    if let Some((lo, rest)) = body.split_once("..") {
+        // A `..` body is a range candidate, and a malformed one
+        // (`{1..}`, `{1..x}`, `{1...5}`) stays literal text.
+        let (hi, step) = match rest.split_once("..") {
+            Some((hi, step)) if !step.contains("..") => (hi, Some(step)),
+            Some(_) => return Ok(None),
+            None => (rest, None),
+        };
+        let Some((lo, lo_pad)) = range_bound(lo)? else {
+            return Ok(None);
+        };
+        let Some((hi, hi_pad)) = range_bound(hi)? else {
+            return Ok(None);
+        };
+        return integer_range(lo, hi, lo_pad.max(hi_pad), step);
+    }
+    let alts = split_top_commas(body);
+    if alts.len() <= 1 {
+        return Ok(None);
+    }
+    if alts.iter().any(|a| brace_dynamic(a)) {
+        bail!("unsupported expansion");
+    }
+    Ok(Some(alts))
+}
+
+/// The values of an integer range `{lo..hi}` or `{lo..hi..step}`,
+/// stepping from `lo` toward `hi` and zero-padding to the widest
+/// bound. A zero step or a step whose sign points away from `hi`
+/// is opaque, as is any range past the word limit.
+fn integer_range(lo: i64, hi: i64, pad: usize, step: Option<&str>) -> Result<Option<Vec<String>>> {
+    let step = match step {
+        Some(text) => {
+            let Some((step, _)) = range_bound(text)? else {
+                return Ok(None);
+            };
+            ensure!(step != 0, "unsupported expansion");
+            ensure!((hi >= lo) == (step > 0), "unsupported expansion");
+            step
+        }
+        None => {
+            if hi >= lo {
+                1
+            } else {
+                -1
+            }
+        }
+    };
+    let mut values = Vec::new();
+    let mut current = lo;
+    loop {
+        values.push(range_value(current, pad));
+        ensure!(
+            values.len() <= BRACE_EXPANSION_LIMIT,
+            "unsupported expansion"
+        );
+        if (step > 0 && current >= hi) || (step < 0 && current <= hi) {
+            break;
+        }
+        current = current
+            .checked_add(step)
+            .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+    }
+    Ok(Some(values))
+}
+
+/// One integer bound of a range: a decimal integer with an
+/// optional leading sign. `None` for a spelling bash does not
+/// take as a number.
+fn range_bound(text: &str) -> Result<Option<(i64, usize)>> {
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => match text.strip_prefix('+') {
+            Some(rest) => ("+", rest),
+            None => ("", text),
+        },
+    };
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return Ok(None);
+    }
+    let value: i64 = digits
+        .parse()
+        .map_err(|_| anyhow::anyhow!("unsupported expansion"))?;
+    let value = if sign == "-" { -value } else { value };
+    let pad = if digits.len() > 1 && digits.starts_with('0') {
+        digits.len()
+    } else {
+        0
+    };
+    Ok(Some((value, pad)))
+}
+
+fn range_value(value: i64, pad: usize) -> String {
+    let digits = value.unsigned_abs().to_string();
+    if pad > digits.len() {
+        let mut out = if value < 0 {
+            "-".to_string()
+        } else {
+            String::new()
+        };
+        out.push_str(&"0".repeat(pad - digits.len()));
+        out.push_str(&digits);
+        out
+    } else {
+        value.to_string()
     }
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     word_inner(chars, false)
+}
+
+/// Expand the brace groups of one raw word into one literal word
+/// per alternative, in bash's order. The first unquoted `{` is
+/// tried first; a group whose body has no top-level comma and is
+/// no integer range is not an expansion, so the search retries
+/// from the next `{` inside it (`{a{b,c}d}` fans to `{abd}`
+/// `{acd}`, `{{a,b}}` to `{a}` `{b}`). A group that never expands
+/// leaves the word literal, as does an unterminated group. An
+/// expansion, a quote, an escape or a glob before the first group
+/// or inside an alternative keeps the word opaque, so every
+/// result is plain literal text. `start` is the byte offset the
+/// search resumes from, so a `{` already tried stays literal.
+fn expand_brace_text(text: &str, start: usize) -> Result<Option<Vec<String>>> {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => break,
+            b'\\' | b'$' | b'`' | b'\'' | b'"' | b'*' | b'?' => return Ok(None),
+            _ => i += 1,
+        }
+    }
+    if i >= bytes.len() {
+        return Ok(None);
+    }
+    // Find the `}` matching this `{`.
+    let mut depth = 1usize;
+    let mut j = i + 1;
+    while j < bytes.len() && depth > 0 {
+        match bytes[j] {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        j += 1;
+    }
+    if depth > 0 {
+        // Unterminated: bash keeps the text literal.
+        return Ok(None);
+    }
+    let body = &text[i + 1..j - 1];
+    let Some(alternatives) = brace_body(body)? else {
+        return expand_brace_text(text, i + 1);
+    };
+    let prefix = &text[..i];
+    let suffix = &text[j..];
+    if brace_dynamic(suffix) {
+        bail!("unsupported expansion");
+    }
+    let mut words: Vec<String> = Vec::new();
+    for alt in alternatives {
+        let combined = format!("{prefix}{alt}{suffix}");
+        match expand_brace_text(&combined, 0)? {
+            Some(fanned) => words.extend(fanned),
+            None => words.push(combined),
+        }
+        ensure!(
+            words.len() <= BRACE_EXPANSION_LIMIT,
+            "unsupported expansion"
+        );
+    }
+    Ok(Some(words))
+}
+
+/// Lex one word, fanning an unquoted brace expansion out into one
+/// word per alternative. The raw word is collected first, so a
+/// group anywhere in it (prefix, suffix or nested) expands
+/// through `expand_brace_text`; a word with no expansion is lexed
+/// by the plain word rules, which keep the braces as text. Words
+/// inside `${...}` never reach here, so a `}` there keeps ending
+/// the replacement word.
+fn lex_word(chars: &mut Peekable<Chars<'_>>) -> Result<Vec<Word>> {
+    if matches!(chars.peek(), Some('\\' | '$' | '`' | '\'' | '"')) {
+        return Ok(vec![word(chars)?]);
+    }
+    let mut scan = chars.clone();
+    let mut raw = String::new();
+    while let Some(&c) = scan.peek() {
+        if " \t\n;|&<>()".contains(c) {
+            break;
+        }
+        raw.push(c);
+        scan.next();
+    }
+    if !raw.contains('{') {
+        return Ok(vec![word(chars)?]);
+    }
+    let Some(words) = expand_brace_text(&raw, 0)? else {
+        return Ok(vec![word(chars)?]);
+    };
+    *chars = scan;
+    Ok(words.into_iter().map(Word::Lit).collect())
 }
 
 /// Whether Bash expands a `~` after the unquoted text `lit`, because the
@@ -872,6 +1117,10 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             (None, ')') if parts.is_empty() && lit.ends_with('(') => {
                 lit.push(c);
             }
+            // Braces that are not a brace expansion stay literal,
+            // as in bash: `{a}` and an unterminated `{a` are
+            // ordinary word text.
+            (None, '{' | '}') => lit.push(c),
             (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
@@ -1278,8 +1527,8 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         if (c == '{' || c == '}')
             && chars
                 .clone()
-                .next()
-                .is_none_or(|d| " \t\n;|&<>(){}".contains(d))
+                .nth(1)
+                .is_none_or(|d| " \t\n;|&<>()".contains(d))
         {
             chars.next();
             tokens.push(Token::Op(if c == '{' { "{" } else { "}" }));
@@ -1287,7 +1536,9 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             continue;
         }
         if !"\n;|&<>".contains(c) {
-            tokens.push(Token::Word(word(&mut chars)?));
+            for word in lex_word(&mut chars)? {
+                tokens.push(Token::Word(word));
+            }
             continue;
         }
         // A heredoc operator is handled here, not by the generic match:
