@@ -3048,3 +3048,103 @@ fn python_string_assembly_decides_receiver_and_arguments() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_iterable_views_decide_every_input_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `any`, `all`, `set`, `filter`, `iter` and `next` only repackage
+    // their inputs: each input, including a file read, reaches the
+    // checker through the one generic `call_pure` rule. The
+    // shell-embedded form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(any(open("data").read().splitlines()))"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(all(open("data").read().splitlines()))"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(set(open("data").read().splitlines()))"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(filter(len, open("data").read().splitlines()))"#,
+            pure(vec![
+                json!({"e": "var", "name": "len"}),
+                pure(vec![file("data")]),
+            ]),
+        ),
+        (
+            r#"print(iter(open("data").read().splitlines()))"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(next(iter(open("data").read().splitlines()), "end"))"#,
+            pure(vec![
+                pure(vec![pure(vec![file("data")])]),
+                json!({"e": "lit_str", "v": "end"}),
+            ]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // In a loop, the iterable view lowers through the same rule and
+    // the `pure` gate still refuses a read in the iterable.
+    let tree = f.ast("py", "for x in iter(rows):\n    print(x)")?;
+    assert_eq!(tree["stmts"][0]["op"], "loop");
+    assert_eq!(
+        f.ast(
+            "py",
+            "for x in iter(open('data').read().splitlines()):\n    print(x)"
+        )?["stmts"][0]["op"],
+        "opaque"
+    );
+    // The generator forms keep their line-reduction gate, not the
+    // plain-iterable arm.
+    let tree = f.ast(
+        "py",
+        "print(any(x.strip() for x in open('data').read().splitlines()))",
+    )?;
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        pure(vec![pure(vec![file("data")])])
+    );
+    // Wrong arities, keywords and rebinding stay opaque.
+    for code in [
+        r#"print(any())"#,
+        r#"print(all(open('data'), other))"#,
+        r#"print(set(open('data'), other))"#,
+        r#"print(filter(len))"#,
+        r#"print(filter(len, rows, extra))"#,
+        r#"print(iter())"#,
+        r#"print(iter(rows, other))"#,
+        r#"print(next())"#,
+        r#"print(next(iter(rows), "end", extra))"#,
+        r#"print(next(iter(rows), default="end"))"#,
+        r#"print(any(rows, other))"#,
+        "any = 1",
+        "all = 1",
+        "set = 1",
+        "filter = 1",
+        "iter = 1",
+        "next = 1",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
