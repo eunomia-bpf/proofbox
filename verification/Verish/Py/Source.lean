@@ -324,6 +324,57 @@ def pureType : Ast → Bool
   | .seq (a :: rest) => pureType a && pureType (.seq rest)
   | _ => false
 
+/-- Is a `match` pattern free of captures and of effectful values? A
+capture would bind a name visible to a body or a later statement,
+which the checker cannot represent, so any bound name — a
+`MatchAs` or `MatchStar` with a name, a `MatchMapping` rest, or a
+capture nested in a structural pattern — is refused. Value, singleton
+and structural patterns qualify when every value, mapping key and
+class expression is effect-free under the same `pureTest` rule as an
+`if` condition. The wildcard `case _` is a `MatchAs` with no pattern
+and no name. -/
+def purePattern : Nat → Scope → Ast → Bool
+  | 0, _, _ => false
+  | n + 1, _Γ, .node .MatchValue [v] _ => pureTest n v
+  | _n + 1, _, .node .MatchSingleton [_] _ => true
+  | n + 1, Γ, .node .MatchSequence [.seq ps] _ =>
+    ps.all fun p => purePattern n Γ p
+  | n + 1, Γ, .node .MatchMapping [.seq keys, .seq ps, .null] _ =>
+    (keys.all fun k => pureTest n k) && ps.all fun p => purePattern n Γ p
+  | n + 1, Γ, .node .MatchClass [cls, .seq ps, .seq _, .seq ks] _ =>
+    (pureTest n cls && ps.all (fun p => purePattern n Γ p) && ks.all (fun p => purePattern n Γ p))
+  | _, _, .node .MatchStar [.null] _ => true
+  | n + 1, Γ, .node .MatchAs [inner, .null] _ =>
+    match inner with
+    | .null => true
+    | p => purePattern n Γ p
+  | n + 1, Γ, .node .MatchOr [.seq ps] _ =>
+    ps.all fun p => purePattern n Γ p
+  | _, _, _ => false
+
+mutual
+/-- Lower the remaining `match` cases to nested `if` statements
+deciding each case body in turn, as the Rust frontend does. A case
+with a guard, or a pattern that binds a name or consults an effectful
+value, is refused: a guard can observe a capture, and a capture
+would change what a later statement refers to, which the checker's
+branch handling cannot represent. Each body is lowered against the
+outer scope, so a name bound inside a case never leaks out, and an
+unmatched subject contributes nothing: the last case's else arm is
+empty. -/
+def matchCases : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
+  | _, Γ, [], _ => some (Γ, [.expr .litOther])
+  | 0, _, _, _ => none
+  | n + 1, Γ, c :: rest, depth =>
+    match c with
+    | .node .match_case_ [pat, .null, .seq body] _ =>
+      if !purePattern n Γ pat then none else do
+        let (_, bodyOut) ← stmts n Γ body depth
+        let elseBody ← if rest.isEmpty then pure [] else
+          (matchCases n Γ rest depth).map fun r => r.2
+        pure (Γ, [.ifStmt bodyOut elseBody])
+    | _ => none
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
