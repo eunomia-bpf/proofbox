@@ -95,6 +95,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             unset_ok(args)?;
             return Ok(None);
         }
+        // `wait`, `jobs` and `disown` only inspect or detach the
+        // shell's own job table: they spawn nothing and open no
+        // file. Their arguments are job ids, flags and names, so
+        // every one must be a literal word; a dynamic word stays
+        // opaque, as for the other analysis-only builtins.
+        "wait" | "jobs" | "disown" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
         // The checker threads the directory into later commands
         // (evalShCwd), so one nonempty literal argument is all it needs.
         // `cd` has no native lowering, so `run` still refuses it.

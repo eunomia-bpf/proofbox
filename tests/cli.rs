@@ -375,7 +375,7 @@ fn observed_refusals_with_protocol_fixture() -> Result<()> {
     ensure!(out.status.success(), "{out:?}");
     let result: Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(result["control"], "proofbox run");
-    assert_eq!(result["guarded"], 6);
+    assert_eq!(result["guarded"], 7);
     assert_eq!(result["passed"], result["total"]);
     Ok(())
 }
