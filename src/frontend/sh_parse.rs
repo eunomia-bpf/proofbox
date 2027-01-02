@@ -197,7 +197,175 @@ impl Parser {
             false
         }
     }
+}
 
+impl Parser {
+    fn arith_token(&mut self) -> Option<String> {
+        match self.tokens.next_if(|t| matches!(t, Token::Arith(_))) {
+            Some(Token::Arith(expr)) => Some(expr),
+            _ => None,
+        }
+    }
+
+    fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
+        let mut redirects = Vec::new();
+        while let Some(token) = self.tokens.peek() {
+            let kind = match token {
+                Token::Op("<") => "in",
+                Token::Op(">") => "out",
+                Token::Op(">>") => "append",
+                Token::Op("2>") => "err_out",
+                Token::Op("2>>") => "err_append",
+                Token::Op("2>&1") => "err_merge",
+                _ => break,
+            };
+            self.tokens.next();
+            ensure!(
+                !kind.starts_with("err_")
+                    || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                "duplicate stderr redirection"
+            );
+            let target = if kind == "err_merge" {
+                Word::Lit("1".to_owned())
+            } else {
+                self.word()?
+            };
+            redirects.push(Redir { kind, target });
+        }
+        Ok(redirects)
+    }
+}
+
+/// The inert command an arithmetic command lowers to: it opens no
+/// files, so a bare `(( expr ))` needs no checker rule of its own.
+fn inert_true() -> Sh {
+    Sh::Simple {
+        cmd: Word::Lit("true".to_owned()),
+        args: Vec::new(),
+        redirects: Vec::new(),
+        env_assigns: Vec::new(),
+        embedded_py: None,
+    }
+}
+
+/// Validate an arithmetic expression without evaluating it: names,
+/// numeric literals, operators and balanced parentheses only. The
+/// checker never sees the value, so every well-formed expression —
+/// assignment, increment, comparison, ternary — is one generic rule,
+/// and a malformed one stays opaque. Quotes, expansions and command
+/// substitution never reach here; the lexer rejects them.
+fn valid_arith(expr: &str) -> bool {
+    let chars: Vec<char> = expr.chars().collect();
+    let mut i = 0;
+    let mut depth: i32 = 0;
+    let mut expect_operand = true;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            if !expect_operand {
+                return false;
+            }
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            expect_operand = false;
+            continue;
+        }
+        if c.is_ascii_digit() {
+            if !expect_operand {
+                return false;
+            }
+            if c == '0'
+                && i + 1 < chars.len()
+                && (chars[i + 1] == 'x' || chars[i + 1] == 'X')
+                && i + 2 < chars.len()
+                && chars[i + 2].is_ascii_hexdigit()
+            {
+                i += 2;
+                while i < chars.len() && chars[i].is_ascii_hexdigit() {
+                    i += 1;
+                }
+            } else if c == '0'
+                && i + 1 < chars.len()
+                && (chars[i + 1] == 'b' || chars[i + 1] == 'B')
+                && i + 2 < chars.len()
+                && (chars[i + 2] == '0' || chars[i + 2] == '1')
+            {
+                i += 2;
+                while i < chars.len() && (chars[i] == '0' || chars[i] == '1') {
+                    i += 1;
+                }
+            } else {
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                    let mut j = i + 1;
+                    if j < chars.len() && (chars[j] == '+' || chars[j] == '-') {
+                        j += 1;
+                    }
+                    if j < chars.len() && chars[j].is_ascii_digit() {
+                        i = j;
+                        while i < chars.len() && chars[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            expect_operand = false;
+            continue;
+        }
+        let pair = |n: &str| chars[i..].iter().take(n.len()).collect::<String>() == n;
+        if pair("<<=") || pair(">>=") || pair("**=") {
+            i += 3;
+            expect_operand = true;
+            continue;
+        }
+        if pair("++") || pair("--") {
+            i += 2;
+            expect_operand = false;
+            continue;
+        }
+        if [
+            "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=",
+            "|=", "^=", "**",
+        ]
+        .iter()
+        .any(|op| pair(op))
+        {
+            i += 2;
+            expect_operand = true;
+            continue;
+        }
+        match c {
+            '(' => {
+                if !expect_operand {
+                    return false;
+                }
+                depth += 1;
+                expect_operand = true;
+            }
+            ')' => {
+                if expect_operand || depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                expect_operand = false;
+            }
+            '+' | '-' | '*' | '/' | '%' | '<' | '>' | '=' | '&' | '|' | '^' | '!' | '~' | '?'
+            | ':' | ',' => expect_operand = true,
+            _ => return false,
+        }
+        i += 1;
+    }
+    depth == 0 && !expect_operand
+}
+
+impl Parser {
     /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
     /// there to file names, which the checker does not model.
     fn word(&mut self) -> Result<Word> {
@@ -335,6 +503,28 @@ impl Parser {
             return Ok(tree);
         }
         if self.keyword("for") {
+            // `for ((init; cond; incr))` is a `while` whose condition
+            // never opens a file: lower it to `whileDo` with an inert
+            // condition, so the checker evaluates the body once, exactly
+            // as for `while`. Empty clauses are allowed, as in bash.
+            if let Some(expr) = self.arith_token() {
+                let clauses: Vec<&str> = expr.split(';').collect();
+                ensure!(clauses.len() == 3, "expected three arithmetic clauses");
+                for clause in &clauses {
+                    if !clause.trim().is_empty() {
+                        ensure!(valid_arith(clause), "unsupported arithmetic");
+                    }
+                }
+                self.take(";");
+                ensure!(self.keyword("do"), "expected do");
+                self.take(";");
+                let body = Box::new(self.sequence(&["done"])?);
+                ensure!(self.keyword("done"), "expected done");
+                return Ok(Sh::WhileDo {
+                    cond: Box::new(inert_true()),
+                    body,
+                });
+            }
             let var = self.word()?.literal()?.to_owned();
             ensure!(
                 identifier(&var) && self.keyword("in"),
@@ -515,6 +705,21 @@ impl Parser {
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::WhileDo { cond, body });
         }
+        // `(( expr ))` only updates shell variables, which the checker
+        // does not track, and opens no files: lower it to the inert
+        // `true` command, keeping any redirects so a redirected
+        // arithmetic command still records its write.
+        if let Some(expr) = self.arith_token() {
+            ensure!(valid_arith(&expr), "unsupported arithmetic");
+            let redirects = self.arith_redirects()?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects,
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
 
         let mut env_assigns = Vec::new();
         let mut cmd = self.word()?;
@@ -533,7 +738,7 @@ impl Parser {
                 Token::Op("2>") => "err_out",
                 Token::Op("2>>") => "err_append",
                 Token::Op("2>&1") => "err_merge",
-                Token::Op(_) => break,
+                Token::Op(_) | Token::Arith(_) => break,
                 Token::Word(_) => {
                     args.push(self.word()?);
                     continue;

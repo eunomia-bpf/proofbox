@@ -7,6 +7,11 @@ use std::str::Chars;
 pub enum Token {
     Word(Word),
     Op(&'static str),
+    /// The raw inner text of a `(( ... ))` arithmetic command or
+    /// C-style `for` header. The lexer rejects quotes, expansions,
+    /// command substitution and unbalanced parentheses; the parser
+    /// splits and validates each clause.
+    Arith(String),
 }
 
 pub fn identifier(s: &str) -> bool {
@@ -375,6 +380,55 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             chars = rest;
             tokens.push(Token::Word(Word::Lit(c.to_string())));
             continue;
+        }
+        // `(( ... ))` arithmetic: capture the raw expression so the
+        // parser can desugar it without giving the checker a command
+        // to model. Nested parentheses are tracked so a `))` inside
+        // them does not end the command early.
+        if c == '(' {
+            let mut peek = chars.clone();
+            peek.next();
+            if peek.next_if_eq(&'(').is_some() {
+                chars.next();
+                chars.next();
+                let mut depth: i32 = 0;
+                let mut expr = String::new();
+                let mut closed = false;
+                while let Some(&ch) = chars.peek() {
+                    let mut pair = chars.clone();
+                    if depth == 0
+                        && pair.next_if_eq(&')').is_some()
+                        && pair.next_if_eq(&')').is_some()
+                    {
+                        chars.next();
+                        chars.next();
+                        closed = true;
+                        break;
+                    }
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => {
+                            if depth == 0 {
+                                bail!("unterminated arithmetic");
+                            }
+                            depth -= 1;
+                        }
+                        '"' | '\'' | '$' | '`' | '\\' | '\n' => {
+                            bail!("unsupported arithmetic");
+                        }
+                        _ => {}
+                    }
+                    expr.push(ch);
+                    chars.next();
+                }
+                ensure!(
+                    closed && depth == 0 && !expr.trim().is_empty(),
+                    "unsupported arithmetic"
+                );
+                tokens.push(Token::Arith(expr));
+                operators += 1;
+                continue;
+            }
         }
         if c == ')' || c == '(' {
             chars.next();
