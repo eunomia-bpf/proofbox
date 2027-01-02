@@ -2791,6 +2791,7 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "cat() { true; }; command cat data",
         "cat() { true; }; exec cat data",
         "exec() { cat data; }; exec true",
+        "let() { cat data; }; let 1",
         "greet() { true; }; command greet",
         "builtin() { cat data; }; builtin true",
         // `case` lowers to `test`, which Bash does not call.

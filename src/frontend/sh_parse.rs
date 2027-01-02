@@ -1497,9 +1497,10 @@ impl Parser {
                     !seen.iter().any(|(n, _)| *n == name),
                     "duplicate function definition"
                 );
-                // The parser itself generates these two commands.
+                // The parser generates the first two commands, and it
+                // replaces `let` before it looks for a function.
                 ensure!(
-                    name != "test" && name != "true",
+                    name != "test" && name != "true" && name != "let",
                     "unsupported function name"
                 );
                 seen.push((name, *body));
