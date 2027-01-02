@@ -1244,9 +1244,13 @@ fn with_block(bindings: &mut Bindings, block: &ast::StmtWith, in_loop: bool) -> 
                 }
                 _ => local.insert(0, (handle.clone(), Binding::Data)),
             }
-            targets.push(handle);
+            targets.push(handle.clone());
+            // The target holds the contents, as after `h = open(...)`:
+            // `list(h)` reads them without a method call.
+            opening.push(Statement::Assign { var: handle, expr });
+        } else {
+            opening.push(Statement::Expr { expr });
         }
-        opening.push(Statement::Expr { expr });
     }
     let mut body = branch(&local, &block.body, in_loop)?;
     opening.append(&mut body);

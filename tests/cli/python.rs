@@ -1690,21 +1690,21 @@ with open("data", "rt") as h: print(h.read())"#,
     assert_eq!(
         tree["stmts"][0],
         json!({"op":"seq","stmts":[
-            {"op":"expr","expr":open("w")},
+            {"op":"assign","var":"f","expr":open("w")},
             {"op":"expr","expr":write(json!({"e":"lit_str","v":"x"}))}
         ]})
     );
     assert_eq!(
         tree["stmts"][1],
         json!({"op":"seq","stmts":[
-            {"op":"expr","expr":open("w")},
+            {"op":"assign","var":"g","expr":open("w")},
             {"op":"expr","expr":write(json!({"e":"lit_str","v":"y"}))}
         ]})
     );
     assert_eq!(
         tree["stmts"][2],
         json!({"op":"seq","stmts":[
-            {"op":"expr","expr":open("r")},
+            {"op":"assign","var":"h","expr":open("r")},
             {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
         ]})
     );
@@ -1718,7 +1718,7 @@ with open("data", "rt") as h: print(h.read())"#,
         assert_eq!(
             f.ast("py", &code)?["stmts"][0],
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("rw")},
+                {"op":"assign","var":"f","expr":open("rw")},
                 {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
             ]}),
             "{mode}"
@@ -1727,7 +1727,7 @@ with open("data", "rt") as h: print(h.read())"#,
         assert_eq!(
             f.ast("py", &code)?["stmts"][0],
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("rw")},
+                {"op":"assign","var":"f","expr":open("rw")},
                 {"op":"expr","expr":write(json!({"e":"lit_str","v":"x"}))}
             ]}),
             "{mode}"
@@ -1741,28 +1741,28 @@ with open("data", "rt") as h: print(h.read())"#,
         (
             r#"open("data") as f: print(f.readline())"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("r")},
+                {"op":"assign","var":"f","expr":open("r")},
                 {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
             ]}),
         ),
         (
             r#"open("data") as f: print(f.read())"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("r")},
+                {"op":"assign","var":"f","expr":open("r")},
                 {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
             ]}),
         ),
         (
             r#"open("data","a") as log: log.write("done\n")"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("w")},
+                {"op":"assign","var":"log","expr":open("w")},
                 {"op":"expr","expr":write(json!({"e":"lit_str","v":"done\n"}))}
             ]}),
         ),
         (
             r#"open("data","w") as out: out.write(rows)"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("w")},
+                {"op":"assign","var":"out","expr":open("w")},
                 {"op":"expr","expr":write(rows.clone())}
             ]}),
         ),
@@ -1771,7 +1771,7 @@ with open("data", "rt") as h: print(h.read())"#,
         (
             r#"open("data","a") as f: f.write(open("other").read())"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("w")},
+                {"op":"assign","var":"f","expr":open("w")},
                 {"op":"expr","expr":{"e":"path_write","path":path.clone(),"val":{"e":"open","mode":"r","path":{"e":"lit_str","v":"other"}}}}
             ]}),
         ),
@@ -1781,7 +1781,7 @@ with open("data", "rt") as h: print(h.read())"#,
     out.write(rows)
     out.write("end\n")"#,
             json!({"op":"seq","stmts":[
-                {"op":"expr","expr":open("w")},
+                {"op":"assign","var":"out","expr":open("w")},
                 {"op":"expr","expr":write(rows.clone())},
                 {"op":"expr","expr":write(json!({"e":"lit_str","v":"end\n"}))}
             ]}),
@@ -1812,10 +1812,34 @@ with open("data", "rt") as h: print(h.read())"#,
     assert_eq!(
         tree["stmts"][2],
         json!({"op":"seq","stmts":[
-            {"op":"expr","expr":open("w")},
+            {"op":"assign","var":"out","expr":open("w")},
             {"op":"expr","expr":{"e":"path_write","path":path,"val":{"e":"call_pure","args":[rows,{"e":"lit_other"}]}}}
         ]})
     );
+    Ok(())
+}
+
+/// `list(f)` and a `key=` lambda read the file without a method call. The
+/// checker sees the contents only if the target is assigned.
+#[test]
+fn with_open_target_holds_the_contents() -> Result<()> {
+    let f = Fixture::new()?;
+    for use_ in [
+        "list(f)",
+        "sorted(f)",
+        "min(f, key=len)",
+        "max(f, key=lambda c: c)",
+    ] {
+        let tree = f.ast("py", &format!("with open(\"data\") as f: print({use_})"))?;
+        let stmts = &tree["stmts"][0]["stmts"];
+        assert_eq!(stmts[0]["op"], "assign", "{use_}");
+        assert_eq!(stmts[0]["var"], "f", "{use_}");
+        assert_eq!(stmts[0]["expr"]["e"], "open", "{use_}");
+        assert!(
+            stmts[1].to_string().contains(r#"{"e":"var","name":"f"}"#),
+            "{use_}"
+        );
+    }
     Ok(())
 }
 
@@ -1834,7 +1858,7 @@ print("done")"#,
         read,
         json!({"stmts":[
             {"op":"seq","stmts":[
-                {"op":"expr","expr":{"e":"open","mode":"r","path":path.clone()}},
+                {"op":"assign","var":"f","expr":{"e":"open","mode":"r","path":path.clone()}},
                 {"op":"expr","expr":{"e":"stdout","val":{"e":"path_read","path":path}}}
             ]},
             {"op":"expr","expr":{"e":"stdout","val":{"e":"lit_str","v":"done"}}}
@@ -1848,7 +1872,7 @@ print("done")"#,
     assert_eq!(
         write["stmts"][0],
         json!({"op":"seq","stmts":[
-            {"op":"expr","expr":{"e":"open","mode":"w","path":{"e":"lit_str","v":"data"}}},
+            {"op":"assign","var":"f","expr":{"e":"open","mode":"w","path":{"e":"lit_str","v":"data"}}},
             {"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"data"},"val":{"e":"lit_str","v":"x"}}}
         ]})
     );
@@ -1916,8 +1940,8 @@ fn with_open_rejects_unrepresented_bindings_and_operations() -> Result<()> {
     assert_eq!(
         tree,
         json!({"stmts":[{"op":"seq","stmts":[
-            {"op":"expr","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}},
-            {"op":"expr","expr":{"e":"open","mode":"w","path":{"e":"lit_str","v":"other"}}},
+            {"op":"assign","var":"f","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}},
+            {"op":"assign","var":"g","expr":{"e":"open","mode":"w","path":{"e":"lit_str","v":"other"}}},
             {"op":"expr","expr":{"e":"stdout","val":{"e":"path_read","path":{"e":"lit_str","v":"data"}}}},
             {"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"other"},"val":{"e":"lit_str","v":"x"}}}
         ]}]})
