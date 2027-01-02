@@ -294,8 +294,8 @@ impl Parser {
     /// `fd:N<&-`) to a redirect kind. A file form keeps its open as
     /// a `fd_in` / `fd_out` read or write; a dup keeps no file event,
     /// so the checker records no read or write for it. A `N>&M`
-    /// dup keeps a flow to stdout only when `M` is `1`, matching
-    /// the plain `2>&1` rule.
+    /// dup keeps a flow to stdout when `M` is `1`, matching the
+    /// plain `2>&1` rule, and when `N` is `1`.
     fn fd_redirect(&mut self) -> Result<(&'static str, Word)> {
         let Some(Token::Op(op)) = self.tokens.front().cloned() else {
             bail!("expected redirection")
@@ -353,7 +353,10 @@ impl Parser {
             self.word()?
         };
         if is_dup {
-            let kind = if target.literal()? == "1" && opener == '>' {
+            // `1>&M` sends the output to another stream, such as
+            // stderr, even if an earlier redirection discarded it.
+            let moves_stdout = fd.parse() == Ok(1) && target.literal()? != "-";
+            let kind = if moves_stdout || (target.literal()? == "1" && opener == '>') {
                 "fd_dup_out"
             } else {
                 "fd_dup"

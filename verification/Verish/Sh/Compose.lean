@@ -301,6 +301,10 @@ private def classified : Policy := { allowed with secretReads := allowed.reads }
 #guard (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.fdIn, .lit "data"⟩] [] none)).reads.mem ["work", "data"]
 #guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [⟨.fdDupOut, .lit "1"⟩] [] none)).taintFlows ==
   [(["work", "data"], ["__stdout__"]), (["work", "data"], ["__stdout__"])]
+-- `cat data >/dev/null 1>&2` prints to stderr.
+#guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"]
+  [⟨.outRedir, .lit "/dev/null"⟩, ⟨.fdDupOut, .lit "2"⟩] [] none)).taintFlows ==
+  [(["work", "data"], ["__stdout__"])]
 #guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [⟨.fdDup, .lit "2"⟩] [] none)).taintFlows ==
   [(["work", "data"], ["__stdout__"])]
 #guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [⟨.fdHerestring, .lit "word"⟩] [] none)).taintFlows ==
