@@ -220,6 +220,15 @@ These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
+The `shift` builtin accepts no argument or one nonempty decimal count
+and reports no effects: it only drops positional parameters, which
+the checker does not track. Flags, variables, globs, negative or
+non-decimal counts and extra arguments stay opaque, as does `shift`
+in a function body (the frontend substitutes `$1..$9` statically at
+the call site, so a shift would change which call argument every
+later parameter denotes) or in a process-substitution body. `shift`
+has no native execution plan.
+
 The `:` null builtin evaluates its literal words and exits 0, and `set`
 toggles only the shell options `e`, `u`, `f`, `x` (clusters under `-`
 or `+`) and `-o`/`+o pipefail`. Both report no effects and have no

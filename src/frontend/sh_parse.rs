@@ -681,8 +681,8 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
     match &tree {
         Sh::Simple { cmd, .. } => {
             ensure!(
-                !matches!(cmd, Word::Lit(c) if c == "cd"),
-                "cd in process substitution"
+                !matches!(cmd, Word::Lit(c) if c == "cd" || c == "shift"),
+                "cd or shift in process substitution"
             );
         }
         _ => bail!("process substitution is not a simple command"),
@@ -1971,6 +1971,15 @@ impl Parser {
                     Word::Lit(name) => seen.iter().find(|(n, _)| n == name).map(|(_, b)| b.clone()),
                     _ => None,
                 };
+                // A `shift` reached through expansion sits inside a
+                // function body: the tree substitutes `$1..$9`
+                // statically at the call site, so a shift would
+                // change which call argument every later parameter
+                // denotes. Top-level `shift` never reaches here.
+                ensure!(
+                    depth == 0 || !matches!(&cmd, Word::Lit(c) if c == "shift"),
+                    "shift in a function body"
+                );
                 if let Some(body) = body {
                     ensure!(
                         env_assigns.is_empty() && redirects.is_empty(),
