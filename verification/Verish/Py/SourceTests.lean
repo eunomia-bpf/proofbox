@@ -463,12 +463,38 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(reversed(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(tuple(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(tuple())" []
+#guard accepts "print(int())" []
+#guard accepts "print(float())" []
+#guard accepts "print(str())" []
+#guard accepts "print(zip())" []
+#guard accepts "print(list())" []
+#guard accepts "print(set())" []
+#guard accepts "print(frozenset())" []
+#guard accepts "if int():\n    print(1)" []
+#guard accepts "if zip():\n    print(1)" []
+#guard accepts "if set():\n    print(1)" []
+#guard rejects "print(sum())"
+#guard rejects "print(next())"
+#guard rejects "print(round())"
+#guard rejects "print(int(1, 2, 3))"
+#guard rejects "print(float(1, 2, 3))"
+#guard rejects "print(str(1, 2, 3))"
+#guard rejects "print(zip(1, x=2))"
+#guard rejects "print(list(1, 2))"
+#guard rejects "print(set(1, 2))"
+#guard rejects "print(frozenset(1, 2))"
+#guard rejects "int = 1"
+#guard rejects "float = 1"
+#guard rejects "str = 1"
+#guard rejects "zip = 1"
+#guard rejects "list = 1"
+#guard rejects "set = 1"
+#guard rejects "frozenset = 1"
 #guard rejects "print(pow(open('a').read()))"
 #guard rejects "print(pow(open('a').read(), 2, 3, 4))"
 #guard rejects "print(divmod(open('a').read()))"
 #guard rejects "print(round(open('a').read(), 2, 3))"
 #guard rejects "print(pow(open('a').read(), 2, mod=3))"
-#guard rejects "print(zip())"
 #guard rejects "print(enumerate())"
 #guard rejects "print(enumerate(open('a').read(), 1, 2))"
 #guard rejects "print(reversed(open('a').read(), 1))"
