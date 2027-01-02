@@ -2747,6 +2747,69 @@ fn unset_names_are_analysis_only() -> Result<()> {
 }
 
 #[test]
+fn declaration_builtins_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "export FOO=1",
+        "export FOO",
+        "export FOO=1 BAR",
+        "export FOO= BAR",
+        "declare -i n=0",
+        "declare -a arr",
+        "declare -A map",
+        "declare -r FLAG=1",
+        "declare -i n=0 +i m=1",
+        "local x",
+        "local -a items",
+        "readonly PATH",
+        "readonly -r LIMIT=9",
+        "typeset -a arr",
+        "typeset -i n=0",
+        "export FOO=1; cat data",
+        "declare -i n=0; echo done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "declare -i n=0")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "declare"}));
+    // Print/list forms, namerefs, bare clusters, bad names and
+    // dynamic words stay opaque.
+    for code in [
+        "export",
+        "declare -i",
+        "declare -p x",
+        "declare -f fn",
+        "declare -F fn",
+        "declare -n ref",
+        "declare -i n=$v",
+        "declare -- x",
+        "declare -x",
+        "declare 1x",
+        "export $name",
+        "export *.txt",
+        // A `for` variable, IFS or a function name.
+        "for x in a; do export x=1; cat ${x:-data}; done",
+        "export IFS=,",
+        "f() { echo; }; export f=1",
+        "f() { echo; }; declare f",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // No native lowering.
+    for code in ["export FOO=1", "declare -i n=0; echo done"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn set_options_and_colon_are_analysis_only() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

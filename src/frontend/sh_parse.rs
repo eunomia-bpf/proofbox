@@ -1629,6 +1629,27 @@ impl Parser {
                         );
                     }
                 }
+                // A declaration builtin binds a name; binding a `for`
+                // variable or a function name would change what the
+                // tree keeps for later commands, so refuse both, as
+                // `unset` does. Attribute clusters bind nothing.
+                if matches!(
+                    cmd.literal()?,
+                    "export" | "declare" | "local" | "readonly" | "typeset"
+                ) {
+                    for arg in &args {
+                        let word = arg.literal()?;
+                        if word.starts_with('-') || word.starts_with('+') {
+                            continue;
+                        }
+                        let name = word.split_once('=').map_or(word, |(n, _)| n);
+                        ensure!(
+                            !self.loop_names.iter().any(|n| n == name)
+                                && !self.functions.iter().any(|n| n == name),
+                            "declaration of a loop variable, IFS or a function"
+                        );
+                    }
+                }
                 // A positional parameter that survives expansion was
                 // never bound: either it was a call argument (the
                 // call itself was not expanded, or the parameter was

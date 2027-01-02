@@ -184,6 +184,15 @@ binding names no file. Function (`-f`) and nameref (`-n`) unsets,
 bad names, dynamic words and the names of `for` variables and functions
 in the program stay opaque, and `unset` has no native execution plan.
 
+The declaration builtins `export`, `declare`, `local`, `readonly`
+and `typeset` share one rule: attribute clusters under `-`/`+`
+(any alphanumeric letters except the print/list forms `p`, `f`,
+`F` and namerefs `n`) plus literal `name` or `name=value` words,
+with at least one name. Binding a shell variable names no file,
+so they report no effects, and binding a `for` variable or a
+function name stays opaque, as with `unset`. None has a native
+execution plan.
+
 The `read` builtin accepts the valueless flags `-r` and `-s` and literal
 variable names, and reports no effects of its own: it consumes stdin
 and binds variables, which the checker does not track. A `<` redirect

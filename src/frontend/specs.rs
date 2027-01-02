@@ -39,6 +39,43 @@ fn set_options(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Declaration builtins (`export`, `declare`, `local`, `readonly`,
+/// `typeset`): attribute clusters under `-`/`+` (any alphanumeric
+/// letters except the print/list forms `p`/`f`/`F` and namerefs
+/// `n`) plus literal `name` or `name=value` words, with at least one
+/// name. Binding a shell variable names no file, so the builtin
+/// reports no effects. Print/list forms, namerefs, option words
+/// that take separate values, and dynamic or malformed names stay
+/// opaque through `Word::literal` and the identifier check.
+fn declare_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported declaration arguments");
+    let mut rest = args;
+    let mut names = 0;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        if let Some(letters) = flag.strip_prefix('-').or_else(|| flag.strip_prefix('+')) {
+            ensure!(
+                !letters.is_empty()
+                    && letters
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() && !matches!(c, 'p' | 'f' | 'n' | 'F')),
+                "unsupported declaration arguments"
+            );
+            rest = &rest[1..];
+            continue;
+        }
+        let name = flag.split_once('=').map_or(flag, |(name, _)| name);
+        ensure!(
+            super::sh_lex::identifier(name),
+            "unsupported declaration arguments"
+        );
+        names += 1;
+        rest = &rest[1..];
+    }
+    ensure!(names > 0, "unsupported declaration arguments");
+    Ok(())
+}
+
 /// Literal `read` options and variable names: the valueless flags
 /// `-a`, `-d`, `-e`, `-n`, `-N`, `-p`, `-r`, `-s`, `-t`, `-u` take
 /// one following value except `-r` and `-s` and `-e`, and the
@@ -164,6 +201,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // and has no native lowering.
         "unset" => {
             unset_ok(args)?;
+            return Ok(None);
+        }
+        // The declaration builtins bind shell variables, which the
+        // checker does not track: no file, network or process
+        // effect. One generic rule covers all five: attribute
+        // clusters and literal `name` / `name=value` words. The
+        // print/list forms (`-p`, `-f`, `-F`), namerefs, and
+        // dynamic or malformed names stay opaque. None has a
+        // native lowering.
+        "export" | "declare" | "local" | "readonly" | "typeset" => {
+            declare_ok(args)?;
             return Ok(None);
         }
         // `read` consumes stdin and binds variables, which the

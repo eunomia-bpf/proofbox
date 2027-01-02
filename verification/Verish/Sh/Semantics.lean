@@ -354,7 +354,8 @@ def sedInPlace (args : List String) : Bool := args.contains "-i"
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
+  | "export" | "declare" | "local" | "readonly" | "typeset" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -709,12 +710,45 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- An attribute cluster of a declaration builtin (`export`,
+`declare`, `local`, `readonly`, `typeset`): a nonempty `-`/`+`
+cluster of alphanumeric letters except the print/list forms
+`p`, `f`, `F` and the nameref `n`. -/
+def declClusterOk (a : String) : Bool :=
+  match a.toList with
+  | '-' :: cs => !cs.isEmpty && cs.all fun c => (c.isAlpha || c.isDigit) && c != 'p' && c != 'f' && c != 'n' && c != 'F'
+  | '+' :: cs => !cs.isEmpty && cs.all fun c => (c.isAlpha || c.isDigit) && c != 'p' && c != 'f' && c != 'n' && c != 'F'
+  | _ => false
+
+/-- The part of `a` before the first `=` (or all of it), on the
+character list so the definition reduces on literals. -/
+def declNameList : List Char → List Char
+  | [] => []
+  | c :: cs => if c == '=' then [] else c :: declNameList cs
+
+/-- A declaration word: a plain variable name, optionally followed
+by `=value`. The value is not inspected here; it names no file. -/
+def declNameOk (a : String) : Bool :=
+  match (declNameList a.toList) with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlpha || c.isDigit || c == '_'
+  | [] => false
+
+/-- A declaration builtin invocation: at least one name word, with
+attribute clusters allowed anywhere. Print/list forms, namerefs
+and malformed names stay refused. -/
+def declareOk : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if declClusterOk a then !rest.isEmpty && declareOk rest
+    else declNameOk a && (rest.isEmpty || declareOk rest)
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "export" | "declare" | "local" | "readonly" | "typeset" => declareOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -828,7 +862,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" => true
+  | ":" | "set" | "unset" | "read"
+  | "export" | "declare" | "local" | "readonly" | "typeset" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1438,6 +1473,50 @@ theorem cmdEvents_realpath_bad_option :
 theorem cmdEvents_colon_no_events :
     cmdEvents ["w"] ":" ["data", "other"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+theorem cmdEvents_declare_no_events :
+    cmdEvents ["w"] "declare" ["-i", "n=0"] = some [] := by
+  have h1 : declClusterOk "-i" = true := by simp [declClusterOk]
+  have h2 : declNameOk "n=0" = true := by simp [declNameOk, declNameList]
+  have h3 : declClusterOk "n=0" = false := by simp [declClusterOk]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declareOk, h1, h2, h3]
+
+theorem cmdEvents_export_value_no_events :
+    cmdEvents ["w"] "export" ["FOO=1", "BAR"] = some [] := by
+  have h1 : declNameOk "FOO=1" = true := by simp [declNameOk, declNameList]
+  have h2 : declNameOk "BAR" = true := by simp [declNameOk, declNameList]
+  have h3 : declClusterOk "BAR" = false := by simp [declClusterOk]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declareOk, h1, h2, h3]
+
+theorem cmdEvents_local_attr_no_events :
+    cmdEvents ["w"] "local" ["-a", "arr"] = some [] := by
+  have h1 : declClusterOk "-a" = true := by simp [declClusterOk]
+  have h2 : declNameOk "arr" = true := by simp [declNameOk, declNameList]
+  have h3 : declClusterOk "arr" = false := by simp [declClusterOk]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declareOk, h1, h2, h3]
+
+theorem cmdEvents_typeset_print_refused :
+    cmdEvents ["w"] "typeset" ["-p", "x"] = none := by
+  have h1 : declClusterOk "-p" = false := by simp [declClusterOk]
+  have h2 : declNameOk "-p" = false := by simp [declNameOk, declNameList]
+  simp [cmdEvents, toolOptionsOk, declareOk, h1, h2]
+
+theorem cmdEvents_declare_nameref_refused :
+    cmdEvents ["w"] "declare" ["-n", "ref"] = none := by
+  have h1 : declClusterOk "-n" = false := by simp [declClusterOk]
+  have h2 : declNameOk "-n" = false := by simp [declNameOk, declNameList]
+  simp [cmdEvents, toolOptionsOk, declareOk, h1, h2]
+
+theorem cmdEvents_declare_no_name_refused :
+    cmdEvents ["w"] "declare" ["-i"] = none := by
+  have h1 : declClusterOk "-i" = true := by simp [declClusterOk]
+  simp [cmdEvents, toolOptionsOk, declareOk, h1]
+
+theorem cmdEvents_export_bad_name_refused :
+    cmdEvents ["w"] "export" ["1x"] = none := by
+  have h1 : declClusterOk "1x" = false := by simp [declClusterOk]
+  have h2 : declNameOk "1x" = false := by simp [declNameOk, declNameList]
+  simp [cmdEvents, toolOptionsOk, declareOk, h1, h2]
 
 theorem cmdEvents_set_no_events :
     cmdEvents ["w"] "set" ["-e", "-u", "-o", "pipefail", "+x", "-f"] = some [] := by
