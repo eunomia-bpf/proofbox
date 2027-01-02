@@ -48,9 +48,10 @@ a literal arithmetic expression validated the same way, lowering to
 the inert `true` command with its redirects kept; dynamic words stay
 opaque), and constant `$(( … ))` arithmetic expansions (folded to the
 decimal literal Bash computes, over the full C-like operator
-precedence, `**`, based literals including octal, `0x`, `0b` and
-`base#digits`, with wrapping overflow; variables, assignments,
-`++`/`--`, zero divisors and negative exponents stay opaque),
+precedence, `**`, based literals including octal, `0x` and
+`base#digits` (bases 2..=64), with wrapping overflow; variables,
+assignments, `++`/`--`, zero divisors and negative exponents stay
+opaque),
 process substitution `<( … )` and `>( … )` (desugared to a sequence:
 producers first, then the command with a placeholder argument, then
 consumers; the checker drops the placeholder and joins the traces, so

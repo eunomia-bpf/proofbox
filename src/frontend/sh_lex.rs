@@ -346,23 +346,22 @@ fn take_single(chars: &mut Peekable<Chars<'_>>, c: char) -> bool {
 }
 
 /// Parse an integer literal whose first digit has been consumed.
-/// `0x`/`0X` is hex, `0b`/`0B` is binary (Bash 5.1+), a leading
-/// zero makes the rest octal, `base#digits` uses base 2..=36 with
-/// digits `0-9a-zA-Z`, and anything else is decimal. Bash errors on
-/// a digit outside the base, so such a literal stays opaque rather
-/// than folding to a guess.
+/// `0x`/`0X` is hex, and a bare `0x` is `0` in bash. `0b`/`0B` is
+/// rejected: bash errors on the prefix, with or without digits
+/// following it. A leading zero makes the rest octal, `base#digits`
+/// uses base 2..=64 with bash's digit table, and anything else is
+/// decimal. Bash errors on a digit outside the base, on a base
+/// outside 2..=64 and on a `base#` whose base is written with a
+/// leading zero, so each stays opaque rather than folding to a
+/// guess.
 fn literal(chars: &mut Peekable<Chars<'_>>, first: char) -> Result<i64> {
-    // `0x`/`0X` and `0b`/`0B` take a following digit of their base.
     if first == '0' {
         match chars.peek().copied() {
             Some('x' | 'X') => {
                 chars.next();
-                return based(chars, 16);
+                return based(chars, 16, true);
             }
-            Some('b' | 'B') => {
-                chars.next();
-                return based(chars, 2);
-            }
+            Some('b' | 'B') => bail!("unsupported expansion"),
             _ => {}
         }
     }
@@ -372,11 +371,17 @@ fn literal(chars: &mut Peekable<Chars<'_>>, first: char) -> Result<i64> {
     }
     if chars.peek() == Some(&'#') {
         chars.next();
+        // A base written with a leading zero (`010#`, `0#`) is an
+        // error in bash, not an octal base.
+        ensure!(
+            digits.len() == 1 || !digits.starts_with('0'),
+            "unsupported expansion"
+        );
         let base: u32 = digits
             .parse()
             .map_err(|_| anyhow::anyhow!("unsupported expansion"))?;
-        ensure!((2..=36).contains(&base), "unsupported expansion");
-        return based(chars, base);
+        ensure!((2..=64).contains(&base), "unsupported expansion");
+        return based(chars, base, false);
     }
     if digits.len() > 1 && digits.starts_with('0') {
         // Leading zero: octal, and digits 8/9 are errors.
@@ -398,23 +403,38 @@ fn literal(chars: &mut Peekable<Chars<'_>>, first: char) -> Result<i64> {
         .map_err(|_| anyhow::anyhow!("unsupported expansion"))
 }
 
-/// Accumulate a based literal (`0x`, `0b`, or `base#`) with at
-/// least one digit valid in `base`.
-fn based(chars: &mut Peekable<Chars<'_>>, base: u32) -> Result<i64> {
+/// Accumulate a based literal (`0x` or `base#`), requiring at least
+/// one digit unless `allow_empty` (a bare `0x` is `0` in bash).
+fn based(chars: &mut Peekable<Chars<'_>>, base: u32, allow_empty: bool) -> Result<i64> {
     let mut value: i64 = 0;
     let mut any = false;
-    while let Some(d) = chars.next_if(|c| c.is_ascii_alphanumeric()) {
-        let digit = d
-            .to_digit(base)
-            .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+    while let Some(d) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '@' || *c == '_') {
+        let digit = digit_value(d, base).ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
         value = value
             .checked_mul(base as i64)
             .and_then(|v| v.checked_add(digit as i64))
             .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
         any = true;
     }
-    ensure!(any, "unsupported expansion");
+    ensure!(allow_empty || any, "unsupported expansion");
     Ok(value)
+}
+
+/// Bash's digit value for `c` in `base`, or `None` when bash errors
+/// on it. Bases up to 36 are case-insensitive over `0-9a-z`; bases
+/// above 36 use `a-z` for 10..=35, `A-Z` for 36..=61, `@` for 62
+/// and `_` for 63.
+fn digit_value(c: char, base: u32) -> Option<u32> {
+    let v = match c {
+        '0'..='9' => c as u32 - '0' as u32,
+        'a'..='z' => c as u32 - 'a' as u32 + 10,
+        'A'..='Z' if base <= 36 => c as u32 - 'A' as u32 + 10,
+        'A'..='Z' => c as u32 - 'A' as u32 + 36,
+        '@' => 62,
+        '_' => 63,
+        _ => return None,
+    };
+    (v < base).then_some(v)
 }
 
 /// Skip each backslash-newline here. Bash removes them before it

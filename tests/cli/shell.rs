@@ -2356,17 +2356,26 @@ fn constant_integer_arithmetic_folds_to_a_literal() -> Result<()> {
         "echo $((9223372036854775808))",
         // Octal in Bash, or an error.
         "echo $((08))",
+        // A bare `0b` prefix is an error in bash, with or without
+        // digits, and so is a base outside 2..=64 or written with
+        // a leading zero, and a digit outside the base.
+        "echo $((0b))",
+        "echo $((0b101))",
+        "echo $((0B101))",
+        "echo $((0#123))",
+        "echo $((010#10))",
+        "echo $((65#1))",
+        "echo $((37#Z))",
+        "echo $((36#_))",
+        "echo $((10#_))",
         "echo $((1 + 2)",
         "echo $((1 +))",
         "echo $(1 + 2)",
         "echo $((1 + 2)))",
         "echo $((1 + 2) )",
         "echo $((2**-1))",
-        "echo $((0b102))",
         "echo $((2#2))",
         "echo $((1#1))",
-        "echo $((37#1))",
-        "echo $((0x))",
         "echo $((1e3))",
         "echo $((1?2))",
         "echo $((1,))",
@@ -2423,11 +2432,23 @@ fn constant_arithmetic_folds_every_operator_and_based_literal() -> Result<()> {
         // Based literals: octal, hex, binary, and `base#digits`.
         ("echo $((010))", json!({"lit": "8"})),
         ("echo $((0x10))", json!({"lit": "16"})),
-        ("echo $((0b101))", json!({"lit": "5"})),
         ("echo $((2#101))", json!({"lit": "5"})),
         ("echo $((16#ff))", json!({"lit": "255"})),
         ("echo $((36#z))", json!({"lit": "35"})),
         ("echo $((10#010))", json!({"lit": "10"})),
+        // `0x` with no digits is `0` in bash.
+        ("echo $((0x))", json!({"lit": "0"})),
+        ("echo $((0X))", json!({"lit": "0"})),
+        // Bases above 36 use `a-z` for 10..=35, `A-Z` for
+        // 36..=61, `@` for 62 and `_` for 63.
+        ("echo $((37#A))", json!({"lit": "36"})),
+        ("echo $((37#z))", json!({"lit": "35"})),
+        ("echo $((64#A))", json!({"lit": "36"})),
+        ("echo $((64#Z))", json!({"lit": "61"})),
+        ("echo $((64#@))", json!({"lit": "62"})),
+        ("echo $((64#_))", json!({"lit": "63"})),
+        ("echo $((37#1z))", json!({"lit": "72"})),
+        ("echo $((64#zz))", json!({"lit": "2275"})),
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
