@@ -135,8 +135,13 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), reverse=False))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
-#guard rejects "print(sorted(rows, reverse=flag))"
-#guard rejects "print(sorted(rows, reverse=1))"
+-- A non-literal `reverse` value decides through the same rule, so
+-- a read in it reaches the checker; `reverse` on `min`/`max`, a
+-- `set(...)` iterable and a `key=` together with `reverse` stay
+-- refused.
+#guard accepts "print(sorted(rows, reverse=flag))" []
+#guard accepts "print(sorted(rows, reverse=open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(sorted(rows, reverse=1))" []
 #guard rejects "print(sorted(rows, reverse=True, key=len))"
 #guard rejects "print(min(rows, reverse=True))"
 #guard rejects "print(sorted(set(rows), reverse=True))"
@@ -622,6 +627,24 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(divmod(open('a').read()))"
 #guard rejects "print(round(open('a').read(), 2, 3))"
 #guard rejects "print(pow(open('a').read(), 2, mod=3))"
+-- Keyword-only value arguments decide through the one generic
+-- `callPure` rule alongside the positional arguments, so a read
+-- in either reaches the checker. Only the listed keyword of each
+-- builtin is accepted.
+#guard accepts "print(sorted(rows, reverse=open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(sum(rows, start=open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(enumerate(rows, start=open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(zip(rows, strict=open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(zip(strict=True))" []
+#guard accepts "print(round(open('a').read(), ndigits=2))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(sum(start=0))"
+#guard rejects "print(round(ndigits=2))"
+#guard rejects "print(sorted(rows, start=0))"
+#guard rejects "print(round(rows, base=10))"
+#guard rejects "print(sorted(rows, key=len, reverse=True))"
+#guard rejects "if sorted(open('a').read(), reverse=True):\n    print(1)"
+#guard accepts "if zip(rows, strict=True):\n    print(1)" []
+#guard accepts "for i in zip(rows, strict=True):\n    print(i)" []
 #guard rejects "print(enumerate())"
 #guard rejects "print(enumerate(open('a').read(), 1, 2))"
 #guard rejects "print(reversed(open('a').read(), 1))"

@@ -2825,8 +2825,62 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
             reductions::keyed(op, input, &kw.value)
         }
+        // Keyword-only value arguments on pure builtins: `reverse`
+        // on `sorted`, `start` on `sum` and `enumerate`, `strict`
+        // on `zip`, and `ndigits` on `round`. A keyword value is an
+        // ordinary value expression, so it decides through the one
+        // generic `call_pure` rule alongside the positional
+        // arguments, exactly as the positional forms do — a read in
+        // any of them reaches the checker. Only the listed keyword
+        // of each builtin is accepted: `reverse` on `min`/`max`
+        // and any other keyword (a `key` combined with `reverse`,
+        // a `start` on `sorted`, a `default` on `min`, a `base` on
+        // `int`) stays opaque below. A duplicate keyword is a
+        // parse error in Python itself, and a `**` unpacking carries
+        // no name here. `key=` above keeps its narrower gate, so
+        // the keyword-value rule never claims a key. The `sorted`
+        // arm above owns `reverse` as a bool literal; a non-literal
+        // flag and a `set(...)` iterable fall through to it, and
+        // this arm takes the non-literal flag only.
+        (name, args, keywords)
+            if keywords.len() == 1
+                && value_keyword(name, keywords[0].arg.as_deref(), args.len())
+                && !is_set_input(name, args) =>
+        {
+            let mut lowered: Vec<Value> = args
+                .iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?;
+            lowered.push(value(bindings, &keywords[0].value)?);
+            Ok(Value::CallPure { args: lowered })
+        }
         _ => bail!("unsupported Python call"),
     }
+}
+
+/// The one keyword-only value argument a pure builtin accepts, as a
+/// `(builtin, keyword, positional count)` triple: the value carries
+/// no effect of its own beyond the value expression it names. Every
+/// other pairing stays opaque, so this table is the only per-name
+/// fact for keyword forms, exactly as the arity table is for
+/// positional ones. `zip` alone takes no positional, as in its
+/// arity range; the others name the keyword's own argument.
+fn value_keyword(name: &str, keyword: Option<&str>, argc: usize) -> bool {
+    matches!(
+        (name, keyword, argc),
+        ("sorted", Some("reverse"), 1..)
+            | ("sum", Some("start"), 1..)
+            | ("enumerate", Some("start"), 1..)
+            | ("zip", Some("strict"), _)
+            | ("round", Some("ndigits"), 1..)
+    )
+}
+
+/// Whether a `sorted` call's single input is a `set(...)` call, whose
+/// own line-set gate owns the call.
+fn is_set_input(name: &str, args: &[Expr]) -> bool {
+    name == "sorted"
+        && matches!(args, [Expr::Call(inner)] if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set"))
 }
 
 fn labelled_print(
