@@ -791,6 +791,68 @@ fn json_tool_requires_one_literal_input_and_no_options() -> Result<()> {
 }
 
 #[test]
+fn quoted_heredoc_python_desugars_to_the_c_form() -> Result<()> {
+    let f = Fixture::new()?;
+    // A quoted `python3 -` heredoc is the script itself: the body is
+    // captured as data, never lexed as shell, and the node is the same
+    // `python3 -c` shape the checker already proves, body included.
+    let tree = f.ast("sh", "python3 - <<'PY'\nprint(open('data').read())\nPY")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-c"}, {"lit": "print(open('data').read())\n"}])
+    );
+    assert_eq!(
+        tree["embedded_py"]["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": {"e": "open", "path": {"e": "lit_str", "v": "data"}, "mode": "r"}})
+    );
+    // `python` and a redirect keep the same desugaring; `<<-` strips
+    // leading tabs from body lines and from the terminator.
+    let tree = f.ast(
+        "sh",
+        "python - <<-'PY' > out/log\n\tprint(open('data').read())\n\tPY",
+    )?;
+    assert_eq!(tree["args"][1]["lit"], "print(open('data').read())\n");
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "out", "target": {"lit": "out/log"}}])
+    );
+    // A following command on its own line stays a separate sequence
+    // element, and two heredocs in one program each keep their body.
+    let tree = f.ast("sh", "python3 - <<'PY'\nprint('a')\nPY\ncat data")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["args"], json!([{"lit": "data"}]));
+    let tree = f.ast(
+        "sh",
+        "python3 - <<'PY'\nprint('a')\nPY\npython3 - <<'PY2'\nprint('b')\nPY2",
+    )?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["args"][1]["lit"], "print('b')\n");
+    Ok(())
+}
+
+#[test]
+fn unquoted_or_foreign_heredocs_stay_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    // An unquoted delimiter may expand `$`, backticks or backslashes in
+    // the body, so it is not constant data. A heredoc on any other
+    // command, extra arguments, an unsupported body, or a missing
+    // terminator stay opaque.
+    for code in [
+        "python3 - <<PY\nprint('ok')\nPY",
+        "cat <<'EOF'\nhello\nEOF",
+        "python3 -x <<'PY'\nprint('ok')\nPY",
+        "python3 script.py <<'PY'\nprint('ok')\nPY",
+        "python3 - <<'PY'\nprint(1.5)\nPY",
+        "python3 - <<'PY'\nprint('ok')\nPY2",
+        "python3 - <<'PY'\nprint('ok')",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn json_tool_stops_before_native_output_even_after_approval() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;

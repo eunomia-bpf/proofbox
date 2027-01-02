@@ -85,6 +85,13 @@ the single literal argument and carries no `embedded_py` tree: the
 checker records one read of the script path and models nothing of its
 contents.
 
+A quoted `python3 - <<'DELIM'` heredoc is desugared before
+serialization to the `python3 -c` node: the `args` are `["-c", body]`
+with the body kept verbatim, including its trailing newline, and the
+`embedded_py` tree is the same Python frontend's lowering of that
+body. The checker therefore sees exactly one program shape for both
+forms.
+
 For `python3 -m json.tool FILE`, the shell node retains the three literal
 arguments and any redirects. Its `embedded_py` tree contains an import of
 `json.tool` with empty `names`, followed by an expression statement for

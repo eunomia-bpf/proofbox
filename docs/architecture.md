@@ -36,10 +36,20 @@ negated condition), and
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
 modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
-(a node that restores the directory after its commands). A
-redirection on a group stays opaque.
+(a node that restores the directory after its commands). A redirection on a group stays opaque.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
+
+A quoted heredoc feeds one command's stdin as data captured at lex
+time, so body text is never parsed as shell syntax. Only
+`python3 - <<'DELIM'` and `python - <<'DELIM'` are modeled: the body
+is desugared to the `python3 -c` form the checker already proves, with
+the body kept as the `-c` argument and any redirects preserved.
+`<<-` strips leading tabs. An unquoted delimiter may expand `$`,
+backticks or backslashes, a heredoc on any other command, extra
+arguments, a second heredoc for one command, or a missing terminator
+stay opaque. The native executor receives the desugared `-c` form, so
+it runs the same Python it would for a `-c` command.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models

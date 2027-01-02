@@ -419,6 +419,10 @@ impl Parser {
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
+        // A heredoc token may sit between words and redirects on the
+        // command line; collect it here and decide after the loop, so
+        // `python3 - <<'PY' > out/log` still parses its redirect.
+        let mut heredocs: Vec<(bool, String)> = Vec::new();
         while let Some(token) = self.tokens.peek() {
             let kind = match token {
                 Token::Op("<") => "in",
@@ -430,6 +434,11 @@ impl Parser {
                 Token::Op(_) => break,
                 Token::Word(_) => {
                     args.push(self.word()?);
+                    continue;
+                }
+                Token::Heredoc { quoted, body, .. } => {
+                    heredocs.push((*quoted, body.clone()));
+                    self.tokens.next();
                     continue;
                 }
             };
@@ -452,7 +461,28 @@ impl Parser {
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
         );
-        let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+        // A heredoc feeds one command's stdin. Only a quoted
+        // `python3`/`python -` heredoc is modeled: its body is the
+        // script, desugared to the `python3 -c` form the checker
+        // already proves, with no new IR or checker surface. An
+        // unquoted body may expand, a second heredoc or a heredoc on
+        // any other command stays opaque.
+        let embedded_py = if !heredocs.is_empty() {
+            ensure!(heredocs.len() == 1, "multiple heredocs");
+            let (quoted, body) = heredocs.into_iter().next().unwrap_or_default();
+            ensure!(quoted, "unquoted heredoc");
+            let is_python = matches!(cmd.literal()?, "python3" | "python");
+            ensure!(is_python, "unsupported heredoc command");
+            ensure!(
+                matches!(args.as_slice(), [Word::Lit(a)] if a == "-"),
+                "unsupported heredoc arguments"
+            );
+            let py = specs::parse_heredoc_python(&body)?;
+            args = vec![Word::Lit("-c".to_owned()), Word::Lit(body)];
+            Some(py)
+        } else {
+            specs::inspect(cmd.literal()?, &args)?
+        };
         Ok(Sh::Simple {
             cmd,
             args,

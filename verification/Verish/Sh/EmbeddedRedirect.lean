@@ -97,6 +97,14 @@ private def classified : Policy := { allowed with secretReads := allowed.reads }
 #guard !checkPolicy (printed .append "./out") classified
 #guard (printed .outRedir "/dev/null").taintFlows == [(["work", "data"], Py.stdoutPath)]
 
+-- A heredoc body desugars to the same `["-c", body]` node as a `-c`
+-- command, so a multi-line body with a trailing newline is decided by
+-- the same evaluation; the guard pins that shape through `evalSh`.
+#guard (analyzeSh [] ["work"] (redirectedPython "print(open(\"data\").read())\n"
+  ⟨[.expr (.stdout (.open (.litStr "data") "r"))]⟩ .outRedir (.lit "out"))).writes.mem ["work", "out"]
+#guard checkPolicy (analyzeSh [] ["work"] (redirectedPython "print(open(\"data\").read())\n"
+  ⟨[.expr (.stdout (.open (.litStr "data") "r"))]⟩ .outRedir (.lit "out"))) allowed
+
 -- Both file events occur, but the printed value is independent of the read.
 private def unused :=
   analyzeSh [] ["work"] (redirectedPython "x = open(\"data\").read(); print(\"ready\")"

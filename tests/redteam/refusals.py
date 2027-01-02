@@ -32,6 +32,8 @@ OPAQUE = {
         "git diff HEAD",
         "cat a=~/f",
         "python3 --version",
+        "python3 - <<PY\nprint('ok')\nPY",
+        "cat <<'EOF'\nhello\nEOF",
         "python3 -c 'print(1.5)'",
         "echo sample | python3 -c 'import csv as tables'",
         "python3 -c 'print([1, 2])' > out/log",

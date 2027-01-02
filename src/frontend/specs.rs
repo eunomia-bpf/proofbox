@@ -10,6 +10,17 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
+/// Parse a quoted heredoc body as the script for `python3 -` / `python -`,
+/// using the same Python frontend as `python3 -c`. The caller rewrites
+/// the command to the `-c` form, so the checker sees one program shape.
+pub fn parse_heredoc_python(source: &str) -> Result<Python> {
+    let py = py_parse::parse(source);
+    if let Some(reason) = py.rejection() {
+        bail!("embedded Python: {reason}")
+    }
+    Ok(py)
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
