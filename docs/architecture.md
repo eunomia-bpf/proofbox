@@ -30,7 +30,11 @@ mid-word, quoted or escaped `#` stays literal. A newline right after
 `subshell` node: the child runs in its own process, so its trace
 is kept in full and a `cd` in it ends with it. `wait`, `jobs`
 and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
-and `wait -p` are refused. `command -v` / `command -V` / `builtin -v`
+and `wait -p` are refused. `umask` (one octal or symbolic mode, or
+`-S`/`-p`), `ulimit` (resource options and one decimal or
+`unlimited` limit), `alias` (`name=value` definitions or `-p`) and
+`unalias` (names or `-a`) only change shell-local state no file
+effect depends on, so they are inert too; any other shape is refused. `command -v` / `command -V` / `builtin -v`
 only report how a name resolves, so they desugar to the inert `true`
 command (a leading `-p` changes only the search path). A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so

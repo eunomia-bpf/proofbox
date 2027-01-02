@@ -411,7 +411,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | "umask" | "ulimit" | "alias" | "unalias" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -827,6 +828,81 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- Whether a word is a non-empty run of ASCII letters and `-`, as in a
+long `ulimit` resource name. -/
+def isLongName (s : String) : Bool :=
+  !s.isEmpty && s.toList.all fun c => c.isAlpha || c == '-'
+
+/-- Arguments of `ulimit`: zero or more resource options, then at most
+one limit word. A resource option is a short cluster of `-H`/`-S`
+mode flags and at most one resource letter (`-n`, `-Hn`, `-nH`) or
+a long `--name`. The limit is a decimal number, `unlimited`, `hard`
+or `soft`; no limit word prints the current limit. A limit in the
+wrong position, a second limit, or a flag-like word that is neither
+an option nor a limit stays refused. -/
+def ulimitOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a.startsWith "--" && isLongName (a.drop 2).toString then ulimitOk rest
+    else match a.toList with
+      | '-' :: cs =>
+        !cs.isEmpty && cs.all Char.isAlpha && !cs.contains 'h' &&
+          (cs.filter fun c => c != 'H' && c != 'S').length ≤ 1 &&
+          ulimitOk rest
+      | _ => (a == "unlimited" || a == "hard" || a == "soft" || isDigitsStr a) && rest.isEmpty
+
+/-- One clause of a symbolic `umask` mode: an optional run of
+`u`/`g`/`o`/`a` classes, then one or more `+`/`-`/`=` operations,
+each over at least one permission letter. The two flags record
+whether an operation has been seen and whether the current
+operation has a permission letter yet. -/
+def symbolicModeClause : List Char → Bool → Bool → Bool
+  | [], seenOp, seenPerm => seenOp && seenPerm
+  | c :: cs, seenOp, seenPerm =>
+    if !seenOp && (c == 'u' || c == 'g' || c == 'o' || c == 'a') then
+      symbolicModeClause cs false false
+    else if c == '+' || c == '-' || c == '=' then
+      if seenOp && !seenPerm then false else symbolicModeClause cs true false
+    else if seenOp && "rwxugots".toList.contains c then
+      symbolicModeClause cs true true
+    else false
+
+/-- Whether a word is a symbolic `umask` mode: comma-separated
+clauses, each as in `symbolicModeClause`. -/
+def symbolicModeOk (mode : String) : Bool :=
+  !mode.isEmpty && (mode.splitOn ",").all fun clause =>
+    symbolicModeClause clause.toList false false
+
+/-- Arguments of `umask`: zero or more print flags (`-S`/`-p`),
+then at most one mode word. A mode is a decimal (octal-valued)
+number or a symbolic mode; any other word stays refused. -/
+def umaskOk : List String → Bool
+  | [] => true
+  | "-S" :: rest | "-p" :: rest => umaskOk rest
+  | "--" :: rest => rest.length ≤ 1 && (rest == [] || (match rest with
+      | [a] => isDigitsStr a || symbolicModeOk a
+      | _ => false))
+  | [a] => !a.startsWith "-" && (isDigitsStr a || symbolicModeOk a)
+  | _ => false
+
+/-- Whether a word is a `name` or `name=value` alias definition: the
+part before any `=` is a plain identifier. -/
+def aliasDefOk (a : String) : Bool :=
+  match a.splitOn "=" with
+  | n :: _ => isName n
+  | [] => false
+
+/-- Arguments of `alias`/`unalias`: literal names. `alias` takes no
+argument (print the table) or `name=value` definitions, with `-p`
+to print; `unalias` takes names, with `-a` to drop the table, and
+needs at least one argument. A name is a plain identifier. `-d`,
+`-r`, `-v` and other flags stay refused, as do dynamic words. -/
+def aliasOk : String → List String → Bool
+  | "alias", args => args.all fun a => a == "-p" || aliasDefOk a
+  | "unalias", args => !args.isEmpty && args.all fun a =>
+      a == "-a" || (!a.contains "=" && isName a)
+  | _, _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -838,6 +914,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
+  | "umask" => umaskOk args
+  | "ulimit" => ulimitOk args
+  | "alias" | "unalias" => aliasOk cmd args
   | "hash" => hashArgsOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
@@ -952,7 +1031,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | "umask" | "ulimit" | "alias" | "unalias" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

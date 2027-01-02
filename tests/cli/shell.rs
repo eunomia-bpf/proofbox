@@ -2952,6 +2952,54 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     assert_eq!(f.ast("sh", "shift 1 2")?["op"], "simple");
+    // `umask`, `ulimit`, `alias` and `unalias` only change
+    // shell-local state, so the accepted shapes parse as simple
+    // commands and the checker decides them effect-free.
+    for code in [
+        "umask",
+        "umask -S",
+        "umask -p",
+        "umask -S 022",
+        "umask -p u=rwx,go=rx",
+        "umask -- 022",
+        "umask -- -x",
+        "umask +r",
+        "umask 022",
+        "umask u=rwx,go=rx",
+        "ulimit",
+        "ulimit -n",
+        "ulimit -Hn 4096",
+        "ulimit -Sn 2048",
+        "ulimit -s unlimited",
+        "ulimit -n hard",
+        "ulimit -n soft",
+        "ulimit -nH 1024",
+        "ulimit --open-files 1024",
+        "alias",
+        "alias -p",
+        "alias ll='ls -l'",
+        "unalias ll",
+        "unalias -a",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // A dynamic or wrongly shaped argument stays opaque.
+    for code in [
+        "umask $m",
+        "umask 022 077",
+        "umask -x",
+        "ulimit $n",
+        "ulimit -n 1024 extra",
+        "ulimit -h",
+        "ulimit -n -5",
+        "alias -d ll",
+        "unalias",
+        "unalias ll=now",
+        "alias 1bad=x",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     Ok(())
 }
 
