@@ -2375,3 +2375,102 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_binary_operations_decide_both_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // Every binary operation other than `+` and `/` decides both
+    // operands through the one generic `call_pure` rule, so a read in
+    // either operand reaches the checker.
+    for (left, right, code) in [
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() * 2)"#,
+        ),
+        (
+            json!({"e": "lit_other"}),
+            file("a"),
+            r#"print(2 * open("a").read())"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() % 2)"#,
+        ),
+        (
+            json!({"e": "lit_other"}),
+            file("a"),
+            r#"print(2 ** open("a").read())"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() & 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() | 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() ^ 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() << 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() >> 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() - 2)"#,
+        ),
+        (
+            file("a"),
+            file("b"),
+            r#"print(open("a").read() - open("b").read())"#,
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(vec![left, right])}),
+            "{code}"
+        );
+    }
+    // The set-difference report keeps its own lowering.
+    let tree = f.ast("py", r#"print(set(open("a")) - set(open("b")))"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            pure(vec![file("a")]),
+            pure(vec![file("b")]),
+        ])})
+    );
+    // Floor division other than the `count` report stays opaque.
+    for code in [r#"print(open("a").read() // 2)"#, r#"print(len("x") // 2)"#] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard or iterable still refuses, as the `pure` gate
+    // drops no effect behind a `call_pure`.
+    for code in [
+        "if open('a').read() * 2:\n    print(1)",
+        "for x in open('a').read() * 2:\n    print(x)",
+        "x = open('a').read() * eval('1')",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

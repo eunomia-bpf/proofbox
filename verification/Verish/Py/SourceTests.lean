@@ -156,6 +156,14 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.
+-- A binary operation other than `+` or `/` decides both operands
+-- through the generic `callPure` rule, so a read in either reaches
+-- the checker; a read in a guard still stays rejected.
+#guard accepts "print(open('a').read() * 2)" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(2 ** open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read() - open('b').read())"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "if open('a').read() * 2:\n    print(1)"
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
