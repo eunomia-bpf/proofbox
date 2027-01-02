@@ -140,17 +140,23 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match expr Γ n l, expr Γ n r with
       | some a, some b => some (.binop a b)
       | _, _ => none
+    -- Any other binary operation decides both operands through the
+    -- same generic `callPure` rule as a comparison: the checker
+    -- needs each operand's effects, not the operation's result, and
+    -- the `pureTest` gate at the `if`/`while`/`for` sites still
+    -- rejects a guard or iterable carrying a read.
+    | .node .BinOp [l, _, r] _ =>
+      match expr Γ n l, expr Γ n r with
+      | some a, some b => some (.callPure [a, b])
+      | _, _ => none
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
-    -- An assignment expression evaluates its value and rebinds its
-    -- target, but the checker never sees the binding: only the value
-    -- reaches it, through the one generic `callPure` rule as every
-    -- other effectful expression, so a read nested in the value is
-    -- decided. The target is never bound here, so a later use
-    -- resolves as before, never to the walrus value. The `pureTest`
-    -- gate still rejects one in an `if`/`while`/`for` condition or
-    -- iterable, where a rebinding would be dropped.
-    | .node .NamedExpr [_, v] _ => (expr Γ n v).map fun a => .callPure [a]
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
+    -- An assignment expression decides its value through the one
+    -- generic `callPure` rule, as `assert` and an augmented assignment
+    -- do. The target binds nothing: a later use of the name resolves
+    -- as before, never to the walrus value. `pureTest` rejects it in
+    -- conditions and iterables, where a rebinding would be dropped.
+    | .node .NamedExpr [_target, v] _ => (expr Γ n v).map fun e => .callPure [e]
     | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
         key :: _) _ =>
       match Γ.lookup (text m), text a with
@@ -333,6 +339,44 @@ def pureType : Ast → Bool
   | .seq (a :: rest) => pureType a && pureType (.seq rest)
   | _ => false
 
+/-- Is a `match` pattern free of effects and captures? Value and
+singleton patterns, and nested structural patterns, qualify when
+every consulted value is effect-free. A capture, a wildcard binding,
+a mapping rest or a guard is refused: a capture would change what a
+later statement refers to, which the branch handling cannot
+represent. -/
+def purePattern : Nat → Ast → Bool
+  | _, .node .MatchSingleton _ _ => true
+  | n + 1, .node .MatchValue [v] _ => pureTest n v
+  | n + 1, .node .MatchSequence [.seq ps] _ => ps.all (purePattern n)
+  | n + 1, .node .MatchMapping [.seq keys, .seq ps, .null] _ =>
+      keys.all (pureTest n) && ps.all (purePattern n)
+  | n + 1, .node .MatchClass [cls, .seq ps, .seq _, .seq kps] _ =>
+      pureTest n cls && ps.all (purePattern n) && kps.all (purePattern n)
+  | _, .node .MatchStar [.null] _ => true
+  | _, .node .MatchAs [.null, .null] _ => true
+  | n + 1, .node .MatchAs [p, .null] _ => purePattern n p
+  | n + 1, .node .MatchOr [.seq ps] _ => ps.all (purePattern n)
+  | _, _ => false
+
+mutual
+/-- Lower the cases of a `match` to nested `if` statements deciding
+each case body in turn, the same over-approximation as an `if`:
+the body of every case is decided, nested as the `else` arm of the
+preceding case. A guarded case, or a pattern that binds a name, is
+refused. -/
+def matchCases : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
+  | _, Γ, [], _ => some (Γ, [])
+  | 0, _, _, _ => none
+  | n + 1, Γ, c :: rest, depth =>
+    match c with
+    | .node .match_case_ [pat, .null, .seq body] _ =>
+      if !purePattern n pat then none else do
+      let (_, bodyOut) ← stmts n Γ body depth
+      let (_, elseOut) ← matchCases n Γ rest depth
+      pure (Γ, [.ifStmt bodyOut elseOut])
+    | _ => none
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -372,12 +416,13 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       -- `assert test` always evaluates the test; a message is evaluated
       -- only when the test fails. Decide both parts through the one
       -- generic `callPure` rule, the same over-approximation as the
-      -- branches of an `if`.
+      -- branches of an `if`. Python prints the message when the test
+      -- fails, so the message also flows to the output.
       | .node .Assert [t, .null] _ =>
         (expr Γ n t).map fun e => (Γ, [.expr (.callPure [e])])
       | .node .Assert [t, m] _ =>
         match expr Γ n t, expr Γ n m with
-        | some e, some d => some (Γ, [.expr (.callPure [e, d])])
+        | some e, some d => some (Γ, [.expr (.callPure [e, .stdout d])])
         | _, _ => none
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
@@ -390,6 +435,23 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, tbOut) ← stmts n Γ tb depth
         let (_, ebOut) ← stmts n Γ eb depth
         pure (Γ, [.ifStmt tbOut ebOut])
+      | .node .Try [.seq body, .seq handlers, .seq orelse, .seq finalbody] _ =>
+        -- A `try` decides every part against the entry scope, like the
+        -- arms of an `if`: the body, every handler body, the `else`
+        -- and the `finally`, sequenced as one loop body. No binding
+        -- is threaded between parts, so an assignment in a part
+        -- stays local to it. A handler type is evaluated when the
+        -- statement runs, so one carrying an effect is rejected, and
+        -- a handler name binds nothing. `except*` stays opaque.
+        if handlers.isEmpty && finalbody.isEmpty then none else do
+        let (_, bodyOut) ← stmts n Γ body depth
+        let all ← handlers.foldlM (fun all h => match h with
+          | .node .ExceptHandler [ty, .null, .seq hbody] _ =>
+            if pureTest n ty then (stmts n Γ hbody depth).map fun r => all ++ r.2 else none
+          | _ => none) bodyOut
+        let (_, orelseOut) ← stmts n Γ orelse depth
+        let (_, finalOut) ← stmts n Γ finalbody depth
+        pure (Γ, [.loop (all ++ orelseOut ++ finalOut)])
       | .node .While [test, .seq body, .seq orelse] _ =>
         if !pureTest n test then none else do
         -- The `else` runs after the loop, so `break`/`continue` in it
@@ -408,6 +470,8 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
+      | .node .Match [subj, .seq cases] _ =>
+        if !pureTest n subj then none else matchCases n Γ cases depth
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
@@ -418,6 +482,7 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | _ => none
     let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
+end
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/

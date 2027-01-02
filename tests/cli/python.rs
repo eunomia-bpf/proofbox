@@ -87,6 +87,57 @@ fn sorted_distinct_lines_keep_the_read_or_named_input() -> Result<()> {
     Ok(())
 }
 
+// An assignment expression decides its value through the generic
+// `call_pure` rule and binds nothing: a read nested in the value
+// reaches the checker, and a later use of the target resolves as
+// before, never to the walrus value. A walrus in a condition,
+// iterable, match subject or pattern stays opaque, where the
+// rebinding would be dropped.
+#[test]
+fn python_assignment_expressions_decide_the_value_without_binding() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let tree = f.ast("py", "(x := open('data'))")?;
+    assert_eq!(tree["stmts"][0]["expr"], pure(file.clone()));
+    assert_eq!(
+        tree,
+        f.ast("sh", "python3 -c \"(x := open('data'))\"")?["embedded_py"]
+    );
+    // A plain value keeps its shape, and no binding is recorded: a
+    // later use of the target is an ordinary variable, and a prior
+    // binding is untouched, so `p.read()` still reads the file `p`
+    // was opened on, never the walrus value.
+    let tree = f.ast("py", "(x := 1)\nprint(x)")?;
+    assert_eq!(tree["stmts"][0]["expr"], pure(json!({"e":"lit_other"})));
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"],
+        json!({"e":"var","name":"x"})
+    );
+    let tree = f.ast("py", "p = open('a')\n(p := 'b')\nprint(p.read())")?;
+    assert_eq!(
+        tree["stmts"][2]["expr"]["val"],
+        json!({ "e":"path_read","path":{"e":"lit_str","v":"a"} })
+    );
+    // The value's read reaches the checker inside a larger expression.
+    let tree = f.ast("py", "print([(x := open('data'))])")?;
+    assert_eq!(tree["stmts"][0]["expr"]["val"], pure(pure(file)));
+    // A walrus in a gate position is opaque: the rebinding would be
+    // dropped while the value would still be decided.
+    for code in [
+        "if (x := True):\n    pass",
+        "while (x := True):\n    break",
+        "for x in (y := 'ab'):\n    pass",
+        "if len((x := 'ab')):\n    pass",
+        "match (x := 1):\n    case 1:\n        pass",
+        "match 1:\n    case (x := 1):\n        pass",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
 #[test]
 fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
     let f = Fixture::new()?;
@@ -2245,7 +2296,10 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     let tree = f.ast("py", r#"assert True, open("data").read()"#)?;
     assert_eq!(
         tree["stmts"][0]["expr"],
-        pure(json!([json!({"e":"lit_other"}), file.clone()]))
+        pure(json!([
+            json!({"e":"lit_other"}),
+            json!({"e":"stdout","val":file.clone()})
+        ]))
     );
     // An annotated assignment with a value is an ordinary assignment;
     // a bare annotation binds nothing.
@@ -2320,22 +2374,94 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
 }
 
 #[test]
+fn python_try_decides_every_part_against_entry_bindings() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let expr_stmt = |file: &str| json!({"op":"expr","expr":{"e":"stdout","val":read(file)}});
+    // Body, handler, else and finally are all decided, in that order,
+    // through the one loop over-approximation.
+    let tree = f.ast(
+        "py",
+        "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[expr_stmt("a"), expr_stmt("b"), expr_stmt("c"), expr_stmt("d")]}])
+    );
+    assert_eq!(
+        f.ast(
+            "sh",
+            "python3 -c 'try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())'"
+        )?["embedded_py"],
+        tree
+    );
+    // A finally-only try decides the finally body.
+    let tree = f.ast(
+        "py",
+        "try:\n    pass\nfinally:\n    print(open(\"a\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[{"op":"expr","expr":{"e":"lit_other"}}, expr_stmt("a")]}])
+    );
+    // A bare except and a tuple handler type also decide.
+    let tree = f.ast(
+        "py",
+        "try:\n    print(open(\"a\").read())\nexcept (ValueError, TypeError):\n    print(open(\"b\").read())\nexcept:\n    print(open(\"c\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[expr_stmt("a"), expr_stmt("b"), expr_stmt("c")]}])
+    );
+    // A `break` inside a try inside a loop steers that loop, but a
+    // `break` in a try outside any loop stays opaque.
+    let tree = f.ast(
+        "py",
+        "while True:\n    try:\n        break\n    except ValueError:\n        pass",
+    )?;
+    assert_eq!(tree["stmts"][0]["op"], "loop");
+    assert_eq!(
+        f.ast("py", "try:\n    break\nexcept ValueError:\n    pass")?["stmts"][0]["op"],
+        "opaque"
+    );
+    // Refusals: a binding handler name, an effectful handler type, an
+    // assignment in any part, except*, and a bare try with no handler
+    // or finally.
+    for code in [
+        "try:\n    pass\nexcept Exception as e:\n    pass",
+        "try:\n    pass\nexcept open(\"a\"):\n    pass",
+        "try:\n    p = 'x'\nexcept ValueError:\n    pass",
+        "try:\n    pass\nexcept ValueError:\n    p = 'x'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nelse:\n    p = 'x'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nfinally:\n    p = 'x'",
+        "try:\n    pass\nexcept* ValueError:\n    pass",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1), "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
     let pure = |args: Value| json!({"e":"call_pure","args":args});
+    // Python prints an exception that nothing catches.
+    let raised = |args: Value| json!({"e":"stdout","val":pure(args)});
     // The exception and cause are evaluated in order, each through
     // the generic rule: a constructor's arguments are decided, and a
     // direct read in the exception reaches the checker.
     let tree = f.ast("py", r#"raise ValueError(open("data").read())"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([pure(json!([read("data")]))]))}])
+        json!([{"op":"expr","expr":raised(json!([pure(json!([read("data")]))]))}])
     );
     let tree = f.ast("py", r#"raise ValueError("bad") from open("data").read()"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([
+        json!([{"op":"expr","expr":raised(json!([
             pure(json!([json!({"e":"lit_str","v":"bad"})])),
             read("data")
         ]))}])
@@ -2343,18 +2469,18 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     let tree = f.ast("py", r#"raise open("data").read()"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([read("data")]))}])
+        json!([{"op":"expr","expr":raised(json!([read("data")]))}])
     );
     // A modeled call as the exception keeps its full semantics.
     let tree = f.ast("py", r#"raise open("data")"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([read("data")]))}])
+        json!([{"op":"expr","expr":raised(json!([read("data")]))}])
     );
     let tree = f.ast("py", r#"raise ValueError()"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([pure(json!([]))]))}])
+        json!([{"op":"expr","expr":raised(json!([pure(json!([]))]))}])
     );
     // A bare raise re-raises and decides nothing.
     let tree = f.ast("py", "raise")?;
@@ -2366,10 +2492,19 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     );
     // Refusals: attribute constructors, keyword arguments, and a bare
     // raise with a cause (a syntax error).
+    assert_eq!(
+        f.ast("py", "ValueError = 1\nraise ValueError(1)")?["stmts"][0]["op"],
+        "opaque"
+    );
     for code in [
         "raise errors.ValueError(open(\"data\"))",
         "raise ValueError(msg=open(\"data\"))",
         "raise from open(\"data\")",
+        // Not exception constructors: these can run any code.
+        "raise exec(\"print(1)\")",
+        "raise eval(\"print(1)\")",
+        "raise __import__(\"os\")",
+        "raise unknown(1)",
     ] {
         assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
     }
@@ -2377,51 +2512,100 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
 }
 
 #[test]
-fn python_assignment_expressions_decide_value_without_binding_target() -> Result<()> {
+fn python_binary_operations_decide_both_operands() -> Result<()> {
     let f = Fixture::new()?;
-    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
-    let pure = |args: Value| json!({"e":"call_pure","args":args});
-    // The value lowers through the one generic `call_pure` rule, so a
-    // read nested in it reaches the checker, nested in a print or an
-    // assignment alike.
-    let tree = f.ast("py", r#"print((x := open("data").read()))"#)?;
-    assert_eq!(
-        tree["stmts"],
-        json!([{"op":"expr","expr":{"e":"stdout","val":pure(json!([read("data")]))}}])
-    );
-    let tree = f.ast("py", r#"x = (y := open("data").read()); print(x)"#)?;
-    assert_eq!(
-        tree["stmts"],
-        json!([
-            {"op":"assign","var":"x","expr":pure(json!([read("data")]))},
-            {"op":"expr","expr":{"e":"stdout","val":{"e":"var","name":"x"}}}
-        ])
-    );
-    // The target is never bound: a later use resolves as before,
-    // never to the walrus value, and a pure walrus is a plain value.
-    let tree = f.ast("py", "x = (y := 1); print(y)")?;
-    assert_eq!(
-        tree["stmts"],
-        json!([
-            {"op":"assign","var":"x","expr":pure(json!([json!({"e":"lit_other"})]))},
-            {"op":"expr","expr":{"e":"stdout","val":{"e":"var","name":"y"}}}
-        ])
-    );
-    // The embedded `python3 -c` path shares the same lowering.
-    assert_eq!(
-        f.ast("sh", "python3 -c 'print((x := open(\"data\").read()))'")?["embedded_py"],
-        f.ast("py", r#"print((x := open("data").read()))"#)?
-    );
-    // Refusals: a walrus in a condition, iterable or match subject
-    // rebinds a name the checker would drop, pure value or not.
-    for code in [
-        "if (x := 1):\n    print(\"y\")",
-        "while (x := 1):\n    print(\"y\")",
-        "for i in (x := [1]):\n    print(i)",
-        "match (x := 1):\n    case 1: print(\"y\")",
-        "if (x := open(\"data\").read()):\n    print(\"y\")",
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // Every binary operation other than `+` and `/` decides both
+    // operands through the one generic `call_pure` rule, so a read in
+    // either operand reaches the checker.
+    for (left, right, code) in [
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() * 2)"#,
+        ),
+        (
+            json!({"e": "lit_other"}),
+            file("a"),
+            r#"print(2 * open("a").read())"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() % 2)"#,
+        ),
+        (
+            json!({"e": "lit_other"}),
+            file("a"),
+            r#"print(2 ** open("a").read())"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() & 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() | 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() ^ 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() << 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() >> 2)"#,
+        ),
+        (
+            file("a"),
+            json!({"e": "lit_other"}),
+            r#"print(open("a").read() - 2)"#,
+        ),
+        (
+            file("a"),
+            file("b"),
+            r#"print(open("a").read() - open("b").read())"#,
+        ),
     ] {
-        assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(vec![left, right])}),
+            "{code}"
+        );
+    }
+    // The set-difference report keeps its own lowering.
+    let tree = f.ast("py", r#"print(set(open("a")) - set(open("b")))"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            pure(vec![file("a")]),
+            pure(vec![file("b")]),
+        ])})
+    );
+    // Floor division other than the `count` report stays opaque.
+    for code in [r#"print(open("a").read() // 2)"#, r#"print(len("x") // 2)"#] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard or iterable still refuses, as the `pure` gate
+    // drops no effect behind a `call_pure`.
+    for code in [
+        "if open('a').read() * 2:\n    print(1)",
+        "for x in open('a').read() * 2:\n    print(x)",
+        "x = open('a').read() * eval('1')",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
     Ok(())
 }

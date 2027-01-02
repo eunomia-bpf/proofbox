@@ -51,66 +51,18 @@ pub enum Statement {
 #[derive(Clone, Serialize)]
 #[serde(tag = "e", rename_all = "snake_case")]
 pub enum Value {
-    LitStr {
-        v: String,
-    },
+    LitStr { v: String },
     LitOther,
-    Var {
-        name: String,
-    },
-    JoinPath {
-        parts: Vec<Value>,
-    },
-    Binop {
-        left: Box<Value>,
-        right: Box<Value>,
-    },
-    /// An assignment expression: its value, with the target dropped.
-    /// Serialized as the same `call_pure` rule as every other
-    /// effectful expression, but kept as a distinct variant here so
-    /// the `pure` gate still rejects it in conditions and iterables.
-    #[serde(rename = "call_pure", serialize_with = "serialize_named_expr")]
-    NamedExpr {
-        value: Box<Value>,
-    },
-    Open {
-        path: Box<Value>,
-        mode: String,
-    },
-    PathRead {
-        path: Box<Value>,
-    },
-    PathWrite {
-        path: Box<Value>,
-        val: Box<Value>,
-    },
-    PathDelete {
-        path: Box<Value>,
-    },
-    EnvRead {
-        key: Box<Value>,
-    },
-    Stdout {
-        val: Box<Value>,
-    },
-    CallPure {
-        args: Vec<Value>,
-    },
-}
-
-/// Serialize a walrus as `call_pure` over its value, the one generic
-/// rule the checker decides, with no trace of the target. The `e`
-/// field is the `#[serde(tag = "e")]` tag, written by the function
-/// instead of the derive so the variant name does not leak in.
-fn serialize_named_expr<S>(value: &Value, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    use serde::ser::SerializeMap;
-    let mut state = serializer.serialize_map(None)?;
-    state.serialize_entry("e", "call_pure")?;
-    state.serialize_entry("args", &vec![value.clone()])?;
-    state.end()
+    Var { name: String },
+    JoinPath { parts: Vec<Value> },
+    Binop { left: Box<Value>, right: Box<Value> },
+    Open { path: Box<Value>, mode: String },
+    PathRead { path: Box<Value> },
+    PathWrite { path: Box<Value>, val: Box<Value> },
+    PathDelete { path: Box<Value> },
+    EnvRead { key: Box<Value> },
+    Stdout { val: Box<Value> },
+    CallPure { args: Vec<Value> },
 }
 
 impl Python {
@@ -289,6 +241,16 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
+        Stmt::Try(s) => {
+            nested.extend([&s.body[..], &s.orelse[..], &s.finalbody[..]]);
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                if let Some(name) = &handler.name {
+                    names.push(name.as_str().to_owned());
+                }
+                nested.push(&handler.body);
+            }
+        }
         Stmt::Expr(_)
         | Stmt::Import(_)
         | Stmt::ImportFrom(_)
@@ -413,6 +375,32 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
                 .collect::<Result<Vec<_>>>()?,
             body: expand_stmts(&s.body, defs, depth)?,
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::Try(s) => Ok(Stmt::Try(ast::StmtTry {
+            range: s.range,
+            body: expand_stmts(&s.body, defs, depth)?,
+            handlers: s
+                .handlers
+                .iter()
+                .map(|handler| {
+                    let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                    Ok(ast::ExceptHandler::ExceptHandler(
+                        ast::ExceptHandlerExceptHandler {
+                            range: handler.range,
+                            type_: handler
+                                .type_
+                                .as_deref()
+                                .map(|expr| expand_expr(expr, defs, depth, &[]))
+                                .transpose()?
+                                .map(Box::new),
+                            name: handler.name.clone(),
+                            body: expand_stmts(&handler.body, defs, depth)?,
+                        },
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?,
+            orelse: expand_stmts(&s.orelse, defs, depth)?,
+            finalbody: expand_stmts(&s.finalbody, defs, depth)?,
         })),
         _ => Ok(stmt.clone()),
     }
@@ -1232,6 +1220,7 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // leaks out, and a branch that assigns is rejected, matching
         // the checker's `isAssign` gate.
         Stmt::If(s) => {
+            ensure!(!has_walrus(&s.test), "assignment expression in condition");
             ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
             Ok(Statement::If {
                 then_body: branch(bindings, &s.body, in_loop)?,
@@ -1246,12 +1235,17 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // pattern is ever visible to a body or a later statement.
         Stmt::Match(s) => {
             ensure!(
+                !has_walrus(&s.subject),
+                "assignment expression in match subject"
+            );
+            ensure!(
                 pure(&value(bindings, &s.subject)?),
                 "effectful match subject"
             );
             match_cases(bindings, &s.cases, in_loop)
         }
         Stmt::While(s) => {
+            ensure!(!has_walrus(&s.test), "assignment expression in condition");
             ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
             // The `else` runs when the loop finishes normally, so a
             // `break`/`continue` there is stray and stays opaque.
@@ -1267,6 +1261,7 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                 bindings.iter().all(|(n, _)| n != target),
                 "loop target already assigned"
             );
+            ensure!(!has_walrus(&s.iter), "assignment expression in iterable");
             ensure!(pure(&value(bindings, &s.iter)?), "effectful iterable");
             // The `else` runs when the loop is exhausted, so a
             // `break`/`continue` there is stray and stays opaque.
@@ -1286,6 +1281,36 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // checker. Afterwards each target shadows as closed, so a later
         // statement cannot resolve it as a still-open file; a method
         // call or bare use on a closed handle stays opaque.
+        // A `try` lowers to the checker's over-approximation: the body,
+        // every handler body, the `else` body and the `finally` body
+        // are all decided against the entry bindings, like the arms of
+        // an `if`. Handler types are evaluated when the statement runs,
+        // so one carrying an effect is rejected, and a handler name
+        // binds nothing: the parts share no binding. A part that
+        // assigns is rejected by `branch`, matching the `if` gate.
+        // `try` with `except*` stays opaque: exception groups have no
+        // handler-by-handler split.
+        Stmt::Try(s) => {
+            ensure!(
+                !s.handlers.is_empty() || !s.finalbody.is_empty(),
+                "bare try"
+            );
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                ensure!(handler.name.is_none(), "binding handler name");
+                if let Some(t) = &handler.type_ {
+                    ensure!(pure(&value(bindings, t)?), "effectful handler type");
+                }
+            }
+            let mut body = branch(bindings, &s.body, in_loop)?;
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                body.extend(branch(bindings, &handler.body, in_loop)?);
+            }
+            body.extend(branch(bindings, &s.orelse, in_loop)?);
+            body.extend(branch(bindings, &s.finalbody, in_loop)?);
+            Ok(Statement::Loop { body })
+        }
         Stmt::With(block) => with_block(bindings, block, in_loop),
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
@@ -1331,7 +1356,10 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         Stmt::Assert(s) => {
             let mut args = vec![value(bindings, &s.test)?];
             if let Some(msg) = s.msg.as_deref() {
-                args.push(value(bindings, msg)?);
+                // Python prints the message when the test fails.
+                args.push(Value::Stdout {
+                    val: Box::new(value(bindings, msg)?),
+                });
             }
             Ok(Statement::Expr {
                 expr: Value::CallPure { args },
@@ -1341,11 +1369,12 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // order, before propagating. Both expressions lower through the
         // same generic `call_pure` rule as every other effectful
         // expression, so a read nested in either reaches the checker
-        // and a bare `raise` decides nothing. A bare-name call with no
-        // keywords is an exception constructor: only its arguments are
-        // evaluated, and the constructor name itself carries no effect.
-        // Attribute calls and keyword calls stay on the ordinary call
-        // path, where they are refused unless already modeled.
+        // and a bare `raise` decides nothing. A call of a built-in
+        // exception is a constructor: only its arguments are evaluated.
+        // Other calls stay on the ordinary call path, where they are
+        // refused unless already modeled. Python prints an exception that
+        // nothing catches, with its arguments and its cause, so the
+        // values also flow to the output.
         Stmt::Raise(s) => {
             let mut args = Vec::new();
             if let Some(exc) = s.exc.as_deref() {
@@ -1354,8 +1383,15 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             if let Some(cause) = s.cause.as_deref() {
                 args.push(value(bindings, cause)?);
             }
+            let raised = Value::CallPure { args };
             Ok(Statement::Expr {
-                expr: Value::CallPure { args },
+                expr: if s.exc.is_some() {
+                    Value::Stdout {
+                        val: Box::new(raised),
+                    }
+                } else {
+                    raised
+                },
             })
         }
         // `del name` removes a name binding; it touches no file. Drop
@@ -1448,6 +1484,10 @@ fn match_cases(bindings: &Bindings, cases: &[ast::MatchCase], in_loop: bool) -> 
 fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
     match pattern {
         ast::Pattern::MatchValue(v) => {
+            ensure!(
+                !has_walrus(&v.value),
+                "assignment expression in match pattern"
+            );
             ensure!(pure(&value(bindings, &v.value)?), "effectful match pattern");
             Ok(())
         }
@@ -1461,6 +1501,7 @@ fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
         ast::Pattern::MatchMapping(m) => {
             ensure!(m.rest.is_none(), "binding match pattern");
             for key in &m.keys {
+                ensure!(!has_walrus(key), "assignment expression in match pattern");
                 ensure!(pure(&value(bindings, key)?), "effectful match pattern");
             }
             for sub in &m.patterns {
@@ -1469,6 +1510,10 @@ fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
             Ok(())
         }
         ast::Pattern::MatchClass(c) => {
+            ensure!(
+                !has_walrus(&c.cls),
+                "assignment expression in match pattern"
+            );
             ensure!(pure(&value(bindings, &c.cls)?), "effectful match pattern");
             for sub in c.patterns.iter().chain(c.kwd_patterns.iter()) {
                 pure_pattern(bindings, sub)?;
@@ -1528,30 +1573,174 @@ fn pure(v: &Value) -> bool {
         Value::JoinPath { parts } => parts.iter().all(pure),
         Value::Binop { left, right } => pure(left) && pure(right),
         Value::CallPure { args } => args.iter().all(pure),
-        // An assignment expression rebinds its target, so it is never
-        // effect-free in a condition or iterable, pure value or not.
-        Value::NamedExpr { .. } => false,
         _ => false,
     }
+}
+
+/// Whether an expression contains an assignment expression anywhere
+/// inside it. The `pure` gates refuse a condition, iterable, match
+/// subject or pattern holding one: lowering would drop the rebinding
+/// while the lowered value stays `call_pure` over the value alone.
+/// Walruses inside a generator target or a function body do not
+/// rebind here, but a generator body and a lambda are opaque anyway,
+/// so a plain syntactic scan is sound.
+fn has_walrus(expr: &Expr) -> bool {
+    fn comp<'a>(
+        mut generators: impl Iterator<Item = &'a ast::Comprehension>,
+        parts: &[&Expr],
+    ) -> bool {
+        parts.iter().any(|p| expr_has(p))
+            || generators
+                .any(|g| expr_has(&g.target) || expr_has(&g.iter) || g.ifs.iter().any(expr_has))
+    }
+    fn expr_has(e: &Expr) -> bool {
+        match e {
+            Expr::NamedExpr(_) => true,
+            Expr::BoolOp(o) => o.values.iter().any(expr_has),
+            Expr::BinOp(o) => expr_has(&o.left) || expr_has(&o.right),
+            Expr::UnaryOp(o) => expr_has(&o.operand),
+            Expr::IfExp(o) => expr_has(&o.test) || expr_has(&o.body) || expr_has(&o.orelse),
+            Expr::Dict(o) => o.keys.iter().flatten().chain(o.values.iter()).any(expr_has),
+            Expr::Set(o) => o.elts.iter().any(expr_has),
+            Expr::List(o) => o.elts.iter().any(expr_has),
+            Expr::Tuple(o) => o.elts.iter().any(expr_has),
+            Expr::Starred(o) => expr_has(&o.value),
+            Expr::Subscript(o) => expr_has(&o.value) || expr_has(&o.slice),
+            Expr::Slice(o) => {
+                o.lower.as_deref().is_some_and(expr_has)
+                    || o.upper.as_deref().is_some_and(expr_has)
+                    || o.step.as_deref().is_some_and(expr_has)
+            }
+            Expr::Attribute(o) => expr_has(&o.value),
+            Expr::Call(o) => {
+                expr_has(&o.func)
+                    || o.args.iter().any(expr_has)
+                    || o.keywords.iter().any(|kw| expr_has(&kw.value))
+            }
+            Expr::JoinedStr(o) => o.values.iter().any(expr_has),
+            Expr::FormattedValue(o) => {
+                expr_has(&o.value) || o.format_spec.as_deref().is_some_and(expr_has)
+            }
+            Expr::ListComp(o) => comp(o.generators.iter(), &[&*o.elt]),
+            Expr::SetComp(o) => comp(o.generators.iter(), &[&*o.elt]),
+            Expr::GeneratorExp(o) => comp(o.generators.iter(), &[&*o.elt]),
+            Expr::DictComp(o) => comp(o.generators.iter(), &[&*o.key, &*o.value]),
+            Expr::Lambda(o) => {
+                o.args
+                    .posonlyargs
+                    .iter()
+                    .any(|a| a.default.as_deref().is_some_and(expr_has))
+                    || o.args
+                        .args
+                        .iter()
+                        .any(|a| a.default.as_deref().is_some_and(expr_has))
+                    || o.args
+                        .kwonlyargs
+                        .iter()
+                        .any(|a| a.default.as_deref().is_some_and(expr_has))
+                    || expr_has(&o.body)
+            }
+            Expr::Await(o) => expr_has(&o.value),
+            Expr::Yield(o) => o.value.as_deref().is_some_and(expr_has),
+            Expr::YieldFrom(o) => expr_has(&o.value),
+            Expr::Compare(o) => expr_has(&o.left) || o.comparators.iter().any(expr_has),
+            Expr::Constant(_) | Expr::Name(_) => false,
+        }
+    }
+    expr_has(expr)
 }
 
 fn positive_integer(expr: &Expr) -> bool {
     matches!(expr, Expr::Constant(c) if matches!(&c.value, Constant::Int(n) if *n > 0.into()))
 }
 
+/// The built-in exception classes. Calling one has no effect other than
+/// the effects of its arguments.
+const EXCEPTIONS: &[&str] = &[
+    "ArithmeticError",
+    "AssertionError",
+    "AttributeError",
+    "BaseException",
+    "BaseExceptionGroup",
+    "BlockingIOError",
+    "BrokenPipeError",
+    "BufferError",
+    "BytesWarning",
+    "ChildProcessError",
+    "ConnectionAbortedError",
+    "ConnectionError",
+    "ConnectionRefusedError",
+    "ConnectionResetError",
+    "DeprecationWarning",
+    "EOFError",
+    "EnvironmentError",
+    "Exception",
+    "ExceptionGroup",
+    "FileExistsError",
+    "FileNotFoundError",
+    "FloatingPointError",
+    "FutureWarning",
+    "GeneratorExit",
+    "IOError",
+    "ImportError",
+    "ImportWarning",
+    "IndentationError",
+    "IndexError",
+    "InterruptedError",
+    "IsADirectoryError",
+    "KeyError",
+    "KeyboardInterrupt",
+    "LookupError",
+    "MemoryError",
+    "ModuleNotFoundError",
+    "NameError",
+    "NotADirectoryError",
+    "NotImplementedError",
+    "OSError",
+    "OverflowError",
+    "PendingDeprecationWarning",
+    "PermissionError",
+    "ProcessLookupError",
+    "RecursionError",
+    "ReferenceError",
+    "ResourceWarning",
+    "RuntimeError",
+    "RuntimeWarning",
+    "StopAsyncIteration",
+    "StopIteration",
+    "SyntaxError",
+    "SyntaxWarning",
+    "SystemError",
+    "SystemExit",
+    "TabError",
+    "TimeoutError",
+    "TypeError",
+    "UnboundLocalError",
+    "UnicodeDecodeError",
+    "UnicodeEncodeError",
+    "UnicodeError",
+    "UnicodeTranslateError",
+    "UnicodeWarning",
+    "UserWarning",
+    "ValueError",
+    "Warning",
+    "ZeroDivisionError",
+];
+
 /// Lower the exception expression of a `raise`. A call the ordinary
-/// lowering models keeps its full semantics. Only an unmodeled
-/// bare-name call with no keywords falls back to an exception
-/// constructor, whose arguments are decided and whose construction
-/// carries no file or network effect; attribute calls and keyword
-/// calls stay refused by the ordinary lowering.
+/// lowering models keeps its full semantics. A call of a built-in
+/// exception that the program does not bind again is a constructor:
+/// only its arguments are decided. Other calls, such as `exec(…)`, can
+/// run any code, so they stay refused.
 fn raise_exception(bindings: &Bindings, exc: &Expr) -> Result<Value> {
     match value(bindings, exc) {
         Ok(lower) => Ok(lower),
         Err(_)
             if let Expr::Call(call) = exc
                 && call.keywords.is_empty()
-                && matches!(call.func.as_ref(), Expr::Name(_)) =>
+                && let Expr::Name(class) = call.func.as_ref()
+                && EXCEPTIONS.contains(&class.id.as_str())
+                && !bindings.iter().any(|(n, _)| n == class.id.as_str()) =>
         {
             Ok(Value::CallPure {
                 args: call
@@ -1572,6 +1761,15 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             Constant::Int(_) | Constant::Bool(_) | Constant::None => Ok(Value::LitOther),
             _ => bail!("unsupported Python literal"),
         },
+        // An assignment expression decides its value through the one
+        // generic `call_pure` rule, exactly as `assert` and an augmented
+        // assignment do. The target binds nothing: a later use of the
+        // name resolves as before, never to the walrus value. The
+        // `pure` gates below refuse it in conditions, iterables, match
+        // subjects and patterns, where a rebinding would be dropped.
+        Expr::NamedExpr(named) => Ok(Value::CallPure {
+            args: vec![value(bindings, &named.value)?],
+        }),
         Expr::Name(_) => {
             let id = name(expr)?;
             ensure!(
@@ -1606,21 +1804,18 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             }
             Ok(Value::CallPure { args })
         }
-        Expr::BinOp(b) if b.op == ast::Operator::Sub => Ok(Value::CallPure {
-            args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
-        }),
+        // A `set(...) - set(...)` difference keeps the line-set
+        // reduction, which reads each source through its own gate;
+        // any other subtraction decides both operands through the
+        // generic `call_pure` rule below.
+        Expr::BinOp(b)
+            if b.op == ast::Operator::Sub && is_set_call(&b.left) && is_set_call(&b.right) =>
+        {
+            Ok(Value::CallPure {
+                args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
+            })
+        }
         Expr::Call(call) => function(bindings, call),
-        // An assignment expression evaluates its value and rebinds its
-        // target, but the checker never sees the binding: only the
-        // value reaches it, through the one generic `call_pure` rule
-        // as every other effectful expression, so a read nested in the
-        // value is decided. The target is never bound here, so a
-        // later use resolves as before, never to the walrus value.
-        // The `pure` gate at the `if`/`while`/`for` and `match` sites
-        // still rejects one there, where a rebinding would be dropped.
-        Expr::NamedExpr(named) => Ok(Value::NamedExpr {
-            value: Box::new(value(bindings, &named.value)?),
-        }),
         // A collection literal is data: every element is decided
         // through the generic `call_pure` rule, so a literal carrying a
         // file read in an iterable still names that read. An empty
@@ -1650,18 +1845,32 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 .collect::<Result<Vec<_>>>()?,
         }),
         Expr::FormattedValue(fv) if fv.format_spec.is_none() => Ok(value(bindings, &fv.value)?),
-        // Check the numerator before lowering erases the method name.
+        // A `count` floor division keeps its own gate: the divisor
+        // must be a positive integer literal, and the count call
+        // itself is lowered in its place.
         Expr::BinOp(b)
             if b.op == ast::Operator::FloorDiv
-                && let Expr::Call(call) = b.left.as_ref()
-                && let Expr::Attribute(attr) = call.func.as_ref()
-                && attr.attr.as_str() == "count"
+                && is_count_call(&b.left)
                 && positive_integer(&b.right) =>
         {
             Ok(Value::CallPure {
                 args: vec![value(bindings, &b.left)?, Value::LitOther],
             })
         }
+        // Any other binary operation except floor division decides
+        // both operands through the one generic `call_pure` rule,
+        // exactly as a comparison or an augmented assignment does:
+        // the checker needs each operand's effects, not the
+        // operation's result, and the `pure` gate at the
+        // `if`/`while`/`for` sites still rejects a guard or
+        // iterable carrying a read. `+` keeps its string-concatenation
+        // lowering and `/` the path join above. Floor division other
+        // than the `count` gate above stays opaque: only the count
+        // report decides a `//`, and its divisor must be a positive
+        // integer literal.
+        Expr::BinOp(b) if b.op != ast::Operator::FloorDiv => Ok(Value::CallPure {
+            args: vec![value(bindings, &b.left)?, value(bindings, &b.right)?],
+        }),
         Expr::Subscript(s) => {
             if let Expr::Slice(slice) = s.slice.as_ref() {
                 return reports::line_prefix(&s.value, slice);
@@ -1855,6 +2064,30 @@ fn collection_literal(bindings: &Bindings, elts: &[Expr]) -> Result<Value> {
             .map(|elt| value(bindings, elt))
             .collect::<Result<Vec<_>>>()?,
     })
+}
+
+/// A bare `set(source)` call: the only subtraction operands the
+/// line-set reduction accepts, so other subtractions fall through
+/// to the generic `call_pure` rule instead of being misread.
+/// A `.count(...)` attribute call: the numerator the floor-division
+/// gate above accepts, so other `//` operations fall through to the
+/// generic `call_pure` rule instead of being misread as counts.
+fn is_count_call(expr: &Expr) -> bool {
+    let Expr::Call(call) = expr else {
+        return false;
+    };
+    matches!(
+        call.func.as_ref(),
+        Expr::Attribute(attr) if attr.attr.as_str() == "count"
+    )
+}
+
+fn is_set_call(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Call(call)
+            if call.keywords.is_empty() && call.args.len() == 1 && name(&call.func).ok() == Some("set")
+    )
 }
 
 fn boxed(bindings: &Bindings, expr: &Expr) -> Result<Box<Value>> {

@@ -409,6 +409,7 @@ theorem analyzeSh_heredoc_no_events {cwd : NormPath} {cmd : String}
       have h2 : body ≠ procSubstSentinel := hbody'
       simp [procSubstOk, isProcSubstWord, h1, h2])
 
+
 /-- A command read flows to stdout under `2>&1`. -/
 theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} (hcd : cmd ≠ "cd")

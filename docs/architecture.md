@@ -448,11 +448,14 @@ The frontend records input dependencies with [`call_pure`](ir-schema.md#python).
 It does not open the files, import modules, compile patterns or infer
 runtime types. The checker must account for the imports and nested
 effects or return OPAQUE. General attribute access, reflection, dynamic
-code and unknown calls make the whole script opaque. `if`, `for` and
-`while` lower to the checker's over-approximation: both branches of an
-`if` and one iteration of a loop (its `else` folded in) are decided,
+code and unknown calls make the whole script opaque. `if`, `for`, `while` and `match` lower to the checker's
+over-approximation: both branches of an `if` and one iteration of a loop (its `else` folded in) are decided,
 with no binding leaking out of a branch, so a branch that assigns is
-opaque. `pass`, `break` and `continue` lower to an inert expression:
+opaque. A `try` lowers the same way: the body, every handler body, the
+`else` and the `finally` are decided against the entry bindings, in
+that order, so a part that assigns is opaque. A handler name binds
+nothing, a handler type carrying an effect is opaque, and `except*`
+is opaque. `pass`, `break` and `continue` lower to an inert expression:
 they carry no effect, and a `break` or `continue` inside a loop body
 only steers the one iteration the checker decides. A `break` or
 `continue` outside a loop body, including in a loop `else`, is opaque.
@@ -467,14 +470,17 @@ binds nothing and is opaque. An augmented assignment lowers through
 the one generic `call_pure` rule over the old value and the
 right-hand side, for every operator, and invalidates the name's
 binding. An `assert` decides the test and, when present, the message
-through the same rule. `del name` drops the name's binding so a later
+through the same rule. Python prints the message if the test fails, so
+the message also flows to standard output. `del name` drops the name's binding so a later
 use cannot resolve to a stale handle or path, and touches no file.
 Assignments, augmented assignments and `del` inside control flow, and
 `del` through a container, stay opaque. A `raise` decides its exception
-and cause, in that order, through the same generic rule: a bare-name
-call is an exception constructor, so only its arguments are decided, and
-a bare `raise` decides nothing. Attribute calls, keyword arguments and
-the frontend's builtin names as the exception stay opaque.
+and cause, in that order, through the same generic rule, and both flow
+to standard output, because Python prints an exception that nothing
+catches. A call of a built-in exception, such as `ValueError(…)`, is a
+constructor, so only its arguments are decided. Calls of other names,
+such as `exec(…)`, attribute calls and keyword arguments stay opaque.
+A bare `raise` decides nothing.
 
 An f-string without a format spec lowers to a `call_pure` over its
 parts, matching the Lean frontend, so a read inside an interpolation

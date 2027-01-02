@@ -89,6 +89,23 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "f = open('a.txt')\nf = 1\nprint(f.read())"
 #guard rejects "import os\nos.path.join('a', '/etc/passwd')\nopen(os.path.join('a', '/etc/passwd'))"
 #guard rejects "import os\nprint(open(os.path.join('a', 'b')))\nprint(open(os.path.join('a', '/etc/passwd')))"
+-- A `try` decides the body, every handler body, the `else` and the
+-- `finally` against the entry scope, in that order, as one loop.
+#guard accepts "try:\n    print(open('a').read())\nexcept ValueError:\n    print(open('b').read())\nelse:\n    print(open('c').read())\nfinally:\n    print(open('d').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__", "read w/d", "flow w/d __stdout__"]
+#guard accepts "try:\n    pass\nfinally:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "try:\n    print(open('a').read())\nexcept (ValueError, TypeError):\n    print(open('b').read())\nexcept:\n    print(open('c').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__"]
+-- An assignment in a part lowers, but the checker drops bindings
+-- across parts, so the run is rejected: the assignment must not leak.
+#guard (runSource ["w"] "try:\n    p = 'x'\nexcept ValueError:\n    pass") == none
+#guard rejects "try:\n    pass\nexcept Exception as e:\n    pass"
+#guard rejects "try:\n    pass\nexcept open('a'):\n    pass"
+#guard rejects "try:\n    pass\nexcept* ValueError:\n    pass"
+#guard rejects "try:\n    break\nexcept ValueError:\n    pass"
 -- `if` decides both branches, loops decide one iteration.
 #guard accepts "if True:\n    print(open('a').read())\nelse:\n    print(open('b').read())"
   ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
@@ -143,11 +160,30 @@ private def rejects (src : String) : Bool := (translate src).isNone
 -- branches, so the run is rejected: the assignment must not leak.
 #guard (runSource ["w"] "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)") == none
 #guard (runSource ["w"] "for x in 'ab':\n    p = 'secret'") == none
+-- `match` decides every case body like an `if`: the subject and
+-- every pattern value must be effect-free, and a guard or a
+-- capture is refused. A `break` inside a case steers the enclosing
+-- loop, and an effectful pattern is refused.
+#guard accepts "match kind:\n    case \"a\":\n        print(open(\"a\").read())\n    case \"b\":\n        print(open(\"b\").read())\n    case _:\n        print(open(\"c\").read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__", "read w/c", "flow w/c __stdout__"]
+#guard accepts "match value:\n    case [1, _]:\n        print(open('a').read())\n    case Point(x=1, y=2):\n        print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
+#guard accepts "match 1:\n    case 1:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "while True:\n    match kind:\n        case 'a':\n            break" []
+#guard rejects "match open('a').read():\n    case 'x':\n        print('y')"
+#guard rejects "match kind:\n    case open('a').read():\n        print('y')"
+#guard rejects "match kind:\n    case 'a' if True:\n        print('y')"
+#guard rejects "match kind:\n    case name:\n        print('y')"
+#guard rejects "match kind:\n    case [x, _]:\n        print('y')"
+#guard rejects "match kind:\n    case {'k': v}:\n        print('y')"
+#guard rejects "match kind:\n    case Point(x=1, y=name):\n        print('y')"
+#guard rejects "match kind:\n    case 'a':\n        break"
+#guard (runSource ["w"] "match kind:\n    case 'a':\n        p = 'secret'") == none
 -- Annotated, augmented and deleted name assignments, and `assert`,
 -- follow the Rust frontend: an annotation must be a type expression,
 -- an augmented assignment reads the old value through the generic
 -- `callPure` rule and invalidates the binding, `del` drops the binding,
--- and an `assert` decides its test and message together.
+-- and an `assert` decides its test and prints its message.
 #guard accepts "x: int = 1\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x: int\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "x: open('a') = 1"
@@ -160,11 +196,32 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard accepts "assert open('a').read()\nprint(open('b').read())"
   ["read w/a", "read w/b", "flow w/b __stdout__"]
-#guard accepts "assert True, open('a').read()" ["read w/a"]
+#guard accepts "assert True, open('a').read()" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "assert open('a')" ["read w/a"]
+-- An assignment expression decides its value through the generic
+-- `callPure` rule and binds nothing: a read nested in the value
+-- reaches the checker, and a prior binding is untouched, so `p`
+-- still reads the file it was opened on. `pureTest` rejects it in
+-- conditions and iterables, where a rebinding would be dropped.
+#guard accepts "(x := open('a').read())\nprint(open('b').read())"
+  ["read w/a", "read w/b", "flow w/b __stdout__"]
+#guard accepts "p = open('a')\n(p := 'b')\nprint(p.read())"
+  ["read w/a", "read w/a", "flow w/a __stdout__"]
+#guard rejects "if (x := True):\n    print(open('a').read())"
+#guard rejects "while (x := True):\n    print(open('a').read())"
+#guard rejects "for i in (x := 'ab'):\n    print(open('a').read())"
+#guard rejects "if len((x := 'ab')):\n    print(open('a').read())"
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.
+-- A binary operation other than `+` or `/` decides both operands
+-- through the generic `callPure` rule, so a read in either reaches
+-- the checker; a read in a guard still stays rejected.
+#guard accepts "print(open('a').read() * 2)" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(2 ** open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read() - open('b').read())"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "if open('a').read() * 2:\n    print(1)"
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
