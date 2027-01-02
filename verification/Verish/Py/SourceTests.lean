@@ -491,6 +491,12 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(isinstance(open('a').read(), str))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(isinstance(open('a').read(), (int, str)))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(isinstance(open('a').read(), int | str))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(issubclass(open('a').read(), str))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(issubclass(open('a').read(), (int, str)))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hasattr(open('a').read(), 'read'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hasattr(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "if issubclass(int, str):\n    print(1)" []
+#guard accepts "if hasattr(x, 'read'):\n    print(1)" []
 #guard accepts "print(sum(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard accepts "print(next(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard accepts "print(next(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
@@ -502,6 +508,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(isinstance(open('a').read(), open('b').read()))"
 #guard rejects "print(isinstance(open('a').read(), str, len()))"
 #guard rejects "print(isinstance(open('a').read()))"
+#guard rejects "print(issubclass(open('a').read(), open('b').read()))"
+#guard rejects "print(issubclass(open('a').read(), str, len()))"
+#guard rejects "print(issubclass(open('a').read()))"
+#guard rejects "print(hasattr(open('a').read()))"
+#guard rejects "print(hasattr(open('a').read(), 'x', 'y'))"
+#guard rejects "print(hasattr(open('a').read(), name='x'))"
+#guard rejects "hasattr = 1"
+#guard rejects "issubclass = 1"
+#guard rejects "if issubclass(open('a').read(), str):\n    print(1)"
+#guard rejects "if hasattr(open('a').read(), 'read'):\n    print(1)"
 #guard rejects "print(sum(open('a').read(), 0, 1))"
 #guard rejects "print(next(open('a').read(), 0, 1))"
 #guard rejects "print(any(open('a').read(), open('b').read()))"
