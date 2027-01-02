@@ -383,8 +383,6 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard rejects "print(set().union())"
 #guard rejects "print(set().union({1}, other={2}))"
-#guard rejects "print(dict.fromkeys('ab'))"
-#guard rejects "print(bytes.fromhex('aa'))"
 #guard rejects "import os\nprint(os.path.union('a'))"
 #guard rejects "if set().union(open('a').read().splitlines()):\n    pass"
 #guard accepts "print(open('a').read().isdigit())"

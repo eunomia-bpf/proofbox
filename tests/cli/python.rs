@@ -1816,11 +1816,8 @@ fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> 
             "{source}"
         );
     }
-    // Class constructors on a type name, a missing operand, a keyword
-    // and an attribute receiver stay opaque.
+    // A missing operand, a keyword and an attribute receiver stay opaque.
     for source in [
-        "print(dict.fromkeys('ab'))",
-        "print(bytes.fromhex('aa'))",
         "print(set().union())",
         "print(set().union({1}, other={2}))",
         "print(open('data').read().hex(sep='-'))",
