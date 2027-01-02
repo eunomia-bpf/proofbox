@@ -58,7 +58,8 @@ def assemblySeq (meth : String) (args : Ast) : Bool :=
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type", "format"].contains x || x.startsWith "__"
+    "ord", "hex", "oct", "bin", "type", "format", "any", "all", "set", "filter", "iter",
+    "next"].contains x || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -274,6 +275,22 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (expr Γ n args.head!).map fun a => .callPure [a]
       else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      else if args.length == 1 && ["any", "all", "set", "iter"].contains (text f) then
+        -- `any`, `all`, `set` and `iter` over a plain iterable
+        -- only repackage its contents: the iterable's effects
+        -- reach the checker through the one generic `callPure`
+        -- rule, as for `len`. Generator arguments are refused
+        -- below by `expr` itself, so they never reach this arm.
+        (expr Γ n args.head!).map fun a => .callPure [a]
+      else if text f == "filter" && args.length == 2 then
+        -- `filter` repackages its inputs: the predicate and the
+        -- iterable carry no effect of their own beyond the
+        -- effects of their arguments.
+        (args.mapM (expr Γ n)).map .callPure
+      else if text f == "next" && (!args.isEmpty && args.length <= 2) then
+        -- `next` pulls one item from an iterator, with an
+        -- optional default that is itself a plain value.
+        (args.mapM (expr Γ n)).map .callPure
       else if text f == "format" && args.length == 2 then
         -- `format(value, spec)` renders a value with a format spec:
         -- both inputs decide through the one generic `callPure` rule,
@@ -472,8 +489,10 @@ def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
     (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
-      "bin", "type"].contains (text f) && assemblySeqLen args == 1 ||
-      text f == "format" && assemblySeqLen args == 2) &&
+      "bin", "type", "any", "all", "set", "iter"].contains (text f) && assemblySeqLen args == 1 ||
+      text f == "format" && assemblySeqLen args == 2 ||
+      text f == "filter" && assemblySeqLen args == 2 ||
+      text f == "next" && 0 < assemblySeqLen args && assemblySeqLen args <= 2) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||

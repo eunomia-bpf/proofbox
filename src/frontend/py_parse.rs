@@ -1150,13 +1150,16 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "all"
             | "any"
             | "bool"
+            | "filter"
             | "float"
             | "int"
+            | "iter"
             | "len"
             | "list"
             | "map"
             | "max"
             | "min"
+            | "next"
             | "open"
             | "print"
             | "set"
@@ -1182,21 +1185,24 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "Counter",
         "Path",
         "abs",
-        "format",
         "all",
         "any",
         "bin",
         "bool",
         "chr",
+        "filter",
         "float",
+        "format",
         "hex",
         "int",
         "isinstance",
+        "iter",
         "len",
         "list",
         "map",
         "max",
         "min",
+        "next",
         "oct",
         "open",
         "ord",
@@ -2135,6 +2141,37 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: bounds
                     .iter()
                     .map(|bound| value(bindings, bound))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
+        // `any`, `all` and `set` over a plain iterable only repackage
+        // its contents: the iterable's effects reach the checker
+        // through the one generic `call_pure` rule, exactly as `len`
+        // does. A generator argument keeps the line-reduction gate
+        // below instead, so this arm excludes it.
+        ("any" | "all" | "set", [input], []) if !matches!(input, Expr::GeneratorExp(_)) => {
+            Ok(Value::CallPure {
+                args: vec![value(bindings, input)?],
+            })
+        }
+        // `filter` and `iter` likewise repackage their inputs: the
+        // predicate or iterable and the iterable carry no effect of
+        // their own beyond the effects of their arguments. `next`
+        // pulls one item from an iterator, with an optional default
+        // that is itself a plain value. Each argument lowers through
+        // the one generic `call_pure` rule, as for `zip` above.
+        // Keywords and wrong arities stay opaque below.
+        ("filter", [predicate, input], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, predicate)?, value(bindings, input)?],
+        }),
+        ("iter", [input], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, input)?],
+        }),
+        ("next", inputs @ [..], []) if !inputs.is_empty() && inputs.len() <= 2 => {
+            Ok(Value::CallPure {
+                args: inputs
+                    .iter()
+                    .map(|input| value(bindings, input))
                     .collect::<Result<Vec<_>>>()?,
             })
         }

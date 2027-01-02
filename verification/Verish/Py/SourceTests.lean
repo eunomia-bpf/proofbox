@@ -359,6 +359,31 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "oct = 1"
 #guard rejects "bin = 1"
 #guard rejects "type = 1"
+-- Iterable views decide every input through the generic `callPure`
+-- rule, exactly as the Rust frontend does.
+#guard accepts "print(any(open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(all(open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(set(open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(iter(open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(filter(pred, open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(next(iter(open('a').read().splitlines()), 'end'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(any(open('a').read(), other))"
+#guard rejects "print(filter(len))"
+#guard rejects "print(next())"
+#guard rejects "print(next(iter(rows), 'end', extra))"
+#guard rejects "print(next(iter(rows), default='end'))"
+#guard rejects "any = 1"
+#guard rejects "all = 1"
+#guard rejects "set = 1"
+#guard rejects "filter = 1"
+#guard rejects "iter = 1"
+#guard rejects "next = 1"
 #guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "for x in chr(open('a').read()):\n    print(x)"
 -- Closed files, syntax errors and non-ASCII source.

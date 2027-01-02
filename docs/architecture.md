@@ -539,6 +539,14 @@ frontends: they carry no effect of their own, so only the operand's effects
 reach the checker. A second argument (a base, digit count or default) and
 keyword forms stay opaque, and rebinding a gated name is refused.
 
+Iterable-view builtins lower the same way: `any`, `all`, `set` and `iter`
+take one input, `filter` takes a predicate and an iterable, and `next`
+takes an iterator with an optional default, and every input decides
+through the one generic `call_pure` rule in both frontends. The
+generator forms of `any`, `all` and `set` keep the line-reduction gate
+instead. A keyword or a wrong arity stays opaque, and rebinding a gated
+name is refused.
+
 An annotated assignment with a value lowers like an ordinary assignment;
 Python runs the annotation too, so it may contain only names, constants,
 attributes, subscripts, lists, tuples and `|`. A bare annotation

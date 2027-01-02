@@ -1349,7 +1349,6 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         "set = rows",
-        "set(rows)",
         "sorted(set())",
         "sorted(set(rows, other))",
         "sorted(set(rows, key=other))",
@@ -1561,7 +1560,6 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"set(open("a")) - set(open("b","w"))"#,
         r#"set(open("a")) - set(open("b").read())"#,
         r#"set(rows) - set(rows, key=k)"#,
-        r#"set(rows) - other"#,
         r#"{key: Path("a").read_text()}"#,
         r#"{"a": Path("a").read_text(), **extra}"#,
         r#"{"a": Path("a").read_text(), "b": other()}"#,
