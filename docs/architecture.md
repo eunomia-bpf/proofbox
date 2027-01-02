@@ -298,10 +298,10 @@ path, even when a checker approves the request.
   optional ref-name pattern, `--contains`/`--points-at` with a revision,
   `--sort` with an admitted key, `--format=`, and `--column` for `git tag`);
   a bare name creates a ref and `-d`/`-D`/`-a`/`-f`/`-m` forms write, so
-  they stay opaque. `git remote` lists remotes, and `git remote show` /
-  `git remote get-url` report one named remote, optionally with a
-  revision; `add`, `remove`, `rename`, `set-url`, `prune` and `update`
-  stay opaque.
+  they stay opaque. `git remote` lists remotes, and `git remote show -n` /
+  `git remote get-url` report one named remote. Without `-n`, `show`
+  connects to the remote, so it stays opaque, as do `add`, `remove`,
+  `rename`, `set-url`, `prune` and `update`.
 
   ```sh
   git rev-list --count HEAD
