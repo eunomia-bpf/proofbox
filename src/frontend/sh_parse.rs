@@ -973,13 +973,13 @@ impl Parser {
     }
 
     /// Parse a function body after its header. As in Bash, it is one
-    /// compound command: `{ …; }`, `( … )`, `if`, `for`, `while`,
-    /// `until` or `case`. A `|` after it does not belong to the body.
+    /// compound command: `{ …; }`, `( … )`, `if`, `for`, `select`,
+    /// `while`, `until` or `case`. A `|` after it does not belong to the body.
     fn function_body(&mut self) -> Result<Sh> {
         let compound = match self.tokens.front() {
             Some(Token::Op(op)) => *op == "{" || *op == "(",
             Some(Token::Word(Word::Lit(s))) => {
-                ["if", "for", "while", "until", "case"].contains(&s.as_str())
+                ["if", "for", "select", "while", "until", "case"].contains(&s.as_str())
             }
             _ => false,
         };

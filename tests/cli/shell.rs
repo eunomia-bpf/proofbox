@@ -40,6 +40,53 @@ fn while_and_until_preserve_condition_and_body() -> Result<()> {
 }
 
 #[test]
+fn select_desugars_to_for_in_with_an_empty_binding() -> Result<()> {
+    let f = Fixture::new()?;
+    // `select` is a `for` over the listed words, plus one run with
+    // the name bound to the empty literal, for a reply that names
+    // no word. The body sees the same bindings a `for` body sees.
+    let tree = f.ast("sh", "select f in a b; do echo \"$f\"; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["var"], "f");
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "a"}, {"lit": "b"}, {"lit": ""}])
+    );
+    assert_eq!(tree["body"]["op"], "simple");
+    assert_eq!(tree["body"]["cmd"], json!({"lit": "echo"}));
+    // A quoted word is one literal item, and the body may nest.
+    let tree = f.ast(
+        "sh",
+        "select f in 'x y' z; do if test -n \"$f\"; then echo \"$f\"; fi; done",
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "x y"}, {"lit": "z"}, {"lit": ""}])
+    );
+    assert_eq!(tree["body"]["op"], "if_else");
+    // A `select` may be a function body.
+    let tree = f.ast("sh", "pick() select f in a; do echo \"$f\"; done; pick")?;
+    assert_eq!(tree["right"]["op"], "for_in");
+    assert_eq!(tree["right"]["items"], json!([{"lit": "a"}, {"lit": ""}]));
+    // A `select` without `in`, or with no words after `in`, lists
+    // the shell functions, which are not literal words.
+    for code in [
+        "select f; do echo \"$f\"; done",
+        "select f in; do echo \"$f\"; done",
+        "select f in ; do echo \"$f\"; done",
+        "select 1 in a; do echo x; done",
+        "select f in a",
+        "select f in a; do echo \"$f\"",
+        "select f in a; echo \"$f\"; done",
+        "select f in a b; do cat $f",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn arithmetic_commands_and_c_style_for_loops_lower_to_inert_forms() -> Result<()> {
     let f = Fixture::new()?;
     // A standalone `(( expr ))` updates only shell variables, so it
