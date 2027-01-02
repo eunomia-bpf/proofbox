@@ -1992,6 +1992,10 @@ fn function_bodies_keep_named_expansions_through_call_expansion() -> Result<()> 
     );
     for (code, arg) in [
         (
+            "greet() { cat ${#f}; }; greet x",
+            json!({"length": {"name": "f"}}),
+        ),
+        (
             "greet() { cat ${f:1:2}; }; greet x",
             sub_word("f", 1, Some(2)),
         ),
