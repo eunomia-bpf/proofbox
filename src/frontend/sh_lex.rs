@@ -3,7 +3,7 @@ use anyhow::{Result, bail, ensure};
 use std::iter::Peekable;
 use std::str::Chars;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Token {
     Word(Word),
     Op(&'static str),
@@ -222,6 +222,18 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         {
             chars = rest;
             tokens.push(Token::Word(Word::Lit(c.to_string())));
+            continue;
+        }
+        // `((` and `))` delimit arithmetic expansions and C-style
+        // `for` loops; a lone parenthesis stays a subshell delimiter.
+        // A `((` inside a word (such as `a=((x))`) is not matched here:
+        // the word path reaches it first and rejects it as an
+        // unsupported metacharacter.
+        if (c == '(' || c == ')') && chars.clone().nth(1) == Some(c) {
+            chars.next();
+            chars.next();
+            tokens.push(Token::Op(if c == ')' { "))" } else { "((" }));
+            operators += 1;
             continue;
         }
         if c == ')' || c == '(' {

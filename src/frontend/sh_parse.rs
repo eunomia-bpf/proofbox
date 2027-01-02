@@ -121,6 +121,17 @@ struct Parser {
     loops: Vec<String>,
 }
 
+/// The inert `true` command: no effects, status always zero.
+fn inert() -> Sh {
+    Sh::Simple {
+        cmd: Word::Lit("true".to_owned()),
+        args: Vec::new(),
+        redirects: Vec::new(),
+        env_assigns: Vec::new(),
+        embedded_py: None,
+    }
+}
+
 impl Parser {
     fn take(&mut self, op: &str) -> bool {
         self.tokens
@@ -203,6 +214,102 @@ impl Parser {
         }
     }
 
+    /// Skip an arithmetic command `(( expr ))` and return its
+    /// redirects. Arithmetic only updates shell variables, so the
+    /// expression itself is never evaluated: a command with no
+    /// redirects lowers to the inert `true`, and a redirected one
+    /// keeps only its redirect, as an `echo` of nothing would.
+    /// Quotes and command substitution inside stay opaque.
+    fn arith_command(&mut self) -> Result<Vec<Redir>> {
+        // Consume expression tokens up to the closing `))`. A
+        // semicolon or `))` inside the expression ends the command;
+        // a `;` is only allowed inside a `for` clause list.
+        loop {
+            match self.tokens.peek() {
+                None => bail!("unterminated arithmetic command"),
+                Some(Token::Op("))")) => {
+                    self.tokens.next();
+                    break;
+                }
+                Some(Token::Op(";")) => bail!("unsupported arithmetic command"),
+                Some(Token::Word(Word::Lit(_))) => {
+                    // Expression validity is not checked: a
+                    // malformed expression has no file effects,
+                    // and the checker over-approximates anyway.
+                    self.tokens.next();
+                }
+                Some(Token::Op(_)) => {
+                    // Comparison and logical operators inside
+                    // the expression; a `>` here is never a
+                    // redirection, which only follows `))`.
+                    self.tokens.next();
+                }
+                _ => bail!("unsupported arithmetic command"),
+            }
+        }
+        let mut redirects = Vec::new();
+        while let Some(token) = self.tokens.peek() {
+            let kind = match token {
+                Token::Op("<") => "in",
+                Token::Op(">") => "out",
+                Token::Op(">>") => "append",
+                Token::Op("2>") => "err_out",
+                Token::Op("2>>") => "err_append",
+                Token::Op("2>&1") => "err_merge",
+                Token::Op(_) => break,
+                Token::Word(_) => bail!("arithmetic command takes no arguments"),
+            };
+            self.tokens.next();
+            ensure!(
+                !kind.starts_with("err_")
+                    || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                "duplicate stderr redirection"
+            );
+            let target = if kind == "err_merge" {
+                Word::Lit("1".to_owned())
+            } else {
+                self.word()?
+            };
+            redirects.push(Redir { kind, target });
+        }
+        Ok(redirects)
+    }
+
+    /// Read the three clauses of a C-style `for ((...))` header,
+    /// separated by `;` and closed by `))`. A clause may be empty
+    /// (an omitted init, condition or increment), but the header
+    /// needs exactly two `;` separators. Clause text is never
+    /// evaluated, so it only has to be literal words and operators.
+    fn arith_clauses(&mut self) -> Result<()> {
+        let mut separators = 0;
+        loop {
+            loop {
+                match self.tokens.peek() {
+                    Some(Token::Word(Word::Lit(_))) => {
+                        // Expression validity is not checked: a
+                        // malformed clause has no file effects, and
+                        // the checker over-approximates anyway.
+                        self.tokens.next();
+                    }
+                    Some(Token::Op(";")) => break,
+                    Some(Token::Op("))")) => break,
+                    Some(Token::Op(_)) => {
+                        self.tokens.next();
+                    }
+                    _ => bail!("unsupported arithmetic clause"),
+                }
+            }
+            if self.take("))") {
+                break;
+            }
+            ensure!(self.take(";"), "expected ; in for header");
+            separators += 1;
+            ensure!(separators <= 2, "for header needs three clauses");
+        }
+        ensure!(separators == 2, "for header needs three clauses");
+        Ok(())
+    }
+
     fn pipeline(&mut self) -> Result<Sh> {
         // A leading whole-word `!` negates the pipeline that follows it
         // (POSIX). It changes only the exit status, never the effects,
@@ -234,6 +341,20 @@ impl Parser {
         if self.keyword("command") || self.keyword("builtin") {
             return self.pipeline();
         }
+        // An arithmetic command `(( expr ))` only updates shell
+        // variables. It lowers to the inert `true` command, keeping
+        // any redirection, so `run` never sees a form whose exit
+        // status depends on the expression's value.
+        if self.take("((") {
+            let redirects = self.arith_command()?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects,
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
         let mut tree = self.command()?;
         while self.take("|") {
             tree = Sh::Pipe {
@@ -260,6 +381,28 @@ impl Parser {
             let tree = self.sequence(&["}"])?;
             ensure!(self.take("}"), "expected }}");
             return Ok(tree);
+        }
+        // A C-style `for ((init; cond; incr))` only updates shell
+        // variables, so its three clauses are inert: the loop lowers
+        // to a `whileDo` with an inert condition and the body is
+        // over-approximated once, as with `while`. A malformed clause
+        // list stays opaque.
+        if matches!(
+            self.tokens.peek(),
+            Some(Token::Word(Word::Lit(s))) if s == "for"
+        ) && matches!(self.tokens.clone().nth(1), Some(Token::Op("((")))
+        {
+            self.keyword("for");
+            self.take("((");
+            self.arith_clauses()?;
+            self.take(";");
+            ensure!(self.keyword("do"), "expected do");
+            let body = Box::new(self.sequence(&["done"])?);
+            ensure!(self.keyword("done"), "expected done");
+            return Ok(Sh::WhileDo {
+                cond: Box::new(inert()),
+                body,
+            });
         }
         if self.keyword("for") {
             let var = self.word()?.literal()?.to_owned();
