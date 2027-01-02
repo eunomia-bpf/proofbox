@@ -241,6 +241,16 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
+        Stmt::Try(s) => {
+            nested.extend([&s.body[..], &s.orelse[..], &s.finalbody[..]]);
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                if let Some(name) = &handler.name {
+                    names.push(name.as_str().to_owned());
+                }
+                nested.push(&handler.body);
+            }
+        }
         Stmt::Expr(_)
         | Stmt::Import(_)
         | Stmt::ImportFrom(_)
@@ -365,6 +375,32 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
                 .collect::<Result<Vec<_>>>()?,
             body: expand_stmts(&s.body, defs, depth)?,
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::Try(s) => Ok(Stmt::Try(ast::StmtTry {
+            range: s.range,
+            body: expand_stmts(&s.body, defs, depth)?,
+            handlers: s
+                .handlers
+                .iter()
+                .map(|handler| {
+                    let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                    Ok(ast::ExceptHandler::ExceptHandler(
+                        ast::ExceptHandlerExceptHandler {
+                            range: handler.range,
+                            type_: handler
+                                .type_
+                                .as_deref()
+                                .map(|expr| expand_expr(expr, defs, depth, &[]))
+                                .transpose()?
+                                .map(Box::new),
+                            name: handler.name.clone(),
+                            body: expand_stmts(&handler.body, defs, depth)?,
+                        },
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?,
+            orelse: expand_stmts(&s.orelse, defs, depth)?,
+            finalbody: expand_stmts(&s.finalbody, defs, depth)?,
         })),
         _ => Ok(stmt.clone()),
     }
@@ -1238,6 +1274,36 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // checker. Afterwards each target shadows as closed, so a later
         // statement cannot resolve it as a still-open file; a method
         // call or bare use on a closed handle stays opaque.
+        // A `try` lowers to the checker's over-approximation: the body,
+        // every handler body, the `else` body and the `finally` body
+        // are all decided against the entry bindings, like the arms of
+        // an `if`. Handler types are evaluated when the statement runs,
+        // so one carrying an effect is rejected, and a handler name
+        // binds nothing: the parts share no binding. A part that
+        // assigns is rejected by `branch`, matching the `if` gate.
+        // `try` with `except*` stays opaque: exception groups have no
+        // handler-by-handler split.
+        Stmt::Try(s) => {
+            ensure!(
+                !s.handlers.is_empty() || !s.finalbody.is_empty(),
+                "bare try"
+            );
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                ensure!(handler.name.is_none(), "binding handler name");
+                if let Some(t) = &handler.type_ {
+                    ensure!(pure(&value(bindings, t)?), "effectful handler type");
+                }
+            }
+            let mut body = branch(bindings, &s.body, in_loop)?;
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                body.extend(branch(bindings, &handler.body, in_loop)?);
+            }
+            body.extend(branch(bindings, &s.orelse, in_loop)?);
+            body.extend(branch(bindings, &s.finalbody, in_loop)?);
+            Ok(Statement::Loop { body })
+        }
         Stmt::With(block) => with_block(bindings, block, in_loop),
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
