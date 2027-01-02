@@ -1249,6 +1249,8 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "min" | "max" | "zip" => (1, usize::MAX),
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" => (1, 1),
+        "bool" => (0, 1),
+        "complex" | "bytes" | "bytearray" | "dict" => (0, 2),
         "tuple" => (0, 1),
         _ => return None,
     })

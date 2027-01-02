@@ -96,6 +96,8 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "min" | "max" | "zip" => some (1, 1000000)
   | "enumerate" => some (1, 2)
   | "reversed" | "any" | "all" | "iter" => some (1, 1)
+  | "bool" => some (0, 1)
+  | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
   | "tuple" => some (0, 1)
   | _ => none
 

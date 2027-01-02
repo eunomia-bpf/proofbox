@@ -99,9 +99,7 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "if list(rows):\n    pass" []
 #guard rejects "if list(open('a.txt').read()):\n    pass"
-#guard rejects "print(bytes('a', 'utf-8'))"
 #guard rejects "print(dict(**rows))"
-#guard rejects "print(complex(1, 2))"
 #guard rejects "print(set(rows, key=other))"
 #guard rejects "list = rows"
 
@@ -424,6 +422,33 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "callable = 1"
 #guard rejects "id = 1"
 #guard rejects "print(int(open('a').read(), base=2))"
+#guard accepts "print(bool())" []
+#guard accepts "print(complex(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(complex())" []
+#guard accepts "print(bytes(open('a').read(), 'utf-8'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytes())" []
+#guard accepts "print(bytearray(open('a').read(), 'utf-8'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytearray())" []
+#guard accepts "print(dict(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(dict())" []
+#guard accepts "if bool():\n    print(1)" []
+#guard rejects "if bool(open('a').read()):\n    print(1)"
+#guard rejects "if complex(open('a').read(), 2):\n    print(1)"
+#guard rejects "for x in bytes(open('a').read(), 'utf-8'):\n    print(x)"
+#guard rejects "for x in dict(open('a').read()):\n    print(x)"
+#guard rejects "print(complex(open('a').read(), 1, 2))"
+#guard rejects "print(bytes(open('a').read(), 'utf-8', 1))"
+#guard rejects "print(bytearray(open('a').read(), 'utf-8', 1))"
+#guard rejects "print(dict(open('a').read(), open('b').read(), 1))"
+#guard rejects "print(bytes('data', encoding='utf-8'))"
+#guard rejects "print(complex(1, imag=2))"
+#guard rejects "print(dict(x=1))"
+#guard accepts "print(dict(*open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "bool = 1"
+#guard rejects "complex = 1"
+#guard rejects "bytes = 1"
+#guard rejects "bytearray = 1"
+#guard rejects "dict = 1"
 #guard rejects "print(bool(open('a').read(), True))"
 #guard rejects "print(type(open('a').read(), int))"
 -- Multi-argument, value-only builtins decide every argument

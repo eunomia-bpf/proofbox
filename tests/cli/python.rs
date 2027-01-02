@@ -3240,9 +3240,7 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     // inside the arity is decided by the multi-argument rule below.
     for code in [
         r#"print(int(open("data"), base=2))"#,
-        r#"print(bytes('data', 'utf-8'))"#,
         r#"print(dict(**rows))"#,
-        r#"print(complex(1, 2))"#,
         r#"print(tuple(rows, other))"#,
         r#"print(list(rows, extra))"#,
         r#"print(set(rows, key=other))"#,
@@ -3403,6 +3401,86 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"enumerate = 1"#,
         r#"reversed = 1"#,
         r#"tuple = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_zero_and_two_argument_value_conversions_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `bool`, `complex`, `bytes`, `bytearray` and `dict` carry no
+    // effect of their own: their zero- and two-argument forms decide
+    // through the one generic `call_pure` rule, exactly as the
+    // single-argument forms do, so a read in any argument reaches
+    // the checker. The shell-embedded form lowers identically.
+    for (code, expected) in [
+        (r#"print(bool())"#, pure(vec![])),
+        (
+            r#"print(complex(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (r#"print(complex())"#, pure(vec![])),
+        (
+            r#"print(bytes(open("a").read(), "utf-8"))"#,
+            pure(vec![file("a"), json!({"e": "lit_str", "v": "utf-8"})]),
+        ),
+        (r#"print(bytes())"#, pure(vec![])),
+        (
+            r#"print(bytearray(open("a").read(), "utf-8"))"#,
+            pure(vec![file("a"), json!({"e": "lit_str", "v": "utf-8"})]),
+        ),
+        (r#"print(bytearray())"#, pure(vec![])),
+        (
+            r#"print(dict(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (r#"print(dict())"#, pure(vec![])),
+        (
+            r#"print(dict(*open("a").read()))"#,
+            pure(vec![pure(vec![file("a")])]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure zero-argument call in a guard stays decidable, but a
+    // read through one in a guard or iterable, a count outside the
+    // arity, a keyword, a starred form, and a rebinding of a gated
+    // name stay opaque.
+    let tree = f.ast("py", "if bool():\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if bool(open('a').read()):\n    print(1)",
+        "if complex(open('a').read(), 2):\n    print(1)",
+        "for x in bytes(open('a').read(), 'utf-8'):\n    print(x)",
+        "for x in dict(open('a').read()):\n    print(x)",
+        r#"print(bool(open("a").read(), 1))"#,
+        r#"print(complex(open("a").read(), 1, 2))"#,
+        r#"print(bytes(open("a").read(), "utf-8", 1))"#,
+        r#"print(bytearray(open("a").read(), "utf-8", 1))"#,
+        r#"print(dict(open("a").read(), open("b").read(), 1))"#,
+        r#"print(bytes('data', encoding='utf-8'))"#,
+        r#"print(complex(1, imag=2))"#,
+        r#"print(dict(x=1))"#,
+        r#"bool = 1"#,
+        r#"complex = 1"#,
+        r#"bytes = 1"#,
+        r#"bytearray = 1"#,
+        r#"dict = 1"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");

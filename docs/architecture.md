@@ -556,7 +556,8 @@ over every argument, under one argument-count range per name: `pow`,
 `divmod` and `isinstance` take two or three, `round`, `int`, `float`,
 `str`, `sum` and `next` take one or two, `min`, `max` and `zip` take at
 least one, `enumerate` takes one or two, `reversed`, `any`, `all` and
-`iter` take one, and `tuple` takes at most one. A count outside a
+`iter` take one, `bool` and `tuple` take at most one, and
+`complex`, `bytes`, `bytearray` and `dict` take at most two. A count outside a
 name's range, a second argument for a name outside those ranges, and
 keyword forms stay opaque, and rebinding a gated name is refused. The
 `isinstance` class arguments must stay type shapes and lower as
