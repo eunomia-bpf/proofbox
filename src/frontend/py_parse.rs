@@ -1208,6 +1208,34 @@ fn with_block(bindings: &mut Bindings, block: &ast::StmtWith, in_loop: bool) -> 
     }
 }
 
+/// Collect the plain names of a `for` target. A single name is the
+/// common case; a tuple or list target unpacks into nested plain
+/// names, collected in order. A starred element (`*rest`) or any
+/// other shape stays opaque: the unpacked value is not represented,
+/// and the names are decided against the outer scope exactly as for
+/// a single name.
+fn collect_loop_targets<'a>(target: &'a Expr, out: &mut Vec<&'a str>) -> Result<()> {
+    match target {
+        Expr::Name(_) => {
+            out.push(name(target)?);
+            Ok(())
+        }
+        Expr::Tuple(tuple) => {
+            for elt in &tuple.elts {
+                collect_loop_targets(elt, out)?;
+            }
+            Ok(())
+        }
+        Expr::List(list) => {
+            for elt in &list.elts {
+                collect_loop_targets(elt, out)?;
+            }
+            Ok(())
+        }
+        _ => bail!("unsupported loop target"),
+    }
+}
+
 fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Statement> {
     match stmt {
         // `if` and the loops lower to the checker's over-approximation:
@@ -1254,12 +1282,28 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             Ok(Statement::Loop { body })
         }
         Stmt::For(s) if s.type_comment.is_none() => {
-            // The target gets no binding, so a use of it is unresolved.
-            // An earlier value of the same name would be used instead.
-            let target = name(s.target.as_ref())?;
+            // The target(s) get no binding, so a use of any of them is
+            // unresolved. An earlier value of the same name would be
+            // used instead. A tuple or list target unpacks the item
+            // into plain names, which the body decides against the
+            // outer scope exactly as for a single name; a starred or
+            // non-name element, a repeated name, or a name the
+            // program already assigned stays opaque, so no unpacked
+            // value can hide behind a binding the checker drops.
+            let mut targets = Vec::new();
+            collect_loop_targets(s.target.as_ref(), &mut targets)?;
+            ensure!(!targets.is_empty(), "unsupported loop target");
             ensure!(
-                bindings.iter().all(|(n, _)| n != target),
+                targets
+                    .iter()
+                    .all(|t| !bindings.iter().any(|(n, _)| n == t)),
                 "loop target already assigned"
+            );
+            ensure!(
+                targets
+                    .iter()
+                    .all(|t| targets.iter().filter(|u| *u == t).count() == 1),
+                "repeated loop target"
             );
             ensure!(!has_walrus(&s.iter), "assignment expression in iterable");
             ensure!(pure(&value(bindings, &s.iter)?), "effectful iterable");

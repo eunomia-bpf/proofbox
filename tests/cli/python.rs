@@ -293,6 +293,11 @@ fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
         "for item in (\"a\", \"b\"):\n    print(open(\"a\").read())",
         "for i in range(3):\n    print(open(\"a\").read())",
         "for i in range(0, 10, 2):\n    print(open(\"a\").read())",
+        // Tuple and list targets unpack into plain names decided
+        // against the outer scope, exactly as a single name is.
+        "for k, v in pairs:\n    print(open(\"a\").read())",
+        "for [k, v] in pairs:\n    print(open(\"a\").read())",
+        "for (k, (v, w)) in pairs:\n    print(open(\"a\").read())",
     ] {
         let body = json!([expr_stmt("a")]);
         let tree = f.ast("py", source)?;
@@ -316,6 +321,32 @@ fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
         "for i in range(len(open(\"a\").read())):\n    print(i)",
         "for i in range(start=1):\n    print(i)",
         "for i in range(1, 2, 3, 4):\n    print(i)",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    // The `else` folds into the one decided iteration, body first.
+    assert_eq!(
+        f.ast(
+            "py",
+            "for k, v in pairs:\n    pass\nelse:\n    print(open(\"a\").read())"
+        )?["stmts"],
+        json!([{"op":"loop","body":[
+            {"op":"expr","expr":{"e":"lit_other"}},
+            expr_stmt("a"),
+        ]}])
+    );
+    // A starred, repeated or non-name unpacked target, and a
+    // tuple target reusing a bound name, stay opaque. Using an
+    // unpacked name as a path is decided like a single-name loop:
+    // it stays a variable, and the checker refuses a non-constant
+    // path, so it is not asserted opaque here.
+    for source in [
+        "for k, *rest in pairs:\n    pass",
+        "for k, k in pairs:\n    pass",
+        "for k, obj.attr in pairs:\n    pass",
+        "k = 'a'\nfor k, v in pairs:\n    print(open('a').read())",
+        "for k, v in open('a').read():\n    pass",
+        "for k, v in (pair := pairs):\n    pass",
     ] {
         assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
     }
