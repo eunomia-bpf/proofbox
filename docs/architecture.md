@@ -112,6 +112,15 @@ A literal assignment prefix such as `FOO=bar cmd` is recorded in
 `env_assigns`; the checker evaluates the prefix words and then runs
 the command with the same events.
 
+A leading unquoted `~`, or one after `=` or `:` in a word, expands
+to `$HOME`, so `~/data` lowers to the same concatenation as
+`${HOME}/data` and a lone `~` to the variable itself. The checker
+decides `HOME` from the environment it binds, so it stays opaque
+until a `HOME` binding is supplied. A named user's home (`~user`),
+a `~` glued to another name or expansion, and a glob under `~`
+stay opaque, and `cd ~` stays opaque because `cd` takes a literal
+argument.
+
 The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 `-d`, `-s`, `-r`, `-w`, `-x`, `-L`, `-h`, `-O`, `-G`, `-N`, `-b`, `-c`, `-p`,
 `-S`, `-nt`, `-ot`, `-ef`), which report reads of their literal operands, and

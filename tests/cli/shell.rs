@@ -2602,3 +2602,95 @@ fn leading_redirections_join_the_command_redirects() -> Result<()> {
     assert_ne!(tree["op"], "opaque");
     Ok(())
 }
+
+#[test]
+fn tilde_expands_to_the_home_variable() -> Result<()> {
+    let f = Fixture::new()?;
+    // A leading `~` is `$HOME`, so the word is the variable itself or a
+    // concatenation headed by it, exactly as for `${HOME}/data`. The
+    // checker decides `HOME` from the environment it binds, so an
+    // unbound `HOME` stays opaque there, never a guessed path.
+    for (code, arg) in [
+        ("cat ~", json!({"var": "HOME"})),
+        (
+            "cat ~/data",
+            json!({"concat": [{"var": "HOME"}, {"lit": "/data"}]}),
+        ),
+        (
+            "cat ~/data/sub",
+            json!({"concat": [{"var": "HOME"}, {"lit": "/data/sub"}]}),
+        ),
+        ("cat ~/", json!({"concat": [{"var": "HOME"}, {"lit": "/"}]})),
+        (
+            "cat ~/data > out/log",
+            json!({"concat": [{"var": "HOME"}, {"lit": "/data"}]}),
+        ),
+        (
+            "ls ~/bin",
+            json!({"concat": [{"var": "HOME"}, {"lit": "/bin"}]}),
+        ),
+        ("echo ~", json!({"var": "HOME"})),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"][0], arg, "{code}");
+    }
+    // The same expansion applies after `=` or `:` inside a word, so
+    // assignment values and `PATH`-style lists carry the variable.
+    let tree = f.ast("sh", "FOO=~/x cat data")?;
+    assert_eq!(
+        tree["env_assigns"],
+        json!([["FOO", {"concat": [{"var": "HOME"}, {"lit": "/x"}]}]])
+    );
+    let tree = f.ast("sh", "PATH=~/bin:/usr/bin cat data")?;
+    assert_eq!(
+        tree["env_assigns"],
+        json!([["PATH", {"concat": [{"var": "HOME"}, {"lit": "/bin:/usr/bin"}]}]])
+    );
+    // `for` items expand the same way, so the loop body decides the
+    // bound item exactly as for a literal item.
+    let tree = f.ast("sh", "for f in ~/a ~/b; do cat $f; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["items"],
+        json!([
+            {"concat": [{"var": "HOME"}, {"lit": "/a"}]},
+            {"concat": [{"var": "HOME"}, {"lit": "/b"}]}
+        ])
+    );
+    // A function body carries the expansion through call expansion.
+    let tree = f.ast("sh", "g() { cat ~/data; }; g")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"concat": [{"var": "HOME"}, {"lit": "/data"}]}])
+    );
+    // `test` operands take the same word, after the primary.
+    let tree = f.ast("sh", "test -f ~")?;
+    assert_eq!(tree["args"][1], json!({"var": "HOME"}));
+    // A `~` after any other character is literal, and quoted or
+    // escaped `~` is literal text.
+    for (code, arg) in [
+        ("cat HEAD~1", json!({"lit": "HEAD~1"})),
+        ("cat \"~\"", json!({"lit": "~"})),
+        ("cat '~'", json!({"lit": "~"})),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["args"][0], arg, "{code}");
+    }
+    // A named user's home, a `~` glued to another name or expansion,
+    // a glob under `~`, and a `cd` to `~` stay opaque: no binding
+    // names the home, and `cd` takes a literal argument.
+    for code in [
+        "cat ~user",
+        "cat ~1",
+        "cat ~user/data",
+        "cat ~$x",
+        "cat ~/*.rs",
+        "cat ~/data/*.rs",
+        "cd ~",
+        "test -f ~/data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
