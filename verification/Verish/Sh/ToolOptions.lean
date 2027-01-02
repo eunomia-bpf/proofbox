@@ -95,6 +95,15 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("wc", ["--files0-from=list"]), ("grep", ["-f", "list", "data"]),
     ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
     ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
+    ("grep", ["--include"]), ("grep", ["--exclude"]), ("grep", ["--include="]),
+    ("grep", ["--exclude="]), ("grep", ["--include", "-n", "a", "data"]),
+    ("grep", ["--include", "--exclude", "a", "data"]),
+    ("grep", ["--include", "", "a", "data"]),
+    ("grep", ["--include=-x", "a", "data"]),
+    ("grep", ["--include=-n", "a", "data"]),
+    ("grep", ["--files-with-matches", "a", "data"]),
+    ("grep", ["--color=auto", "a", "data"]),
+    ("grep", ["--include", "*.rs", "--color", "a", "data"]),
     ("head", ["--", "-data"]), ("rg", ["a"]), ("rg", ["--pre=sh", "a", "data"]),
     ("base64", ["--decode", "data"]), ("base64", ["-x", "data"]),
     ("od", ["-z", "data"]), ("od", ["--address-radix=x", "data"]),
@@ -123,6 +132,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
     ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
+    ("grep", ["--include", "*.rs", "a", "data"]),
+    ("grep", ["--include=*.rs", "a", "data"]), ("grep", ["--exclude=*.log", "a", "data"]),
+    ("grep", ["-r", "--include", "*.rs", "--exclude", "*.log", "a", "src"]),
+    ("grep", ["a", "--include", "*.rs", "data"]),
+    ("grep", ["--include=*.rs", "--", "a", "data"]),
+    ("grep", ["--include", "*.rs", "--include", "*.py", "a", "src"]),
+    ("grep", ["-e", "a", "--include", "*.rs", "data"]),
+    ("grep", ["--exclude", "*.log", "-n", "a", "data"]),
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
@@ -170,6 +187,20 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-v", "5", "data"], [OsEvent.read ["w", "data"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "nl" args) == reprStr evs
 
+-- `grep --include`/`--exclude` patterns name no file: only the real
+-- operands are read, in any position, attached or separate.
+#guard [(["--include", "*.rs", "a", "data"], [OsEvent.read ["w", "data"]]),
+    (["--include=*.rs", "a", "data"], [OsEvent.read ["w", "data"]]),
+    (["--exclude=*.log", "-r", "a", "src"], [OsEvent.read ["w", "src"]]),
+    (["-r", "--include", "*.rs", "--exclude", "*.log", "a", "src"],
+      [OsEvent.read ["w", "src"]]),
+    (["a", "--include", "*.rs", "data"], [OsEvent.read ["w", "data"]]),
+    (["--include=*.rs", "--", "a", "data"], [OsEvent.read ["w", "data"]]),
+    (["--include", "*.rs", "--include", "*.py", "a", "src"],
+      [OsEvent.read ["w", "src"]]),
+    (["-e", "a", "--include", "*.rs", "data"], [OsEvent.read ["w", "data"]]),
+    (["--exclude", "*.log", "-n", "a", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "grep" args) == reprStr evs
 -- Path and name inspection: `basename`/`dirname` read no file, the
 -- rest read exactly their path operands (a `stat -c` format is not
 -- a file).
