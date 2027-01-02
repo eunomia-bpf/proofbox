@@ -425,6 +425,75 @@ fn python_match_decides_every_case_like_an_if() -> Result<()> {
 }
 
 #[test]
+fn python_try_decides_every_part_like_an_if_chain() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
+    let stmt = |file: &str| json!({"op":"expr","expr":print_read(file)});
+    // The body is the first arm, each handler the next, and the
+    // `else` arm carries the `finally` body so it is decided once.
+    let source = "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nexcept (KeyError, TypeError):\n    print(open(\"c\").read())\nelse:\n    print(open(\"d\").read())\nfinally:\n    print(open(\"e\").read())";
+    let tree = f.ast("py", source)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[
+            {"op":"if","then_body":[stmt("b")],"else_body":[
+                {"op":"if","then_body":[stmt("c")],"else_body":[stmt("d"), stmt("e")]}]}]}])
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    // With one handler the `else` arm carries the `finally` body.
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open(\"a\").read())\nexcept:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[
+            {"op":"if","then_body":[stmt("b")],"else_body":[stmt("c"), stmt("d")]}]}])
+    );
+    // A bare `except` and a `finally`-only `try` decide the same way.
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open('a').read())\nexcept:\n    print(open('b').read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[stmt("b")]}])
+    );
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open('a').read())\nfinally:\n    print(open('b').read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[stmt("b")]}])
+    );
+    // A `try` in a loop body keeps `break` steerable.
+    let inert = json!({"op":"expr","expr":{"e":"lit_other"}});
+    assert_eq!(
+        f.ast(
+            "py",
+            "for x in 'ab':\n    try:\n        break\n    except:\n        pass"
+        )?["stmts"],
+        json!([{"op":"loop","body":[
+            {"op":"if","then_body":[inert.clone()],"else_body":[inert.clone()]}]}])
+    );
+    // A named handler binds only while it runs, and an assignment in
+    // any part would not reach later statements, so both stay opaque.
+    for source in [
+        "try:\n    pass\nexcept ValueError as e:\n    print('x')",
+        "try:\n    p = 'secret'\nexcept:\n    print('x')",
+        "try:\n    pass\nexcept:\n    p = 'secret'",
+        "try:\n    pass\nfinally:\n    p = 'secret'",
+        "try:\n    pass\nelse:\n    p = 'secret'",
+        "try:\n    pass\nexcept* ValueError:\n    print('x')",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_report_limits_reject_the_whole_script() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

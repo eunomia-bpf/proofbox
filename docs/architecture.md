@@ -418,7 +418,12 @@ code and unknown calls make the whole script opaque. `if`, `for` and
 `while` lower to the checker's over-approximation: both branches of an
 `if` and one iteration of a loop (its `else` folded in) are decided,
 with no binding leaking out of a branch, so a branch that assigns is
-opaque. `pass`, `break` and `continue` lower to an inert expression:
+opaque. A `try` desugars to the same `if` chain: the body, every
+handler body and the `else` body are decided as arms, with the
+`finally` body folded into the last arm so it is decided once. A
+handler type is never decided, only that a handler may run, so a
+named handler, which binds only while it runs, is opaque. `pass`,
+`break` and `continue` lower to an inert expression:
 they carry no effect, and a `break` or `continue` inside a loop body
 only steers the one iteration the checker decides. A `break` or
 `continue` outside a loop body, including in a loop `else`, is opaque.
