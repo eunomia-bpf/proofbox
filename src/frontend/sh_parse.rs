@@ -727,11 +727,46 @@ impl Parser {
         ensure!(self.depth < 16, "shell nesting too deep");
         self.depth += 1;
         let mut tree = self.logical()?;
-        while self.take(";") {
-            if self.tokens.front().is_none()
-                || matches!(self.tokens.front(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
-                || matches!(self.tokens.front(), Some(Token::Op(s)) if stops.contains(s))
-            {
+        // A trailing `&` backgrounds the list parsed so far. The
+        // child runs in its own process, so it is isolated exactly
+        // like a subshell: the trace is kept in full (the checker
+        // still decides every read and write) and a `cd` in the
+        // child ends with it, so the desugar is the existing
+        // `subshell` node, not a new one. The list after `&` is
+        // parsed as the next sequence element, so `a & b & c` keeps
+        // every job, and a `&` at the end of the list backgrounds
+        // the last job and leaves nothing after it. `&` cannot
+        // appear inside `[[ ]]`, a `case` arm, or a compound head,
+        // where the enclosing parse stops on the operator first.
+        // The `stops` check also covers a `case` arm's terminator,
+        // which ends the list without a separator of its own.
+        let at_stop = |parser: &Parser| {
+            parser.tokens.front().is_none()
+                || matches!(parser.tokens.front(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
+                || matches!(parser.tokens.front(), Some(Token::Op(s)) if stops.contains(s) || [";;", ";&", ";;&"].contains(s))
+        };
+        loop {
+            if self.take(";") {
+                if at_stop(self) {
+                    break;
+                }
+            } else if self.take("&") {
+                // Background only the segment since the last
+                // separator, not the whole list: `a; b &` runs
+                // `a` in the parent shell and only `b` in a child.
+                tree = match tree {
+                    Sh::Seq { left, right } => Sh::Seq {
+                        left,
+                        right: Box::new(Sh::Subshell { child: right }),
+                    },
+                    other => Sh::Subshell {
+                        child: Box::new(other),
+                    },
+                };
+                if at_stop(self) {
+                    break;
+                }
+            } else {
                 break;
             }
             tree = Sh::Seq {

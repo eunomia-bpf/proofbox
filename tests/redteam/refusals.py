@@ -15,7 +15,6 @@ OPAQUE = {
         "echo 'unfinished",
         "echo item |",
         "echo item >",
-        "echo sample &",
         "echo sample 2> out/log 2> out/other",
         "cat *.txt",
         "for item in data; do echo item",
@@ -64,6 +63,7 @@ GUARDED = [
     "cat private > out/log",
 ]
 INVALID_PLANS = [
+    "echo sample &",
     "cat data > out/one > out/two",
     "echo sample > out/log | wc",
 ]
@@ -159,6 +159,7 @@ def observe(root, evidence, cli, checker):
                 "Error: openat2", "Error: file outside policy",
                 "Error: native file access to secret denied",
                 "Error: unsupported redirection", "Error: assignment or non-final output",
+                "Error: unsupported native control flow",
             ))
         # Invalid pipeline shapes stop before snapshot collection.
         invalid_plan = code in INVALID_PLANS

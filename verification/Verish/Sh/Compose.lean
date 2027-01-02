@@ -61,6 +61,29 @@ theorem analyzeSh_or_flow (ok : cdOk (.or l r) = true)
     EventMem (analyzeSh env cwd (.or l r)) (.flow a b) :=
   analyzeSh_eventMem (evalSh_or ok hl hr) (joinTraces_flow hread hwrite)
 
+/-- A subshell keeps the inner trace but restores the directory:
+the child evaluates from the same `cwd` and the result discards
+its final directory. This is the fact the frontend's background
+`&` desugar relies on, since a background job runs in its own
+process. -/
+theorem evalSh_subshell (ok : cdOk (.subshell inner) = true)
+    (h : evalShCwd env cwd inner = some (mid, t₁)) :
+    evalSh env cwd (.subshell inner) = some t₁ := by
+  simp [evalSh, evalShCwd, ok, h]
+
+/-- A read inside a subshell flows to a write after it: the
+subshell restores the directory but not the trace, so the
+sequence join pairs the inner read with the later write. -/
+theorem analyzeSh_subshell_flow (ok : cdOk (.seq (.subshell inner) r) = true)
+    (h : evalShCwd env cwd inner = some (mid, t₁))
+    (hr : evalShCwd env cwd r = some (final, t₂))
+    {a b : NormPath} (hread : .read a ∈ t₁) (hwrite : .write b ∈ t₂) :
+    EventMem (analyzeSh env cwd (.seq (.subshell inner) r)) (.flow a b) := by
+  have hsub : evalShCwd env cwd (.subshell inner) = some (cwd, t₁) := by
+    simp [evalShCwd, h]
+  exact analyzeSh_eventMem (evalSh_seq ok hsub hr)
+    (joinTraces_flow hread hwrite)
+
 /-- Three stages, left-associated as the frontend parses `a | b | c`.
 The outer join pairs the joined first two stages with the third. -/
 theorem evalSh_pipe3 {a b c : ShAst} {c1 c2 c3 : NormPath}
