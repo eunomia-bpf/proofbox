@@ -36,8 +36,7 @@ OPAQUE = {
     ],
     "py": [
         "print(",
-        "print(1, 2)",
-        "print('item', end='')",
+        "print('item', end=1)",
         "print('item'.lower(1))",
         "print('{}'.format(42, y=1))",
         "import json as data",

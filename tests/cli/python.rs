@@ -1722,17 +1722,64 @@ fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
 }
 
 #[test]
+fn print_decides_every_column_and_literal_join_keywords() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":path}});
+    let tree = f.ast("py", r#"print(open("a").read(), open("b").read())"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[file("a"), file("b")]}})
+    );
+    let tree = f.ast("py", r#"x = print(1, 2)"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_other"}, {"e":"lit_other"}
+        ]}})
+    );
+    let tree = f.ast(
+        "py",
+        r#"print(open("a").read(), sep="-", end="!", flush=True)"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            file("a"), {"e":"lit_str","v":"-"}, {"e":"lit_str","v":"!"}
+        ]}})
+    );
+    let tree = f.ast("py", r#"print("a", end="")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_str","v":"a"}, {"e":"lit_str","v":""}
+        ]}})
+    );
+    let shell = f.ast(
+        "sh",
+        "python3 -c 'print(open(\"a\").read(), sep=\"-\")' >> out/table",
+    )?;
+    assert_eq!(
+        shell["embedded_py"]["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            file("a"), {"e":"lit_str","v":"-"}
+        ]}})
+    );
+    Ok(())
+}
+
+#[test]
 fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()> {
     let f = Fixture::new()?;
     for arguments in [
-        "label, n",
-        "1, 2",
         // A starred column unpacks like any other column, so it
         // decides through the generic rule instead of refusing.
         r#""rows", n, unknown()"#,
         r#""rows", n, sep=label"#,
         r#""rows", n, sep=None"#,
-        r#""rows", n, sep=",", end="""#,
+        r#""rows", n, end=label"#,
+        r#""rows", n, end=1"#,
+        r#""rows", n, flush=1"#,
+        r#""rows", n, flush=label"#,
         r#""rows", n, file=stream"#,
         r#""rows", n, **options"#,
     ] {
@@ -1759,9 +1806,14 @@ fn bare_print_writes_only_a_newline() -> Result<()> {
         json!({"e":"stdout","val":{"e":"call_pure","args":[]}})
     );
     assert_eq!(py, f.ast("sh", "python3 -c 'print()'")?["embedded_py"]);
-    for code in ["print(end='')", "print(sep=',')"] {
+    // A bare separator or terminator with no column still decides:
+    // the literal joins nothing, but it lowers as a column.
+    for (code, v) in [("print(end='')", ""), ("print(sep=',')", ",")] {
         let py = f.ast("py", code)?;
-        assert_eq!(py["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(
+            py["stmts"][0]["expr"],
+            json!({"e":"stdout","val":{"e":"call_pure","args":[{"e":"lit_str","v":v}]}})
+        );
     }
     Ok(())
 }
@@ -3932,6 +3984,22 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
             pure(vec![file("data"), file("b")]),
         ),
         (
+            r#"print(getattr(open("data").read(), "read"))"#,
+            pure(vec![file("data"), json!({"e": "lit_str", "v": "read"})]),
+        ),
+        (
+            r#"print(getattr(open("data").read(), open("b").read()))"#,
+            pure(vec![file("data"), file("b")]),
+        ),
+        (
+            r#"print(getattr(open("data").read(), "read", open("b").read()))"#,
+            pure(vec![
+                file("data"),
+                json!({"e": "lit_str", "v": "read"}),
+                file("b"),
+            ]),
+        ),
+        (
             r#"print(sum(open("data").read(), open("b").read()))"#,
             pure(vec![file("data"), file("b")]),
         ),
@@ -3982,6 +4050,7 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
     for code in [
         "if isinstance(1, str):\n    print(1)",
         "if next(x, 0):\n    print(1)",
+        "if getattr(x, 'read'):\n    print(1)",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
@@ -4001,6 +4070,12 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
         r#"print(hasattr(open("a").read(), "x", "y"))"#,
         r#"print(hasattr(open("a").read(), name="x"))"#,
         r#"hasattr = 1"#,
+        r#"print(getattr(open("a").read()))"#,
+        r#"print(getattr(open("a").read(), "x", "y", "z"))"#,
+        r#"print(getattr(open("a").read(), name="x"))"#,
+        r#"print(getattr(open("a").read(), "x", default="y"))"#,
+        r#"getattr = 1"#,
+        r#"print(setattr(open("a").read(), "x", "y"))"#,
         r#"issubclass = 1"#,
         r#"print(isinstance(open("a").read(), str, open("b").read().splitlines()))"#,
         r#"print(isinstance(open("a").read()))"#,
