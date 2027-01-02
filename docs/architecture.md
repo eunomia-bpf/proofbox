@@ -46,7 +46,13 @@ redirection on a group stays opaque. Function definitions
 body, and `function name { …; }`, with or without a space before `()`)
 are inert: the definition lowers to `true`, and each call expands to its
 body with `$1`..`$9` substituted in place, so the expanded tree uses
-only the existing nodes and no new IR node is needed. A call before
+only the existing nodes and no new IR node is needed. A whole-word
+`$@` (or `${@}`) splices every call argument into the word list in
+place, so a zero-argument call drops the word entirely, and `$*`
+(or `${*}`) joins the arguments into one word; an assignment value
+never splits, so a whole-word `$@` there joins like `$*`. `$@` inside
+a concatenation, as a command word or redirect target, or outside a
+function body stays opaque. A call before
 its definition, recursion, a duplicate definition, a missing
 argument, `$0`, an unbound positional parameter, a glob argument,
 and a call carrying a redirect or assignment prefix stay opaque. So do

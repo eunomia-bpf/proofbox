@@ -2195,6 +2195,97 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // `$@` splices every argument into the word list in place, and
+    // `$*` joins them into one word; both keep argument order, and
+    // a dynamic argument stays a dynamic word for the checker.
+    let tree = f.ast("sh", "greet() { cat \"$@\"; }; greet data")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "data"}]));
+    let tree = f.ast("sh", "greet() { cat \"$@\"; }; greet a b")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    let tree = f.ast("sh", "greet() { cat \"$@\"; }; greet")?;
+    assert_eq!(tree["right"]["args"], json!([]));
+    let tree = f.ast("sh", "greet() { cat \"$*\"; }; greet a b")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"concat": [{"lit": "a"}, {"lit": "b"}]}])
+    );
+    let tree = f.ast("sh", "greet() { cat \"$*\"; }; greet data")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "data"}]));
+    let tree = f.ast("sh", "greet() { cat \"$*\"; }; greet")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": ""}]));
+    // Unquoted `$@` splices the same way, and `$*` joins inside a
+    // concatenation. `${@}` and `${*}` are the same forms.
+    let tree = f.ast("sh", "greet() { echo $@; }; greet a b")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    let tree = f.ast("sh", "greet() { echo pre$*; }; greet a b")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"concat": [{"lit": "pre"}, {"lit": "a"}, {"lit": "b"}]}])
+    );
+    let tree = f.ast("sh", "greet() { echo ${@}; }; greet a b")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    let tree = f.ast("sh", "greet() { echo ${*}; }; greet a b")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"concat": [{"lit": "a"}, {"lit": "b"}]}])
+    );
+    // `$@` splices in a loop item list, keeps a dynamic argument, and
+    // forwards to a nested call.
+    let tree = f.ast(
+        "sh",
+        "greet() { for f in \"$@\"; do cat $f; done; }; greet data other",
+    )?;
+    assert_eq!(
+        tree["right"]["items"],
+        json!([{"lit": "data"}, {"lit": "other"}])
+    );
+    let tree = f.ast("sh", "greet() { echo \"$@\"; }; greet a $HOME")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"lit": "a"}, {"var": "HOME"}])
+    );
+    let tree = f.ast(
+        "sh",
+        "g() { echo \"$@\"; }; greet() { g \"$@\"; }; greet a b",
+    )?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    // A whole-word `$@` names one redirect target; assignment values
+    // never split, so `$@` and `$*` join like a single parameter.
+    let tree = f.ast("sh", "greet() { cat > \"$@\"; }; greet log")?;
+    assert_eq!(
+        tree["right"]["redirects"],
+        json!([{"kind": "out", "target": {"lit": "log"}}])
+    );
+    let tree = f.ast("sh", "greet() { FOO=$@ cat data; }; greet a b")?;
+    assert_eq!(
+        tree["right"]["env_assigns"],
+        json!([["FOO", {"concat": [{"lit": "a"}, {"lit": "b"}]}]])
+    );
+    let tree = f.ast("sh", "greet() { FOO=$1 cat data; }; greet data")?;
+    assert_eq!(
+        tree["right"]["env_assigns"],
+        json!([["FOO", {"lit": "data"}]])
+    );
+    let tree = f.ast("sh", "greet() { FOO=pre$1 cat data; }; greet data")?;
+    assert_eq!(
+        tree["right"]["env_assigns"],
+        json!([["FOO", {"concat": [{"lit": "pre"}, {"lit": "data"}]}]])
+    );
+    let tree = f.ast("sh", "FOO=$HOME cat data")?;
+    assert_eq!(tree["env_assigns"], json!([["FOO", {"var": "HOME"}]]));
+    // Refusals: `$@` outside a function, inside a concatenation, as
+    // a spliced command or redirect target, or with two arguments
+    // for a redirect target.
+    for code in [
+        "echo \"$@\"",
+        "echo $*",
+        "greet() { echo x$@; }; greet a b",
+        "greet() { echo \"$@\"x; }; greet a b",
+        "greet() { \"$@\" data; }; greet a b",
+        "greet() { cat > \"$@\"; }; greet a b",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // A definition that Bash may skip, or that it makes in a
     // subshell, must not replace a later command.
     for code in [
