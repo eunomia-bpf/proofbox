@@ -132,7 +132,11 @@ whole words, because the shell expands a pattern such as `[s]ecret`.
 A `[[ ... ]]` condition desugars to the same `test` node, with `&&` and `||`
 becoming `-a` and `-o` and a leading `!` passing through; the same primaries,
 operands and refusals apply, and a parenthesised sub-expression, a redirect,
-a glob or a missing `]]` stays opaque. It has no native execution plan either.
+a glob or a missing `]]` stays opaque. The `=~` regex-match primary desugars
+to a two-operand `test` primary like `=`: both operands are decided from the
+bound environment, the pattern is never matched by the checker, and neither
+operand names a file, so a match reports no read or write. A leading or
+dangling `=~` stays opaque. It has no native execution plan either.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts

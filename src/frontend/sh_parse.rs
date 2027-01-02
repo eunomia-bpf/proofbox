@@ -1036,7 +1036,10 @@ impl Parser {
                     }
                     // A lone `<`/`>` is a redirect operator outside
                     // `[[ ]]`; inside, it is a string comparison.
-                    Some(Token::Op(op)) if *op == "<" || *op == ">" => {
+                    // `=~` is the regex-match primary: its right
+                    // operand is a pattern word, kept verbatim, and
+                    // the checker never matches it.
+                    Some(Token::Op(op)) if *op == "<" || *op == ">" || *op == "=~" => {
                         ensure!(!at_primary_start, "expected operand before comparison");
                         let op = (*op).to_owned();
                         self.tokens.pop_front();
@@ -1058,7 +1061,7 @@ impl Parser {
             ensure!(
                 !matches!(
                     args.last(),
-                    Some(Word::Lit(s)) if s == "-a" || s == "-o" || s == "<" || s == ">"
+                    Some(Word::Lit(s)) if s == "-a" || s == "-o" || s == "<" || s == ">" || s == "=~"
                 ),
                 "dangling [[ operator"
             );

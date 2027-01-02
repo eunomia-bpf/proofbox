@@ -169,8 +169,11 @@ def testFileBinaryPrimaries : List String := ["-nt", "-ot", "-ef"]
 /-- Integer primaries of `test` / `[`: both operands must be integers. -/
 def testIntPrimaries : List String := ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]
 
-/-- String primaries of `test` / `[`: two arbitrary operands. -/
-def testStringPrimaries : List String := ["=", "!=", "<", ">", "=="]
+/-- String primaries of `test` / `[`: two arbitrary operands.  `=~` is
+the `[[ ]]` regex-match primary: both operands are decided, the
+pattern is never matched by the checker, and neither operand names a
+file. -/
+def testStringPrimaries : List String := ["=", "!=", "<", ">", "==", "=~"]
 
 /-- `stat` file operands: skip the value of `-c` (separate or attached),
 keep a bare `-` as an operand, and drop every other flag. -/
@@ -206,6 +209,8 @@ mutual
         match testExpr fuel rest with
         | some (ops, ")" :: tail) => some (ops, tail)
         | _ => none
+      else if a == "=~" then
+        none
       else if testFilePrimaries.contains a then
         match rest with
         | op :: tail => some ([op], tail)
@@ -1272,6 +1277,26 @@ theorem cmdEvents_set_bad_name :
 theorem cmdEvents_set_positional :
     cmdEvents ["w"] "set" ["--", "arg"] = none := by
   simp [cmdEvents, toolOptionsOk, setOk, setRestOk, clusterOk]
+
+-- `[[ string =~ pattern ]]` desugars to the `test` node: both operands
+-- are decided, the pattern is never matched, and neither names a file,
+-- so the event list is empty. A leading `=~`, a dangling `=~` and a
+-- missing operand stay refused.
+theorem cmdEvents_regex_match_no_events :
+    cmdEvents ["w"] "test" ["data", "=~", "^d.*a$"] = some [] := by
+  decide +kernel
+
+theorem cmdEvents_regex_match_and_join :
+    cmdEvents ["w"] "test" ["data", "=~", "^d", "-a", "-n", "x"] = some [] := by
+  decide +kernel
+
+theorem cmdEvents_regex_match_leading :
+    cmdEvents ["w"] "test" ["=~", "data"] = none := by
+  decide +kernel
+
+theorem cmdEvents_regex_match_dangling :
+    cmdEvents ["w"] "test" ["data", "=~"] = none := by
+  decide +kernel
 
 theorem cmdEvents_unset_no_events :
     cmdEvents ["w"] "unset" ["FOO", "-v", "x_1"] = some [] := by
