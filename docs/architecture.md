@@ -40,7 +40,9 @@ numeric, `unlimited`, `hard` or `soft` value: both touch
 only shell state and report no effects. The report-only
 shell-state queries `caller` (no argument or one decimal frame
 level), `help` (no argument or one name), `shopt` (no argument,
-`-p` or `-q name`), `enable` (no argument or `-p`), `bind`
+`-p`, `-o`, or `-o`/`-q` with one name), `enable` (no argument,
+`-p` or `-a`), `trap` (`-p` with no argument or one signal, or
+`-l`), `bind`
 (no argument, `-l`/`-p`/`-q`/`-V` or `-v name`), `fc` (`-l`
 with zero, one or two decimal line numbers) and `logout` (no
 argument or one decimal status) likewise only report shell state and open no file; the mutating forms stay opaque.

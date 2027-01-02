@@ -230,10 +230,11 @@ fn curl_ok(args: &[Word]) -> Result<bool> {
 
 /// Literal report-only shell-state query arguments, mirroring the
 /// checker's `callerOk`, `helpOk`, `shoptOk`, `enableOk`, `bindOk`,
-/// `fcOk` and `logoutOk`. Each form only names a call frame, help
-/// text, a shell option, a builtin listing, a readline binding, an
-/// in-memory history entry or a login-shell exit status and opens
-/// no file. The mutating forms (setting options, enabling builtins,
+/// `fcOk`, `logoutOk` and `trapOk`. Each form only names a call
+/// frame, help text, a shell option, a builtin listing, a readline
+/// binding, an in-memory history entry, a trap report or a
+/// login-shell exit status and opens no file. The mutating forms
+/// (setting options, enabling builtins, installing trap handlers,
 /// installing bindings, editing history, reading or writing the
 /// history file) stay opaque, as do dynamic words.
 fn nonflag(text: &str) -> bool {
@@ -269,8 +270,8 @@ fn help_ok(args: &[Word]) -> Result<()> {
 fn shopt_ok(args: &[Word]) -> Result<()> {
     match args {
         [] => Ok(()),
-        [flag] if flag.literal()? == "-p" => Ok(()),
-        [flag, name] if flag.literal()? == "-q" => {
+        [flag] if matches!(flag.literal()?, "-p" | "-o") => Ok(()),
+        [flag, name] if matches!(flag.literal()?, "-o" | "-q") => {
             ensure!(nonflag(name.literal()?), "unsupported shopt arguments");
             Ok(())
         }
@@ -297,8 +298,19 @@ fn dirs_ok(args: &[Word]) -> Result<()> {
 fn enable_ok(args: &[Word]) -> Result<()> {
     match args {
         [] => Ok(()),
-        [flag] if flag.literal()? == "-p" => Ok(()),
+        [flag] if matches!(flag.literal()?, "-p" | "-a") => Ok(()),
         _ => bail!("unsupported enable arguments"),
+    }
+}
+
+fn trap_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [flag] if matches!(flag.literal()?, "-p" | "-l") => Ok(()),
+        [flag, sig] if flag.literal()? == "-p" => {
+            ensure!(nonflag(sig.literal()?), "unsupported trap arguments");
+            Ok(())
+        }
+        _ => bail!("unsupported trap arguments"),
     }
 }
 
@@ -455,6 +467,10 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "enable" => {
             enable_ok(args)?;
+            return Ok(None);
+        }
+        "trap" => {
+            trap_ok(args)?;
             return Ok(None);
         }
         "bind" => {
