@@ -103,6 +103,7 @@ A tree is an object with a `stmts` array. Each statement has an `op` tag.
 | `expr` | `expr` expression |
 | `if` | `then_body` and `else_body` statement arrays |
 | `loop` | `body` statement array |
+| `try` | `body`, `handlers` (one statement array per handler), `orelse` and `finalbody` statement arrays |
 | `import` | `module` text and `names` list of strings |
 | `opaque` | `line` number and `reason` text |
 

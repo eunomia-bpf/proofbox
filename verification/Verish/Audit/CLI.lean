@@ -205,6 +205,18 @@ partial def parsePyStmt (j : Json) : Option Py.PyStmt :=
     match J.field? j "body" with
     | some (.arr b) => (b.toList.mapM parsePyStmt).map .loop
     | _ => none
+  | some "try" =>
+    match J.field? j "body", J.field? j "handlers",
+      J.field? j "orelse", J.field? j "finalbody" with
+    | some (.arr b), some (.arr hs), some (.arr e), some (.arr f) =>
+      (b.toList.mapM parsePyStmt >>= fun tb =>
+        hs.toList.mapM (fun h =>
+          match h with
+          | .arr parts => parts.toList.mapM parsePyStmt
+          | _ => none) >>= fun hss =>
+        e.toList.mapM parsePyStmt >>= fun eb =>
+        (f.toList.mapM parsePyStmt).map fun fb => .tryStmt tb hss eb fb)
+    | _, _, _, _ => none
   | some "opaque" => some (.opaque "opaque")
   | _ => none
 

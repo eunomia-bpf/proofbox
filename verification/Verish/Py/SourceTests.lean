@@ -99,6 +99,18 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "for x in 'ab':\n    open(x)"
 #guard rejects "if open('a').read():\n    pass"
 #guard rejects "for x in open('a').read():\n    pass"
+#guard accepts "try:\n    print(open('a').read())\nexcept ValueError:\n    print(open('b').read())\nexcept:\n    print(open('c').read())\nelse:\n    print(open('d').read())\nfinally:\n    print(open('e').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__", "read w/d", "flow w/d __stdout__",
+   "read w/e", "flow w/e __stdout__"]
+#guard accepts "try:\n    print(open('a').read())\nfinally:\n    print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
+-- An assignment in any part is decided against the entry scope, so
+-- it must not leak into the following statements.
+#guard (runSource ["w"] "try:\n    p = '/etc/shadow'\nexcept ValueError:\n    pass\nopen('a')") == none
+#guard (runSource ["w"] "try:\n    pass\nexcept ValueError:\n    p = '/etc/shadow'\nopen('a')") == none
+#guard rejects "try:\n    pass\nexcept open('a'):\n    pass"
+#guard rejects "try:\n    pass\nexcept* ValueError:\n    pass"
 #guard rejects "if len(open('a').read()):\n    pass"
 #guard rejects "if 'a'.strip(open('b').read()):\n    pass"
 #guard rejects "if (open if 1 else open)('a'):\n    pass"

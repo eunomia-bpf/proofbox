@@ -37,6 +37,16 @@ pub enum Statement {
     Loop {
         body: Vec<Statement>,
     },
+    /// A `try` statement, over-approximated by deciding every part
+    /// against the entry bindings: the body, each handler body, the
+    /// `else` body and the `finally` body. Handler types and bound
+    /// names are not evaluated, so they do not appear here.
+    Try {
+        body: Vec<Statement>,
+        handlers: Vec<Vec<Statement>>,
+        orelse: Vec<Statement>,
+        finalbody: Vec<Statement>,
+    },
     Opaque {
         line: usize,
         reason: String,
@@ -352,6 +362,37 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
         Stmt::With(block) if last => Ok(Statement::Expr {
             expr: reports::file_context(bindings, block)?,
         }),
+        // Like `if` and the loops, a `try` decides every part
+        // against the entry bindings. The handler type expression is
+        // not evaluated and the bound exception name is not bound,
+        // so a part that reads either stays unresolved; an
+        // assignment in any part is rejected by `branch`.
+        Stmt::Try(s) => {
+            // A handler type is evaluated when an exception is
+            // raised, so an effectful type would drop its events if
+            // it were ignored; require it to lower to a pure value.
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(h) = handler;
+                if let Some(ty) = &h.type_ {
+                    ensure!(pure(&value(bindings, ty)?), "effectful handler type");
+                }
+            }
+            Ok(Statement::Try {
+                body: branch(bindings, &s.body)?,
+                handlers: s
+                    .handlers
+                    .iter()
+                    .map(|handler| match handler {
+                        ast::ExceptHandler::ExceptHandler(h) => branch(bindings, &h.body),
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                orelse: branch(bindings, &s.orelse)?,
+                finalbody: branch(bindings, &s.finalbody)?,
+            })
+        }
+        // `try` with a bare `except*` splits exceptions by type;
+        // the grouping is not modelled, so it stays opaque.
+        Stmt::TryStar(_) => bail!("unsupported Python statement"),
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")

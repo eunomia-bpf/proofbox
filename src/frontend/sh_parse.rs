@@ -201,15 +201,19 @@ impl Parser {
 
 impl Parser {
     fn arith_token(&mut self) -> Option<String> {
-        match self.tokens.next_if(|t| matches!(t, Token::Arith(_))) {
-            Some(Token::Arith(expr)) => Some(expr),
-            _ => None,
+        if matches!(self.tokens.front(), Some(Token::Arith(_))) {
+            match self.tokens.pop_front() {
+                Some(Token::Arith(expr)) => Some(expr),
+                _ => None,
+            }
+        } else {
+            None
         }
     }
 
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.tokens.front() {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -219,7 +223,7 @@ impl Parser {
                 Token::Op("2>&1") => "err_merge",
                 _ => break,
             };
-            self.tokens.next();
+            self.tokens.pop_front();
             ensure!(
                 !kind.starts_with("err_")
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
@@ -1070,8 +1074,14 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
                 .ok_or_else(|| anyhow::anyhow!("missing function argument"))
         }
         Word::Var(_) => Ok(word.clone()),
-        // A trim or a length takes a variable name, never a parameter.
-        Word::Lit(_) | Word::Glob(_) | Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
+        // A trim, length, substring or case conversion takes a
+        // variable name and literal bounds, never a parameter.
+        Word::Lit(_)
+        | Word::Glob(_)
+        | Word::Trim { .. }
+        | Word::Length { .. }
+        | Word::Sub { .. }
+        | Word::Case { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,
@@ -1100,7 +1110,11 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
         Word::Lit(_) | Word::Glob(_) => false,
-        Word::Var(name) | Word::Trim { name, .. } | Word::Length { name } => name == var,
+        Word::Var(name)
+        | Word::Trim { name, .. }
+        | Word::Length { name }
+        | Word::Sub { name, .. }
+        | Word::Case { name, .. } => name == var,
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
         Word::Default {
             name, replacement, ..

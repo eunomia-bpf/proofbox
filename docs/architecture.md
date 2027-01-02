@@ -292,11 +292,12 @@ The frontend records input dependencies with [`call_pure`](ir-schema.md#python).
 It does not open the files, import modules, compile patterns or infer
 runtime types. The checker must account for the imports and nested
 effects or return OPAQUE. General attribute access, reflection, dynamic
-code and unknown calls make the whole script opaque. `if`, `for` and
-`while` lower to the checker's over-approximation: both branches of an
-`if` and one iteration of a loop (its `else` folded in) are decided,
-with no binding leaking out of a branch, so a branch that assigns is
-opaque. A condition or iterable carrying an effect is opaque, as the
+code and unknown calls make the whole script opaque. `if`, `for`, `while`
+and `try` lower to the checker's over-approximation: both branches of an
+`if`, one iteration of a loop (its `else` folded in) and every part of a
+`try` (body, each handler, `else` and `finally`) are decided, with no
+binding leaking out of a branch, so a branch that assigns is opaque. A
+condition, iterable or handler type carrying an effect is opaque, as the
 checker would drop it. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.
 

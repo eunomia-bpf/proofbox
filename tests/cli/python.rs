@@ -270,6 +270,47 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
     ] {
         assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
     }
+    // A `try` decides the body, each handler, the `else` and the
+    // `finally` against the entry bindings; handler types and bound
+    // names carry no shape into the IR.
+    let source = "try:\n    print(open(\"a\").read())\nexcept ValueError as e:\n    print(open(\"b\").read())\nexcept:\n    print(open(\"c\").read())\nelse:\n    print(open(\"d\").read())\nfinally:\n    print(open(\"e\").read())";
+    let tree = f.ast("py", source)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"try",
+            "body":[{"op":"expr","expr":print_read("a")}],
+            "handlers":[[{"op":"expr","expr":print_read("b")}],[{"op":"expr","expr":print_read("c")}]],
+            "orelse":[{"op":"expr","expr":print_read("d")}],
+            "finalbody":[{"op":"expr","expr":print_read("e")}]}])
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    // A `try` without handlers, `else` or `finally` keeps the empty parts.
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())"
+        )?["stmts"],
+        json!([{"op":"try",
+            "body":[{"op":"expr","expr":print_read("a")}],
+            "handlers":[[{"op":"expr","expr":print_read("b")}]],
+            "orelse":[],
+            "finalbody":[]}])
+    );
+    // An assignment in any part, an effectful handler type or
+    // `except*` makes the whole script opaque.
+    for source in [
+        "try:\n    p = 'secret'\nexcept ValueError:\n    pass",
+        "try:\n    pass\nexcept ValueError:\n    p = 'secret'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nelse:\n    p = 'secret'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nfinally:\n    p = 'secret'",
+        "try:\n    pass\nexcept open('a'):\n    pass",
+        "try:\n    pass\nexcept* ValueError:\n    pass",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
     // A loop must not change a name that an earlier statement assigned.
     for source in [
         "p = 'a'\nfor p in 'b':\n    print(open(p).read())",

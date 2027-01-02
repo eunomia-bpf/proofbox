@@ -164,6 +164,24 @@ def PyStmt.isAssign : PyStmt → Bool
   | .assign _ _ => true
   | _ => false
 
+/-- Size of a statement list, counting every statement nested in a
+branch, loop or `try` part. Sub-lists are strictly smaller. -/
+def stmtSize : List PyStmt → Nat
+  | [] => 0
+  | .ifStmt tb eb :: rest => stmtSize tb + stmtSize eb + 1 + stmtSize rest
+  | .loop body :: rest => stmtSize body + 1 + stmtSize rest
+  | .tryStmt tb hs eb fb :: rest =>
+    stmtSize tb + (hs.map stmtSize).sum + hs.length + stmtSize eb + stmtSize fb + 4 +
+      stmtSize rest
+  | _ :: rest => 1 + stmtSize rest
+
+theorem map_stmtSize_plus_one_sum (hs : List (List PyStmt)) :
+    (hs.map (fun l => stmtSize l + 1)).sum = (hs.map stmtSize).sum + hs.length := by
+  induction hs with
+  | nil => rfl
+  | cons h hs ih => simp [List.sum_cons, ih]; omega
+
+mutual
 /-- Execute a statement list.  Bindings are not joined across branches or loop
 iterations, so a branch or loop body that assigns is rejected. -/
 def execStmts (cwd : NormPath) (env : PEnv) :
@@ -205,7 +223,35 @@ def execStmts (cwd : NormPath) (env : PEnv) :
         match execStmts cwd env' rest with
         | none => none
         | some (env'', es) => some (env'', eb ++ es)
+    | .tryStmt tb hs eb fb =>
+      -- Every part runs against the entry environment: the body,
+      -- each handler, the `else` and the `finally` may each be the
+      -- part that executes, and no part binds a name the others see.
+      if tb.any PyStmt.isAssign || hs.any (fun h => h.any PyStmt.isAssign) ||
+          eb.any PyStmt.isAssign || fb.any PyStmt.isAssign then none else
+      match execParts cwd env (tb :: hs ++ [eb, fb]) with
+      | none => none
+      | some es =>
+        match execStmts cwd env rest with
+        | none => none
+        | some (env', es') => some (env', es ++ es')
     | .opaque _ => none
+termination_by stmts => stmtSize stmts
+decreasing_by
+  all_goals (simp [stmtSize, map_stmtSize_plus_one_sum] <;> omega)
+
+/-- Decide a list of statement lists against one entry environment,
+concatenating their events in order. -/
+def execParts (cwd : NormPath) (env : PEnv) : List (List PyStmt) → Option (List OsEvent)
+  | [] => some []
+  | part :: parts =>
+    match execStmts cwd env part, execParts cwd env parts with
+    | some (_, es), some rest => some (es ++ rest)
+    | _, _ => none
+termination_by parts => (parts.map (fun l => stmtSize l + 1)).sum
+decreasing_by
+  all_goals (simp only [List.map_cons, List.sum_cons] <;> omega)
+end
 
 /-- Run a whole Python program; `none` means opaque. -/
 def runPy (cwd : NormPath) (p : PyAst) : Option (List OsEvent) :=

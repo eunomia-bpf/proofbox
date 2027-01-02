@@ -339,6 +339,23 @@ def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
         if !pureTest n iter || reserved (text x) || (Γ.lookup (text x)).isSome then none else do
         let (_, bodyOut) ← stmts n Γ (body ++ orelse)
         pure (Γ, [.loop bodyOut])
+      -- A `try` decides every part against the entry scope, like the
+      -- `if` and loops above: the body, each handler body, the
+      -- `else` body and the `finally` body. Handler types must be
+      -- pure, as an effectful type is evaluated when a handler is
+      -- selected; handler names bind nothing, so a part reading one
+      -- stays unbound.
+      | .node .Try [.seq body, .seq handlers, .seq orelse, .seq finalbody] _ =>
+        if handlers.any (fun h => match h with
+            | .node .ExceptHandler [ty, _, _] _ => ty != .null && !pureTest n ty
+            | _ => true) then none else do
+        let (_, bodyOut) ← stmts n Γ body
+        let handlerOuts ← handlers.mapM fun h => match h with
+          | .node .ExceptHandler [_, _, .seq hbody] _ => stmts n Γ hbody
+          | _ => none
+        let (_, orelseOut) ← stmts n Γ orelse
+        let (_, finalOut) ← stmts n Γ finalbody
+        pure (Γ, [.tryStmt bodyOut (handlerOuts.map (·.2)) orelseOut finalOut])
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
