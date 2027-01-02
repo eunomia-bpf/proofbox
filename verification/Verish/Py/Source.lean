@@ -93,6 +93,7 @@ single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
   | "pow" | "divmod" | "isinstance" => some (2, 3)
+  | "ascii" => some (1, 1)
   | "round" | "int" | "float" | "str" | "sum" | "next" => some (1, 2)
   | "min" | "max" | "zip" => some (1, 1000000)
   | "enumerate" => some (1, 2)
@@ -122,7 +123,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "slice", "memoryview", "dir", "vars"].contains x
+    "iter", "isinstance", "slice", "memoryview", "dir", "vars", "ascii"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
