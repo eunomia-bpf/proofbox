@@ -486,6 +486,47 @@ fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
     ] {
         assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
     }
+    // `range` bounds decide through the same generic `call_pure`
+    // rule, so a read in any bound reaches the checker, and a
+    // keyword, zero or excess bounds, or a rebinding stay opaque.
+    // The shell-embedded form lowers identically.
+    for (args, code) in [
+        (vec![json!({"e": "lit_other"})], r#"print(range(3))"#),
+        (
+            vec![
+                json!({"e": "lit_other"}),
+                json!({"e": "lit_other"}),
+                json!({"e": "lit_other"}),
+            ],
+            r#"print(range(0, 10, 2))"#,
+        ),
+        (vec![file("a")], r#"print(range(open("a").read()))"#),
+        (
+            vec![json!({"e": "lit_other"}), file("a")],
+            r#"print(range(0, open("a").read()))"#,
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(args)}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    for code in [
+        r#"print(range())"#,
+        r#"print(range(1, 2, 3, 4))"#,
+        r#"print(range(start=1))"#,
+        r#"print(range(3, step=1))"#,
+        "range = 1",
+    ] {
+        assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
     // The `else` folds into the one decided iteration, body first.
     assert_eq!(
         without_targets(
