@@ -19,6 +19,28 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
+/-- The substring of a value at a byte offset: a negative offset
+counts from the end of the value, a negative length counts from
+the end as well, and both are clamped so the slice stays inside
+the value. -/
+def substr (s : String) (offset : Int) (length : Option Int) : String :=
+  let n : Int := s.length
+  let lo : Int := if offset < 0 then max (n + offset) 0 else min offset n
+  let hi : Int := match length with
+    | some l => if l < 0 then max (n + l) lo else min (lo + l) n
+    | none => n
+  ((s.drop lo.toNat).take (hi.toNat - lo.toNat)).toString
+
+/-- Case conversion of a value: `upper` selects upper case, `all`
+converts every character rather than only the first. -/
+def caseMap (s : String) (upper all : Bool) : String :=
+  if all then s.map (fun c => if upper then c.toUpper else c.toLower)
+  else match s.data with
+    | [] => s
+    | c :: rest =>
+      let c' := if upper then c.toUpper else c.toLower
+      String.mk [c'] ++ String.mk rest
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -49,6 +71,14 @@ def evalWord (env : List (String × String)) : Word → Option String
   | .length name =>
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (Nat.repr kv.2.length)
+    | none => none
+  | .sub name offset length =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => some (substr kv.2 offset length)
+    | none => none
+  | .case name upper all =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => some (caseMap kv.2 upper all)
     | none => none
   | .opaqueWord _ => none
 
@@ -115,6 +145,10 @@ def evalWordAbstract (env : Env) : Word → WordVal
         else some s
   | .length name =>
     (Env.get env name).map fun xs => xs.map fun s => Nat.repr s.length
+  | .sub name offset length =>
+    (Env.get env name).map fun xs => xs.map fun s => substr s offset length
+  | .case name upper all =>
+    (Env.get env name).map fun xs => xs.map fun s => caseMap s upper all
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -381,6 +415,38 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         refine List.mem_filterMap.mpr ⟨kv.2, hmem, ?_⟩
         exact hc
     | length name =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        cases ha
+        simp only [List.mem_map]
+        exact ⟨kv.2, hmem, by simpa using hc⟩
+    | sub name offset length =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        cases ha
+        simp only [List.mem_map]
+        exact ⟨kv.2, hmem, by simpa using hc⟩
+    | case name upper all =>
       intro xs ha s hc
       cases hf : env.find? (fun kv => kv.1 == name) with
       | none => simp [evalWord, hf] at hc

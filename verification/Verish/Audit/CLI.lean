@@ -32,6 +32,23 @@ def bool? (j : Json) (k : String) (d : Bool) : Bool :=
   | some (.bool b) => b
   | _ => d
 
+/-- An integer from a JSON value. Only a number whose text is a
+plain integer counts, so a bound like `1.5` or `1e2` rejects the
+program. -/
+def intOf (v : Json) : Option Int :=
+  match v with
+  | .num n =>
+    let txt := n.toString
+    let neg := txt.startsWith "-"
+    let digits := (if neg then txt.drop 1 else txt).toString
+    if digits.isEmpty || !digits.all Char.isDigit then none
+    else String.toInt? (if neg then "-" ++ digits else digits)
+  | _ => none
+
+/-- Look up an integer field. -/
+def int? (j : Json) (k : String) : Option Int :=
+  (j.getObjVal? k).toOption.bind intOf
+
 def nat? (j : Json) (k : String) (d : Nat) : Nat :=
   match (j.getObjVal? k).toOption with
   | some v => v.getNat?.toOption.getD d
@@ -98,7 +115,22 @@ partial def parseWord : Json → Option Sh.Word
             | none =>
               match J.field? j "length" with
               | some l => (J.str? l "name").map Sh.Word.length
-              | none => none
+              | none =>
+                match J.field? j "sub" with
+                | some s =>
+                  match J.str? s "name", J.int? s "offset", J.field? s "length" with
+                  | some name, some off, none => some (Sh.Word.sub name off none)
+                  | some name, some off, some len =>
+                    match J.intOf len with
+                    | some l => some (Sh.Word.sub name off (some l))
+                    | none => none
+                  | _, _, _ => none
+                | none =>
+                  match J.field? j "case" with
+                  | some c => match J.str? c "name" with
+                    | some name => some (Sh.Word.case name (J.bool? c "upper" false) (J.bool? c "all" false))
+                    | none => none
+                  | none => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind
