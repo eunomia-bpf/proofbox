@@ -1758,6 +1758,59 @@ theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
 
+theorem cmdEvents_export_assignment_no_events :
+    cmdEvents ["w"] "export" ["EDITOR=vi"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, declAttrOk,
+    declOperandOk, declNameOf, isName, String.length, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_declare_int_no_events :
+    cmdEvents ["w"] "declare" ["-i", "count"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, declAttrOk,
+    declOperandOk, declNameOf, isName, String.length, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_local_array_no_events :
+    cmdEvents ["w"] "local" ["-a", "items"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, declAttrOk,
+    declOperandOk, declNameOf, isName, String.length, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_readonly_no_events :
+    cmdEvents ["w"] "readonly" ["LIMIT=3"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, declAttrOk,
+    declOperandOk, declNameOf, isName, String.length, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_typeset_cluster_no_events :
+    cmdEvents ["w"] "typeset" ["-rg", "FLAG"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, declAttrOk,
+    declOperandOk, declNameOf, isName, String.length, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_export_no_args :
+    cmdEvents ["w"] "export" [] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_export_function_flag :
+    cmdEvents ["w"] "export" ["-f", "f"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk]
+
+theorem cmdEvents_declare_list_flag :
+    cmdEvents ["w"] "declare" ["-p"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk]
+
+theorem cmdEvents_declare_bad_name :
+    cmdEvents ["w"] "declare" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk, declOperandOk, declNameOf, isName]
+
+theorem cmdEvents_declare_subscript :
+    cmdEvents ["w"] "declare" ["a[1]=2"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk, declOperandOk, declNameOf, isName]
+
+theorem cmdEvents_local_value_flag :
+    cmdEvents ["w"] "local" ["-u", "x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk]
+
+theorem cmdEvents_export_unknown_flag :
+    cmdEvents ["w"] "export" ["-z", "x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk]
+
 theorem cmdEvents_umask_octal :
     cmdEvents ["w"] "umask" ["022"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk]
