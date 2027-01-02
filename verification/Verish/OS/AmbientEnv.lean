@@ -41,6 +41,9 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
     cases w with
     | lit => simpa [evalWord] using he
     | opaqueWord => simp [evalWord] at he
+    | split w =>
+      simp only [evalWord, Option.filter_eq_some_iff] at he ⊢
+      exact ⟨ih w s (by simp only [Word.split.sizeOf_spec] at hw; omega) he.1, he.2⟩
     | var x =>
       simp only [evalWord] at he ⊢
       cases hf : e.find? (fun p => p.1 == x) with
@@ -309,5 +312,13 @@ private def paths (env : List (String × String)) (ast : Sh.ShAst) :
 #guard (paths [] target).isNone
 #guard paths [("N", "2")] target == some ([], [["w", "out2"]])
 #guard paths [] loop == some ([["w", "data"]], [])
+
+-- Without quotes, `$f` is one word only if its value has no blank or pattern.
+private def unquoted (item : String) : Sh.ShAst :=
+  .forIn "f" [.lit item] (.simple (.lit "cat") [.split (.var "f")] [] [] none)
+
+#guard paths [] (unquoted "data") == some ([["w", "data"]], [])
+#guard ["", "a b", "a\tb", "a\nb", "*", "a?", "[a]", "\\*"].all fun item =>
+  (paths [] (unquoted item)).isNone
 
 end Verish.OS

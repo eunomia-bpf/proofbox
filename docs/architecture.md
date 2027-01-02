@@ -97,8 +97,13 @@ and a call carrying a redirect or assignment prefix stay opaque. So do
 a definition that Bash may skip or makes in a subshell, a program that
 also uses `command`, `builtin` or `exec`, the names `test` and `true`, and an
 argument that uses a loop variable which the body binds again.
-Variables remain symbolic. There is no runtime
-word splitting or pathname expansion. A `${!name}` indirect expansion
+Variables remain symbolic. The IR marks a word that has an expansion
+without quotes, and the checker refuses it if the value is empty or has a
+blank, `*`, `?`, `[` or a backslash, because Bash would split the value or
+match it with file names. Nested loops with the same variable stay opaque. So
+does a program that changes a variable that Bash or its tools read, such as
+`PATH`, `LD_PRELOAD`, `PYTHONPATH` or `http_proxy`, and arithmetic with a
+variable that the program sets to anything but an unsigned integer. A `${!name}` indirect expansion
 is one generic word form: the checker follows the binding of `name`
 to the variable it names, so both bindings must be known; an unbound
 index or target, a digit name, and the `${!prefix*}` / `${!prefix@}`

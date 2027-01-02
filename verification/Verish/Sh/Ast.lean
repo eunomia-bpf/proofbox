@@ -33,6 +33,8 @@ inductive Word : Type where
   /-- `${!name}`: the value of the variable named by the value of
   `name`. Both bindings must be present for a single result. -/
   | indirect : String → Word
+  /-- A word with an expansion that is not in quotes. -/
+  | split : Word → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 

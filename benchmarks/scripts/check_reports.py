@@ -226,7 +226,13 @@ def check_variables(cli, checker, root):
     policy.write_text("read_allow: [data]\nwrite_allow: [out, out1]\n")
     cases = {'SRC=data cat "$SRC"': "OPAQUE", 'N=1 echo hi > "out$N"': "OPAQUE",
              'echo hi > "out$N"': "OPAQUE", 'for f in data; do cat "$f"; done': "PROVED",
-             "LC_ALL=C cat data": "PROVED"}
+             "LC_ALL=C cat data": "PROVED",
+             "for f in data; do cat $f; done": "PROVED",
+             "for f in 'data other'; do cat $f; done": "OPAQUE",
+             "for f in 'dat?'; do cat $f; done": "OPAQUE",
+             "for f in data; do cat ${f#data}; done": "OPAQUE",
+             "for f in 'a b'; do for g in \"$f\"; do cat $g; done; done": "OPAQUE",
+             "for _ in data; do cat \"$_\"; done": "OPAQUE"}
     for source, verdict in cases.items():
         result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
                                  "-c", source], cwd=root, env={**ENV, "SRC": "other", "N": "2"},
