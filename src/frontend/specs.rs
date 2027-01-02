@@ -187,9 +187,10 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         // `wait`, `jobs` and `disown` only inspect or detach the
         // shell's own job table: they spawn nothing and open no
-        // file. Their arguments are job ids, flags and names, so
-        // every one must be a literal word; a dynamic word stays
-        // opaque, as for the other analysis-only builtins.
+        // file. `jobs -x` runs a command and `wait -p` sets a
+        // variable, so the checker accepts only job ids and the
+        // other options. A dynamic word stays opaque, as for the
+        // other analysis-only builtins.
         "wait" | "jobs" | "disown" => {
             for a in args {
                 a.literal()?;

@@ -867,7 +867,9 @@ impl Parser {
     fn sequence(&mut self, stops: &[&str]) -> Result<Sh> {
         ensure!(self.depth < 16, "shell nesting too deep");
         self.depth += 1;
-        let mut tree = self.logical()?;
+        // The commands before the last separator, and the one after it.
+        let mut done: Option<Sh> = None;
+        let mut last = self.logical()?;
         // A trailing `&` backgrounds the list parsed so far. The
         // child runs in its own process, so it is isolated exactly
         // like a subshell: the trace is kept in full (the checker
@@ -881,6 +883,13 @@ impl Parser {
         // where the enclosing parse stops on the operator first.
         // The `stops` check also covers a `case` arm's terminator,
         // which ends the list without a separator of its own.
+        let join = |done: Option<Sh>, last| match done {
+            Some(done) => Sh::Seq {
+                left: Box::new(done),
+                right: Box::new(last),
+            },
+            None => last,
+        };
         let at_stop = |parser: &Parser| {
             parser.tokens.front().is_none()
                 || matches!(parser.tokens.front(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
@@ -895,14 +904,9 @@ impl Parser {
                 // Background only the segment since the last
                 // separator, not the whole list: `a; b &` runs
                 // `a` in the parent shell and only `b` in a child.
-                tree = match tree {
-                    Sh::Seq { left, right } => Sh::Seq {
-                        left,
-                        right: Box::new(Sh::Subshell { child: right }),
-                    },
-                    other => Sh::Subshell {
-                        child: Box::new(other),
-                    },
+                // In `{ a; b; } &`, both run in the child.
+                last = Sh::Subshell {
+                    child: Box::new(last),
                 };
                 if at_stop(self) {
                     break;
@@ -910,13 +914,12 @@ impl Parser {
             } else {
                 break;
             }
-            tree = Sh::Seq {
-                left: Box::new(tree),
-                right: Box::new(self.logical()?),
-            };
+            let next = self.logical()?;
+            done = Some(join(done, last));
+            last = next;
         }
         self.depth -= 1;
-        Ok(tree)
+        Ok(join(done, last))
     }
 
     fn logical(&mut self) -> Result<Sh> {
