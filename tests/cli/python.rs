@@ -323,6 +323,84 @@ fn python_report_limits_reject_the_whole_script() -> Result<()> {
 }
 
 #[test]
+fn python_function_definitions_inline_single_returns() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    // A single-return definition is inlined at its call site, so the
+    // emitted tree is exactly the tree the body would have produced
+    // with the argument written in place.
+    let tree = f.ast(
+        "py",
+        "def read(p): return open(p).read()\nprint(read(\"data\"))",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op": "expr", "expr": {"e": "stdout", "val": file("data")}}])
+    );
+    // Chained definitions expand in order, and a parameter used in a
+    // join or a call to an earlier definition keeps its argument.
+    let tree = f.ast(
+        "py",
+        "def read(p): return open(p).read()\ndef both(p): return read(p) + read(p)\nprint(both(\"data\"))",
+    )?;
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e": "binop", "left": file("data"), "right": file("data")})
+    );
+    let tree = f.ast(
+        "py",
+        "def read_text(path): return open(path, \"r\").read()\nprint(read_text(\"data\"))",
+    )?;
+    assert_eq!(tree["stmts"][0]["expr"]["val"], file("data"));
+    // A definition with no parameters inlines its constant return.
+    let tree = f.ast(
+        "py",
+        "def answer(): return open(\"data\").read()\nprint(answer())",
+    )?;
+    assert_eq!(tree["stmts"][0]["expr"]["val"], file("data"));
+    // The same expansion reaches the shell embedding.
+    let shell = f.ast(
+        "sh",
+        "python3 -c 'def read(p): return open(p).read()\nprint(read(\"data\"))'",
+    )?;
+    assert_eq!(
+        shell["embedded_py"]["stmts"][0]["expr"]["val"],
+        file("data")
+    );
+    Ok(())
+}
+
+#[test]
+fn python_function_definitions_refuse_non_single_return_shapes() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        // Call before the definition.
+        "print(read(\"data\"))\ndef read(p): return open(p).read()",
+        // Wrong arity and keyword calls.
+        "def read(p): return open(p).read()\nprint(read())",
+        "def read(p, q): return open(p).read()\nprint(read(\"data\", q=\"x\"))",
+        // Bodies that do more than return one value.
+        "def read(p):\n    x = open(p).read()\n    return x\nprint(read(\"data\"))",
+        "def read(p): return\nprint(read(\"data\"))",
+        "def read(p): pass\nprint(read(\"data\"))",
+        // Defaults, varargs, keyword-only parameters, decorators.
+        "def read(p=p): return open(p).read()\nprint(read(\"data\"))",
+        "def read(*paths): return open(paths).read()\nprint(read(\"data\"))",
+        "def read(p, *, mode): return open(p).read()\nprint(read(\"data\", mode=\"r\"))",
+        // Recursion and duplicate definitions.
+        "def read(p): return read(p)\nprint(read(\"data\"))",
+        "def read(p): return open(p).read()\ndef read(p): return open(p).read()\nprint(read(\"data\"))",
+        // Async definitions and reserved names.
+        "async def read(p): return open(p).read()\nprint(read(\"data\"))",
+        "def len(p): return open(p).read()\nprint(len(\"data\"))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn csv_reports_keep_the_file_and_row_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});

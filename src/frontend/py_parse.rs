@@ -145,13 +145,665 @@ pub fn parse(source: &str) -> Python {
     };
     let mut stmts = Vec::new();
     let mut bindings: Bindings = Vec::new();
+    let mut defs: Vec<(String, Vec<String>, Expr)> = Vec::new();
     for (i, stmt) in suite.iter().enumerate() {
-        match statement(&mut bindings, stmt, i + 1 == suite.len()) {
-            Ok(s) => stmts.push(s),
+        match register_def(&defs, stmt) {
+            Ok(Some(def)) => defs.push(def),
+            Ok(None) => match expand_stmt(stmt, &defs, 0)
+                .and_then(|expanded| statement(&mut bindings, &expanded, i + 1 == suite.len()))
+            {
+                Ok(s) => stmts.push(s),
+                Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
+            },
             Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
         }
     }
     Python { stmts }
+}
+
+/// Register a top-level `def` for later inlining, mirroring the shell
+/// function expansion. Only positional parameters and a single
+/// `return` with a value are accepted; any other `def` stays opaque
+/// rather than being silently dropped.
+fn register_def(
+    defs: &[(String, Vec<String>, Expr)],
+    stmt: &Stmt,
+) -> Result<Option<(String, Vec<String>, Expr)>> {
+    let Stmt::FunctionDef(def) = stmt else {
+        return Ok(None);
+    };
+    identifier(def.name.as_str(), true)?;
+    let params: Vec<String> = def
+        .args
+        .posonlyargs
+        .iter()
+        .chain(def.args.args.iter())
+        .map(|arg| {
+            ensure!(
+                arg.default.is_none()
+                    && arg.def.annotation.is_none()
+                    && arg.def.type_comment.is_none(),
+                "unsupported Python function definition"
+            );
+            Ok(identifier(arg.def.arg.as_str(), true)?.to_owned())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        def.args.vararg.is_none()
+            && def.args.kwarg.is_none()
+            && def.args.kwonlyargs.is_empty()
+            && def.decorator_list.is_empty()
+            && def.returns.is_none()
+            && def.type_params.is_empty()
+            && def.type_comment.is_none(),
+        "unsupported Python function definition"
+    );
+    let [Stmt::Return(ret)] = def.body.as_slice() else {
+        bail!("unsupported Python function body")
+    };
+    let Some(value) = ret.value.as_deref() else {
+        bail!("unsupported Python function body")
+    };
+    ensure!(
+        !defs.iter().any(|(name, _, _)| *name == def.name.as_str()),
+        "duplicate Python function definition"
+    );
+    Ok(Some((def.name.to_string(), params, value.clone())))
+}
+
+/// Expand calls to registered `def`s in a statement, before lowering.
+/// Definitions are inlined textually, so the emitted tree uses only
+/// the existing IR nodes and the checker decides the expanded effects
+/// unchanged. Calls before their definition, recursion beyond the
+/// depth bound, wrong arity and keyword calls stay opaque.
+fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) -> Result<Stmt> {
+    match stmt {
+        Stmt::Expr(s) => Ok(Stmt::Expr(ast::StmtExpr {
+            range: s.range,
+            value: Box::new(expand_expr(&s.value, defs, depth, &[])?),
+        })),
+        Stmt::Assign(s) => Ok(Stmt::Assign(ast::StmtAssign {
+            range: s.range,
+            targets: s.targets.clone(),
+            value: Box::new(expand_expr(&s.value, defs, depth, &[])?),
+            type_comment: s.type_comment.clone(),
+        })),
+        Stmt::If(s) => Ok(Stmt::If(ast::StmtIf {
+            range: s.range,
+            test: Box::new(expand_expr(&s.test, defs, depth, &[])?),
+            body: expand_stmts(&s.body, defs, depth)?,
+            orelse: expand_stmts(&s.orelse, defs, depth)?,
+        })),
+        Stmt::While(s) => Ok(Stmt::While(ast::StmtWhile {
+            range: s.range,
+            test: Box::new(expand_expr(&s.test, defs, depth, &[])?),
+            body: expand_stmts(&s.body, defs, depth)?,
+            orelse: expand_stmts(&s.orelse, defs, depth)?,
+        })),
+        Stmt::For(s) => Ok(Stmt::For(ast::StmtFor {
+            range: s.range,
+            target: s.target.clone(),
+            iter: Box::new(expand_expr(&s.iter, defs, depth, &[])?),
+            body: expand_stmts(&s.body, defs, depth)?,
+            orelse: expand_stmts(&s.orelse, defs, depth)?,
+            type_comment: s.type_comment.clone(),
+        })),
+        Stmt::With(s) => Ok(Stmt::With(ast::StmtWith {
+            range: s.range,
+            items: s
+                .items
+                .iter()
+                .map(|item| {
+                    Ok(ast::WithItem {
+                        range: item.range,
+                        context_expr: expand_expr(&item.context_expr, defs, depth, &[])?,
+                        optional_vars: item.optional_vars.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?,
+            body: expand_stmts(&s.body, defs, depth)?,
+            type_comment: s.type_comment.clone(),
+        })),
+        _ => Ok(stmt.clone()),
+    }
+}
+
+fn expand_stmts(
+    stmts: &[Stmt],
+    defs: &[(String, Vec<String>, Expr)],
+    depth: usize,
+) -> Result<Vec<Stmt>> {
+    stmts
+        .iter()
+        .map(|stmt| expand_stmt(stmt, defs, depth))
+        .collect()
+}
+
+/// Expand a call to a registered `def` by substituting its arguments
+/// for the parameters in the return expression, then expanding the
+/// result again so calls to earlier definitions inline too. `blocked`
+/// names are bound by an enclosing comprehension target or lambda,
+/// so a call through one of them is not a definition call.
+fn expand_expr(
+    expr: &Expr,
+    defs: &[(String, Vec<String>, Expr)],
+    depth: usize,
+    blocked: &[String],
+) -> Result<Expr> {
+    match expr {
+        Expr::Call(call) => {
+            if let Expr::Name(func) = call.func.as_ref()
+                && !blocked.contains(&func.id.as_str().to_owned())
+                && let Some((_, params, body)) = defs
+                    .iter()
+                    .rev()
+                    .find(|(name, _, _)| *name == func.id.as_str())
+            {
+                ensure!(
+                    depth < 8 && call.keywords.is_empty() && call.args.len() == params.len(),
+                    "unsupported Python function call"
+                );
+                let args: Vec<Expr> = call.args.clone();
+                let expanded = substitute(body, params, &args);
+                return expand_expr(&expanded, defs, depth + 1, blocked);
+            }
+            Ok(Expr::Call(ast::ExprCall {
+                range: call.range,
+                func: Box::new(expand_expr(&call.func, defs, depth, blocked)?),
+                args: call
+                    .args
+                    .iter()
+                    .map(|arg| expand_expr(arg, defs, depth, blocked))
+                    .collect::<Result<Vec<_>>>()?,
+                keywords: call
+                    .keywords
+                    .iter()
+                    .map(|kw| {
+                        Ok(ast::Keyword {
+                            range: kw.range,
+                            arg: kw.arg.clone(),
+                            value: expand_expr(&kw.value, defs, depth, blocked)?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            }))
+        }
+        Expr::Lambda(_) => Ok(expr.clone()),
+        Expr::ListComp(list) => {
+            let (generators, blocked) = expand_generators(&list.generators, defs, depth, blocked)?;
+            Ok(Expr::ListComp(ast::ExprListComp {
+                range: list.range,
+                elt: Box::new(expand_expr(&list.elt, defs, depth, &blocked)?),
+                generators,
+            }))
+        }
+        Expr::SetComp(set) => {
+            let (generators, blocked) = expand_generators(&set.generators, defs, depth, blocked)?;
+            Ok(Expr::SetComp(ast::ExprSetComp {
+                range: set.range,
+                elt: Box::new(expand_expr(&set.elt, defs, depth, &blocked)?),
+                generators,
+            }))
+        }
+        Expr::DictComp(dict) => {
+            let (generators, blocked) = expand_generators(&dict.generators, defs, depth, blocked)?;
+            Ok(Expr::DictComp(ast::ExprDictComp {
+                range: dict.range,
+                key: Box::new(expand_expr(&dict.key, defs, depth, &blocked)?),
+                value: Box::new(expand_expr(&dict.value, defs, depth, &blocked)?),
+                generators,
+            }))
+        }
+        Expr::GeneratorExp(gen_exp) => {
+            let (generators, blocked) =
+                expand_generators(&gen_exp.generators, defs, depth, blocked)?;
+            Ok(Expr::GeneratorExp(ast::ExprGeneratorExp {
+                range: gen_exp.range,
+                elt: Box::new(expand_expr(&gen_exp.elt, defs, depth, &blocked)?),
+                generators,
+            }))
+        }
+        _ => Ok(substitute_children(expr, defs, depth, blocked)?),
+    }
+}
+
+/// Expand each comprehension generator in order, accumulating the
+/// names each target binds so later generators and the body see them
+/// as blocked.
+fn expand_generators(
+    generators: &[ast::Comprehension],
+    defs: &[(String, Vec<String>, Expr)],
+    depth: usize,
+    blocked: &[String],
+) -> Result<(Vec<ast::Comprehension>, Vec<String>)> {
+    let mut out = Vec::with_capacity(generators.len());
+    let mut blocked: Vec<String> = blocked.to_vec();
+    for clause in generators {
+        let expanded = ast::Comprehension {
+            range: clause.range,
+            target: clause.target.clone(),
+            iter: expand_expr(&clause.iter, defs, depth, &blocked)?,
+            ifs: clause
+                .ifs
+                .iter()
+                .map(|cond| expand_expr(cond, defs, depth, &blocked))
+                .collect::<Result<Vec<_>>>()?,
+            is_async: clause.is_async,
+        };
+        target_names(&clause.target, &mut blocked);
+        out.push(expanded);
+    }
+    Ok((out, blocked))
+}
+
+fn target_names(target: &Expr, out: &mut Vec<String>) {
+    match target {
+        Expr::Name(name) => out.push(name.id.as_str().to_owned()),
+        Expr::Tuple(tuple) => tuple.elts.iter().for_each(|elt| target_names(elt, out)),
+        Expr::List(list) => list.elts.iter().for_each(|elt| target_names(elt, out)),
+        Expr::Starred(starred) => target_names(&starred.value, out),
+        _ => {}
+    }
+}
+
+/// Expand the children of an expression whose shape is not special:
+/// every remaining variant carries only child expressions.
+fn substitute_children(
+    expr: &Expr,
+    defs: &[(String, Vec<String>, Expr)],
+    depth: usize,
+    blocked: &[String],
+) -> Result<Expr> {
+    let expand = |child: &Expr| expand_expr(child, defs, depth, blocked);
+    let expand_many = |children: &[Expr]| children.iter().map(expand).collect::<Result<Vec<_>>>();
+    Ok(match expr {
+        Expr::BoolOp(op) => Expr::BoolOp(ast::ExprBoolOp {
+            range: op.range,
+            op: op.op,
+            values: expand_many(&op.values)?,
+        }),
+        Expr::NamedExpr(named) => Expr::NamedExpr(ast::ExprNamedExpr {
+            range: named.range,
+            target: named.target.clone(),
+            value: Box::new(expand(&named.value)?),
+        }),
+        Expr::BinOp(op) => Expr::BinOp(ast::ExprBinOp {
+            range: op.range,
+            left: Box::new(expand(&op.left)?),
+            op: op.op,
+            right: Box::new(expand(&op.right)?),
+        }),
+        Expr::UnaryOp(op) => Expr::UnaryOp(ast::ExprUnaryOp {
+            range: op.range,
+            op: op.op,
+            operand: Box::new(expand(&op.operand)?),
+        }),
+        Expr::IfExp(if_exp) => Expr::IfExp(ast::ExprIfExp {
+            range: if_exp.range,
+            test: Box::new(expand(&if_exp.test)?),
+            body: Box::new(expand(&if_exp.body)?),
+            orelse: Box::new(expand(&if_exp.orelse)?),
+        }),
+        Expr::Dict(dict) => Expr::Dict(ast::ExprDict {
+            range: dict.range,
+            keys: dict
+                .keys
+                .iter()
+                .map(|key| key.as_ref().map(expand).transpose())
+                .collect::<Result<Vec<_>>>()?,
+            values: expand_many(&dict.values)?,
+        }),
+        Expr::Set(set) => Expr::Set(ast::ExprSet {
+            range: set.range,
+            elts: expand_many(&set.elts)?,
+        }),
+        Expr::Await(await_expr) => Expr::Await(ast::ExprAwait {
+            range: await_expr.range,
+            value: Box::new(expand(&await_expr.value)?),
+        }),
+        Expr::Yield(yield_expr) => Expr::Yield(ast::ExprYield {
+            range: yield_expr.range,
+            value: yield_expr
+                .value
+                .as_ref()
+                .map(|value| expand(value))
+                .transpose()?
+                .map(Box::new),
+        }),
+        Expr::YieldFrom(yield_from) => Expr::YieldFrom(ast::ExprYieldFrom {
+            range: yield_from.range,
+            value: Box::new(expand(&yield_from.value)?),
+        }),
+        Expr::Compare(compare) => Expr::Compare(ast::ExprCompare {
+            range: compare.range,
+            left: Box::new(expand(&compare.left)?),
+            ops: compare.ops.clone(),
+            comparators: expand_many(&compare.comparators)?,
+        }),
+        Expr::FormattedValue(formatted) => Expr::FormattedValue(ast::ExprFormattedValue {
+            range: formatted.range,
+            value: Box::new(expand(&formatted.value)?),
+            conversion: formatted.conversion,
+            format_spec: formatted
+                .format_spec
+                .as_ref()
+                .map(|spec| expand(spec))
+                .transpose()?
+                .map(Box::new),
+        }),
+        Expr::JoinedStr(joined) => Expr::JoinedStr(ast::ExprJoinedStr {
+            range: joined.range,
+            values: expand_many(&joined.values)?,
+        }),
+        Expr::Attribute(attr) => Expr::Attribute(ast::ExprAttribute {
+            range: attr.range,
+            value: Box::new(expand(&attr.value)?),
+            attr: attr.attr.clone(),
+            ctx: attr.ctx,
+        }),
+        Expr::Subscript(subscript) => Expr::Subscript(ast::ExprSubscript {
+            range: subscript.range,
+            value: Box::new(expand(&subscript.value)?),
+            slice: Box::new(expand(&subscript.slice)?),
+            ctx: subscript.ctx,
+        }),
+        Expr::Starred(starred) => Expr::Starred(ast::ExprStarred {
+            range: starred.range,
+            value: Box::new(expand(&starred.value)?),
+            ctx: starred.ctx,
+        }),
+        Expr::List(list) => Expr::List(ast::ExprList {
+            range: list.range,
+            elts: expand_many(&list.elts)?,
+            ctx: list.ctx,
+        }),
+        Expr::Tuple(tuple) => Expr::Tuple(ast::ExprTuple {
+            range: tuple.range,
+            elts: expand_many(&tuple.elts)?,
+            ctx: tuple.ctx,
+        }),
+        Expr::Slice(slice) => Expr::Slice(ast::ExprSlice {
+            range: slice.range,
+            lower: slice
+                .lower
+                .as_ref()
+                .map(|lower| expand(lower))
+                .transpose()?
+                .map(Box::new),
+            upper: slice
+                .upper
+                .as_ref()
+                .map(|upper| expand(upper))
+                .transpose()?
+                .map(Box::new),
+            step: slice
+                .step
+                .as_ref()
+                .map(|step| expand(step))
+                .transpose()?
+                .map(Box::new),
+        }),
+        Expr::Constant(_) | Expr::Name(_) => expr.clone(),
+        Expr::Call(_)
+        | Expr::Lambda(_)
+        | Expr::ListComp(_)
+        | Expr::SetComp(_)
+        | Expr::DictComp(_)
+        | Expr::GeneratorExp(_) => unreachable!("handled by expand_expr"),
+    })
+}
+
+/// Replace each parameter name in `expr` by the corresponding call
+/// argument, so a parameter never survives as a free variable. A
+/// parameter shadowed by a comprehension target or a lambda parameter
+/// is left alone in the shadowed scope, since the nested form binds
+/// its own name.
+fn substitute(expr: &Expr, params: &[String], args: &[Expr]) -> Expr {
+    fn replace(expr: &Expr, params: &[String], args: &[Expr], shadowed: &[String]) -> Expr {
+        let children = |children: &[Expr]| {
+            children
+                .iter()
+                .map(|child| replace(child, params, args, shadowed))
+                .collect::<Vec<_>>()
+        };
+        match expr {
+            Expr::Name(name) if name.ctx == ast::ExprContext::Load => {
+                match params
+                    .iter()
+                    .position(|param| param == name.id.as_str() && !shadowed.contains(param))
+                {
+                    Some(i) => args[i].clone(),
+                    None => expr.clone(),
+                }
+            }
+            Expr::Lambda(_) | Expr::Constant(_) => expr.clone(),
+            Expr::ListComp(list) => {
+                let mut shadowed = shadowed.to_vec();
+                let mut generators = Vec::with_capacity(list.generators.len());
+                for clause in &list.generators {
+                    generators.push(ast::Comprehension {
+                        range: clause.range,
+                        target: clause.target.clone(),
+                        iter: replace(&clause.iter, params, args, &shadowed),
+                        ifs: clause
+                            .ifs
+                            .iter()
+                            .map(|cond| replace(cond, params, args, &shadowed))
+                            .collect(),
+                        is_async: clause.is_async,
+                    });
+                    target_names(&clause.target, &mut shadowed);
+                }
+                Expr::ListComp(ast::ExprListComp {
+                    range: list.range,
+                    elt: Box::new(replace(&list.elt, params, args, &shadowed)),
+                    generators,
+                })
+            }
+            Expr::SetComp(set) => {
+                let mut shadowed = shadowed.to_vec();
+                let mut generators = Vec::with_capacity(set.generators.len());
+                for clause in &set.generators {
+                    generators.push(ast::Comprehension {
+                        range: clause.range,
+                        target: clause.target.clone(),
+                        iter: replace(&clause.iter, params, args, &shadowed),
+                        ifs: clause
+                            .ifs
+                            .iter()
+                            .map(|cond| replace(cond, params, args, &shadowed))
+                            .collect(),
+                        is_async: clause.is_async,
+                    });
+                    target_names(&clause.target, &mut shadowed);
+                }
+                Expr::SetComp(ast::ExprSetComp {
+                    range: set.range,
+                    elt: Box::new(replace(&set.elt, params, args, &shadowed)),
+                    generators,
+                })
+            }
+            Expr::DictComp(dict) => {
+                let mut shadowed = shadowed.to_vec();
+                let mut generators = Vec::with_capacity(dict.generators.len());
+                for clause in &dict.generators {
+                    generators.push(ast::Comprehension {
+                        range: clause.range,
+                        target: clause.target.clone(),
+                        iter: replace(&clause.iter, params, args, &shadowed),
+                        ifs: clause
+                            .ifs
+                            .iter()
+                            .map(|cond| replace(cond, params, args, &shadowed))
+                            .collect(),
+                        is_async: clause.is_async,
+                    });
+                    target_names(&clause.target, &mut shadowed);
+                }
+                Expr::DictComp(ast::ExprDictComp {
+                    range: dict.range,
+                    key: Box::new(replace(&dict.key, params, args, &shadowed)),
+                    value: Box::new(replace(&dict.value, params, args, &shadowed)),
+                    generators,
+                })
+            }
+            Expr::GeneratorExp(gen_exp) => {
+                let mut shadowed = shadowed.to_vec();
+                let mut generators = Vec::with_capacity(gen_exp.generators.len());
+                for clause in &gen_exp.generators {
+                    generators.push(ast::Comprehension {
+                        range: clause.range,
+                        target: clause.target.clone(),
+                        iter: replace(&clause.iter, params, args, &shadowed),
+                        ifs: clause
+                            .ifs
+                            .iter()
+                            .map(|cond| replace(cond, params, args, &shadowed))
+                            .collect(),
+                        is_async: clause.is_async,
+                    });
+                    target_names(&clause.target, &mut shadowed);
+                }
+                Expr::GeneratorExp(ast::ExprGeneratorExp {
+                    range: gen_exp.range,
+                    elt: Box::new(replace(&gen_exp.elt, params, args, &shadowed)),
+                    generators,
+                })
+            }
+            Expr::Call(call) => Expr::Call(ast::ExprCall {
+                range: call.range,
+                func: Box::new(replace(&call.func, params, args, shadowed)),
+                args: children(&call.args),
+                keywords: call
+                    .keywords
+                    .iter()
+                    .map(|kw| ast::Keyword {
+                        range: kw.range,
+                        arg: kw.arg.clone(),
+                        value: replace(&kw.value, params, args, shadowed),
+                    })
+                    .collect(),
+            }),
+            Expr::BoolOp(op) => Expr::BoolOp(ast::ExprBoolOp {
+                range: op.range,
+                op: op.op,
+                values: children(&op.values),
+            }),
+            Expr::NamedExpr(named) => Expr::NamedExpr(ast::ExprNamedExpr {
+                range: named.range,
+                target: named.target.clone(),
+                value: Box::new(replace(&named.value, params, args, shadowed)),
+            }),
+            Expr::BinOp(op) => Expr::BinOp(ast::ExprBinOp {
+                range: op.range,
+                left: Box::new(replace(&op.left, params, args, shadowed)),
+                op: op.op,
+                right: Box::new(replace(&op.right, params, args, shadowed)),
+            }),
+            Expr::UnaryOp(op) => Expr::UnaryOp(ast::ExprUnaryOp {
+                range: op.range,
+                op: op.op,
+                operand: Box::new(replace(&op.operand, params, args, shadowed)),
+            }),
+            Expr::IfExp(if_exp) => Expr::IfExp(ast::ExprIfExp {
+                range: if_exp.range,
+                test: Box::new(replace(&if_exp.test, params, args, shadowed)),
+                body: Box::new(replace(&if_exp.body, params, args, shadowed)),
+                orelse: Box::new(replace(&if_exp.orelse, params, args, shadowed)),
+            }),
+            Expr::Dict(dict) => Expr::Dict(ast::ExprDict {
+                range: dict.range,
+                keys: dict
+                    .keys
+                    .iter()
+                    .map(|key| key.as_ref().map(|k| replace(k, params, args, shadowed)))
+                    .collect(),
+                values: children(&dict.values),
+            }),
+            Expr::Set(set) => Expr::Set(ast::ExprSet {
+                range: set.range,
+                elts: children(&set.elts),
+            }),
+            Expr::Await(await_expr) => Expr::Await(ast::ExprAwait {
+                range: await_expr.range,
+                value: Box::new(replace(&await_expr.value, params, args, shadowed)),
+            }),
+            Expr::Yield(yield_expr) => Expr::Yield(ast::ExprYield {
+                range: yield_expr.range,
+                value: yield_expr
+                    .value
+                    .as_ref()
+                    .map(|value| Box::new(replace(value, params, args, shadowed))),
+            }),
+            Expr::YieldFrom(yield_from) => Expr::YieldFrom(ast::ExprYieldFrom {
+                range: yield_from.range,
+                value: Box::new(replace(&yield_from.value, params, args, shadowed)),
+            }),
+            Expr::Compare(compare) => Expr::Compare(ast::ExprCompare {
+                range: compare.range,
+                left: Box::new(replace(&compare.left, params, args, shadowed)),
+                ops: compare.ops.clone(),
+                comparators: children(&compare.comparators),
+            }),
+            Expr::FormattedValue(formatted) => Expr::FormattedValue(ast::ExprFormattedValue {
+                range: formatted.range,
+                value: Box::new(replace(&formatted.value, params, args, shadowed)),
+                conversion: formatted.conversion,
+                format_spec: formatted
+                    .format_spec
+                    .as_ref()
+                    .map(|spec| Box::new(replace(spec, params, args, shadowed))),
+            }),
+            Expr::JoinedStr(joined) => Expr::JoinedStr(ast::ExprJoinedStr {
+                range: joined.range,
+                values: children(&joined.values),
+            }),
+            Expr::Attribute(attr) => Expr::Attribute(ast::ExprAttribute {
+                range: attr.range,
+                value: Box::new(replace(&attr.value, params, args, shadowed)),
+                attr: attr.attr.clone(),
+                ctx: attr.ctx,
+            }),
+            Expr::Subscript(subscript) => Expr::Subscript(ast::ExprSubscript {
+                range: subscript.range,
+                value: Box::new(replace(&subscript.value, params, args, shadowed)),
+                slice: Box::new(replace(&subscript.slice, params, args, shadowed)),
+                ctx: subscript.ctx,
+            }),
+            Expr::Starred(starred) => Expr::Starred(ast::ExprStarred {
+                range: starred.range,
+                value: Box::new(replace(&starred.value, params, args, shadowed)),
+                ctx: starred.ctx,
+            }),
+            Expr::List(list) => Expr::List(ast::ExprList {
+                range: list.range,
+                elts: children(&list.elts),
+                ctx: list.ctx,
+            }),
+            Expr::Tuple(tuple) => Expr::Tuple(ast::ExprTuple {
+                range: tuple.range,
+                elts: children(&tuple.elts),
+                ctx: tuple.ctx,
+            }),
+            Expr::Slice(slice) => Expr::Slice(ast::ExprSlice {
+                range: slice.range,
+                lower: slice
+                    .lower
+                    .as_ref()
+                    .map(|lower| Box::new(replace(lower, params, args, shadowed))),
+                upper: slice
+                    .upper
+                    .as_ref()
+                    .map(|upper| Box::new(replace(upper, params, args, shadowed))),
+                step: slice
+                    .step
+                    .as_ref()
+                    .map(|step| Box::new(replace(step, params, args, shadowed))),
+            }),
+            Expr::Name(_) => expr.clone(),
+        }
+    }
+    replace(expr, params, args, &[])
 }
 
 /// What an assigned name is known to hold, mirroring the Lean source
