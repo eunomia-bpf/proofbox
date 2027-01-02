@@ -89,6 +89,36 @@ theorem mapM_evalRedir_lit_map (e : List (String × String))
   have h := mapM_evalRedir_lit e rs
   simpa [Function.comp_def] using h
 
+/-- `read` opens no file itself. Its input redirection supplies the
+read, and its output redirection supplies the write, exactly as for
+any other simple command: the binding it assigns is not tracked, so
+a read in a `while` condition contributes only its redirection. -/
+theorem simpleEvents_read_in_redir {cwd : NormPath} {args : List String}
+    {path : String} :
+    simpleEvents cwd "read" args [(.inRedir, path)] =
+      some [.read (joinPath cwd path), .flow (joinPath cwd path) stdoutPath] := by
+  simp [simpleEvents, cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+/-- An output redirection on `read` is a write of its target, with no
+other event: the bound value is never read back by the checker. -/
+theorem simpleEvents_read_out_redir {cwd : NormPath} {args : List String}
+    {path : String} (hn : path ≠ "/dev/null") :
+    simpleEvents cwd "read" args [(.outRedir, path)] =
+      some [.write (joinPath cwd path)] := by
+  simp [simpleEvents, cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, hn]
+
+/- A `while read` loop's summary carries the input redirection's read:
+the condition is evaluated once, like every other `whileDo`. -/
+#guard PathSet.mem ["work", "data"] (analyzeSh [] ["work"] (.whileDo
+    (.simple (.lit "read") [.lit "-r", .lit "line"]
+      [{ kind := .inRedir, target := .lit "data" }] [] none)
+    (.simple (.lit "echo") [.lit "ok"] [] [] none))).reads
+#guard !checkPolicy (analyzeSh [] ["work"] (.whileDo
+    (.simple (.lit "read") [.lit "-r", .lit "line"]
+      [{ kind := .inRedir, target := .lit "private" }] [] none)
+    (.simple (.lit "echo") [.lit "ok"] [] [] none)))
+  { reads := .single ["work", "data"] }
+
 /-- A literal simple command evaluates to exactly its `simpleEvents`
 trace, provided it is not `cd` (whose effect is a directory change,
 not an event list). -/

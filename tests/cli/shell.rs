@@ -1911,6 +1911,74 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
 }
 
 #[test]
+fn read_preserves_option_shapes_and_redirection_and_refuses_others() -> Result<()> {
+    let f = Fixture::new()?;
+    // `read` opens no file itself; the input redirection is the only
+    // file effect, recorded exactly as for any simple command.
+    let tree = f.ast("sh", "read -r x < data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "read"}));
+    assert_eq!(tree["args"], json!([{"lit": "-r"}, {"lit": "x"}]));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "in", "target": {"lit": "data"}}])
+    );
+    // Valued options, attached values, clusters and `--` share the
+    // one option-shape rule, and a bare name operand is enough.
+    for code in [
+        "read x",
+        "read -rs x",
+        "read -d '' -p 'prompt: ' x",
+        "read -n 5 x",
+        "read -n5 x",
+        "read -u 3 x",
+        "read -u3 x",
+        "read -t 2 -e x",
+        "read -i init x",
+        "read -a arr",
+        "read -r -a arr < data",
+        "read -- x",
+        "read -r x y z",
+        "read -r x <<< hi",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "read"}), "{code}");
+    }
+    // The generic `while read` loop keeps its redirection on the
+    // condition, so the checker sees the input read once.
+    let tree = f.ast("sh", "while read -r line < data; do echo \"$line\"; done")?;
+    assert_eq!(tree["op"], "while_do");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "read"}));
+    assert_eq!(
+        tree["cond"]["redirects"],
+        json!([{"kind": "in", "target": {"lit": "data"}}])
+    );
+    // Unknown options, non-numeric counts, missing values, missing
+    // or non-name operands and dynamic words stay opaque.
+    for code in [
+        "read",
+        "read -z x",
+        "read -n x",
+        "read -n 5",
+        "read -n x y",
+        "read -u abc x",
+        "read -p",
+        "read -r",
+        "read 1x",
+        "read -r 'x y'",
+        "read -r $name",
+        "read -r -x=1",
+        "read -- -r",
+        "mapfile -t lines < data",
+        "readarray lines < data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     let f = Fixture::new()?;
     // A definition lowers to the inert `true` command, and a call

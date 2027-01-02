@@ -299,7 +299,7 @@ def testFiles (cmd : String) (args : List String) : List String :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "read" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -611,6 +611,9 @@ def setOk (args : List String) : Bool := !args.isEmpty && setRestOk args
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
+  -- `read` opens no file itself; the frontend gates its option shapes
+  -- and every simple command's redirections supply the only events.
+  | "read" => true
   | "set" => setOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
@@ -722,7 +725,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
-  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
+  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" | "read" => true
   | ":" | "set" => true
   | "python3" | "python" =>
     match args with

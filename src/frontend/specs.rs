@@ -6,9 +6,89 @@ mod test;
 
 use super::{
     py_parse::{self, Python},
+    sh_lex::identifier,
     sh_parse::Word,
 };
 use anyhow::{Result, bail, ensure};
+
+/// The `read` builtin. `read` opens no file itself: its only file
+/// effect is the stdin (or stdout) redirection, which the checker
+/// records for every simple command. The gate therefore checks the
+/// option shapes only: `-r`, `-s`, `-e` and `--` take no value;
+/// `-d`, `-n`, `-N`, `-t`, `-a`, `-p` and `-i` take one; `-u` takes a
+/// file descriptor. `-n`, `-N` and `-u` values must be digits, and
+/// every operand must be a variable name. A dynamic word, a missing
+/// value, or an unknown option stays opaque. No binding is tracked,
+/// so the checker evaluates the command with no events of its own.
+fn read_ok(args: &[Word]) -> Result<()> {
+    fn digits(word: &Word) -> Result<bool> {
+        let s = word.literal()?;
+        Ok(!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    }
+    let mut rest = args;
+    let mut named_array = false;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        if flag == "--" {
+            rest = &rest[1..];
+            break;
+        }
+        if !flag.starts_with('-') || flag == "-" {
+            break;
+        }
+        let body = &flag[1..];
+        let mut chars = body.chars().peekable();
+        let mut consumed = 1;
+        while let Some(c) = chars.next() {
+            if "rse".contains(c) {
+                continue;
+            }
+            if c == 'a' {
+                named_array = true;
+            }
+            if "dnNtapi".contains(c) {
+                let attached: String = chars.clone().collect();
+                if !attached.is_empty() {
+                    consumed = 1;
+                } else {
+                    let Some(value) = rest.get(1) else {
+                        bail!("unsupported read arguments");
+                    };
+                    if matches!(c, 'n' | 'N') && !digits(value)? {
+                        bail!("unsupported read arguments");
+                    }
+                    consumed = 2;
+                }
+                break;
+            }
+            if c == 'u' {
+                let attached: String = chars.clone().collect();
+                if attached.is_empty() {
+                    let Some(value) = rest.get(1) else {
+                        bail!("unsupported read arguments");
+                    };
+                    if !digits(value)? {
+                        bail!("unsupported read arguments");
+                    }
+                    consumed = 2;
+                } else if !attached.bytes().all(|b| b.is_ascii_digit()) {
+                    bail!("unsupported read arguments");
+                }
+                break;
+            }
+            bail!("unsupported read arguments");
+        }
+        rest = &rest[consumed..];
+    }
+    ensure!(
+        !rest.is_empty() || named_array,
+        "unsupported read arguments"
+    );
+    for word in rest {
+        ensure!(identifier(word.literal()?), "unsupported read arguments");
+    }
+    Ok(())
+}
 
 /// Literal `set` option words only: clusters of `e`, `u`, `f` or `x`
 /// under `-` or `+`, and `-o`/`+o` with the `pipefail` name. Anything
@@ -59,6 +139,10 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "set" => {
             set_options(args)?;
+            return Ok(None);
+        }
+        "read" => {
+            read_ok(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands

@@ -89,6 +89,15 @@ These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
+The `read` builtin opens no file itself, so it accepts the generic
+option shapes (`-r`, `-s`, `-e`, `-d`, `-n`, `-N`, `-t`, `-a`, `-p`,
+`-i`, `-u` with digits where a count or descriptor is required, and
+`--`) followed by variable-name operands, and no binding is tracked.
+Its input redirection contributes the read the checker records for
+every simple command, and a `while read -r line < data` loop sees
+that read once. Unknown options, non-numeric counts, missing values
+and non-name operands stay opaque. It has no native execution plan.
+
 The `:` null builtin evaluates its literal words and exits 0, and `set`
 toggles only the shell options `e`, `u`, `f`, `x` (clusters under `-`
 or `+`) and `-o`/`+o pipefail`. Both report no effects and have no
