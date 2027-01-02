@@ -292,6 +292,66 @@ def assign (Γ : Scope) (n : Nat) (x : String) (v : Ast) : Option (Scope × List
     | some e, some Γ => some (Γ, [.assign x e])
     | _, _ => none
 
+/-- An expression that can only be an annotation: a name, a constant, an
+attribute chain on one, a subscript of one, a list or tuple of them, or a
+union of them. A call, a comparison or any other expression evaluates, so
+it is refused, as in the Rust frontend. -/
+def isType : Nat → Ast → Bool
+  | _, .node .Name _ _ => true
+  | _, .node .Constant _ _ => true
+  | fuel + 1, .node .Attribute (recv :: _) _ => isType fuel recv
+  | fuel + 1, .node .Subscript (recv :: slice :: _) _ => isType fuel recv && isType fuel slice
+  | fuel + 1, .node .List [.seq xs, _] _ => xs.all (isType fuel)
+  | fuel + 1, .node .Tuple [.seq xs, _] _ => xs.all (isType fuel)
+  | fuel + 1, .node .BinOp [l, .node .BitOr _ _, r] _ => isType fuel l && isType fuel r
+  | _, _ => false
+
+/-- Lower an annotated assignment `x: T = v`. With a value it is an
+ordinary assignment once the annotation is a type expression; a bare
+annotation binds nothing, so it lowers to nothing. -/
+def annAssign (Γ : Scope) (fuel n : Nat)
+    (tgt ann val : Ast) : Option (Scope × List PyStmt) :=
+  if !isType fuel ann then none else
+  match val with
+  | .null => some (Γ, [])
+  | _ => match tgt with
+    | .node .Name (.ident x :: _) _ => assign Γ n (text x) val
+    | _ => none
+
+/-- Lower an augmented assignment `x <op>= v`. Every operator lowers
+through the one generic `callPure` rule over the old value and the
+right-hand side, so the checker decides both sides' effects and no
+per-operator semantics is written. The binding is invalidated
+afterwards: the new value is not the old one. -/
+def augAssign (Γ : Scope) (n : Nat) (tgt rhs : Ast) : Option (Scope × List PyStmt) :=
+  match tgt with
+  | .node .Name (.ident x :: _) _ =>
+    match (expr Γ n rhs).or (effect Γ n rhs), bind Γ (text x) .data with
+    | some e, some Γ => some (Γ, [.assign (text x) (.callPure [.var (text x), e])])
+    | _, _ => none
+  | _ => none
+
+/-- Lower `del name`: the binding is dropped and no file is touched, so a
+later use of the name does not resolve to a stale file handle or path.
+Deleting through a container is not a name binding and stays opaque. -/
+def delName (Γ : Scope) (tgt : Ast) : Option (Scope × List PyStmt) :=
+  match tgt with
+  | .node .Name (.ident x :: _) _ => some (Γ.filter (fun p => p.1 != text x), [])
+  | _ => none
+
+/-- Lower `assert test` with an optional message. The test is always
+evaluated and a message only when the test fails, so both are decided
+through the one generic `callPure` rule, the same over-approximation
+as the branches of an `if`. -/
+def assertStmt (Γ : Scope) (n : Nat) (test msg : Ast) : Option (Scope × List PyStmt) :=
+  match msg with
+  | .null =>
+    ((expr Γ n test).or (effect Γ n test)).map fun t => (Γ, [.expr (.callPure [t])])
+  | _ =>
+    match ((expr Γ n test).or (effect Γ n test)), ((expr Γ n msg).or (effect Γ n msg)) with
+    | some t, some m => some (Γ, [.expr (.callPure [t, m])])
+    | _, _ => none
+
 /-- Is a condition or iterable effect-free? The checker decides only the
 branches of an `if` and one iteration of a loop, so an effect nested in
 the test or iterable would be dropped. A call to `open` or `print`, a
@@ -324,6 +384,10 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
         if text m == "pathlib" then imports true Γ names else none
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
+      | .node .AnnAssign [tgt, ann, val, _] _ => annAssign Γ n n tgt ann val
+      | .node .AugAssign [tgt, _, rhs] _ => augAssign Γ n tgt rhs
+      | .node .Delete [.seq [tgt]] _ => delName Γ tgt
+      | .node .Assert [test, msg] _ => assertStmt Γ n test msg
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
       -- `break`/`continue` only steer the enclosing loop, which the

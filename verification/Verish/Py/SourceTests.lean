@@ -144,5 +144,27 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "x = ("
 #guard rejects "ｅval('1')"
 #guard rejects "x = 1\x00open('a')"
+-- Annotated, augmented and deleted name assignments and `assert`,
+-- lowered through the same rules as the Rust frontend: an annotated
+-- assignment is an ordinary assignment once the annotation is a type,
+-- an augmented assignment decides the old value and the right-hand
+-- side through `callPure` and invalidates the binding, `del` drops a
+-- binding, and `assert` decides its test and message through `callPure`.
+#guard accepts "x: str = open('a').read()\nprint(x)" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x: str\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "f: str = open('a')\nprint(f.read())" ["read w/a", "read w/a", "flow w/a __stdout__"]
+#guard rejects "x: open('a') = 'b'"
+#guard rejects "x: int = open('a').read()\nx: print('y') = 1"
+#guard accepts "x = 'a'\nx += open('b').read()\nprint(x)" ["read w/b", "flow w/b __stdout__"]
+#guard accepts "f = open('a')\nf += 'x'\nprint(open('b').read())" ["read w/a", "read w/b", "flow w/b __stdout__"]
+#guard rejects "f = open('a')\nf += 'x'\nprint(f.read())"
+#guard accepts "f = open('a')\ndel f\nprint(open('b').read())" ["read w/a", "read w/b", "flow w/b __stdout__"]
+#guard rejects "f = open('a')\ndel f\nprint(f.read())"
+#guard rejects "del f[0]"
+#guard rejects "del f, g"
+#guard accepts "assert open('a').read()" ["read w/a"]
+#guard accepts "assert open('a').read(), open('b').read()" ["read w/a", "read w/b"]
+#guard rejects "assert eval('1')"
+#guard rejects "x: int\nx[0] = 1"
 
 end Verish.Py.Source
