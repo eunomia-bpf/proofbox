@@ -38,14 +38,17 @@ modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
 redirection on a group stays opaque. Function definitions
-(`name() { …; }`, `name() ( … )`, `name() pipeline`,
-`function name { …; }`, with or without a space before `()`) are
-inert: the definition lowers to `true`, and each call expands to its
+(`name() { …; }`, `name() ( … )` or another compound command as the
+body, and `function name { …; }`, with or without a space before `()`)
+are inert: the definition lowers to `true`, and each call expands to its
 body with `$1`..`$9` substituted in place, so the expanded tree uses
 only the existing nodes and no new IR node is needed. A call before
 its definition, recursion, a duplicate definition, a missing
 argument, `$0`, an unbound positional parameter, a glob argument,
-and a call carrying a redirect or assignment prefix stay opaque.
+and a call carrying a redirect or assignment prefix stay opaque. So do
+a definition that Bash may skip or makes in a subshell, a program that
+also uses `command` or `builtin`, the names `test` and `true`, and an
+argument that uses a loop variable which the body binds again.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 

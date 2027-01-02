@@ -1628,14 +1628,12 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         tree["right"]["args"],
         json!([{"lit": "hello"}, {"lit": "world"}])
     );
-    // The `function` keyword, spaced `name ()`, a subshell body and
-    // a single-pipeline body are the same definition.
+    // The `function` keyword and a spaced `name ()` are the same
+    // definition. A subshell body keeps its node.
     for code in [
         "function greet { echo hello $1; }; greet world",
         "function greet() { echo hello $1; }; greet world",
         "greet () { echo hello $1; }; greet world",
-        "greet() (echo hello $1); greet world",
-        "greet() echo hello $1; greet world",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "seq", "{code}");
@@ -1645,6 +1643,8 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
             "{code}"
         );
     }
+    let tree = f.ast("sh", "greet() (cd sub); greet")?;
+    assert_eq!(tree["right"]["op"], "subshell");
     // Multi-command bodies, `if`, `while` and `for` bodies, and
     // nested calls expand recursively.
     let tree = f.ast("sh", "greet() { cat $1; echo done; }; greet data")?;
@@ -1717,6 +1717,33 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "greet() { cat $1; }; greet data > out",
         "greet() { cat $1; }; FOO=bar greet data",
         "greet world",
+        "greet() echo hello $1; greet world",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A definition that Bash may skip, or that it makes in a
+    // subshell, must not replace a later command.
+    for code in [
+        "if false; then cat() { true; }; fi; cat data",
+        "false && cat() { true; }; cat data",
+        "true || cat() { true; }; cat data",
+        "case x in y) cat() { true; };; esac; cat data",
+        "for i in a; do cat() { true; }; done; cat data",
+        "(cat() { true; }); cat data",
+        "cat() { true; } | true; cat data",
+        "greet() if true; then true; fi | cat data",
+        // `command` and `builtin` skip functions.
+        "cat() { true; }; command cat data",
+        "greet() { true; }; command greet",
+        "builtin() { cat data; }; builtin true",
+        // `case` lowers to `test`, which Bash does not call.
+        "test() { cd sub; }; case x in x) true;; esac; cat data",
+        // The function runs here, not the command that it hides.
+        "cat() { rm data; }; cat < other",
+        "cat() { rm data; }; A=1 cat other",
+        // `$1` has its value from before the inner loop.
+        "greet() { for f in a; do cat $1; done; }; for f in data; do greet $f; done",
+        "greet() { for f in a; do cat $1; done; }; for f in data; do greet ${f%x}; done",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

@@ -123,6 +123,7 @@ pub fn parse(source: &str) -> Sh {
             tokens: VecDeque::from(lex(source)?),
             depth: 0,
             loops: Vec::new(),
+            skips_functions: false,
         };
         let tree = parser.sequence(&[])?;
         ensure!(
@@ -130,7 +131,11 @@ pub fn parse(source: &str) -> Sh {
             "unexpected trailing syntax"
         );
         let mut seen: Vec<(String, Sh)> = Vec::new();
-        let tree = parser.expand(tree, 0, &mut seen)?;
+        let tree = parser.define(tree, &mut seen)?;
+        ensure!(
+            seen.is_empty() || !parser.skips_functions,
+            "command or builtin with function definitions"
+        );
         // Parsing defers `specs::inspect` until every call has been
         // expanded and its arguments substituted, so a body that
         // used a modeled tool still needs literal, supported
@@ -150,6 +155,9 @@ struct Parser {
     /// `${name-op}` word for one of these names is decided by the
     /// checker from the bound value.
     loops: Vec<String>,
+    /// Whether `command` or `builtin` occurred. They run a command
+    /// even when a function has its name, but the tree drops them.
+    skips_functions: bool,
 }
 
 impl Parser {
@@ -266,6 +274,7 @@ impl Parser {
             return self.pipeline();
         }
         if self.keyword("command") || self.keyword("builtin") {
+            self.skips_functions = true;
             return self.pipeline();
         }
         let mut tree = self.command()?;
@@ -584,21 +593,19 @@ impl Parser {
         Ok(None)
     }
 
-    /// Parse a function body after its header: a brace group
-    /// `{ …; }`, a subshell `( … )`, or a single pipeline. Returns
-    /// the body tree; `expand` substitutes positional parameters.
+    /// Parse a function body after its header. As in Bash, it is one
+    /// compound command: `{ …; }`, `( … )`, `if`, `for`, `while`,
+    /// `until` or `case`. A `|` after it does not belong to the body.
     fn function_body(&mut self) -> Result<Sh> {
-        if self.take("{") {
-            let tree = self.sequence(&["}"])?;
-            ensure!(self.take("}"), "expected }}");
-            return Ok(tree);
-        }
-        if self.take("(") {
-            let tree = self.sequence(&[")"])?;
-            ensure!(self.take(")"), "expected )");
-            return Ok(tree);
-        }
-        self.pipeline()
+        let compound = match self.tokens.front() {
+            Some(Token::Op(op)) => *op == "{" || *op == "(",
+            Some(Token::Word(Word::Lit(s))) => {
+                ["if", "for", "while", "until", "case"].contains(&s.as_str())
+            }
+            _ => false,
+        };
+        ensure!(compound, "expected function body");
+        self.command()
     }
 
     /// Run the `specs::inspect` gate on every simple command of an
@@ -681,21 +688,22 @@ impl Parser {
         }
     }
 
-    /// Expand function calls in a parsed tree. `FuncDef` nodes become
-    /// the inert `true` command and register their body; a `Simple`
-    /// command whose literal name matches a registered definition is
-    /// replaced by the substituted body, recursively, so calls inside
-    /// bodies see the definitions registered before the call site.
-    /// A call with no registered definition (including a call before
-    /// its definition, or a recursive call) stays a plain command,
-    /// which `specs::inspect` refuses when it is not a modeled tool.
-    fn expand(&mut self, sh: Sh, depth: usize, seen: &mut Vec<(String, Sh)>) -> Result<Sh> {
-        ensure!(depth <= 8, "function expansion too deep");
+    /// Expand a whole program. A definition counts only where Bash
+    /// always runs it, in the main shell and before every later
+    /// command: on the left side of `;`, `&&` and `||`. It becomes
+    /// the inert `true` command, and its body is recorded for the
+    /// calls that follow. `expand` refuses a definition anywhere else.
+    fn define(&self, sh: Sh, seen: &mut Vec<(String, Sh)>) -> Result<Sh> {
         match sh {
             Sh::FuncDef { name, body } => {
                 ensure!(
                     !seen.iter().any(|(n, _)| *n == name),
                     "duplicate function definition"
+                );
+                // The parser itself generates these two commands.
+                ensure!(
+                    name != "test" && name != "true",
+                    "unsupported function name"
                 );
                 seen.push((name, *body));
                 Ok(Sh::Simple {
@@ -706,6 +714,29 @@ impl Parser {
                     embedded_py: None,
                 })
             }
+            Sh::Seq { left, right } => Ok(Sh::Seq {
+                left: Box::new(self.define(*left, seen)?),
+                right: Box::new(self.define(*right, seen)?),
+            }),
+            Sh::And { left, right } => Ok(Sh::And {
+                left: Box::new(self.define(*left, seen)?),
+                right: Box::new(self.expand(*right, 0, seen)?),
+            }),
+            Sh::Or { left, right } => Ok(Sh::Or {
+                left: Box::new(self.define(*left, seen)?),
+                right: Box::new(self.expand(*right, 0, seen)?),
+            }),
+            other => self.expand(other, 0, seen),
+        }
+    }
+
+    /// Expand the function calls in a tree: a call becomes the body
+    /// with its arguments substituted, which is expanded in turn.
+    /// Recursion stops at the depth limit and stays opaque.
+    fn expand(&self, sh: Sh, depth: usize, seen: &[(String, Sh)]) -> Result<Sh> {
+        ensure!(depth <= 8, "function expansion too deep");
+        match sh {
+            Sh::FuncDef { .. } => bail!("conditional function definition"),
             Sh::Simple {
                 cmd,
                 args,
@@ -713,16 +744,15 @@ impl Parser {
                 env_assigns,
                 embedded_py,
             } => {
-                let body = if let Word::Lit(name) = &cmd {
-                    if env_assigns.is_empty() && redirects.is_empty() && embedded_py.is_none() {
-                        seen.iter().find(|(n, _)| n == name).map(|(_, b)| b.clone())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
+                let body = match &cmd {
+                    Word::Lit(name) => seen.iter().find(|(n, _)| n == name).map(|(_, b)| b.clone()),
+                    _ => None,
                 };
                 if let Some(body) = body {
+                    ensure!(
+                        env_assigns.is_empty() && redirects.is_empty(),
+                        "redirection or assignment on a function call"
+                    );
                     let substituted = substitute_tree(body, &args)?;
                     return self.expand(substituted, depth + 1, seen);
                 }
@@ -815,7 +845,8 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
                 .ok_or_else(|| anyhow::anyhow!("missing function argument"))
         }
         Word::Var(_) => Ok(word.clone()),
-        Word::Lit(_) | Word::Glob(_) => Ok(word.clone()),
+        // A trim or a length takes a variable name, never a parameter.
+        Word::Lit(_) | Word::Glob(_) | Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,
@@ -837,6 +868,18 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
             }
             Ok(Word::Concat(out))
         }
+    }
+}
+
+/// Whether the value of a word depends on the variable `var`.
+fn mentions(word: &Word, var: &str) -> bool {
+    match word {
+        Word::Lit(_) | Word::Glob(_) => false,
+        Word::Var(name) | Word::Trim { name, .. } | Word::Length { name } => name == var,
+        Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
+        Word::Default {
+            name, replacement, ..
+        } => name == var || mentions(replacement, var),
     }
 }
 
@@ -894,7 +937,11 @@ fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
             right: Box::new(substitute_tree(*right, args)?),
         }),
         Sh::ForIn { var, items, body } => {
-            ensure!(var != "0", "unsupported loop variable");
+            // Bash expands an argument before the loop binds `var`.
+            ensure!(
+                !args.iter().any(|arg| mentions(arg, &var)),
+                "function argument uses a loop variable of the body"
+            );
             Ok(Sh::ForIn {
                 var,
                 items: items.iter().map(map_word).collect::<Result<Vec<_>>>()?,
