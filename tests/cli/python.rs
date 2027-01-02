@@ -155,7 +155,6 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "min(rows, key=len, default=other)",
         "max(rows, key=other)",
         "max(rows, key=len, default=other)",
-        "sorted(rows, key=lambda x: len(x))",
         "sorted(rows, key=int, reverse=True)",
         "sorted(rows, **options)",
         "sorted(rows, other=int)",
@@ -665,9 +664,24 @@ fn csv_reports_keep_the_file_and_row_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
     let import = json!({"op":"import","module":"csv","names":[]});
-    for reduction in [
-        r#"sum(int(r["n"]) for r in rows)"#,
-        r#"max(rows, key=lambda row: int(row["n"]))"#,
+    // The generator keeps only the input: its body is the fixed numeric
+    // field of the local row. A keyed reduction keeps the input and the
+    // body decided through the generic `call_pure` rule, so the row
+    // lookup still reaches the checker.
+    let rows = json!({"e": "var", "name": "rows"});
+    let keyed = json!({"e": "call_pure", "args": [rows.clone(), json!({
+        "e": "call_pure",
+        "args": [{
+            "e": "call_pure",
+            "args": [{"e": "var", "name": "row"}, {"e": "lit_str", "v": "n"}]
+        }]
+    })]});
+    for (reduction, printed) in [
+        (
+            r#"sum(int(r["n"]) for r in rows)"#,
+            json!({"e": "call_pure", "args": [rows.clone()]}),
+        ),
+        (r#"max(rows, key=lambda row: int(row["n"]))"#, keyed.clone()),
     ] {
         let source = format!(
             r#"import csv; rows = csv.DictReader(open("data", "r"), delimiter="\t"); print({reduction})"#
@@ -680,10 +694,9 @@ fn csv_reports_keep_the_file_and_row_dependencies() -> Result<()> {
                 {"op":"assign","var":"rows","expr":{"e":"call_pure","args":[
                     file, {"e":"lit_str","v":"\t"}
                 ]}},
-                {"op":"expr","expr":{"e":"stdout","val":{
-                    "e":"call_pure","args":[{"e":"var","name":"rows"}]
-                }}}
-            ])
+                {"op":"expr","expr":{"e":"stdout","val": printed}}
+            ]),
+            "{reduction}"
         );
         let sh = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
         assert_eq!(sh["embedded_py"], py);
@@ -968,7 +981,6 @@ fn keywords_and_bindings_stay_local_to_supported_forms() -> Result<()> {
         "list(csv.reader(open('data'), indent=2))",
         "json.dumps(rows, delimiter=',')",
         "sorted(rows, indent=2)",
-        "sorted(rows, key=lambda row: int(row['n']))",
         "max(rows, key=lambda json: int(json['n']))",
         "[csv['n'] for csv in rows]",
         "sum(1 for statistics in rows)",
@@ -1158,9 +1170,6 @@ fn numeric_table_reports_depend_only_on_the_named_rows() -> Result<()> {
         r#"statistics.median(float(r["native"]) for r in rows)"#,
         "statistics.stdev(int(r[0]) for r in rows)",
         "sum(int(r[1]) for r in rows)",
-        r#"min(rows, key=lambda r: float(r["native"]))"#,
-        r#"max(rows, key=lambda r: len(r["source"]))"#,
-        "max(rows, key=lambda r: float(r[0]))",
     ] {
         let code = format!(
             r#"import json; import statistics; rows = json.load(open("data")); print({reduction})"#
@@ -1174,6 +1183,55 @@ fn numeric_table_reports_depend_only_on_the_named_rows() -> Result<()> {
             py["stmts"][3]["expr"],
             json!({"e":"stdout","val":{
                 "e":"call_pure","args":[{"e":"var","name":"rows"}]
+            }}),
+            "{reduction}"
+        );
+    }
+    // A keyed reduction keeps the input and the key body, decided
+    // through the generic `call_pure` rule.
+    for (reduction, key) in [
+        (
+            r#"min(rows, key=lambda r: float(r["native"]))"#,
+            json!({"e": "call_pure", "args": [{
+                "e": "call_pure",
+                "args": [{"e": "var", "name": "r"}, {"e": "lit_str", "v": "native"}]
+            }]}),
+        ),
+        (
+            r#"max(rows, key=lambda r: len(r["source"]))"#,
+            json!({"e": "call_pure", "args": [{
+                "e": "call_pure",
+                "args": [{"e": "var", "name": "r"}, {"e": "lit_str", "v": "source"}]
+            }]}),
+        ),
+        (
+            "max(rows, key=lambda r: float(r[0]))",
+            json!({"e": "call_pure", "args": [{
+                "e": "call_pure",
+                "args": [{"e": "var", "name": "r"}, {"e": "lit_other"}]
+            }]}),
+        ),
+        (
+            r#"sorted(rows, key=lambda r: int(r["n"]))"#,
+            json!({"e": "call_pure", "args": [{
+                "e": "call_pure",
+                "args": [{"e": "var", "name": "r"}, {"e": "lit_str", "v": "n"}]
+            }]}),
+        ),
+    ] {
+        let code = format!(
+            r#"import json; import statistics; rows = json.load(open("data")); print({reduction})"#
+        );
+        let py = f.ast("py", &code)?;
+        assert_eq!(
+            py,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{reduction}"
+        );
+        assert_eq!(
+            py["stmts"][3]["expr"],
+            json!({"e":"stdout","val":{
+                "e":"call_pure","args":[{"e":"var","name":"rows"}, key]
             }}),
             "{reduction}"
         );

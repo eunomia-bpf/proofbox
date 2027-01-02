@@ -725,11 +725,14 @@ print(sorted(open("counts"), key=int))
 The input can be a name, a direct text `open` in default or `"r"` mode,
 or a nested `map` or `list`. A map takes one iterable and a fixed
 function chosen from `int`, `len` and `json.loads`. The keyed forms of
-`min`, `max` and `sorted` accept `key=int` or `key=len`. For a named input,
-`min` and `max` also accept a [numeric field selector](#csv-and-tsv-reports).
-For `statistics.quantiles`, supply one input and the keyword `n` with
-a positive integer literal. Arbitrary callbacks and extra arguments are
-opaque.
+`min`, `max` and `sorted` accept `key=int` or `key=len`, or a `key=`
+lambda with one parameter and no default: the input and the body are
+decided through the one generic `call_pure` rule, against the
+parameter alone, so a free name, a nested lambda, a walrus, a
+comprehension, a variadic or keyword-only parameter, or a reserved
+parameter name stays opaque. For `statistics.quantiles`, supply one
+input and the keyword `n` with a positive integer literal. Arbitrary
+callbacks and extra arguments are opaque.
 
 To report distinct lines in order, `sorted(set(lines))` takes a name
 or a direct text `open` as the input to `set`. Neither call takes keywords

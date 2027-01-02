@@ -1,4 +1,4 @@
-use super::{Value, csv, empty_bindings, name, read_open, value};
+use super::{Binding, Bindings, Value, ast, empty_bindings, identifier, name, read_open, value};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{Constant, Expr};
 
@@ -69,15 +69,113 @@ pub(super) fn mapped(callback: &Expr, source: &Expr) -> Result<Value> {
     transform(source)
 }
 
-pub(super) fn keyed(op: &str, input: &Expr, key: &Expr) -> Result<Value> {
-    if matches!(op, "min" | "max")
-        && let Expr::Lambda(selector) = key
-    {
-        return csv::extremum(input, selector);
+pub(super) fn keyed(bindings: &Bindings, input: &Expr, key: &Expr) -> Result<Value> {
+    if let Expr::Lambda(lambda) = key {
+        return lambda_key(bindings, input, lambda);
     }
     ensure!(
         matches!(name(key)?, "int" | "len"),
         "unsupported ordering key"
     );
     transform(input)
+}
+
+// A `key=` lambda decides the input and the body through the one
+// generic `call_pure` rule: the key only repackages values, so the
+// effects the checker must see are exactly those of the two parts.
+// The body is decided against the parameter alone, so a free name,
+// a nested lambda, a walrus or a comprehension in the body stays
+// opaque, as do defaults, variadic or keyword-only parameters and a
+// parameter shadowing a reserved name.
+fn lambda_key(bindings: &Bindings, input: &Expr, lambda: &ast::ExprLambda) -> Result<Value> {
+    let args = &lambda.args;
+    let [param] = args.args.as_slice() else {
+        bail!("expected a single key parameter")
+    };
+    ensure!(
+        args.posonlyargs.is_empty()
+            && args.kwonlyargs.is_empty()
+            && args.vararg.is_none()
+            && args.kwarg.is_none()
+            && param.default.is_none()
+            && param.def.annotation.is_none(),
+        "unsupported key parameter"
+    );
+    let row = identifier(param.def.arg.as_str(), true)?;
+    ensure!(
+        body_depends_only_on_param(&lambda.body, row),
+        "key body uses a free name"
+    );
+    let local = vec![(row.to_owned(), Binding::Data)];
+    Ok(Value::CallPure {
+        args: vec![value(bindings, input)?, value(&local, &lambda.body)?],
+    })
+}
+
+// Every value name in the body is the parameter. Names in a call
+// head are left to the call gate, which decides only fixed pure
+// builtins and fixed module functions. A nested lambda, an
+// assignment expression or a comprehension rebinds or defers, so
+// the body stays opaque.
+fn body_depends_only_on_param(expr: &Expr, param: &str) -> bool {
+    fn head(expr: &Expr) -> bool {
+        match expr {
+            Expr::Name(_) => true,
+            Expr::Attribute(attr) => head(&attr.value),
+            _ => false,
+        }
+    }
+    fn walk(expr: &Expr, param: &str) -> bool {
+        match expr {
+            Expr::Constant(_) => true,
+            Expr::Name(n) => n.id.as_str() == param,
+            Expr::Lambda(_)
+            | Expr::NamedExpr(_)
+            | Expr::ListComp(_)
+            | Expr::SetComp(_)
+            | Expr::DictComp(_)
+            | Expr::GeneratorExp(_) => false,
+            Expr::Call(call) => {
+                head(&call.func)
+                    && call.args.iter().all(|arg| walk(arg, param))
+                    && call.keywords.iter().all(|kw| walk(&kw.value, param))
+            }
+            Expr::BoolOp(op) => op.values.iter().all(|value| walk(value, param)),
+            Expr::BinOp(op) => walk(&op.left, param) && walk(&op.right, param),
+            Expr::UnaryOp(op) => walk(&op.operand, param),
+            Expr::IfExp(op) => {
+                walk(&op.test, param) && walk(&op.body, param) && walk(&op.orelse, param)
+            }
+            Expr::Compare(op) => {
+                walk(&op.left, param) && op.comparators.iter().all(|c| walk(c, param))
+            }
+            Expr::Subscript(op) => walk(&op.value, param) && walk(&op.slice, param),
+            Expr::Slice(op) => {
+                op.lower.as_deref().is_none_or(|e| walk(e, param))
+                    && op.upper.as_deref().is_none_or(|e| walk(e, param))
+                    && op.step.as_deref().is_none_or(|e| walk(e, param))
+            }
+            Expr::List(list) => list.elts.iter().all(|elt| walk(elt, param)),
+            Expr::Tuple(list) => list.elts.iter().all(|elt| walk(elt, param)),
+            Expr::Set(list) => list.elts.iter().all(|elt| walk(elt, param)),
+            Expr::Dict(dict) => dict
+                .keys
+                .iter()
+                .flatten()
+                .chain(dict.values.iter())
+                .all(|elt| walk(elt, param)),
+            Expr::Starred(op) => walk(&op.value, param),
+            Expr::JoinedStr(joined) => joined.values.iter().all(|value| walk(value, param)),
+            Expr::FormattedValue(value) => {
+                walk(&value.value, param)
+                    && value
+                        .format_spec
+                        .as_deref()
+                        .is_none_or(|spec| walk(spec, param))
+            }
+            Expr::Attribute(attr) => walk(&attr.value, param),
+            _ => false,
+        }
+    }
+    walk(expr, param)
 }

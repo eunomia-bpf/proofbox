@@ -63,7 +63,7 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "from pathlib import Path\nprint(Path('src').glob('*.rs'))" ["read w/src", "flow w/src __stdout__"]
 #guard accepts "from pathlib import Path\nprint(Path('tests').rglob('*.rs'))" ["read w/tests", "flow w/tests __stdout__"]
 #guard accepts "from pathlib import Path\np = Path('a') / 'b'\nprint(p.iterdir())" ["read w/a/b", "flow w/a/b __stdout__"]
-#guard rejects "from pathlib import Path\nprint(sorted(Path('tests').rglob('*.rs')))"
+#guard accepts "from pathlib import Path\nprint(sorted(Path('tests').rglob('*.rs')))" ["read w/tests", "flow w/tests __stdout__"]
 #guard rejects "import os\nprint(os.listdir(path))"
 #guard rejects "import os\nprint(os.listdir(''))"
 #guard rejects "import os\nprint(os.listdir('d/../x'))"
@@ -336,5 +336,30 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "x = ("
 #guard rejects "ｅval('1')"
 #guard rejects "x = 1\x00open('a')"
+
+-- Keyed reductions decide the input and the key body through the
+-- one generic `callPure` rule, in both bare and `key=` lambda
+-- forms, mirroring the Rust frontend.
+#guard accepts "print(sorted(rows, key=lambda r: int(r['n'])))" []
+#guard accepts "print(min(rows, key=lambda r: float(r['native'])))" []
+#guard accepts "print(sorted(open('data')))" ["read w/data", "flow w/data __stdout__"]
+#guard accepts "print(sorted(open('data'), key=lambda r: len(r)))" ["read w/data", "flow w/data __stdout__"]
+#guard accepts "print(sorted(rows, key=len))" []
+#guard accepts "print(min(open('data'), key=len))" ["read w/data", "flow w/data __stdout__"]
+#guard accepts "print(rows)" []
+#guard rejects "print(sorted(rows, key=lambda r: int(other['n'])))"
+#guard rejects "print(sorted(rows, key=lambda r: int(r[key])))"
+#guard rejects "print(sorted(rows, key=lambda r: convert(r['n'])))"
+#guard rejects "print(sorted(rows, key=lambda int: int(int['n'])))"
+#guard rejects "print(sorted(rows, key=lambda r=other: int(r['n'])))"
+#guard rejects "print(sorted(rows, key=lambda r, *args: int(r['n'])))"
+#guard rejects "print(sorted(rows, key=lambda r, *, x=other: int(r['n'])))"
+#guard rejects "print(sorted(rows, key=lambda r: int(r['n']), reverse=True))"
+#guard rejects "print(sorted(rows, key=other))"
+#guard rejects "print(sorted(rows, key=lambda r: (x := int(r['n']))))"
+#guard rejects "print(sorted(rows, key=lambda r: (lambda q: int(q['n']))(r)))"
+#guard rejects "print(sorted(rows, key=lambda r: int([q for q in r])))"
+#guard accepts "print(sorted(rows, key=lambda r: r))" []
+#guard rejects "print(sorted(rows, key=lambda r: int(r['n']), default=1))"
 
 end Verish.Py.Source

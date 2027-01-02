@@ -161,6 +161,7 @@ def target (Γ : Scope) (n : Nat) (write : Bool) (e : Ast) : Option PyExpr :=
                  else some (.pathRead (.litStr p))
     else none
 
+mutual
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -170,8 +171,13 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     | .node .Constant _ _ => some .litOther
     | .node .Name (.ident x :: _) _ =>
       match Γ.lookup (text x) with
-      | some (.lit _) | some .data => some (.var (text x))
-      | _ => none
+      -- An unbound name is data of unknown contents, as the Rust
+      -- frontend lowers it: only a bound file handle, path or closed
+      -- handle carries a gate, and a reserved name stays unbound.
+      | some (.file _ _) => none
+      | some (.path _) => none
+      | some .closed => none
+      | _ => some (.var (text x))
     | .node .BinOp [l, .node .Add _ _, r] _ =>
       match expr Γ n l, expr Γ n r with
       | some a, some b => some (.binop a b)
@@ -213,12 +219,34 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match Γ.lookup (text m), text a with
       | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
       | _, _ => none
-    | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
-      if text f == "open" then
+    -- A subscript of a bound or unbound name, or of any value that
+    -- lowers, is data: decide both parts through the one generic
+    -- `callPure` rule, as the Rust frontend does. A subscript whose
+    -- base is a file handle or path has no such lowering below.
+    | .node .Subscript [v, s, _] _ =>
+      match expr Γ n v, expr Γ n s with
+      | some a, some b => some (.callPure [a, b])
+      | _, _ => none
+    | .node .Call [.node .Name (.ident f :: _) _, .seq args, kws] _ =>
+      if text f == "open" && kws == .seq [] then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
-      else if args.length == 1 && ["len", "str", "int", "repr", "abs", "float", "bool", "round",
+      else if args.length == 1 && kws == .seq [] && ["len", "str", "int", "repr", "abs", "float", "bool", "round",
           "chr", "ord", "hex", "oct", "bin", "type"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
+        match kws with
+        -- A bare reduction and a `key=` lambda decide the input and
+        -- the key body through the one generic `callPure` rule, as
+        -- the Rust frontend does: the key only repackages values.
+        | .seq [.node .keyword_ [.ident k, .node .Lambda [argsA, body] _] _] =>
+          if text k == "key" then keyedExpr Γ n args.head! argsA body else none
+        | .seq [.node .keyword_ [.ident k, .node .Name [.ident g, _] _] _] =>
+          -- A bare builtin key repackages the input without an effect
+          -- of its own, so the input alone reaches the checker.
+          if text k == "key" && ["int", "len"].contains (text g) then
+            (expr Γ n args.head!).map fun a => .callPure [a] else none
+        | .seq [] => (expr Γ n args.head!).map fun a => .callPure [a]
+        | _ => none
       else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
@@ -279,6 +307,87 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (expr Γ n recv).map fun v => .callPure [v]
       | _, _ => none
     | _ => none
+
+/-- The parameter of a single-parameter, default-free `arguments_`:
+`posonlyargs` and `args` hold one `arg_` each, with no `vararg`,
+`kwonlyargs`, `kwarg` or `defaults`. A second parameter, a default,
+a variadic or keyword-only parameter, an annotation or a reserved
+name is refused, as in the Rust frontend. -/
+def lambdaParam : Ast → Option String
+  | .node .arguments_ [.seq [], .seq [.node .arg_ [.ident x, .null, .null] _], .null,
+      .seq [], .seq [], .null, .seq []] _ => some (text x)
+  | .node .arguments_ [.seq [.node .arg_ [.ident x, .null, .null] _], .seq [], .null,
+      .seq [], .seq [], .null, .seq []] _ => some (text x)
+  | _ => none
+
+/-- The elements of a `.seq` node, or `[]` for any other node. -/
+def seqList : Ast → List Ast
+  | .seq xs => xs
+  | _ => []
+
+/-- The names a key body consults, when it consults only its
+parameter. A call head is not consulted as a value: the call gate
+decides fixed pure builtins and fixed module functions only, and a
+nested lambda, an assignment expression or a comprehension rebinds
+or defers, so the body stays opaque. -/
+def keyBodyParamOnly : Nat → Ast → String → Bool
+  | 0, _, _ => false
+  | _ + 1, .node .Constant _ _, _ => true
+  | _ + 1, .node .Name [.ident x, _] _, p => text x == p
+  | _ + 1, .node .Lambda _ _, _ | _ + 1, .node .NamedExpr _ _, _ | _ + 1, .node .ListComp _ _, _
+  | _ + 1, .node .SetComp _ _, _ | _ + 1, .node .DictComp _ _, _ | _ + 1, .node .GeneratorExp _ _, _ => false
+  | n + 1, .node .Call [func, args, kws] _, p =>
+    (match func with
+     | .node .Name _ _ => true
+     | .node .Attribute [v, _, _] _ => keyBodyParamOnly n v p
+     | _ => false)
+    && (seqList args).all (fun e => keyBodyParamOnly n e p)
+    && (seqList kws).all (fun e => keyBodyParamOnly n e p)
+  | n + 1, .node .BoolOp [_, .seq vs] _, p => vs.all (fun v => keyBodyParamOnly n v p)
+  | n + 1, .node .BinOp [l, _, r] _, p => keyBodyParamOnly n l p && keyBodyParamOnly n r p
+  | n + 1, .node .UnaryOp [_, v] _, p => keyBodyParamOnly n v p
+  | n + 1, .node .IfExp [t, b, e] _, p => keyBodyParamOnly n t p && keyBodyParamOnly n b p && keyBodyParamOnly n e p
+  | n + 1, .node .Compare [l, _, .seq cs] _, p =>
+    keyBodyParamOnly n l p && cs.all (fun c => keyBodyParamOnly n c p)
+  | n + 1, .node .Subscript [v, s, _] _, p => keyBodyParamOnly n v p && keyBodyParamOnly n s p
+  | n + 1, .node .Slice [l, u, s] _, p =>
+    match l, u, s with
+    | .null, .null, .null => true
+    | .null, .null, _ => keyBodyParamOnly n s p
+    | .null, _, .null => keyBodyParamOnly n u p
+    | _, .null, .null => keyBodyParamOnly n l p
+    | .null, _, _ => keyBodyParamOnly n u p && keyBodyParamOnly n s p
+    | _, .null, _ => keyBodyParamOnly n l p && keyBodyParamOnly n s p
+    | _, _, _ => keyBodyParamOnly n l p && keyBodyParamOnly n u p && keyBodyParamOnly n s p
+  | n + 1, .node .List [.seq elts, _] _, p => elts.all (fun e => keyBodyParamOnly n e p)
+  | n + 1, .node .Tuple [.seq elts, _] _, p => elts.all (fun e => keyBodyParamOnly n e p)
+  | n + 1, .node .Set [.seq elts, _] _, p => elts.all (fun e => keyBodyParamOnly n e p)
+  | n + 1, .node .Dict [.seq keys, .seq vals] _, p =>
+    keys.all (fun k => match k with | .null => true | e => keyBodyParamOnly n e p) &&
+      vals.all (fun e => keyBodyParamOnly n e p)
+  | n + 1, .node .Starred [v, _] _, p => keyBodyParamOnly n v p
+  | n + 1, .node .JoinedStr [.seq parts] _, p => parts.all (fun e => keyBodyParamOnly n e p)
+  | n + 1, .node .FormattedValue [v, _, spec] _, p =>
+    keyBodyParamOnly n v p && (match spec with | .null => true | e => keyBodyParamOnly n e p)
+  | n + 1, .node .Attribute [v, _, _] _, p => keyBodyParamOnly n v p
+  | n + 1, .seq xs, p => xs.all (fun e => keyBodyParamOnly n e p)
+  | _, _, _ => false
+
+/-- A `key=` lambda over an input: decide both through the one
+generic `callPure` rule, the body against the parameter alone, so
+the input's effects and any effect the body could carry through the
+parameter both reach the checker. -/
+def keyedExpr (Γ : Scope) : Nat → Ast → Ast → Ast → Option PyExpr
+  | 0, _, _, _ => none
+  | n + 1, input, argsA, body =>
+    match lambdaParam argsA with
+    | some p =>
+      if reserved p || !keyBodyParamOnly n body p then none else
+      match expr Γ n input, expr [(p, .data)] n body with
+      | some a, some b => some (.callPure [a, b])
+      | _, _ => none
+    | none => none
+end
 
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
@@ -373,9 +482,20 @@ stay. An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
-    ["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
-      "bin", "type"].contains (text f) &&
-      pureTest n args && pureTest n kws
+    (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
+      "bin", "type"].contains (text f) && (seqList args).length == 1 && kws == .seq [] &&
+      pureTest n args && pureTest n kws) ||
+    (["min", "max", "sorted"].contains (text f) && (seqList args).length == 1 &&
+      match kws with
+      | .seq [] => pureTest n args
+      | .seq [.node .keyword_ [.ident k, .node .Lambda [argsA, body] _] _] =>
+        text k == "key" && (lambdaParam argsA).isSome &&
+          (lambdaParam argsA).bind (fun p => if reserved p then none else
+            if keyBodyParamOnly n body p then some true else none) == some true &&
+          pureTest n args
+      | .seq [.node .keyword_ [.ident k, .node .Name [.ident g, _] _] _] =>
+        text k == "key" && ["int", "len"].contains (text g) && pureTest n args
+      | _ => false)
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws

@@ -2115,8 +2115,8 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             })
         }
         ("list" | "sum", [input], []) => reductions::transform(input),
-        (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
-            reductions::keyed(op, input, &kw.value)
+        ("min" | "max" | "sorted", [input], [kw]) if kw.arg.as_deref() == Some("key") => {
+            reductions::keyed(bindings, input, &kw.value)
         }
         _ => bail!("unsupported Python call"),
     }
