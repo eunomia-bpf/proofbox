@@ -1684,12 +1684,13 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // A glob anywhere else is pathname expansion, which the checker does
-    // not model.
+    // A glob in a file operand of a read-only command is a directory
+    // read, but one in a `for` item, a `case` subject, or a
+    // redirection target stays opaque.
+    for code in ["cat *.rs", "cat file?", "grep -h 'x' docs/*.md"] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     for code in [
-        "cat *.rs",
-        "cat file?",
-        "grep -h 'x' docs/*.md",
         "cat < a*",
         "for f in s*; do cat $f; done",
         "for f in a s?cret; do cat $f; done",
@@ -2386,7 +2387,6 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "greet() { cat $0; }; greet data",
         "greet() { echo $1; }; greet $1",
         "echo $1",
-        "greet() { cat $1; }; greet *.rs",
         "greet() { cat $1; }; greet data > out",
         "greet() { cat $1; }; FOO=bar greet data",
         "greet world",
@@ -2590,5 +2590,57 @@ fn leading_redirections_join_the_command_redirects() -> Result<()> {
     }
     let tree = f.ast("sh", "for x in a; do x=data cat $x; done")?;
     assert_ne!(tree["op"], "opaque");
+    Ok(())
+}
+
+#[test]
+fn glob_file_operands_lower_to_directory_reads() -> Result<()> {
+    let f = Fixture::new()?;
+    // A glob in a file-operand position keeps the glob word form;
+    // the checker reads the pattern's directory.
+    let tree = f.ast("sh", "wc -l src/*.rs")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "wc"}));
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-l"}, {"glob": {"pattern": "src/*.rs"}}])
+    );
+    // Read-only commands with a pattern, script, or program before
+    // the files accept globs only in the file positions.
+    for code in [
+        "grep -h pat docs/*.md",
+        "sed -n 1p docs/*.md",
+        "awk '{print}' docs/*.txt",
+        "find src/*.rs -type f",
+        "du src/*.rs",
+        "grep -m 1 pat src/*.rs",
+        "grep -e pat src/*.rs",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A glob as a pattern, script, program, or option value stays opaque.
+    for code in [
+        "grep *.md",
+        "grep -h *.md",
+        "grep -e *.md src/*.rs",
+        "sed -e '*.rs' data",
+        "sed '*.rs' data",
+        "awk '*.txt' docs",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Mutating commands, command names, `for` items, redirects, and
+    // metacharacters in a directory component stay opaque.
+    for code in [
+        "rm src/*.rs",
+        "cp src/*.rs out/",
+        "for f in src/*.rs; do cat $f; done",
+        "cat data > src/*.rs",
+        "cat */*.rs",
+        "wc -l src/[a]*.rs",
+        "echo src/*.rs",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     Ok(())
 }

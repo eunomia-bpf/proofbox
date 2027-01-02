@@ -891,6 +891,9 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
     | none => none
     | some _ =>
       -- The shell expands these words before the assignments take effect.
+      -- A glob word evaluates to its directory only when its
+      -- metacharacters all sit in the final component (see `evalWord`);
+      -- any other glob makes the command opaque.
       match evalWord env cmd, args.mapM (evalWord env),
         redirs.mapM (fun r => match evalWord env r.target with
           | some t => some (r.kind, t) | none => none), emb with
@@ -926,12 +929,17 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
       match is with
       | [] => some (cur, acc)
       | w :: ws =>
-        match evalWord env w with
-        | none => none
-        | some val =>
-          match evalShCwd ((v, val) :: env.filter (fun kv => kv.1 != v)) cur body with
-          | some (c', t) => go ws c' (acc ++ t)
+        -- A glob item expands to matches, not to its directory, so
+        -- evaluating it as the directory would bind the loop
+        -- variable to the wrong value.
+        if match w with | .glob _ => true | _ => false then none
+        else
+          match evalWord env w with
           | none => none
+          | some val =>
+            match evalShCwd ((v, val) :: env.filter (fun kv => kv.1 != v)) cur body with
+            | some (c', t) => go ws c' (acc ++ t)
+            | none => none
     go items cwd []
   | .ifElse c t e =>
     -- The condition runs first: its effects and directory change apply to
@@ -1062,6 +1070,16 @@ private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
 #guard reprStr (evalSh [] ["w"] (.and (.subshell (cd "sub")) catData)) == reprStr (evalSh [] ["w"] catData)
 #guard reprStr (evalSh [] ["w"] (.subshell (.and (cd "sub") catData))) == reprStr (evalSh [] ["w", "sub"] catData)
 #guard !cdOk (.subshell (.seq (cd "sub") catData))
+-- A glob file operand reads its directory: every match lives under it.
+#guard reprStr (evalSh [] ["w"] (.simple (.lit "wc") [.lit "-l", .glob "src/*.rs"] [] [] none)) ==
+  reprStr (some [OsEvent.read ["w", "src"], OsEvent.flow ["w", "src"] ["__stdout__"]])
+#guard reprStr (evalSh [] ["w"] (.simple (.lit "cat") [.glob "*.txt"] [] [] none)) ==
+  reprStr (some [OsEvent.read ["w"], OsEvent.flow ["w"] ["__stdout__"]])
+-- Metacharacters in a directory component, or a bracket pattern, stay opaque.
+#guard evalSh [] ["w"] (.simple (.lit "cat") [.glob "*/*.rs"] [] [] none) = none
+#guard evalSh [] ["w"] (.simple (.lit "cat") [.glob "src/[a]*.rs"] [] [] none) = none
+-- A glob `for` item would bind the directory, not a match: opaque.
+#guard evalSh [] ["w"] (.forIn "f" [.glob "src/*.rs"] catData) = none
 -- A failed `cd`, a pipeline, another branch, `cd -`, `cd -P`, `CDPATH=/ cd sub`
 -- and a command name that may be `cd`.
 -- Repeated `-e` scripts: the checker validates every script and reads every

@@ -65,7 +65,10 @@ the snapshot. Their reports cannot authorize a subsequent launch. Each
 ## Shell
 
 A word has one key, `lit` for literal text, `var` for a name, `concat` for
-a list of words or `opaque_word` for a reason. A `default` word carries a
+a list of words or `opaque_word` for a reason. A `glob` word carries a
+`pattern` holding an unquoted `*` or `?`; the checker reads the
+pattern's directory when all metacharacters sit in its final component
+and it has no `[`, and refuses it otherwise. A `default` word carries a
 `name`, `use_default`, `colon` and `replacement` word; a `trim` word a
 `name`, `prefix`, `longest` and literal `pattern`; a `length` word a
 `name`; a `sub` word a `name`, integer `offset` and optional integer

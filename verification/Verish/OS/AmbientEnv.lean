@@ -41,6 +41,15 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
     cases w with
     | lit => simpa [evalWord] using he
     | opaqueWord => simp [evalWord] at he
+    | glob g =>
+      -- A glob evaluates from the pattern alone, so the result does
+      -- not depend on the environment.
+      by_cases hg : globDirOk g = true
+      · simp only [evalWord, hg, if_true] at he ⊢
+        exact he
+      · have hna : globDirOk g = false := by cases h : globDirOk g <;> simp_all
+        simp only [evalWord, hna] at he
+        simp at he
     | var x =>
       simp only [evalWord] at he ⊢
       cases hf : e.find? (fun p => p.1 == x) with
@@ -244,15 +253,332 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
       | nil => intro cur acc hg; simpa [evalShCwd.go] using hg
       | cons w ws ihw =>
         intro cur acc hg
-        simp only [evalShCwd.go] at hg ⊢
-        cases hv : evalWord e w with
-        | none => simp [hv] at hg
-        | some val =>
-          rw [evalWord_extends h _ w val (Nat.lt_succ_self _) hv]
-          simp only [hv] at hg ⊢
-          cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
-          | none => simp [hb] at hg
-          | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        cases w with
+        | glob g =>
+          have hg0 : evalShCwd.go e v body (.glob g :: ws) cur acc = none := by
+            simp only [evalShCwd.go, if_true]
+          rw [hg0] at hg
+          simp at hg
+        | lit l =>
+          have hopen : evalShCwd.go e v body (Word.lit l :: ws) cur acc =
+              match evalWord e (Word.lit l) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.lit l :: ws) cur acc =
+              match evalWord e' (Word.lit l) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.lit l) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.lit l) = some val :=
+              evalWord_extends h _ (Word.lit l) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | var vn =>
+          have hopen : evalShCwd.go e v body (Word.var vn :: ws) cur acc =
+              match evalWord e (Word.var vn) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.var vn :: ws) cur acc =
+              match evalWord e' (Word.var vn) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.var vn) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.var vn) = some val :=
+              evalWord_extends h _ (Word.var vn) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | opaqueWord r =>
+          have hopen : evalShCwd.go e v body (Word.opaqueWord r :: ws) cur acc =
+              match evalWord e (Word.opaqueWord r) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.opaqueWord r :: ws) cur acc =
+              match evalWord e' (Word.opaqueWord r) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.opaqueWord r) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.opaqueWord r) = some val :=
+              evalWord_extends h _ (Word.opaqueWord r) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | default n u c r =>
+          have hopen : evalShCwd.go e v body (Word.default n u c r :: ws) cur acc =
+              match evalWord e (Word.default n u c r) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.default n u c r :: ws) cur acc =
+              match evalWord e' (Word.default n u c r) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.default n u c r) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.default n u c r) = some val :=
+              evalWord_extends h _ (Word.default n u c r) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | trim n p l p' =>
+          have hopen : evalShCwd.go e v body (Word.trim n p l p' :: ws) cur acc =
+              match evalWord e (Word.trim n p l p') with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.trim n p l p' :: ws) cur acc =
+              match evalWord e' (Word.trim n p l p') with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.trim n p l p') with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.trim n p l p') = some val :=
+              evalWord_extends h _ (Word.trim n p l p') val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | length n =>
+          have hopen : evalShCwd.go e v body (Word.length n :: ws) cur acc =
+              match evalWord e (Word.length n) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.length n :: ws) cur acc =
+              match evalWord e' (Word.length n) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.length n) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.length n) = some val :=
+              evalWord_extends h _ (Word.length n) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | sub n o l =>
+          have hopen : evalShCwd.go e v body (Word.sub n o l :: ws) cur acc =
+              match evalWord e (Word.sub n o l) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.sub n o l :: ws) cur acc =
+              match evalWord e' (Word.sub n o l) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.sub n o l) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.sub n o l) = some val :=
+              evalWord_extends h _ (Word.sub n o l) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | case n u a =>
+          have hopen : evalShCwd.go e v body (Word.case n u a :: ws) cur acc =
+              match evalWord e (Word.case n u a) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.case n u a :: ws) cur acc =
+              match evalWord e' (Word.case n u a) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.case n u a) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.case n u a) = some val :=
+              evalWord_extends h _ (Word.case n u a) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | indirect n =>
+          have hopen : evalShCwd.go e v body (Word.indirect n :: ws) cur acc =
+              match evalWord e (Word.indirect n) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.indirect n :: ws) cur acc =
+              match evalWord e' (Word.indirect n) with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.indirect n) with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.indirect n) = some val :=
+              evalWord_extends h _ (Word.indirect n) val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+        | concat ws' =>
+          have hopen : evalShCwd.go e v body (Word.concat ws' :: ws) cur acc =
+              match evalWord e (Word.concat ws') with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          have hopen' : evalShCwd.go e' v body (Word.concat ws' :: ws) cur acc =
+              match evalWord e' (Word.concat ws') with
+              | none => none
+              | some val =>
+                match evalShCwd ((v, val) :: e'.filter (fun kv => kv.1 != v)) cur body with
+                | some (c', t) => evalShCwd.go e' v body ws c' (acc ++ t)
+                | none => none := by
+            simp only [evalShCwd.go]
+            rw [if_neg (by decide)]
+            rfl
+          rw [hopen] at hg
+          rw [hopen']
+          cases hv : evalWord e (Word.concat ws') with
+          | none => simp [hv] at hg
+          | some val =>
+            have hv' : evalWord e' (Word.concat ws') = some val :=
+              evalWord_extends h _ (Word.concat ws') val (Nat.lt_succ_self _) hv
+            simp only [hv, hv'] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
     exact go items cwd [] he
 
 end Verish.Sh

@@ -123,6 +123,17 @@ becoming `-a` and `-o` and a leading `!` passing through; the same primaries,
 operands and refusals apply, and a parenthesised sub-expression, a redirect,
 a glob or a missing `]]` stays opaque. It has no native execution plan either.
 
+An unquoted `*` or `?` in a file-operand position of a read-only command
+(`wc -l src/*.rs`, `grep -h pat docs/*.md`, `sed -n 1p docs/*.md`,
+`awk '{print}' docs/*.txt`) lowers to a directory read of the pattern's
+directory, which covers every match. The frontend keeps the `glob` word
+form and the checker evaluates it to the directory only when all
+metacharacters sit in the final component and the pattern has no `[`;
+a glob in a `grep` pattern, `sed` script, `awk` program, option value,
+`for` item, redirection target, or a mutating command stays opaque, and
+native execution refuses globs. The same directory rule applies to a
+`glob` word in any other read-only file operand.
+
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
 one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …),

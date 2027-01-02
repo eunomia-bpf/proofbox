@@ -6,7 +6,7 @@ mod test;
 
 use super::{
     py_parse::{self, Python},
-    sh_parse::Word,
+    sh_parse::{GlobWord, Word},
 };
 use anyhow::{Result, bail, ensure};
 
@@ -66,10 +66,148 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// A `Glob` word is sound as a file operand only when its pattern
+/// has no metacharacter in a directory component, no `[` anywhere,
+/// and a single directory part: the checker then reads the
+/// directory, which covers every match. Anything else is opaque.
+fn glob_dir(pat: &str) -> Result<String> {
+    ensure!(!pat.contains('['), "unsupported glob pattern");
+    let Some((dir, base)) = pat.rsplit_once('/') else {
+        return Ok(".".to_owned());
+    };
+    ensure!(
+        !dir.contains(['*', '?', '[']) && !base.is_empty() && !dir.is_empty(),
+        "unsupported glob pattern"
+    );
+    Ok(dir.to_owned())
+}
+
+/// Whether every `Glob` word in `args` sits in a file-operand
+/// position of `cmd`. The scan mirrors the checker's operand
+/// functions: value flags consume the next word, `grep`/`rg`
+/// treat the first non-flag word as the pattern (unless `-e`/`-f`
+/// names it), `sed` treats it as the script (unless `-e`/`-f`),
+/// `awk` treats it as the program, and `find` treats only the
+/// first non-flag word as a root. A glob in any other position —
+/// a pattern, script, program, option value, or a second root —
+/// is not a file operand. Commands outside the read-only set
+/// (writers, deleters, `test`, `git`, `python3`, `echo`, …)
+/// accept no glob at all. Returns whether a glob was seen.
+fn glob_file_operand_ok(cmd: &str, args: &[Word]) -> Result<bool> {
+    let value_flags: &[&str] = match cmd {
+        "head" | "tail" => &["-n", "-c"],
+        "cut" => &["-d", "-b", "-c", "-f", "--output-delimiter"],
+        "sort" => &["-k", "-t", "-o", "-S", "-T", "--key", "--field-separator"],
+        "uniq" => &["-f", "-s", "-w"],
+        "grep" | "rg" => &["-e", "-f", "-m", "-A", "-B", "-C"],
+        "sed" => &["-e", "-f"],
+        "awk" => &["-F"],
+        "find" => &[
+            "-name",
+            "-iname",
+            "-path",
+            "-ipath",
+            "-regex",
+            "-iregex",
+            "-type",
+            "-maxdepth",
+            "-mindepth",
+            "-size",
+            "-mtime",
+            "-atime",
+            "-ctime",
+            "-newer",
+            "-perm",
+            "-user",
+            "-group",
+            "-uid",
+            "-gid",
+            "-links",
+            "-printf",
+        ],
+        "du" => &[
+            "-d",
+            "--max-depth",
+            "-B",
+            "--block-size",
+            "-t",
+            "--threshold",
+        ],
+        "base64" => &["-w"],
+        "od" => &["-j", "-N", "-A", "-t"],
+        "xxd" => &["-s", "-l", "-g", "-c", "-o", "-R"],
+        "nl" => &["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"],
+        "basename" => &["-s"],
+        "stat" => &["-c"],
+        "file" => &["-f", "-m"],
+        "cat" | "wc" | "ls" | "tr" | "sha256sum" | "md5sum" | "sha1sum" | "cmp" | "comm"
+        | "diff" | "dirname" | "realpath" | "readlink" => &[],
+        _ => return Ok(false),
+    };
+    let texts: Vec<String> = args
+        .iter()
+        .map(|w| match w {
+            Word::Glob(GlobWord { pattern: pat }) => {
+                glob_dir(pat)?;
+                Ok(pat.clone())
+            }
+            other => other.literal().map(str::to_owned),
+        })
+        .collect::<Result<_>>()?;
+    let mut glob_seen = false;
+    let mut seen_e = false; // `-e`/`-f` named the pattern or script
+    let mut seen_nonflag = false; // a non-flag word was consumed
+    let mut idx = 0usize;
+    while idx < texts.len() {
+        let text = texts[idx].as_str();
+        if matches!(args[idx], Word::Glob(_)) {
+            let is_file = match cmd {
+                "grep" | "rg" | "sed" => seen_e || seen_nonflag,
+                "awk" => seen_nonflag,
+                "find" => !seen_nonflag,
+                _ => !text.starts_with('-'),
+            };
+            ensure!(is_file, "glob outside a file operand");
+            glob_seen = true;
+        }
+        if value_flags.contains(&text) {
+            if matches!(cmd, "grep" | "rg" | "sed") && (text == "-e" || text == "-f") {
+                seen_e = true;
+            }
+            idx += 1;
+            // The value is a pattern, script, separator or number,
+            // never a file operand.
+            ensure!(
+                idx >= texts.len() || !matches!(args[idx], Word::Glob(_)),
+                "glob as an option value"
+            );
+        } else if !text.starts_with('-') {
+            seen_nonflag = true;
+        }
+        idx += 1;
+    }
+    Ok(glob_seen)
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
-        name if super::native::supports(name) => return Ok(None),
+        name if super::native::supports(name) => {
+            // The native planner binds literal argv only, so a glob
+            // refuses native execution at plan build; the checker
+            // still reads the pattern's directory.
+            ensure!(
+                !args.iter().any(|a| matches!(a, Word::Glob(_)))
+                    || glob_file_operand_ok(cmd, args)?,
+                "glob outside a file operand"
+            );
+            return Ok(None);
+        }
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
+            ensure!(
+                !args.iter().any(|a| matches!(a, Word::Glob(_)))
+                    || glob_file_operand_ok(cmd, args)?,
+                "glob outside a file operand"
+            );
             return Ok(None);
         }
         // `:` is the null builtin: it evaluates its words and exits 0,
@@ -115,15 +253,33 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             return Ok(None);
         }
         // The checker gates these tools' options (`toolOptionsOk`), so
-        // the frontend only requires literal arguments. None has a
-        // native lowering, so `run` still refuses.
-        "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" | "tee"
-        | "touch" | "base64" | "od" | "xxd" | "nl"
+        // the frontend only requires literal arguments, except that a
+        // glob in a file-operand position becomes the checker's
+        // directory read. None has a native lowering, so `run`
+        // still refuses.
+        "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg"
+        | "base64" | "od" | "xxd" | "nl"
         // Path/name inspection: `basename`/`dirname` are pure string
         // operations, the rest read their operands. The checker gates
         // their options (`toolOptionsOk`). None has a native lowering,
         // so `run` still refuses.
         | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => {
+            ensure!(
+                !args.iter().any(|a| matches!(a, Word::Glob(_)))
+                    || glob_file_operand_ok(cmd, args)?,
+                "glob outside a file operand"
+            );
+            for a in args {
+                if !matches!(a, Word::Glob(_)) {
+                    a.literal()?;
+                }
+            }
+            return Ok(None);
+        }
+        // Writers and deleters name exact paths; a glob there is a
+        // pattern of writes or deletes, which the checker does not
+        // model, so it stays opaque.
+        "tee" | "touch" => {
             for a in args {
                 a.literal()?;
             }
@@ -139,7 +295,21 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         "python3" | "sed" | "awk" | "find" | "git" => (),
         _ => bail!("unsupported command"),
     }
-    let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
+    // A glob that passed the file-operand gate reaches the checker
+    // as its directory: the directory read covers every match.
+    // Globs in any other position of these commands are refused.
+    ensure!(
+        !args.iter().any(|a| matches!(a, Word::Glob(_))) || glob_file_operand_ok(cmd, args)?,
+        "glob outside a file operand"
+    );
+    let args: Vec<String> = args
+        .iter()
+        .map(|w| match w {
+            Word::Glob(GlobWord { pattern }) => glob_dir(pattern),
+            other => Ok(other.literal()?.to_owned()),
+        })
+        .collect::<Result<_>>()?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match cmd {
         "python3" => match args.as_slice() {
             ["-c", source] => {

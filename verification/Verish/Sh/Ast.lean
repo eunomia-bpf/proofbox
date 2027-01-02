@@ -33,6 +33,11 @@ inductive Word : Type where
   /-- `${!name}`: the value of the variable named by the value of
   `name`. Both bindings must be present for a single result. -/
   | indirect : String → Word
+  /-- An unquoted `*`/`?` file-operand pattern, e.g. `src/*.rs`.
+  The checker reads the pattern's directory, which covers every
+  match. Only a pattern whose metacharacters all sit in the final
+  component and which has no `[` is accepted; see `globDirOk`. -/
+  | glob : String → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 

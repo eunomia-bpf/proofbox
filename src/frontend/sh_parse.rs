@@ -7,15 +7,25 @@ use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 use std::collections::VecDeque;
 
+/// The payload of a `Glob` word: the pattern text, serialized as
+/// `{"pattern": …}` so the checker reads it as a `glob` object.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GlobWord {
+    pub pattern: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
-    /// An unquoted `*` or `?` in a literal. Only `case` patterns
-    /// accept this; every other position rejects it.
-    Glob(String),
+    /// An unquoted `*` or `?` in a literal. `case` patterns accept
+    /// this, and so do simple-command arguments that
+    /// `specs::inspect` proves to be file operands; every other
+    /// position rejects it. Serializes as `{"glob": {"pattern": …}}`,
+    /// which the checker evaluates to the pattern's directory.
+    Glob(GlobWord),
     /// A `${name:-word}`, `${name-word}`, `${name:+word}` or
     /// `${name+word}` parameter expansion. `use_default` is true
     /// for `-`, false for `+`; `colon` records the `:` form, which
@@ -549,6 +559,21 @@ impl Parser {
         self.resolve(word)
     }
 
+    /// An argument of a simple command. Unlike `word`, an unquoted
+    /// `*` or `?` survives as a `Glob` word: whether a glob names a
+    /// file operand depends on the command and the word's position,
+    /// so `specs::inspect` decides it, and every other position
+    /// (command name, redirection target, loop item, assignment
+    /// value) keeps the `word` refusal.
+    fn arg_word(&mut self) -> Result<Word> {
+        let word = self.pattern_or_word()?;
+        if matches!(word, Word::Glob(_)) {
+            Ok(word)
+        } else {
+            self.resolve(word)
+        }
+    }
+
     /// A `${name:-word}` and its siblings stay in the IR: the
     /// checker evaluates them from the environment it binds, so
     /// loop variables and caller values take the same rule.
@@ -838,7 +863,7 @@ impl Parser {
             fn pattern_word(parser: &mut Parser) -> Result<Word> {
                 match parser.pattern_or_word()? {
                     Word::Lit(s) => Ok(Word::Lit(s)),
-                    Word::Glob(s) => Ok(Word::Glob(s)),
+                    Word::Glob(GlobWord { pattern: s }) => Ok(Word::Glob(GlobWord { pattern: s })),
                     _ => bail!("unsupported case pattern"),
                 }
             }
@@ -897,7 +922,7 @@ impl Parser {
                 let cond_args: Vec<Word> = cond_args
                     .into_iter()
                     .map(|w| match w {
-                        Word::Glob(s) => Word::Lit(s),
+                        Word::Glob(GlobWord { pattern }) => Word::Lit(pattern),
                         other => other,
                     })
                     .collect();
@@ -1193,7 +1218,7 @@ impl Parser {
                 Token::Op("2>&1") => "err_merge",
                 Token::Op(_) | Token::Arith(_) => break,
                 Token::Word(_) => {
-                    args.push(self.word()?);
+                    args.push(self.arg_word()?);
                     continue;
                 }
             };

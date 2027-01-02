@@ -41,6 +41,21 @@ def caseMap (s : String) (upper all : Bool) : String :=
       let c' := if upper then c.toUpper else c.toLower
       String.mk [c'] ++ String.mk rest
 
+/-- The directory a `glob` pattern expands in: the part before the
+last `/`, or `.` for a bare pattern. A pattern accepted by
+`globDirOk` has all of its metacharacters in the final component,
+so this is the only directory any match can live in. -/
+def globDir (s : String) : String :=
+  let dirParts := (s.splitOn "/").take ((s.splitOn "/").length - 1)
+  if dirParts.isEmpty then "." else String.intercalate "/" dirParts
+
+/-- Whether a glob pattern may be read as its directory: no `[`
+anywhere, and no `*` or `?` in a directory component. -/
+def globDirOk (s : String) : Bool :=
+  !s.contains '[' &&
+    (((s.splitOn "/").take ((s.splitOn "/").length - 1)).all
+      (fun c => !c.contains '*' && !c.contains '?'))
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -87,6 +102,7 @@ def evalWord (env : List (String × String)) : Word → Option String
       | some target => some target.2
       | none => none
     | none => none
+  | .glob s => if globDirOk s then some (globDir s) else none
   | .opaqueWord _ => none
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
@@ -166,6 +182,7 @@ def evalWordAbstract (env : Env) : Word → WordVal
       targets.foldl (fun acc target => match acc, Env.get env target with
         | some xs, some ys => some (xs ++ ys)
         | _, _ => none) (some [])
+  | .glob s => if globDirOk s then some [globDir s] else none
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -597,6 +614,17 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
           rw [Option.some.injEq] at hc
           rw [← hc]
           exact indirect_fold_mem aenv xs' kv.2 hmem ys' hys' hmem2 ha
+    | glob g =>
+      intro xs ha s hc
+      by_cases hg : globDirOk g = true
+      · simp only [evalWordAbstract, hg, if_true] at ha
+        cases ha
+        simp only [evalWord, hg, if_true] at hc
+        cases hc
+        simp
+      · have hna : globDirOk g = false := by cases h : globDirOk g <;> simp_all
+        simp only [evalWordAbstract, hna] at ha
+        simp at ha
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc

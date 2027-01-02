@@ -1,4 +1,4 @@
-use super::sh_parse::Word;
+use super::sh_parse::{GlobWord, Word};
 use anyhow::{Result, bail, ensure};
 use std::iter::Peekable;
 use std::str::Chars;
@@ -431,7 +431,7 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             "descriptor redirection"
         );
         return if saw_glob {
-            Ok(Word::Glob(lit))
+            Ok(Word::Glob(GlobWord { pattern: lit }))
         } else {
             Ok(Word::Lit(lit))
         };
@@ -441,7 +441,7 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
         let part = parts.remove(0);
         return if saw_glob {
             match part {
-                Word::Lit(s) => Ok(Word::Glob(s)),
+                Word::Lit(s) => Ok(Word::Glob(GlobWord { pattern: s })),
                 Word::Default { .. } => bail!("unsupported expansion"),
                 other => Ok(other),
             }
@@ -454,17 +454,17 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             !parts.iter().any(|p| matches!(p, Word::Default { .. })),
             "unsupported expansion"
         );
-        Ok(Word::Glob(
-            parts
+        Ok(Word::Glob(GlobWord {
+            pattern: parts
                 .iter()
                 .map(|p| match p {
                     Word::Lit(s) => s.clone(),
-                    Word::Glob(s) => s.clone(),
+                    Word::Glob(GlobWord { pattern }) => pattern.clone(),
                     _ => String::new(),
                 })
                 .collect::<Vec<_>>()
                 .join(""),
-        ))
+        }))
     } else {
         Ok(Word::Concat(parts))
     }
