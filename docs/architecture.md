@@ -567,8 +567,8 @@ lower through the one generic `call_pure` rule over their operand in both
 frontends: they carry no effect of their own, so only the operand's effects
 reach the checker. Multi-argument, value-only builtins join the same rule
 over every argument, under one argument-count range per name: `pow`,
-`divmod`, `isinstance` and `issubclass` take two or three, `hasattr`
-takes two, `round`, `int`, `float`, `str`, `sum` and `next` take one
+`divmod`, `isinstance`, `issubclass` and `getattr` take two or three,
+`hasattr` takes two, `round`, `int`, `float`, `str`, `sum` and `next` take one
 or two, `min`, `max` and `zip` take at least one, `enumerate` takes
 one or two, `reversed`, `any`, `all`, `iter` and `ascii` take one, and
 `tuple` takes at most one. A count outside a name's range, a second
@@ -643,23 +643,26 @@ print(sys.version_info)
 Other `sys` attributes, including `sys.stdin`, remain opaque. The frontend
 does not consult an installed interpreter to produce these reports.
 
-A report can print a literal string label followed by one or more
-supported expressions. The only optional keyword is a literal string
-`sep`. For example, these reports count lines and print two fields
-from a table.
+A print can carry any number of supported columns, including none,
+and each column decides through the same generic rule as every
+other value, so a read in any column reaches the checker. The only
+optional keywords are `sep` and `end`, each a literal string that
+is appended to the columns, and `flush`, a literal boolean that
+decides nothing. For example, these reports count lines and print
+two fields from a table.
 
 ```python
 import json
 
 print("lines", len(open("data").read().splitlines()))
 row = json.load(open("timings.json"))
-print("launch", row["native"], row["strace"], sep=",")
+print("launch", row["native"], row["strace"], sep=",", end="!\n", flush=True)
 ```
 
 The frontend keeps every column in a single [stdout expression](ir-schema.md#pure-transformations-and-dependencies).
-A computed label, argument unpacking, a variable separator or a `file`
-keyword makes a multi-value print opaque. Even a report containing
-only literal columns has no native lowering.
+A computed separator, terminator or flush flag, a `file` keyword,
+an unknown keyword or a duplicate keyword makes the print opaque.
+Even a report containing only literal columns has no native lowering.
 
 ### Python function names
 

@@ -1530,6 +1530,9 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" | "issubclass" => (2, 3),
         "hasattr" => (2, 2),
+        // The three-argument form carries a default value, which
+        // decides through the same rule as the other arguments.
+        "getattr" => (2, 3),
         "ascii" => (1, 1),
         // `int()`, `float()` and `str()` are valid zero-argument
         // calls; `round`, `sum` and `next` raise with none.
@@ -1598,10 +1601,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
     ensure!(
         id.is_ascii()
             && !id.contains("__")
-            && !matches!(
-                id,
-                "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
-            ),
+            && !matches!(id, "eval" | "exec" | "compile" | "ctypes" | "setattr"),
         "expected simple Python name"
     );
     // Keep fixed calls unambiguous in every binding context, including
@@ -1657,6 +1657,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "enumerate",
         "reversed",
         "hasattr",
+        "getattr",
         "issubclass",
         "slice",
         "memoryview",
@@ -2632,19 +2633,12 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 val: Box::new(Value::CallPure { args: vec![] }),
             })
         }
-        ("print", [v], []) => Ok(Value::Stdout {
-            val: boxed(bindings, v)?,
+        // A lone column with no keyword keeps its bare value; every
+        // other print form joins its columns through `call_pure`.
+        ("print", [column], []) => Ok(Value::Stdout {
+            val: boxed(bindings, column)?,
         }),
-        // Bare `print()` writes only a newline: no value reaches
-        // the output, so it lowers like the `sys.version` arm
-        // above, as an empty `call_pure` under `stdout`. Keyword
-        // and starred forms fall through to the refusal below.
-        ("print", [], []) => Ok(Value::Stdout {
-            val: Box::new(Value::CallPure { args: vec![] }),
-        }),
-        ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
-            labelled_print(bindings, args, keywords)
-        }
+        ("print", _, _) => labelled_print(bindings, args, keywords),
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(bindings, path)?,
             mode: "r".into(),
@@ -2794,22 +2788,54 @@ fn labelled_print(
     columns: &[Expr],
     keywords: &[ast::Keyword],
 ) -> Result<Value> {
-    // Only joining the columns is pure. Each value can carry its own reads.
+    // Every column decides through the one generic `call_pure` rule,
+    // so a read in any column reaches the checker. The separator and
+    // terminator only choose how the columns join on stdout, and
+    // flushing only changes when they arrive, so a literal string
+    // separator or terminator is appended to the columns, as a
+    // separator already is, and a literal boolean flush flag decides
+    // nothing. A computed separator, terminator or flush, a `file`
+    // target, an unknown keyword or a duplicate keyword stays
+    // unmodeled.
     let mut args = columns
         .iter()
         .map(|c| value(bindings, c))
         .collect::<Result<Vec<_>>>()?;
-    match keywords {
-        [] => (),
-        [kw] if kw.arg.as_deref() == Some("sep") => {
-            let separator = value(bindings, &kw.value)?;
-            ensure!(
-                matches!(separator, Value::LitStr { .. }),
-                "expected a literal print separator"
-            );
-            args.push(separator);
+    let mut seen_sep = false;
+    let mut seen_end = false;
+    let mut seen_flush = false;
+    for kw in keywords {
+        match kw.arg.as_deref() {
+            Some("sep") if !seen_sep => {
+                seen_sep = true;
+                let separator = value(bindings, &kw.value)?;
+                ensure!(
+                    matches!(separator, Value::LitStr { .. }),
+                    "expected a literal print separator"
+                );
+                args.push(separator);
+            }
+            Some("end") if !seen_end => {
+                seen_end = true;
+                let terminator = value(bindings, &kw.value)?;
+                ensure!(
+                    matches!(terminator, Value::LitStr { .. }),
+                    "expected a literal print terminator"
+                );
+                args.push(terminator);
+            }
+            Some("flush") if !seen_flush => {
+                seen_flush = true;
+                ensure!(
+                    matches!(
+                        &kw.value,
+                        Expr::Constant(c) if matches!(c.value, Constant::Bool(_))
+                    ),
+                    "expected a literal print flush flag"
+                );
+            }
+            _ => bail!("unsupported print keyword"),
         }
-        _ => bail!("unsupported print keyword"),
     }
     Ok(Value::Stdout {
         val: Box::new(Value::CallPure { args }),
