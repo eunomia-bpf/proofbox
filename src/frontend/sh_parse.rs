@@ -697,7 +697,29 @@ impl Parser {
     fn pattern_or_word(&mut self) -> Result<Word> {
         match self.tokens.pop_front() {
             Some(Token::Word(word)) => Ok(word),
+            // A brace expansion that yields more than one word is
+            // ambiguous in a position that takes exactly one word,
+            // such as a redirect target or a `case` subject, so
+            // it stays opaque.
             _ => bail!("expected shell word"),
+        }
+    }
+
+    /// Fan a `WordList` token (an unquoted brace expansion with
+    /// two or more words) out into consecutive `Word` tokens at
+    /// the front of the queue, in order. Returns whether one was
+    /// expanded, so a word-list position can loop over the
+    /// result. A position that takes exactly one word never
+    /// calls this, so the expansion stays ambiguous there.
+    fn expand_word_list(&mut self) -> bool {
+        if let Some(Token::WordList(words)) = self.tokens.front().cloned() {
+            self.tokens.pop_front();
+            for word in words.into_iter().rev() {
+                self.tokens.push_front(Token::Word(word));
+            }
+            true
+        } else {
+            false
         }
     }
 
@@ -938,6 +960,9 @@ impl Parser {
             );
             let mut items = Vec::new();
             while !self.take(";") {
+                if self.expand_word_list() {
+                    continue;
+                }
                 items.push(self.word()?);
             }
             ensure!(self.keyword("do"), "expected do");
@@ -970,6 +995,9 @@ impl Parser {
             ensure!(var != "IFS", "assignment to IFS");
             let mut items = Vec::new();
             while !self.take(";") {
+                if self.expand_word_list() {
+                    continue;
+                }
                 items.push(self.word()?);
             }
             ensure!(!items.is_empty(), "expected select words");
@@ -1264,7 +1292,13 @@ impl Parser {
         // through the existing redirect rules.
         if self.keyword("let") {
             let mut any = false;
-            while let Some(Token::Word(_)) = self.tokens.front() {
+            while matches!(
+                self.tokens.front(),
+                Some(Token::Word(_)) | Some(Token::WordList(_))
+            ) {
+                if self.expand_word_list() {
+                    continue;
+                }
                 let word = self.word()?;
                 let lit = word.literal()?;
                 ensure!(valid_arith(lit), "unsupported arithmetic");
@@ -1307,6 +1341,12 @@ impl Parser {
         let mut cmd = Word::Lit("true".to_owned());
         let mut have_cmd = false;
         while let Some(token) = self.tokens.front().cloned() {
+            // A brace expansion fans out into one word per
+            // alternative, so each word is an assignment, the
+            // command word or an argument in turn.
+            if self.expand_word_list() {
+                continue;
+            }
             match token {
                 Token::Op("<")
                 | Token::Op("herestring")
@@ -1388,6 +1428,9 @@ impl Parser {
         );
         let mut args = Vec::new();
         while let Some(token) = self.tokens.front().cloned() {
+            if self.expand_word_list() {
+                continue;
+            }
             // Descriptor-numbered forms share the one fd rule.
             if let Token::Op(op) = &token
                 && op.starts_with("fd:")
@@ -1425,6 +1468,7 @@ impl Parser {
                     args.push(self.word()?);
                     continue;
                 }
+                Token::WordList(_) => unreachable!("expanded above"),
             };
             self.tokens.pop_front();
             ensure!(

@@ -2308,6 +2308,124 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
 }
 
 #[test]
+fn brace_expansion_fans_out_to_word_lists() -> Result<()> {
+    let f = Fixture::new()?;
+    // `{a,b}` expands to one word per alternative, glued to the
+    // surrounding text and in order, exactly as Bash expands it.
+    let tree = f.ast("sh", "cat {a,b}")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    let tree = f.ast("sh", "echo pre{a,b}post {a,b}c{d,e}")?;
+    assert_eq!(
+        tree["args"],
+        json!([
+            {"lit": "preapost"},
+            {"lit": "prebpost"},
+            {"lit": "acd"},
+            {"lit": "ace"},
+            {"lit": "bcd"},
+            {"lit": "bce"}
+        ])
+    );
+    // Nested groups expand inside-out, and an expansion glued to
+    // an expansion word keeps its structure.
+    let tree = f.ast("sh", "echo {{a,b},{c,d}} x{a,b}y ${HOME}{a,b}")?;
+    assert_eq!(
+        tree["args"],
+        json!([
+            {"lit": "a"},
+            {"lit": "b"},
+            {"lit": "c"},
+            {"lit": "d"},
+            {"lit": "xay"},
+            {"lit": "xby"},
+            {"concat": [{"var": "HOME"}, {"lit": "a"}]},
+            {"concat": [{"var": "HOME"}, {"lit": "b"}]}
+        ])
+    );
+    // Sequences run upward or downward, with a step, and a
+    // zero-padded bound pads the values to the wider bound.
+    let tree = f.ast(
+        "sh",
+        "echo {1..5..2} {5..1} {a..e} {e..a} {01..03} {1..5..0}",
+    )?;
+    assert_eq!(
+        tree["args"],
+        json!([
+            {"lit": "1"}, {"lit": "3"}, {"lit": "5"},
+            {"lit": "5"}, {"lit": "4"}, {"lit": "3"}, {"lit": "2"}, {"lit": "1"},
+            {"lit": "a"}, {"lit": "b"}, {"lit": "c"}, {"lit": "d"}, {"lit": "e"},
+            {"lit": "e"}, {"lit": "d"}, {"lit": "c"}, {"lit": "b"}, {"lit": "a"},
+            {"lit": "01"}, {"lit": "02"}, {"lit": "03"},
+            {"lit": "1"}, {"lit": "2"}, {"lit": "3"}, {"lit": "4"}, {"lit": "5"}
+        ])
+    );
+    // `for` and `select` items fan out the same way.
+    let tree = f.ast("sh", "for f in {1..3}; do cat \"$f\"; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "1"}, {"lit": "2"}, {"lit": "3"}])
+    );
+    let tree = f.ast("sh", "select f in {a,b} c; do echo \"$f\"; done")?;
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "a"}, {"lit": "b"}, {"lit": "c"}, {"lit": ""}])
+    );
+    // A leading assignment fans out per alternative, so each word
+    // is an assignment in turn, as in Bash.
+    let tree = f.ast("sh", "FOO={a,b} echo x")?;
+    assert_eq!(
+        tree["env_assigns"],
+        json!([["FOO", {"lit": "a"}], ["FOO", {"lit": "b"}]])
+    );
+    // A group that does not expand stays literal: a single
+    // alternative, a missing `..` bound, a bad step, an empty
+    // step, or an unterminated group.
+    for (code, args) in [
+        ("echo {a}", json!([{"lit": "{a}"}])),
+        (
+            "echo {1..} {a,b",
+            json!([{"lit": "{1..}"}, {"lit": "{a,b"}]),
+        ),
+        (
+            "echo {1..a} {1...3}",
+            json!([{"lit": "{1..a}"}, {"lit": "{1...3}"}]),
+        ),
+        ("echo {1..5..}", json!([{"lit": "{1..5..}"}])),
+        ("echo '{a,b}'", json!([{"lit": "{a,b}"}])),
+        (
+            "echo ${x:-{a,b}}",
+            json!([{
+                "default": {
+                    "name": "x",
+                    "use_default": true,
+                    "colon": true,
+                    "replacement": {"lit": "{a,b}"}
+                }
+            }]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // A multi-word expansion in a single-word position is
+    // ambiguous, as in Bash, and stays opaque: a redirect target,
+    // a `case` subject, a `[[ ]]` operand.
+    for code in [
+        "cat < {a,b}",
+        "echo {a,b} > {c,d}",
+        "case {a,b} in a) cat a;; esac",
+        "[[ {a,b} == a ]] && echo yes",
+        "echo {1..5..x}",
+        "echo {$HOME,x}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn grep_include_exclude_patterns_are_literal_arguments() -> Result<()> {
     let f = Fixture::new()?;
     // The checker gates `--include`/`--exclude` itself: the frontend

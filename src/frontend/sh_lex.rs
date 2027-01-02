@@ -6,6 +6,13 @@ use std::str::Chars;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Token {
     Word(Word),
+    /// One or more words from an unquoted brace expansion
+    /// (`{a,b}`, `{1..n}`, nested or glued to literal text). The
+    /// expansion is resolved here, before parsing, so every word
+    /// the shell sees is an ordinary word; a position that takes
+    /// exactly one word refuses the token. Two or more words
+    /// therefore mark the expansion as ambiguous there.
+    WordList(Vec<Word>),
     Op(&'static str),
     /// The raw inner text of a `(( ... ))` arithmetic command or
     /// C-style `for` header. The lexer rejects quotes, expansions,
@@ -611,6 +618,516 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     word_inner(chars, false)
 }
 
+/// Lex one word, expanding an unquoted brace group into a list.
+/// A group expands only when it is entirely unquoted and literal:
+/// a quoted, escaped or dynamic part keeps the word literal, as
+/// in Bash. When nothing in the word expands, the ordinary word
+/// scan runs unchanged, so every existing rule keeps its meaning.
+/// When it does, each expanded word is re-lexed from its raw
+/// text, so quotes and expansions inside the text are interpreted
+/// exactly once, and a `WordList` of one or more words is
+/// returned for the parser to fan out. The scan runs on a clone;
+/// the input is consumed only on success.
+/// One word, or a list of words from an unquoted brace
+/// expansion. A list of one keeps the single expanded word as a
+/// plain `Word` token; a list of two or more is a `WordList`
+/// token, which only word-list positions accept.
+enum WordOrList {
+    One(Word),
+    Many(Vec<Word>),
+}
+
+/// Lex one word, expanding an unquoted brace group into a list.
+/// A group expands only when it is entirely unquoted and literal:
+/// a quoted, escaped or dynamic part of a group that would
+/// expand is an error, because Bash expands it after removing
+/// quotes and evaluating expansions. When nothing in the word
+/// expands, the ordinary word scan runs unchanged. When it does,
+/// each expanded word is re-lexed from its raw text, so quotes
+/// and expansions in the text are interpreted exactly once.
+/// The scan runs on a clone; the input is consumed only on
+/// success.
+fn word_or_list(chars: &mut Peekable<Chars<'_>>) -> Result<WordOrList> {
+    let mut probe = chars.clone();
+    let mut quote: Option<char> = None;
+    while let Some(&c) = probe.peek() {
+        if quote.is_none() && (" \t\n;|&<>".contains(c) || c == ')') {
+            break;
+        }
+        // A `${...}` expansion owns its braces: `${f,,}` and
+        // `${x:-{a,b}}` are one expansion, not a brace group.
+        // Skip over the whole expansion, tracking nested braces
+        // and quotes inside it, so a `{` there never starts a
+        // group. An unterminated expansion leaves the probe at
+        // the end and the ordinary word scan reports it.
+        if quote.is_none() && c == '$' && probe.clone().nth(1) == Some('{') {
+            let mut depth = 0usize;
+            let mut inner_quote: Option<char> = None;
+            while let Some(&ch) = probe.peek() {
+                probe.next();
+                if inner_quote.is_some() {
+                    if Some(ch) == inner_quote {
+                        inner_quote = None;
+                    }
+                    continue;
+                }
+                match ch {
+                    '\'' | '"' => inner_quote = Some(ch),
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    '\\' => {
+                        let _ = probe.next();
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        if quote.is_none() && c == '{' {
+            match brace_group(&mut probe)? {
+                Some(_) => {
+                    let mut scan = chars.clone();
+                    let mut running: Vec<String> = vec![String::new()];
+                    while let Some(&ch) = scan.peek() {
+                        // A `${...}` expansion owns its braces, as
+                        // in the probe above: copy it verbatim into
+                        // every running piece, so its braces are
+                        // never group starts.
+                        if ch == '$' && scan.clone().nth(1) == Some('{') {
+                            let mut depth = 0usize;
+                            let mut inner_quote: Option<char> = None;
+                            while let Some(&inner) = scan.peek() {
+                                scan.next();
+                                if inner_quote.is_some() {
+                                    if Some(inner) == inner_quote {
+                                        inner_quote = None;
+                                    }
+                                    for prev in &mut running {
+                                        prev.push(inner);
+                                    }
+                                    continue;
+                                }
+                                match inner {
+                                    '\'' | '"' => inner_quote = Some(inner),
+                                    '{' => depth += 1,
+                                    '}' => {
+                                        depth -= 1;
+                                        for prev in &mut running {
+                                            prev.push(inner);
+                                        }
+                                        if depth == 0 {
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                    '\\' => {
+                                        for prev in &mut running {
+                                            prev.push(inner);
+                                        }
+                                        if let Some(esc) = scan.next() {
+                                            for prev in &mut running {
+                                                prev.push(esc);
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    _ => {}
+                                }
+                                for prev in &mut running {
+                                    prev.push(inner);
+                                }
+                            }
+                            continue;
+                        }
+                        if ch == '{' {
+                            match brace_group(&mut scan)? {
+                                Some(alts) => {
+                                    let mut next = Vec::new();
+                                    for piece in &running {
+                                        for alt in &alts {
+                                            next.push(format!("{piece}{alt}"));
+                                        }
+                                    }
+                                    running = next;
+                                }
+                                None => {
+                                    scan.next();
+                                    for piece in &mut running {
+                                        piece.push('{');
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        if " \t\n;|&<>".contains(ch) || ch == ')' {
+                            break;
+                        }
+                        // Literal text up to the next brace or
+                        // delimiter, keeping quotes and escapes.
+                        // A `}` outside a group is literal text.
+                        let mut piece = String::new();
+                        while let Some(&ch2) = scan.peek() {
+                            if ch2 == '{' || " \t\n;|&<>".contains(ch2) || ch2 == ')' {
+                                break;
+                            }
+                            piece.push(ch2);
+                            scan.next();
+                            if piece.ends_with('\\')
+                                && let Some(esc) = scan.next()
+                            {
+                                piece.push(esc);
+                            }
+                        }
+                        if !piece.is_empty() {
+                            for prev in &mut running {
+                                prev.push_str(&piece);
+                            }
+                        }
+                    }
+                    *chars = scan;
+                    let mut words = Vec::new();
+                    for text in running {
+                        words.push(lex_brace_word(&text)?);
+                    }
+                    return Ok(if words.len() == 1 {
+                        WordOrList::One(
+                            words.into_iter().next().unwrap_or(Word::Lit(String::new())),
+                        )
+                    } else {
+                        WordOrList::Many(words)
+                    });
+                }
+                None => {
+                    probe.next();
+                }
+            }
+            continue;
+        }
+        probe.next();
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (Some('\''), _) => {}
+            (Some('"'), '\\') => {
+                let _ = probe.next();
+            }
+            (_, '\\') => {
+                let _ = probe.next();
+            }
+            _ => {}
+        }
+    }
+    Ok(WordOrList::One(word(chars)?))
+}
+
+/// Re-lex one expanded brace word from its raw text. The text is
+/// a complete word (literal text, quotes, escapes and expansions
+/// as they appeared), so the ordinary word scan decides it.
+fn lex_brace_word(text: &str) -> Result<Word> {
+    let mut chars = text.chars().peekable();
+    let parsed = word(&mut chars)?;
+    ensure!(chars.peek().is_none(), "brace expansion word");
+    Ok(parsed)
+}
+
+/// Try to read an expanding brace group at the current `{`.
+/// Returns `Some(alternatives)` when the group is entirely
+/// unquoted and literal and holds either a top-level comma or a
+/// `{start..end[..step]}` sequence, consuming through the closing
+/// `}`. Returns `None` without consuming when the group has no
+/// expanding form (no top-level comma, no sequence, or an
+/// unterminated group), so the caller keeps it as literal text.
+/// A group with a top-level comma or a sequence shape but a
+/// quoted, escaped or dynamic part is an error, not literal
+/// text: Bash expands such a group after removing quotes and
+/// evaluating expansions, so keeping it literal would guess a
+/// word the shell never produces. A group that looks like a
+/// sequence but has a bad bound or step is likewise an error,
+/// because Bash leaves it unchanged.
+fn brace_group(chars: &mut Peekable<Chars<'_>>) -> Result<Option<Vec<String>>> {
+    debug_assert_eq!(chars.peek(), Some(&'{'));
+    let mut body = String::new();
+    // Depth counts only nested groups: the opening `{` is already
+    // consumed, so a `}` at depth zero closes this group.
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut dynamic = false;
+    let mut i = chars.clone();
+    i.next(); // `{`
+    loop {
+        let Some(&c) = i.peek() else {
+            return Ok(None);
+        };
+        if quote.is_none() && (" \t\n;|&<>".contains(c) || c == ')') {
+            return Ok(None);
+        }
+        if quote.is_none() && c == '}' && depth == 0 {
+            i.next();
+            break;
+        }
+        if quote.is_some() {
+            // Inside quotes only the closing quote matters; a
+            // brace here is quoted text, not nesting.
+            i.next();
+            body.push(c);
+            if Some(c) == quote {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '{' => {
+                depth += 1;
+                body.push(c);
+                i.next();
+            }
+            '}' => {
+                depth -= 1;
+                body.push(c);
+                i.next();
+            }
+            '\'' | '"' => {
+                dynamic = true;
+                quote = Some(c);
+                body.push(c);
+                i.next();
+            }
+            '\\' => {
+                dynamic = true;
+                body.push(c);
+                i.next();
+                if let Some(esc) = i.next() {
+                    body.push(esc);
+                }
+            }
+            '$' | '`' => {
+                dynamic = true;
+                body.push(c);
+                i.next();
+            }
+            _ => {
+                body.push(c);
+                i.next();
+            }
+        }
+    }
+    if dynamic && (has_top_level(&body, ',') || has_top_level(&body, '.')) {
+        bail!("unsupported brace expansion");
+    }
+    let Some(alt) = expand_brace_body(&body)? else {
+        return Ok(None);
+    };
+    *chars = i;
+    Ok(Some(alt))
+}
+
+/// Whether `body` holds `needle` at brace depth zero.
+fn has_top_level(body: &str, needle: char) -> bool {
+    let mut depth = 0usize;
+    for c in body.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ if depth == 0 && c == needle => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Expand the raw body of a brace group. A `{start..end}` or
+/// `{start..end..step}` sequence expands to its values; a body
+/// with a top-level comma splits into alternatives, each expanded
+/// recursively; otherwise a nested group inside the text (as in
+/// `x{a,b}y`) expands in place. Anything else is not an expanding
+/// group (`None`), which the caller keeps as literal text.
+fn expand_brace_body(body: &str) -> Result<Option<Vec<String>>> {
+    if let Some(seq) = brace_sequence(body)? {
+        return Ok(Some(seq));
+    }
+    // Split on commas at nesting depth zero.
+    let mut parts: Vec<String> = Vec::new();
+    let mut depth = 0usize;
+    let mut cur = String::new();
+    for c in body.chars() {
+        match c {
+            '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            '}' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            ',' if depth == 0 => {
+                parts.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    parts.push(cur);
+    if parts.len() > 1 {
+        let mut out = Vec::new();
+        for part in parts {
+            match expand_nested(&part)? {
+                Some(inner) => out.extend(inner),
+                None => out.push(part),
+            }
+        }
+        return Ok(Some(out));
+    }
+    expand_nested(body)
+}
+
+/// Expand the first brace group inside `text`, keeping the text
+/// around it. A text that is itself one whole group (`{a,b}`)
+/// expands as that group. Returns `None` when the text holds no
+/// expanding group, so the caller keeps it literal.
+fn expand_nested(text: &str) -> Result<Option<Vec<String>>> {
+    // A whole group: `{a,b}` expands to its alternatives.
+    if text.starts_with('{')
+        && text.ends_with('}')
+        && text.len() >= 2
+        && let Some(alt) = expand_brace_body(&text[1..text.len() - 1])?
+    {
+        return Ok(Some(alt));
+    }
+    let Some(open) = text.find('{') else {
+        return Ok(None);
+    };
+    let mut depth = 0usize;
+    let Some(close_rel) = text[open..].char_indices().find_map(|(i, c)| match c {
+        '{' => {
+            depth += 1;
+            None
+        }
+        '}' => {
+            depth -= 1;
+            if depth == 0 { Some(i) } else { None }
+        }
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    let close = open + close_rel;
+    let Some(alts) = expand_brace_body(&text[open + 1..close])? else {
+        return Ok(None);
+    };
+    let prefix = &text[..open];
+    let suffixes = match expand_nested(&text[close + 1..])? {
+        Some(v) => v,
+        None => vec![text[close + 1..].to_owned()],
+    };
+    let mut out = Vec::new();
+    for alt in alts {
+        for suffix in &suffixes {
+            out.push(format!("{prefix}{alt}{suffix}"));
+        }
+    }
+    Ok(Some(out))
+}
+
+/// Expand a `{start..end}` or `{start..end..step}` sequence, or
+/// return `Ok(None)` when `body` is not a sequence at all. A
+/// sequence-shaped body with a bad bound or step is an error:
+/// Bash leaves such a group unchanged, so accepting it as a
+/// sequence would guess a value it never computes.
+fn brace_sequence(body: &str) -> Result<Option<Vec<String>>> {
+    let mut split = body.split("..");
+    let (Some(start), Some(end), rest) = (split.next(), split.next(), split.next()) else {
+        return Ok(None);
+    };
+    if split.next().is_some() {
+        bail!("unsupported brace sequence");
+    }
+    let step = match rest {
+        None => 1,
+        Some("") => return Ok(None),
+        Some(step) => {
+            let parsed: i64 = step
+                .parse()
+                .map_err(|_| anyhow::anyhow!("unsupported brace sequence"))?;
+            // A zero step counts as one, as in Bash.
+            if parsed == 0 { 1 } else { parsed.abs() }
+        }
+    };
+    // Both bounds are the same kind: integers (with an optional
+    // sign) or single ASCII letters.
+    let (lo, hi, pad) = if let (Ok(a), Ok(b)) = (start.parse::<i64>(), end.parse::<i64>()) {
+        (a, b, seq_pad(start, end))
+    } else if let (Some(a), Some(b)) = (start.chars().next(), end.chars().next())
+        && start.chars().count() == 1
+        && end.chars().count() == 1
+        && a.is_ascii_alphabetic()
+        && b.is_ascii_alphabetic()
+    {
+        (a as i64, b as i64, 0)
+    } else {
+        // A `..` body that is not a sequence is literal text.
+        return Ok(None);
+    };
+    let mut values = Vec::new();
+    if lo <= hi {
+        let mut v = lo;
+        while v <= hi {
+            values.push(seq_format(v, pad));
+            if hi - v < step {
+                break;
+            }
+            v += step;
+        }
+    } else {
+        let mut v = lo;
+        while v >= hi {
+            values.push(seq_format(v, pad));
+            if v - hi < step {
+                break;
+            }
+            v -= step;
+        }
+    }
+    Ok(Some(values))
+}
+
+/// The zero-pad width of a sequence: when either bound is
+/// zero-padded (a leading zero in more than one digit, after an
+/// optional sign), values are padded to the wider bound's total
+/// width, sign included. Otherwise zero, for plain values.
+fn seq_pad(start: &str, end: &str) -> usize {
+    let padded = |s: &str| {
+        let digits = s.trim_start_matches(['+', '-']);
+        digits.starts_with('0') && digits.len() > 1
+    };
+    if padded(start) || padded(end) {
+        start.len().max(end.len())
+    } else {
+        0
+    }
+}
+
+/// Format one sequence value: zero-padded to the bound width
+/// when padded (a negative value keeps its sign inside the
+/// width), a letter when unpadded and the value is a letter
+/// code, else a plain integer.
+fn seq_format(value: i64, pad: usize) -> String {
+    if pad > 0 {
+        if value < 0 {
+            format!("-{:0>width$}", value.abs(), width = pad - 1)
+        } else {
+            format!("{:0>width$}", value, width = pad)
+        }
+    } else if (65..=90).contains(&value) || (97..=122).contains(&value) {
+        (value as u8 as char).to_string()
+    } else {
+        value.to_string()
+    }
+}
+
 /// Whether Bash expands a `~` after the unquoted text `lit`, because the
 /// word looks like an assignment: directly after `name=`, or after a `:`
 /// in the value.
@@ -731,6 +1248,32 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             (None, ')') if parts.is_empty() && lit.ends_with('(') => {
                 lit.push(c);
             }
+            // `{` and `}` inside a word are literal text: a brace
+            // group that does not expand (`{a}`, `{1..}`, an
+            // unterminated `{a,b`) stays as written, and a brace
+            // glued to other text never starts a reserved word.
+            // The main loop only calls this for a word that is
+            // not a whole-token `{` or `}`. Inside a `${name:-…}`
+            // replacement, a `{…}` group is literal text too, so
+            // consume it balanced: stopping at its first `}` would
+            // leave the closing brace of the expansion behind.
+            (None, '{') if in_default => {
+                lit.push('{');
+                let mut depth = 1usize;
+                for ch in chars.by_ref() {
+                    lit.push(ch);
+                    if ch == '{' {
+                        depth += 1;
+                    } else if ch == '}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                }
+                ensure!(depth == 0, "unterminated brace in replacement");
+            }
+            (None, '{' | '}') => lit.push(c),
             (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
@@ -1101,14 +1644,19 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             operators += 1;
             continue;
         }
-        // `{` and `}` are reserved words only as whole tokens, so they
-        // become operators only when a delimiter follows. A brace
-        // inside a word keeps its previous handling.
+        // A `{` or `}` as a whole token is a reserved word, but a
+        // brace glued to other word text starts a word, which the
+        // brace-expansion scan below decides. Only a brace that
+        // stands alone (a delimiter, or the end of the input,
+        // follows it) becomes an operator.
+        // A brace followed by another brace opens a nested group
+        // (`{{a,b}}`), which is a word, so `{` and `}` do not
+        // count as delimiters for the following character.
         if (c == '{' || c == '}')
             && chars
                 .clone()
-                .next()
-                .is_none_or(|d| " \t\n;|&<>(){}".contains(d))
+                .nth(1)
+                .is_none_or(|d| " \t\n;|&<>()".contains(d))
         {
             chars.next();
             tokens.push(Token::Op(if c == '{' { "{" } else { "}" }));
@@ -1116,7 +1664,13 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             continue;
         }
         if !"\n;|&<>".contains(c) {
-            tokens.push(Token::Word(word(&mut chars)?));
+            match word_or_list(&mut chars)? {
+                WordOrList::One(word) => tokens.push(Token::Word(word)),
+                WordOrList::Many(words) => {
+                    ensure!(words.len() <= 256, "brace expansion too large");
+                    tokens.push(Token::WordList(words));
+                }
+            }
             continue;
         }
         chars.next();

@@ -56,7 +56,14 @@ these read each operand, and a substitution may not be the value of an
 option. Only a single simple command may appear
 inside; nested substitutions, pipelines, compounds, function
 definitions and `cd` stay opaque), and
-`case` (desugared to nested `ifElse` nodes whose conditions are
+Unquoted brace expansion (`{a,b}`, `{1..n}`, `{start..end[..step]}`,
+nested or glued to literal text) expands to one word per
+alternative before parsing, so a command word, an argument, a
+`for`/`select` item or a leading assignment fans out in order;
+a group that does not expand (`{a}`, `{1..}`, a quoted, escaped
+or dynamic group) stays literal, and a multi-word expansion in a
+single-word position (a redirect target, a `case` subject, a
+`[[ ]]` operand) stays opaque, as in Bash. `case` (desugared to nested `ifElse` nodes whose conditions are
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
 modeled by the same nesting, and no arm is dropped), brace groups
