@@ -458,6 +458,24 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("ulimit", ["-n", "hard", "extra"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `help`, `caller`, `getopts`, `bind` (report forms) and `dirs`
+-- only report shell state or parse positional parameters, so
+-- they report no events; file-reading, binding-changing and
+-- directory-switching forms stay refused.
+#guard [("help", []), ("help", ["-s", "cd"]), ("help", ["-dm", "echo"]),
+    ("caller", []), ("caller", ["2"]),
+    ("getopts", ["ab:c", "opt"]), ("getopts", ["ab:c", "opt", "rest"]),
+    ("bind", []), ("bind", ["-l"]), ("bind", ["-Pq", "C-a"]),
+    ("dirs", []), ("dirs", ["-clv"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("help", ["-x"]), ("help", ["-"]), ("help", [""]),
+    ("caller", ["foo"]), ("caller", ["1", "2"]), ("caller", ["-1"]),
+    ("getopts", []), ("getopts", ["ab"]), ("getopts", ["", "opt"]),
+    ("getopts", ["ab", "1opt"]),
+    ("bind", ["-f", "bindings"]), ("bind", ["-x", "C-a", "f"]), ("bind", ["-z"]),
+    ("dirs", ["1"]), ("dirs", ["-z"]), ("dirs", ["-"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 #guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
 #guard [("shift", ["-1"]), ("shift", ["+1"]), ("shift", ["1x"]), ("shift", ["x"]),

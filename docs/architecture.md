@@ -32,6 +32,11 @@ is kept in full and a `cd` in it ends with it. `wait`, `jobs`
 and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
 and `wait -p` are refused. `fg` and `bg` take a job id only and
 `suspend` takes at most one signal; both report no effects.
+`help`, `caller`, `getopts`, `bind` (report forms) and `dirs`
+only report shell state or parse positional parameters into
+variables the checker does not track: they report no effects,
+while `bind -f` (reads a file), `bind -x` (changes a binding) and
+a numeric `dirs` operand (switches directory) stay refused.
 `command -v` / `command -V` / `builtin -v` only report how a name
 resolves, so they desugar to the inert `true` command (a leading
 `-p` changes only the search path). `umask` takes no argument or one octal word, and `ulimit` takes

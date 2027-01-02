@@ -3027,6 +3027,50 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     }
     assert_eq!(f.ast("sh", "fg -n")?["op"], "simple");
     assert_eq!(f.ast("sh", "bg %cat")?["op"], "simple");
+    // `help`, `caller`, `getopts`, `bind` (report forms) and
+    // `dirs` only report shell state or parse positional
+    // parameters into untracked variables: none opens a file.
+    for code in [
+        "help",
+        "help -s cd",
+        "help -dm echo",
+        "caller",
+        "caller 2",
+        "getopts ab:c opt",
+        "getopts ab:c opt rest",
+        "bind",
+        "bind -l",
+        "bind -Pq C-a",
+        "dirs",
+        "dirs -clv",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // Dynamic words stay opaque. The checker gates also refuse
+    // `caller foo`, `getopts` with a bad target name, `help -x`,
+    // a file-reading `bind -f`, a binding-changing `bind -x` and
+    // a directory-switching `dirs` operand, as the ToolOptions
+    // guards assert.
+    for code in [
+        "help $x",
+        "caller $n",
+        "getopts ab:c $opt",
+        "bind -f $file",
+        "dirs $n",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "caller foo",
+        "getopts ab 1opt",
+        "help -x",
+        "bind -f bindings",
+        "bind -x C-a f",
+        "dirs 1",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
 
     // A dynamic job id, a leading `&` and a missing redirect
     // target stay opaque, as does a dynamic `shift` count.

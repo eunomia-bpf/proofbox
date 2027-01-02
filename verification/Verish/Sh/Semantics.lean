@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "help" | "caller" | "getopts" | "bind" | "dirs" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -883,6 +883,66 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- `help` only reports built-in help text to stdout: bare, with
+report flags `-d`/`-m`/`-s` (singly or clustered), or with literal
+command names. It opens no file, so it reports no events. Unknown
+flags stay refused. -/
+def helpOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a.startsWith "-" && a != "-" then
+      match a.toList with
+      | '-' :: cs =>
+        !cs.isEmpty && cs.all (fun c => "dms".toList.contains c) && helpOk rest
+      | _ => false
+    else a != "-" && !a.isEmpty && helpOk rest
+
+/-- `caller` only reports the line, source and function of the
+call stack frame at an optional numeric depth. It opens no file. -/
+def callerOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a
+  | _ => false
+
+/-- `getopts` only parses positional parameters into shell variables
+(`OPTIND`, `OPTARG` and the named variable), which the checker does
+not track: the option string must be nonempty and the target a
+plain name, and any further literal words are the parameters being
+parsed. It opens no file, so it reports no events. -/
+def getoptsOk : List String → Bool
+  | optstr :: name :: _ => !optstr.isEmpty && isName name
+  | _ => false
+
+/-- `bind` in its report forms only prints readline bindings, key
+sequences or the version: `-l`, `-P`, `-p`, `-q`, `-s`, `-v` and
+`-X`, singly or clustered, or a literal key sequence to look up.
+`-f` reads a file and `-x`/`-v` with a value change bindings, so
+they stay refused, as does any other flag-like word. -/
+def bindOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a.startsWith "-" && a != "-" then
+      match a.toList with
+      | '-' :: cs =>
+        !cs.isEmpty && cs.all (fun c => "lPpqsvX".toList.contains c) && bindOk rest
+      | _ => false
+    else a != "-" && !a.isEmpty && bindOk rest
+
+/-- `dirs` only reports the directory stack: bare, or with the
+report flags `-c`/`-l`/`-p`/`-v` (singly or clustered). `-c`
+clears the stack, shell state the checker does not track. A
+numeric operand would switch the working directory, so operands
+stay refused. -/
+def dirsOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a.startsWith "-" && a != "-" then
+      match a.toList with
+      | '-' :: cs =>
+        !cs.isEmpty && cs.all (fun c => "clpv".toList.contains c) && dirsOk rest
+      | _ => false
+    else false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -899,6 +959,11 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
+  | "help" => helpOk args
+  | "caller" => callerOk args
+  | "getopts" => getoptsOk args
+  | "bind" => bindOk args
+  | "dirs" => dirsOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -1013,7 +1078,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "help" | "caller"
+  | "getopts" | "bind" | "dirs" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1697,6 +1763,45 @@ theorem cmdEvents_ulimit_resource :
 theorem cmdEvents_ulimit_unknown_resource :
     cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
   simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
+theorem cmdEvents_help_topic :
+    cmdEvents ["w"] "help" ["-s", "cd"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, helpOk]
+
+theorem cmdEvents_help_unknown_flag :
+    cmdEvents ["w"] "help" ["-x"] = none := by
+  simp [cmdEvents, toolOptionsOk, helpOk]
+
+theorem cmdEvents_caller_depth :
+    cmdEvents ["w"] "caller" ["2"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, callerOk, isDigitsStr]
+
+theorem cmdEvents_caller_non_numeric :
+    cmdEvents ["w"] "caller" ["foo"] = none := by
+  simp [cmdEvents, toolOptionsOk, callerOk, isDigitsStr]
+
+theorem cmdEvents_getopts_ok :
+    cmdEvents ["w"] "getopts" ["ab:c", "opt", "rest"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, getoptsOk, isName]
+
+theorem cmdEvents_getopts_bad_name :
+    cmdEvents ["w"] "getopts" ["ab", "1opt"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk, isName]
+
+theorem cmdEvents_bind_report :
+    cmdEvents ["w"] "bind" ["-l"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, bindOk]
+
+theorem cmdEvents_bind_read_file :
+    cmdEvents ["w"] "bind" ["-f", "bindings"] = none := by
+  simp [cmdEvents, toolOptionsOk, bindOk]
+
+theorem cmdEvents_dirs_report :
+    cmdEvents ["w"] "dirs" ["-l"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_operand_switches :
+    cmdEvents ["w"] "dirs" ["1"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by

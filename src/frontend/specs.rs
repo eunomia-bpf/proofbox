@@ -265,6 +265,20 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             );
             return Ok(None);
         }
+        // `help`, `caller`, `getopts`, `bind` (report forms) and
+        // `dirs` only report shell state or parse positional
+        // parameters into variables the checker does not track:
+        // none opens a file. The checker gates each one's
+        // argument shape (`helpOk`, `callerOk`, `getoptsOk`,
+        // `bindOk`, `dirsOk`), so the frontend only requires
+        // literal arguments. All are analysis-only and have no
+        // native lowering.
+        "help" | "caller" | "getopts" | "bind" | "dirs" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
         // `umask` only prints or sets the file creation mask, and
         // `ulimit` only prints or sets process limits: neither
         // opens a file. Both are analysis-only and have no
