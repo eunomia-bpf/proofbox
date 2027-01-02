@@ -1,17 +1,30 @@
 proofbox
 Copyright 2026–2027 proofbox contributors
 
-This repository includes third-party code under `verification/PyLean/`.
+This repository depends on two external Lake packages, fetched by
+`verification/lakefile.toml` at the pinned revisions below. No third-party
+proof code is vendored in this repository.
+
+bash-lean
+https://github.com/eunomia-bpf/bash-lean.git
+Revision 20ee1d4a8a885c01f01ee0e1c07b50de26360110
+Licensed under the Apache License, Version 2.0. The adapted filesystem
+library and oracle in that package retain the MIT license of
+LW-54/lean-posixfs; see the package's own NOTICE. Verish imports
+`BashLean.Syntax.Properties` in `Verish/Sh/BashLeanSyntax.lean`.
 
 python-formalization
 Copyright 2026 David Andrews
 https://github.com/Broyojo/python-formalization
-Revision 638ff911e00af6fd70c1f431f7b7a0428bac840c
-Licensed under the Apache License, Version 2.0 (verification/PyLean/LICENSE).
-
-Only the lexer, parser and AST modules are included. Large files are split, and
-the JSON exchange encoding of the AST is removed; each file header states its
-changes.
+Revision 824a2420cefba0c8ca3bc6b7584c8d030086f2bd
+Licensed under the Apache License, Version 2.0. The package is fetched
+with `subDir = "lean"`; Verish imports only `PyLean.PyGrammar.Peg.Interp`
+in `Verish/Py/Source.lean`, which pulls in the lexer, parser and AST
+modules. The previously vendored copy of those modules (from revision
+638ff911e00af6fd70c1f431f7b7a0428bac840c, with large files split and the
+JSON exchange encoding removed) was deleted in favour of the upstream
+package; its only local delta was that removal, and the JSON encoding
+is unused by Verish.
 
 Those models mirror the source code of CPython 3.15.2 and quote excerpts of it
 in comments and citations. CPython is Copyright (c) 2001 Python Software

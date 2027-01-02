@@ -58,8 +58,8 @@ and the behavior of injected code remain outside these theorems.
 
 The checker also accepts `{"kind": "py_source", "ast": {"source": ...}}`.
 It parses the source in Lean with the model of CPython 3.15.2's PEG parser
-under `verification/PyLean/` (see `NOTICE`), then lowers the tree in
-`Py/Source.lean`. The Rust frontend does not send this request yet.
+from the pinned `PyLean` Lake dependency (see `NOTICE`), then lowers the
+tree in `Py/Source.lean`. The Rust frontend does not send this request yet.
 
 The accepted subset is straight-line module code: imports of `os`, `sys` and
 `pathlib`, assignments, `print`, `with open(...)`, and reads, writes and

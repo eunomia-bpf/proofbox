@@ -2,6 +2,17 @@ name = "verish"
 version = "0.1.0"
 defaultTargets = ["Verish"]
 
+[[require]]
+name = "bashlean"
+git = "https://github.com/eunomia-bpf/bash-lean.git"
+rev = "20ee1d4a8a885c01f01ee0e1c07b50de26360110"
+
+[[require]]
+name = "PyLean"
+git = "https://github.com/Broyojo/python-formalization.git"
+rev = "824a2420cefba0c8ca3bc6b7584c8d030086f2bd"
+subDir = "lean"
+
 [[lean_lib]]
 name = "Verish"
 globs = ["Verish", "Verish.+"]
@@ -14,6 +25,3 @@ root = "Verish.Audit.AxiomGate"
 name = "proofbox-check"
 root = "Verish.Audit.CLI"
 
-[[lean_lib]]
-name = "PyLean"
-globs = ["PyLean.+"]
