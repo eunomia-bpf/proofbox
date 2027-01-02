@@ -97,7 +97,10 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "enumerate" => some (1, 2)
   | "reversed" | "any" | "all" | "iter" | "memoryview" => some (1, 1)
   | "slice" => some (1, 3)
-  | "dir" | "vars" => some (0, 1)
+  -- `vars()` returns the value of each variable, also of a secret one, but
+  -- the call names none of them. `dir()` returns only names.
+  | "dir" => some (0, 1)
+  | "vars" => some (1, 1)
   | "tuple" => some (0, 1)
   | "bool" => some (0, 1)
   | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)

@@ -518,7 +518,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(memoryview(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(dir())" []
 #guard accepts "print(dir(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
-#guard accepts "print(vars())" []
+-- This prints the value of each variable, but names none.
+#guard rejects "x = open('a').read()\nprint(vars())"
+#guard rejects "print(vars()['x'])"
 #guard accepts "print(vars(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "if slice(1, 2):\n    print(1)" []
 #guard accepts "if dir():\n    print(1)" []
