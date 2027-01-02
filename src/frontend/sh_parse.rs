@@ -117,8 +117,7 @@ struct Parser {
     /// Names bound by enclosing `for` loops, innermost last. The
     /// checker binds a loop variable for each item, so a
     /// `${name-op}` word for one of these names is decided by the
-    /// checker. Any other name may hold a caller value, and the
-    /// expansion stays opaque.
+    /// checker from the bound value.
     loops: Vec<String>,
 }
 
@@ -143,31 +142,11 @@ impl Parser {
         self.resolve(word)
     }
 
-    /// Desugar `${name:-word}` and its siblings when `name` is a
-    /// loop variable, which the checker always binds to a literal
-    /// item, so the value is never empty: the `-` forms take the
-    /// variable and the `+` forms take the replacement. Every
-    /// other name may be set by the caller, so the expansion is
-    /// opaque. The replacement is itself resolved, so nested
-    /// expansions of loop variables keep their structure.
+    /// A `${name:-word}` and its siblings stay in the IR: the
+    /// checker evaluates them from the environment it binds, so
+    /// loop variables and caller values take the same rule.
     fn resolve(&mut self, word: Word) -> Result<Word> {
         match word {
-            Word::Default {
-                name,
-                use_default,
-                replacement,
-                ..
-            } => {
-                ensure!(
-                    self.loops.iter().any(|n| n == &name),
-                    "unsupported expansion"
-                );
-                if use_default {
-                    Ok(Word::Var(name))
-                } else {
-                    self.resolve(*replacement)
-                }
-            }
             Word::Concat(parts) => Ok(Word::Concat(
                 parts
                     .into_iter()
