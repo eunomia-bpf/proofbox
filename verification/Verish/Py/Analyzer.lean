@@ -94,6 +94,14 @@ theorem analyzePy_undetermined_read_rejected (cwd : NormPath) (path : PyExpr)
   apply analyzePy_opaque_rejected
   simp [runPy, execStmts, evalExpr, h, hu]
 
+/-- A loop decides one iteration of its body: a read in the body of a
+`loop` over a pure guard or iterable is reported exactly as the same
+body would be without the loop. -/
+theorem runPy_loop_read (cwd : NormPath) (a : String) :
+    runPy cwd ⟨[.loop [.expr (.stdout (.open (.litStr a) "r"))]]⟩
+      = some [.read (joinPath cwd a), .flow (joinPath cwd a) stdoutPath] := by
+  simp [runPy, execStmts, evalExpr, PyStmt.isAssign]
+
 /-- Concatenated literals are audited as the concatenated path. -/
 theorem runPy_concat_read (cwd : NormPath) (a b : String) :
     runPy cwd ⟨[.expr (.pathRead (.binop (.litStr a) (.litStr b)))]⟩

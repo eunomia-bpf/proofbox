@@ -79,22 +79,6 @@ pub(super) fn counter(input: &Expr) -> Result<Value> {
     Ok(pure(words))
 }
 
-fn bytes(expr: &Expr) -> Result<Value> {
-    let Some(file) = receiver(expr, "read") else {
-        bail!("expected a full binary file read")
-    };
-    read_open(&empty_bindings(), file, &["rb"])
-}
-
-pub(super) fn byte_equality(cmp: &ast::ExprCompare) -> Result<Value> {
-    let [right] = cmp.comparators.as_slice() else {
-        bail!("expected one comparison")
-    };
-    Ok(Value::CallPure {
-        args: vec![bytes(&cmp.left)?, bytes(right)?],
-    })
-}
-
 fn text_field(expr: &Expr) -> Result<Value> {
     let stripped = receiver(expr, "strip");
     let source = stripped.unwrap_or(expr);
