@@ -759,9 +759,13 @@ with a nonempty literal pattern that is not absolute and has no `..`
 segment. `Path(...).resolve()` and `.stat()` stay opaque: symlink
 resolution and metadata detail are not modeled.
 
-`splitlines()` takes no arguments. `split()` also accepts one nonempty
-literal string separator. A subscript other than a slice only selects
-a value, so the container and the key are decided through the generic
+`splitlines()` and `split()` take only value arguments: a separator,
+a split count or a keepends flag decides through the generic
+`call_pure` rule, as for the other string methods. The value-only
+class constructors `bytes.fromhex`, `str.maketrans` and
+`dict.fromkeys` on a bare type name decide the same way. A subscript
+other than a slice only selects a value, so the container and the key
+are decided through the generic
 `call_pure` rule and a read in either reaches the checker. A text
 report can select the first few lines with `splitlines()[:N]`, where
 `N` is a positive integer literal. This slice requires an omitted

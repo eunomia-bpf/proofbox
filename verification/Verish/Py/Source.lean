@@ -71,14 +71,17 @@ def isSetCall : Ast → Bool
 /-- The accepted argument-count range of a value-only string
 method, or `none` for any other name. Every form lowers through
 the one generic `callPure` rule over the receiver and the
-arguments, exactly as the zero-argument `strip`/`lower` forms do;
-`split` with a separator keeps its own literal gate. -/
+arguments, exactly as the zero-argument `strip`/`lower` forms do.
+`split` and `splitlines` take value arguments only, as for the
+other string methods in this table. -/
 def stringValueArity : String → Option (Nat × Nat)
   | "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => some (0, 1)
   | "replace" | "partition" | "rpartition" => some (2, 2)
   | "startswith" | "endswith" | "center" | "zfill" => some (1, 1)
   | "find" | "index" | "rfind" | "rindex" | "count" => some (1, 3)
   | "rsplit" => some (0, 2)
+  | "split" => some (0, 2)
+  | "splitlines" => some (0, 1)
   | "encode" | "decode" => some (0, 2)
   | "translate" => some (1, 1)
   | "ljust" | "rjust" => some (1, 2)
@@ -150,6 +153,28 @@ def valueOnlyAritySeq : String → Ast → Bool
     | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
     | none => false
   | _, _ => false
+
+/-- The accepted argument-count range of a value-only class
+constructor on a bare type name (`bytes.fromhex`, `str.maketrans`,
+`dict.fromkeys`), or `none` for any other class or method. Every
+form lowers through the one generic `callPure` rule over every
+argument, exactly as a value-only builtin does; the class name and
+the range are the only per-name facts, so a wrong class, a count
+outside the range or a keyword stays refused. -/
+def classValueArity : String → String → Option (Nat × Nat)
+  | "bytes", "fromhex" => some (1, 1)
+  | "str", "maketrans" => some (1, 3)
+  | "dict", "fromkeys" => some (1, 2)
+  | _, _ => none
+
+/-- Whether a call on the bare class name matches `classValueArity`,
+for the `.seq` argument field of a call node. -/
+def classValueAritySeq : String → String → Ast → Bool
+  | cls, meth, .seq args =>
+    match classValueArity cls meth with
+    | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
+    | none => false
+  | _, _, _ => false
 
 /-- Is a node a literal such as `'a'` or `1`? -/
 def isConstantNode : Ast → Bool
@@ -730,7 +755,7 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
+      | "strip", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
       -- `sep.join(items)`, `tmpl.format(...)`, `tmpl.format_map(mapping)`
       -- and the mapping projections only assemble values: the receiver
@@ -744,19 +769,37 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       -- frontend, and mutating methods (`setdefault`, `pop`,
       -- `update`, ...) never reach this arm.
       | meth, args =>
-        if (["keys", "values", "items"].contains meth && args.isEmpty ||
-            meth == "get" && (args.length == 1 || args.length == 2)) &&
-            !isAttribute recv then
-          match expr Γ n recv with
-          | some v => match v with
-            | .var _ | .callPure _ | .pathRead _ =>
-                (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-            | _ => none
-          | none => none
-        else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
-            && !isAttribute recv then
-          (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-        else none
+        -- A value-only class constructor on a bare type name carries
+        -- no effect of its own: every argument decides through the
+        -- one generic `callPure` rule, exactly as a value-only
+        -- builtin does, as in the Rust frontend. A rebound class
+        -- name, a qualified or attribute receiver, a keyword or a
+        -- count outside the table stays refused, and any other
+        -- receiver falls through to the arms below.
+        let classArgs : Option PyExpr :=
+          match recv with
+          | .node .Name (.ident cls :: _) _ =>
+              if (Γ.lookup (text cls)).isNone &&
+                  classValueAritySeq (text cls) meth (.seq args) then
+                (args.mapM (expr Γ n)).map .callPure
+              else none
+          | _ => none
+        match classArgs with
+        | some v => some v
+        | none =>
+          if (["keys", "values", "items"].contains meth && args.isEmpty ||
+              meth == "get" && (args.length == 1 || args.length == 2)) &&
+              !isAttribute recv then
+            match expr Γ n recv with
+            | some v => match v with
+              | .var _ | .callPure _ | .pathRead _ =>
+                  (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+              | _ => none
+            | none => none
+          else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
+              && !isAttribute recv then
+            (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+          else none
     | _ => none
 
 /-- A literal string value, or `none` for any other shape. Only a
@@ -911,10 +954,14 @@ def pureTest : Nat → Ast → Bool
         (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) ||
       kwValueCall (text f) args kws) &&
       pureTest n args && pureTest n kws
-  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
+    | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
+    (["strip", "lower", "upper"].contains (text meth) ||
       (assemblySeq (text meth) args && !isAttribute recv) ||
       (stringValueAritySeq (text meth) args && !isAttribute recv) ||
+      (match recv with
+       | .node .Name (.ident cls :: _) _ =>
+         classValueAritySeq (text cls) (text meth) args
+       | _ => false) ||
       ((["keys", "values", "items"].contains (text meth) && assemblySeqLen args == 0 ||
         text meth == "get" && (assemblySeqLen args == 1 || assemblySeqLen args == 2)) &&
         !isAttribute recv)) &&

@@ -1477,7 +1477,7 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         "any(x.strip(y) for x in lines)",
         "all(x.strip(chars=y) for x in lines)",
         "all(x.strip() for x in unknown())",
-        "all(x.strip() for x in data.splitlines(True))",
+        "all(x.strip() for x in data.splitlines(keepends=True))",
         "any(x.strip() for x in open('data', 'a'))",
         "any(x.strip() for x in open('data').read())",
         "any(x.strip() for x in open('data', 'rb'))",
@@ -1559,8 +1559,10 @@ fn python_string_methods_with_values_decide_through_call_pure() -> Result<()> {
         r#"print(open("data").read().ljust())"#,
         r#"print(open("data").read().isdigit(1))"#,
         r#"print(open("data").read().replace(a="x", b="y"))"#,
-        r#"print(open("data").read().split(",", 1))"#,
-        r#"print(open("data").read().splitlines(True))"#,
+        r#"print(open("data").read().split(",", 1, 2))"#,
+        r#"print(open("data").read().splitlines(True, False))"#,
+        r#"print(open("data").read().splitlines(keepends=True))"#,
+        r#"print(open("data").read().split(sep=","))"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
@@ -2995,7 +2997,7 @@ fn python_version_reports_have_no_file_or_stream_input() -> Result<()> {
 fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result<()> {
     let f = Fixture::new()?;
     for stmt in [
-        "print(text.splitlines(True)[:5])",
+        "print(text.splitlines(keepends=True)[:5])",
         "print(statistics.quantiles(counts))",
         "print(statistics.quantiles(counts, 10))",
         "print(statistics.quantiles(counts, n=-1))",
@@ -4778,6 +4780,129 @@ fn python_search_split_and_codec_methods_decide_through_call_pure() -> Result<()
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
         assert_eq!(tree["stmts"].get(1), None, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_split_and_class_constructors_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}});
+    let read_b = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "b"}});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let other = json!({"e": "lit_other"});
+    // A split or splitlines changes only the value: the receiver
+    // and every argument decide through the one generic `call_pure`
+    // rule, so a variable separator, a split count or a keepends
+    // flag is a value like any other, and a read in any input
+    // reaches the checker. The shell-embedded form lowers
+    // identically.
+    let cases: &[(&str, Value)] = &[
+        (
+            r#"print(open("data").read().split())"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().split(","))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit(",")]}),
+        ),
+        (
+            r#"print(open("data").read().split(sep))"#,
+            json!({"e": "call_pure", "args": [read.clone(), {"e": "var", "name": "sep"}]}),
+        ),
+        (
+            r#"print(open("data").read().split(",", 1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit(","), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().split("", 2))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit(""), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().splitlines())"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().splitlines(True))"#,
+            json!({"e": "call_pure", "args": [read.clone(), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().splitlines(open("b").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone(), read_b.clone()]}),
+        ),
+        // The value-only class constructors lower the same way:
+        // every argument decides through the generic rule, so a
+        // read in the hex text, the table source or the key
+        // iterable reaches the checker.
+        (
+            r#"print(bytes.fromhex(open("data").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"print(bytes.fromhex("ff"))"#,
+            json!({"e": "call_pure", "args": [lit("ff")]}),
+        ),
+        (
+            r#"print(str.maketrans("a", "b"))"#,
+            json!({"e": "call_pure", "args": [lit("a"), lit("b")]}),
+        ),
+        (
+            r#"print(str.maketrans(open("data").read(), "b", "c"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("b"), lit("c")]}),
+        ),
+        (
+            r#"print(dict.fromkeys(open("data").read().splitlines()))"#,
+            json!({"e": "call_pure", "args": [json!({"e": "call_pure", "args": [read.clone()]})]}),
+        ),
+        (
+            r#"print(dict.fromkeys(keys, open("b").read()))"#,
+            json!({"e": "call_pure", "args": [{"e": "var", "name": "keys"}, read_b.clone()]}),
+        ),
+    ];
+    for (code, expected) in cases {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    // A pure split in a guard stays decidable, but a read through
+    // one in a guard, a wrong arity, a keyword, an attribute
+    // receiver, the wrong class, or a rebound class stays opaque.
+    let tree = f.ast("py", "if 'a b'.split():\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if open('data').read().split():\n    print(1)",
+        "for line in open('data').read().splitlines(True):\n    print(line)",
+        r#"print(open("data").read().split(",", 1, 2))"#,
+        r#"print(open("data").read().splitlines(True, False))"#,
+        r#"print(open("data").read().split(sep=","))"#,
+        r#"print(open("data").read().splitlines(keepends=True))"#,
+        r#"print(os.path.split("x"))"#,
+        r#"print(bytes.fromhex())"#,
+        r#"print(bytes.fromhex("ff", "00"))"#,
+        r#"print(bytes.fromhex(hex="ff"))"#,
+        r#"print(str.maketrans())"#,
+        r#"print(str.maketrans("a", "b", "c", "d"))"#,
+        r#"print(dict.fromkeys())"#,
+        r#"print(dict.fromkeys(keys, 0, 1))"#,
+        r#"print(list.fromkeys(keys))"#,
+        r#"print(str.fromhex("ff"))"#,
+        r#"print(bytes.maketrans("a", "b"))"#,
+        r#"print(dict.maketrans("a"))"#,
+        "bytes = 'ff'\nprint(bytes.fromhex('ff'))",
+        "str = 'a'\nprint(str.maketrans('a', 'b'))",
+        "dict = 1\nprint(dict.fromkeys(keys))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert!(tree["stmts"].get(1).is_none(), "{code}");
     }
     Ok(())
 }

@@ -163,6 +163,45 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(dict(a=1, **rows))"
 #guard rejects "print(dict(open('a.txt').read(), a=1))"
 #guard rejects "print(dict(fromkeys=[]))"
+-- `split` and `splitlines` take value arguments only: the receiver
+-- and every argument decide through the generic `callPure` rule, as
+-- for the other string methods, so a read in any input reaches the
+-- checker. A wrong arity, a keyword or an attribute receiver stays
+-- refused.
+#guard accepts "print(open('a.txt').read().split())" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().split(sep, 1))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().splitlines(True))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().splitlines(open('b.txt').read()))"
+  ["read w/a.txt", "read w/b.txt", "flow w/a.txt __stdout__", "flow w/b.txt __stdout__"]
+#guard accepts "if 'a b'.split():\n    pass" []
+#guard rejects "if open('a.txt').read().split():\n    pass"
+#guard rejects "print(open('a.txt').read().split(',', 1, 2))"
+#guard rejects "print(open('a.txt').read().splitlines(True, False))"
+#guard rejects "print(open('a.txt').read().split(sep=','))"
+#guard rejects "print(open('a.txt').read().splitlines(keepends=True))"
+#guard rejects "print(os.path.split('x'))"
+-- Value-only class constructors on a bare type name carry no effect
+-- of their own: every argument decides through the generic
+-- `callPure` rule, exactly as a value-only builtin does. A wrong
+-- class, a wrong arity, a keyword or a rebound class stays refused.
+#guard accepts "print(bytes.fromhex(open('a.txt').read()))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(str.maketrans(open('a.txt').read(), 'b', 'c'))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(dict.fromkeys(open('a.txt').read().splitlines(), open('b.txt').read()))"
+  ["read w/a.txt", "read w/b.txt", "flow w/a.txt __stdout__", "flow w/b.txt __stdout__"]
+#guard accepts "if bytes.fromhex('ff'):\n    pass" []
+#guard rejects "if bytes.fromhex(open('a.txt').read()):\n    pass"
+#guard rejects "print(bytes.fromhex())"
+#guard rejects "print(bytes.fromhex('ff', '00'))"
+#guard rejects "print(bytes.fromhex(hex='ff'))"
+#guard rejects "print(str.maketrans())"
+#guard rejects "print(str.maketrans('a', 'b', 'c', 'd'))"
+#guard rejects "print(dict.fromkeys())"
+#guard rejects "print(dict.fromkeys(keys, 0, 1))"
+#guard rejects "print(list.fromkeys(keys))"
+#guard rejects "print(str.fromhex('ff'))"
+#guard rejects "print(bytes.maketrans('a', 'b'))"
+#guard rejects "bytes = 'ff'\nprint(bytes.fromhex('ff'))"
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: len(s)))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: s.upper()))"
