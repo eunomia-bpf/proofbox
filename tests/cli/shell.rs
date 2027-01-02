@@ -3120,6 +3120,70 @@ fn unset_names_are_analysis_only() -> Result<()> {
 }
 
 #[test]
+fn umask_ulimit_alias_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "umask",
+        "umask 022",
+        "umask 0777",
+        "umask 022; cat data",
+        "ulimit",
+        "ulimit -n",
+        "ulimit -H -n unlimited",
+        "ulimit -S -u soft",
+        "ulimit -h -f",
+        "ulimit 1024",
+        "alias",
+        "alias -p",
+        "alias cat",
+        "alias ll='ls -l'",
+        "unalias -a",
+        "unalias ll cat",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "umask 022")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "umask"}));
+    assert_eq!(tree["args"], json!([{"lit": "022"}]));
+    // Symbolic masks, bad digits, extra values, unknown ulimit
+    // letters or values, and other alias flags stay opaque.
+    for code in [
+        "umask u=rwx,go=rx",
+        "umask 8",
+        "umask 02222",
+        "umask 022 077",
+        "umask $mask",
+        "ulimit -z 1",
+        "ulimit -n -1",
+        "ulimit -n 1x",
+        "ulimit -n 1 2",
+        "ulimit -n hard extra",
+        "ulimit $n",
+        "alias -x ll",
+        "alias 1ll=ls",
+        "unalias",
+        "unalias -x ll",
+        "unalias ll=ls",
+        "alias $name",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // None has a native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["umask 022", "ulimit -n", "alias -p", "unalias ll"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn set_options_and_colon_are_analysis_only() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

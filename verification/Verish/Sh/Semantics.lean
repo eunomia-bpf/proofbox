@@ -412,7 +412,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
+  | "umask" | "ulimit" | "alias" | "unalias" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -841,6 +842,43 @@ def suspendOk : List String → Bool
       | _ => isName a
   | _ => false
 
+/-- `umask` with no argument prints the current mask, and with one
+octal mask (one to four digits, each `0` to `7`) only changes shell
+state the checker does not track. The symbolic `u=rwx,...` form and
+any second word stay refused. -/
+def umaskOk : List String → Bool
+  | [] => true
+  | [a] => !a.isEmpty && a.length ≤ 4 && a.toList.all fun c => c >= '0' && c <= '7'
+  | _ => false
+
+/-- `ulimit` only sets or reports process limits, which the checker
+does not track. Flag clusters use the resource letters and the
+`H`/`S`/`h`/`a` selectors; at most one value follows, a non-negative
+decimal, `unlimited`, `hard` or `soft`. -/
+def ulimitOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a.startsWith "-" && a != "-" then
+      !(a.drop 1).isEmpty && (a.drop 1).toString.toList.all fun c =>
+        "HSabcdfhijkmnpqrstuvx".contains c
+      && ulimitOk rest
+    else (isDigitsStr a || ["unlimited", "hard", "soft"].contains a) && rest.isEmpty
+
+/-- An `alias` definition `name=value`, or a bare name query. -/
+def aliasDefOk (a : String) : Bool :=
+  match a.splitOn "=" with
+  | name :: _ => isName name && a.contains '='
+  | [] => false
+
+/-- `alias` only reports or sets shell aliases, and `unalias` only
+drops them: neither opens a file. `alias -p` lists them, a bare
+`alias` lists all, and `unalias -a` drops all. Other flags stay
+refused. -/
+def aliasOk : String → List String → Bool
+  | "alias", args => args.all fun a => a == "-p" || isName a || aliasDefOk a
+  | "unalias", args => !args.isEmpty && args.all fun a => a == "-a" || isName a
+  | _, _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -855,6 +893,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "hash" => hashArgsOk args
   | "fg" | "bg" => jobArgsOk [] args
   | "suspend" => suspendOk args
+  | "umask" => umaskOk args
+  | "ulimit" => ulimitOk args
+  | "alias" | "unalias" => aliasOk cmd args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -968,7 +1009,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
+  | "umask" | "ulimit" | "alias" | "unalias" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

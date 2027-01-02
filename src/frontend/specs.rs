@@ -102,6 +102,85 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `umask` forms: no argument (print), or one octal mask of
+/// one to four digits, each `0` to `7`. The symbolic `u=rwx,...`
+/// form and any second word stay opaque, as do dynamic words.
+fn umask_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [word] => {
+            let mask = word.literal()?;
+            ensure!(
+                !mask.is_empty()
+                    && mask.len() <= 4
+                    && mask.bytes().all(|b| (b'0'..=b'7').contains(&b)),
+                "unsupported umask arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported umask arguments"),
+    }
+}
+
+/// Literal `ulimit` forms: flag clusters of the resource letters
+/// and the `H`/`S`/`h`/`a` selectors, with at most one following
+/// value (a non-negative decimal, `unlimited`, `hard` or `soft`).
+/// Any other word stays opaque, as do dynamic words.
+fn ulimit_ok(args: &[Word]) -> Result<()> {
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        if flag.starts_with('-') && flag.len() > 1 {
+            ensure!(
+                flag[1..]
+                    .chars()
+                    .all(|c| "HSabcdfhijkmnpqrstuvx".contains(c)),
+                "unsupported ulimit arguments"
+            );
+            rest = &rest[1..];
+        } else {
+            let value = word.literal()?;
+            ensure!(
+                (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+                    || matches!(value, "unlimited" | "hard" | "soft"),
+                "unsupported ulimit arguments"
+            );
+            ensure!(rest.len() == 1, "unsupported ulimit arguments");
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Literal `alias`/`unalias` forms: `alias` takes `-p`, plain names
+/// or `name=value` definitions; `unalias` takes at least one `-a`
+/// or plain name. Other flags stay opaque, as do dynamic words.
+fn alias_ok(cmd: &str, args: &[Word]) -> Result<()> {
+    if cmd == "unalias" {
+        ensure!(!args.is_empty(), "unsupported unalias arguments");
+    }
+    for word in args {
+        let arg = word.literal()?;
+        if cmd == "alias" && (arg == "-p" || super::sh_lex::identifier(arg)) {
+            continue;
+        }
+        if cmd == "unalias" && (arg == "-a" || super::sh_lex::identifier(arg)) {
+            continue;
+        }
+        if cmd == "alias"
+            && let Some((name, _)) = arg.split_once('=')
+        {
+            ensure!(
+                super::sh_lex::identifier(name),
+                "unsupported alias arguments"
+            );
+            continue;
+        }
+        bail!("unsupported alias arguments");
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -218,6 +297,24 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
                 args.len() <= 1 && args.iter().all(|a| a.literal().is_ok()),
                 "unsupported suspend arguments"
             );
+            return Ok(None);
+        }
+        // `umask`, `ulimit`, `alias` and `unalias` only change shell
+        // or process state the checker does not track: no file
+        // effect. The checker gates their argument shapes
+        // (`umaskOk`, `ulimitOk`, `aliasOk`); the frontend mirrors
+        // those gates on literal words. All are analysis-only and
+        // have no native lowering.
+        "umask" => {
+            umask_ok(args)?;
+            return Ok(None);
+        }
+        "ulimit" => {
+            ulimit_ok(args)?;
+            return Ok(None);
+        }
+        "alias" | "unalias" => {
+            alias_ok(cmd, args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands

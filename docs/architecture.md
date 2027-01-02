@@ -268,6 +268,15 @@ native execution plan. `set` forms that read or assign state — a bare
 `set`, `-a`, `--`, positional parameters, or another `-o` name — stay
 opaque.
 
+`umask` (no argument, or one octal mask of one to four digits),
+`ulimit` (resource-letter flag clusters with at most one decimal,
+`unlimited`, `hard` or `soft` value), `alias` (`-p`, plain names or
+`name=value` definitions) and `unalias` (`-a` or plain names) only
+change shell or process state the checker does not track, so they
+report no effects and have no native execution plan. The symbolic
+`umask` form, a second value, unknown `ulimit` letters or values,
+and other alias flags stay opaque.
+
 `curl` fetches only literal http(s) URLs with value-free short flags
 (`-s`, `-S`, `-k`, `-i`, `-I`, `-j`, `-v`, `-q`, `-4`, `-6`, `#`, `-N`),
 optionally after `--`, mirroring the checker's `fetchOptionsOk`. The

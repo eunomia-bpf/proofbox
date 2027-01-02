@@ -454,4 +454,22 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("hash", ["-p", "/usr/bin/cat", "cat"]), ("hash", ["-r", "-d", "cat"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `umask`, `ulimit`, `alias` and `unalias` only change shell or
+-- process state the checker does not track: no file effect. The
+-- symbolic umask form, a second umask value, unknown ulimit
+-- letters or values, and alias flags other than `-p`/`-a` stay
+-- refused.
+#guard [("umask", []), ("umask", ["022"]), ("umask", ["0777"]),
+    ("ulimit", []), ("ulimit", ["-n"]), ("ulimit", ["-H", "-n", "unlimited"]),
+    ("ulimit", ["-S", "-u", "soft"]), ("ulimit", ["-h", "-f"]), ("ulimit", ["1024"]),
+    ("alias", []), ("alias", ["-p"]), ("alias", ["cat"]), ("alias", ["ll=ls -l"]),
+    ("unalias", ["-a"]), ("unalias", ["ll", "cat"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("umask", ["u=rwx,go=rx"]), ("umask", ["022", "077"]), ("umask", ["8"]),
+    ("umask", ["02222"]), ("ulimit", ["-z", "1"]), ("ulimit", ["-n", "-1"]),
+    ("ulimit", ["-n", "1x"]), ("ulimit", ["-n", "1", "2"]),
+    ("ulimit", ["-n", "hard", "extra"]), ("alias", ["-x", "ll"]), ("alias", ["1ll=ls"]),
+    ("unalias", []), ("unalias", ["-x", "ll"]), ("unalias", ["ll=ls"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 end Verish.Sh
