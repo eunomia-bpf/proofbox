@@ -2415,11 +2415,13 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         (name, args, []) if value_only_arity_ok(name, args.len()) => {
             let mut lowered = Vec::with_capacity(args.len());
             for (index, arg) in args.iter().enumerate() {
-                lowered.push(if name == "isinstance" && index > 0 {
-                    type_value(arg)?
-                } else {
-                    value(bindings, arg)?
-                });
+                lowered.push(
+                    if matches!(name, "isinstance" | "issubclass") && index > 0 {
+                        type_value(arg)?
+                    } else {
+                        value(bindings, arg)?
+                    },
+                );
             }
             Ok(Value::CallPure { args: lowered })
         }
