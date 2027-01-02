@@ -1968,6 +1968,13 @@ fn unset_names_are_analysis_only() -> Result<()> {
         "unset $name",
         "unset *.txt",
         "unset FOO -f",
+        // The name of a loop variable or a function.
+        "for x in a; do unset x; cat ${x:-data}; done",
+        "for x in a; do unset -v y x; done",
+        "for x in a; do echo $x; done; unset x",
+        "f() { unset x; }; for x in a; do f; done",
+        "f() { unset $1; }; for x in a; do f x; done",
+        "cat() { echo; }; unset cat; cat data",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
@@ -2290,5 +2297,16 @@ fn leading_redirections_join_the_command_redirects() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // An assignment without a command changes the loop variable.
+    for code in [
+        "for x in a; do x=data; cat $x; done",
+        "for x in a; do x=data > out/log; cat $x; done",
+        "for x in a; do > out/log x=data; cat $x; done",
+        "f() { x=data; }; for x in a; do f; cat $x; done",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "for x in a; do x=data cat $x; done")?;
+    assert_ne!(tree["op"], "opaque");
     Ok(())
 }

@@ -65,7 +65,8 @@ interleave with assignment prefixes (`FOO=bar > out/log cat data`);
 they join the trailing list in source order, so the checker records
 the same read or write either way. A statement of only redirections
 and assignments lowers to the inert `true` carrying them. A
-redirected `cd` stays opaque.
+redirected `cd`, and a statement that assigns a `for` variable of the
+program, stay opaque.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
@@ -103,8 +104,8 @@ is assumed unset, and paths are resolved without following symlinks.
 The `unset` builtin accepts literal variable names (with `-v`, the
 default, allowed anywhere) and reports no effects: dropping a shell
 binding names no file. Function (`-f`) and nameref (`-n`) unsets,
-bad names and dynamic words stay opaque, and `unset` has no native
-execution plan.
+bad names, dynamic words and the names of `for` variables and functions
+in the program stay opaque, and `unset` has no native execution plan.
 
 These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
