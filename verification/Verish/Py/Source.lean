@@ -61,6 +61,18 @@ def assemblySeq (meth : String) (args : Ast) : Bool :=
   | .seq xs => assemblyList meth xs
   | _ => false
 
+/-- The accepted argument-count range of a value-only class
+constructor on a bare type name, or `none` for any other class
+and method. Every form lowers through the one generic
+`callPure` rule over every argument, exactly as a value-only
+builtin does; the table is the only per-name fact, so a count
+outside it stays refused. -/
+def classValueArity : String → String → Option (Nat × Nat)
+  | "bytes", "fromhex" => some (1, 1)
+  | "str", "maketrans" => some (1, 3)
+  | "dict", "fromkeys" => some (1, 2)
+  | _, _ => none
+
 /-- Whether `e` is a call to the `set` builtin, whose iterable the
 `sorted(..., reverse=...)` arm keeps behind the Rust frontend's
 line-set gate. -/
@@ -85,8 +97,9 @@ def stringValueArity : String → Option (Nat × Nat)
   -- Set algebra and `copy` build a new set, dict or list, and
   -- `hex` renders a bytes value as text: each returns a fresh
   -- value, so the receiver and every operand decide through the
-  -- same generic `callPure` rule. Class methods on a type name
-  -- (`dict.fromkeys`, `bytes.fromhex`) stay refused.
+  -- same generic `callPure` rule. Class constructors on a bare
+  -- type name are handled by the class-value table above, not
+  -- here.
   | "union" | "intersection" | "difference" | "symmetric_difference" => some (1, 1000000)
   | "issubset" | "issuperset" | "isdisjoint" => some (1, 1)
   | "copy" => some (0, 0)
@@ -406,6 +419,7 @@ def fixedCallback : Ast → Bool
       text m == "json" && text a == "loads"
   | _ => false
 
+mutual
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -676,88 +690,109 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         then some (.callPure (values.map Prod.snd))
         else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
-      match text meth, args with
-      | "read", [] => target Γ n false recv
-      -- Existence and type are weaker than the size and identity
-      -- metadata, so the same read gate covers them.
-      | "getsize", [a] | "exists", [a] | "isfile", [a] | "isdir", [a] |
-          "lexists", [a] | "islink", [a] =>
-        match recv with
-        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident p :: _) _ =>
-          match Γ.lookup (text m), text p with
-          | some .osMod, "path" => ((constStr Γ n a).bind plainPath).map fun p => .pathRead (.litStr p)
-          | _, _ => none
-        | _ => none
-      | "exists", [] | "is_file", [] | "is_dir", [] | "is_symlink", [] =>
-        ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
-      -- Enumerating a directory discloses its entry names, and nothing
-      -- else: a read of the directory, as `exists` above. A glob
-      -- pattern must stay inside the directory, so a `..` segment or an
-      -- absolute pattern is refused.
-      | "iterdir", [] =>
-        ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
-      | "glob", [pat] | "rglob", [pat] =>
-        match (constPath Γ n recv).bind plainPath, constStr Γ n pat with
-        | some p, some pat =>
-          if pat.isEmpty || pat.startsWith "/" || (pat.splitOn "/").contains ".." then none
-          else some (.pathRead (.litStr p))
-        | _, _ => none
-      | "read_text", [] | "read_bytes", [] =>
-        ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
-      -- Listing a directory discloses its entry names only: a read of
-      -- the directory, as `getsize` above. No argument reads the
-      -- current directory.
-      | "listdir", [] | "scandir", [] =>
-        match recv with
-        | .node .Name (.ident m :: _) _ =>
-          match Γ.lookup (text m) with
-          | some .osMod => some (.pathRead (.litStr "."))
-          | _ => none
-        | _ => none
-      | "listdir", [a] | "scandir", [a] =>
-        match recv with
-        | .node .Name (.ident m :: _) _ =>
-          match Γ.lookup (text m) with
-          | some .osMod =>
-            ((constStr Γ n a).bind plainPath).bind fun p =>
-              if p.isEmpty then none else some (.pathRead (.litStr p))
-          | _ => none
-        | _ => none
-      | "getenv", [key] =>
-        match recv with
-        | .node .Name (.ident m :: _) _ =>
-          match Γ.lookup (text m) with
-          | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
-          | _ => none
-        | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
-        (expr Γ n recv).map fun v => .callPure [v]
-      -- `sep.join(items)`, `tmpl.format(...)`, `tmpl.format_map(mapping)`
-      -- and the mapping projections only assemble values: the receiver
-      -- and every argument decide through the one generic `callPure`
-      -- rule, as for an f-string. An `os.path` receiver is the path join
-      -- above, not a string join; a keyword stays refused by the empty
-      -- keyword list in the caller. The `pureTest` gate at the
-      -- control-flow sites still rejects a guard or iterable carrying
-      -- a read. A mapping projection's receiver must stay a plain
-      -- name or a pure expression, as for `keys()` in the Rust
-      -- frontend, and mutating methods (`setdefault`, `pop`,
-      -- `update`, ...) never reach this arm.
-      | meth, args =>
-        if (["keys", "values", "items"].contains meth && args.isEmpty ||
-            meth == "get" && (args.length == 1 || args.length == 2)) &&
-            !isAttribute recv then
-          match expr Γ n recv with
-          | some v => match v with
-            | .var _ | .callPure _ | .pathRead _ =>
-                (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-            | _ => none
-          | none => none
-        else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
-            && !isAttribute recv then
-          (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-        else none
+      -- A class constructor on a bare type name decides every
+      -- argument through the one generic `callPure` rule, exactly
+      -- as a value-only builtin does. A qualified receiver, a
+      -- rebound class name or a count outside the table stays
+      -- refused; the empty keyword list keeps keywords refused.
+      match recv with
+      | .node .Name (.ident cls :: _) _ =>
+        match classValueArity (text cls) (text meth) with
+        | some (lo, hi) =>
+          if lo ≤ args.length && args.length ≤ hi && (Γ.lookup (text cls)).isNone then
+            (args.mapM (expr Γ n)).map .callPure
+          else none
+        | none => attributeCall Γ n recv (text meth) args
+      | _ => attributeCall Γ n recv (text meth) args
     | _ => none
+
+/-- Lower a call on an attribute receiver other than a class
+constructor on a bare type name. -/
+def attributeCall (Γ : Scope) (n : Nat) (recv : Ast) (meth : String) (args : List Ast) :
+    Option PyExpr :=
+  match meth, args with
+  | "read", [] => target Γ n false recv
+  -- Existence and type are weaker than the size and identity
+  -- metadata, so the same read gate covers them.
+  | "getsize", [a] | "exists", [a] | "isfile", [a] | "isdir", [a] |
+      "lexists", [a] | "islink", [a] =>
+    match recv with
+    | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident p :: _) _ =>
+      match Γ.lookup (text m), text p with
+      | some .osMod, "path" => ((constStr Γ n a).bind plainPath).map fun p => .pathRead (.litStr p)
+      | _, _ => none
+    | _ => none
+  | "exists", [] | "is_file", [] | "is_dir", [] | "is_symlink", [] =>
+    ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
+  -- Enumerating a directory discloses its entry names, and nothing
+  -- else: a read of the directory, as `exists` above. A glob
+  -- pattern must stay inside the directory, so a `..` segment or an
+  -- absolute pattern is refused.
+  | "iterdir", [] =>
+    ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
+  | "glob", [pat] | "rglob", [pat] =>
+    match (constPath Γ n recv).bind plainPath, constStr Γ n pat with
+    | some p, some pat =>
+      if pat.isEmpty || pat.startsWith "/" || (pat.splitOn "/").contains ".." then none
+      else some (.pathRead (.litStr p))
+    | _, _ => none
+  | "read_text", [] | "read_bytes", [] =>
+    ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
+  -- Listing a directory discloses its entry names only: a read of
+  -- the directory, as `getsize` above. No argument reads the
+  -- current directory.
+  | "listdir", [] | "scandir", [] =>
+    match recv with
+    | .node .Name (.ident m :: _) _ =>
+      match Γ.lookup (text m) with
+      | some .osMod => some (.pathRead (.litStr "."))
+      | _ => none
+    | _ => none
+  | "listdir", [a] | "scandir", [a] =>
+    match recv with
+    | .node .Name (.ident m :: _) _ =>
+      match Γ.lookup (text m) with
+      | some .osMod =>
+        ((constStr Γ n a).bind plainPath).bind fun p =>
+          if p.isEmpty then none else some (.pathRead (.litStr p))
+      | _ => none
+    | _ => none
+  | "getenv", [key] =>
+    match recv with
+    | .node .Name (.ident m :: _) _ =>
+      match Γ.lookup (text m) with
+      | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
+      | _ => none
+    | _ => none
+  | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
+    (expr Γ n recv).map fun v => .callPure [v]
+  -- `sep.join(items)`, `tmpl.format(...)`, `tmpl.format_map(mapping)`
+  -- and the mapping projections only assemble values: the receiver
+  -- and every argument decide through the one generic `callPure`
+  -- rule, as for an f-string. An `os.path` receiver is the path join
+  -- above, not a string join; a keyword stays refused by the empty
+  -- keyword list in the caller. The `pureTest` gate at the
+  -- control-flow sites still rejects a guard or iterable carrying
+  -- a read. A mapping projection's receiver must stay a plain
+  -- name or a pure expression, as for `keys()` in the Rust
+  -- frontend, and mutating methods (`setdefault`, `pop`,
+  -- `update`, ...) never reach this arm.
+  | meth, args =>
+    if (["keys", "values", "items"].contains meth && args.isEmpty ||
+        meth == "get" && (args.length == 1 || args.length == 2)) &&
+        !isAttribute recv then
+      match expr Γ n recv with
+      | some v => match v with
+        | .var _ | .callPure _ | .pathRead _ =>
+            (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+        | _ => none
+      | none => none
+    else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
+        && !isAttribute recv then
+      (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+    else none
+
+end
 
 /-- A literal string value, or `none` for any other shape. Only a
 literal decides here: a bound name or a concatenation is a value

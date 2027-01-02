@@ -251,6 +251,9 @@ const SCALAR_METHODS: &[&str] = &[
     "isdisjoint",
     "copy",
     "hex",
+    "fromhex",
+    "maketrans",
+    "fromkeys",
 ];
 
 /// Which variables can hold the same object. In `m = l; m += [x]`, the
@@ -1571,6 +1574,21 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
 
 fn value_only_arity_ok(name: &str, argc: usize) -> bool {
     value_only_arity(name).is_some_and(|(lo, hi)| lo <= argc && argc <= hi)
+}
+
+/// The accepted argument-count range of a value-only class
+/// constructor on a bare type name, or `None` for any other class
+/// and method. Every form lowers through the one generic
+/// `call_pure` rule over every argument, exactly as a value-only
+/// builtin does; the table is the only per-name fact, so a count
+/// outside it stays opaque.
+fn class_value_arity(class: &str, method: &str) -> Option<(usize, usize)> {
+    Some(match (class, method) {
+        ("bytes", "fromhex") => (1, 1),
+        ("str", "maketrans") => (1, 3),
+        ("dict", "fromkeys") => (1, 2),
+        _ => return None,
+    })
 }
 
 pub(super) fn is_fixed_call_name(id: &str) -> bool {
@@ -3218,6 +3236,23 @@ fn method(
         (_, _, []) => (),
         _ => bail!("unsupported Python keyword"),
     }
+    // Class constructors on a bare type name build a fresh value
+    // from plain arguments only, so every argument decides through
+    // the one generic `call_pure` rule, exactly as a value-only
+    // builtin does. A qualified or attribute receiver, a rebound
+    // class name, a keyword and a count outside the table stay
+    // opaque.
+    if let Expr::Name(recv) = attr.value.as_ref()
+        && let Some((lo, hi)) = class_value_arity(recv.id.as_str(), method)
+        && (lo..=hi).contains(&args.len())
+        && !bindings.iter().any(|(n, _)| n == recv.id.as_str())
+    {
+        let mut inputs = Vec::with_capacity(args.len());
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        return Ok(Value::CallPure { args: inputs });
+    }
     // A bound name can be a file handle (`f = open(...)`, then `f.read()`)
     // or a `Path` value (`p = Path('d') / 'f'`, then `p.read_text()`).
     // The binding carries the lowered path and mode, so the same
@@ -3271,8 +3306,9 @@ fn method(
         // Set algebra and `copy` build a new set, dict or list, and
         // `hex` renders a bytes value as text: each returns a fresh
         // value, so the receiver and every operand decide through
-        // the same generic `call_pure` rule. Class methods on a
-        // type name (`dict.fromkeys`, `bytes.fromhex`) stay opaque.
+        // the same generic `call_pure` rule. Class constructors on
+        // a bare type name are handled by the class-value table
+        // above, not here.
         "union" | "intersection" | "difference" | "symmetric_difference" => Some((1, usize::MAX)),
         "issubset" | "issuperset" | "isdisjoint" => Some((1, 1)),
         "copy" => Some((0, 0)),

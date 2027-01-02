@@ -324,8 +324,7 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import os\nprint(os.path.count('x'))"
 -- Set algebra and `copy` decide the receiver and every operand
 -- through the one generic `callPure` rule, as `count` already did.
--- A class constructor on a type name, a missing operand, a keyword
--- or an attribute receiver stays refused.
+-- A missing operand, a keyword or an attribute receiver stays refused.
 #guard accepts "print(set(open('a').read().splitlines()).union({1}))"
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(set().intersection(open('a').read().splitlines()))"
@@ -338,9 +337,26 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard rejects "print(set().union())"
 #guard rejects "print(set().union({1}, other={2}))"
-#guard rejects "print(dict.fromkeys('ab'))"
-#guard rejects "print(bytes.fromhex('aa'))"
 #guard rejects "import os\nprint(os.path.union('a'))"
+-- Class constructors on a bare type name decide every argument
+-- through the one generic `callPure` rule. A wrong class, a count
+-- outside the table, a keyword, a qualified receiver or a read in
+-- a guard stays refused.
+#guard accepts "print(bytes.fromhex(open('a').read()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(str.maketrans(open('a').read(), 'b', 'c'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dict.fromkeys(open('a').read().splitlines(), 0))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(list.fromkeys('ab'))"
+#guard rejects "print(bytes.fromhex())"
+#guard rejects "print(bytes.fromhex('aa', 'bb'))"
+#guard rejects "print(str.maketrans('a', 'b', 'c', 'd'))"
+#guard rejects "print(dict.fromkeys('ab', 0, 1))"
+#guard rejects "print(bytes.fromhex('aa', bytes=1))"
+#guard rejects "print(mod.bytes.fromhex('aa'))"
+#guard rejects "if bytes.fromhex(open('a').read()):\n    pass"
+#guard rejects "for _ in bytes.fromhex(open('a').read()):\n    pass"
 #guard rejects "if set().union(open('a').read().splitlines()):\n    pass"
 #guard accepts "print(open('a').read().isdigit())"
   ["read w/a", "flow w/a __stdout__"]

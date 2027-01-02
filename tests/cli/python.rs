@@ -1807,11 +1807,8 @@ fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> 
             "{source}"
         );
     }
-    // Class constructors on a type name, a missing operand, a keyword
-    // and an attribute receiver stay opaque.
+    // A missing operand, a keyword and an attribute receiver stay opaque.
     for source in [
-        "print(dict.fromkeys('ab'))",
-        "print(bytes.fromhex('aa'))",
         "print(set().union())",
         "print(set().union({1}, other={2}))",
         "print(open('data').read().hex(sep='-'))",
@@ -1823,6 +1820,49 @@ fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> 
     Ok(())
 }
 
+#[test]
+fn class_constructors_on_bare_type_names_decide_through_the_generic_rule() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let cases = [
+        (
+            "print(bytes.fromhex(open('data').read()))",
+            json!({"e":"call_pure","args":[file.clone()]}),
+        ),
+        (
+            "print(str.maketrans(open('data').read(), 'b', 'c'))",
+            json!({"e":"call_pure","args":[file.clone(), json!({"e":"lit_str","v":"b"}), json!({"e":"lit_str","v":"c"})]}),
+        ),
+        (
+            "print(dict.fromkeys(open('data').read().splitlines(), 0))",
+            json!({"e":"call_pure","args":[json!({"e":"call_pure","args":[file.clone()]}), json!({"e":"lit_other"})]}),
+        ),
+    ];
+    for (source, expected) in cases {
+        let py = f.ast("py", source)?;
+        assert_eq!(
+            py["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{source}"
+        );
+    }
+    // A wrong class, a count outside the table, a keyword, a qualified
+    // receiver and a rebound class name stay opaque.
+    for source in [
+        "print(list.fromkeys('ab'))",
+        "print(bytes.fromhex())",
+        "print(bytes.fromhex('aa', 'bb'))",
+        "print(str.maketrans('a', 'b', 'c', 'd'))",
+        "print(dict.fromkeys('ab', 0, 1))",
+        "print(bytes.fromhex('aa', bytes=1))",
+        "print(mod.bytes.fromhex('aa'))",
+        "bytes = 1\nprint(bytes.fromhex('aa'))",
+    ] {
+        let py = f.ast("py", source)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
 #[test]
 fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
     let f = Fixture::new()?;
