@@ -96,9 +96,17 @@ partial def parseWord : Json → Option Sh.Word
                   (J.bool? t "prefix" false) (J.bool? t "longest" false) pat)
               | _, _ => none
             | none =>
-              match J.field? j "length" with
-              | some l => (J.str? l "name").map Sh.Word.length
-              | none => none
+              match J.field? j "subst" with
+              | some t =>
+                match J.str? t "name", J.str? t "pattern",
+                    J.field? t "replacement" with
+                | some name, some pat, some r => (parseWord r).map fun repl =>
+                    Sh.Word.subst name (J.bool? t "all" false) pat repl
+                | _, _, _ => none
+              | none =>
+                match J.field? j "length" with
+                | some l => (J.str? l "name").map Sh.Word.length
+                | none => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

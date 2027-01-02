@@ -1440,6 +1440,58 @@ fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
     Ok(())
 }
 
+fn subst_word(name: &str, all: bool, pattern: &str, replacement: Value) -> Value {
+    json!({"subst": {"name": name, "all": all, "pattern": pattern, "replacement": replacement}})
+}
+
+#[test]
+fn pattern_substitutions_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Literal patterns and general replacement words keep their
+    // shape in the IR for every name; the checker decides them
+    // from the environment it binds, as with the other parameter
+    // expansions. The doubled form selects every occurrence.
+    for (code, arg) in [
+        (
+            "cat ${f/data/pre${f:-/x}}",
+            subst_word(
+                "f",
+                false,
+                "data",
+                json!({"concat": [
+                    {"lit": "pre"},
+                    default_word("f", true, true, json!({"lit": "/x"})),
+                ]}),
+            ),
+        ),
+        (
+            "for f in data; do cat ${f//a/b}; done",
+            subst_word("f", true, "a", json!({"lit": "b"})),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+        } else {
+            assert_eq!(tree["args"][0], arg, "{code}");
+        }
+    }
+    // Glob patterns, expansion patterns, empty patterns, and
+    // unterminated expansions stay opaque.
+    for code in [
+        "cat ${f/*/b}",
+        "cat ${f//*/b}",
+        "cat ${f/${p}/b}",
+        "cat ${f//}",
+        "cat ${f//a/b",
+        "cat ${f/}",
+        "cat ${f//a/b; done",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
 #[test]
 fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;

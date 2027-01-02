@@ -60,6 +60,14 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         let longest = chars.next_if_eq(&'%').is_some();
         return trim(chars, name, false, longest);
     }
+    if let Some('/') = chars.peek() {
+        // A pattern substitution: `${name/pat/repl}` or
+        // `${name//pat/repl}`, with the replacement omitted
+        // (deleting matches) when no second `/` follows.
+        chars.next();
+        let all = chars.next_if_eq(&'/').is_some();
+        return subst(chars, name, all);
+    }
     // Parameter expansion with a default or alternate word:
     // `${name:-word}`, `${name-word}`, `${name:+word}` and
     // `${name+word}`. The replacement word is parsed with the same
@@ -70,7 +78,7 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         Some('+') => false,
         _ => bail!("unsupported expansion"),
     };
-    let replacement = word_inner(chars, true)?;
+    let replacement = word_inner(chars, true, false)?;
     ensure!(chars.next() == Some('}'), "unsupported expansion");
     Ok(Word::Default {
         name,
@@ -90,7 +98,7 @@ fn trim(
     prefix: bool,
     longest: bool,
 ) -> Result<Word> {
-    let pattern = word_inner(chars, true)?;
+    let pattern = word_inner(chars, true, false)?;
     ensure!(chars.next() == Some('}'), "unsupported expansion");
     match pattern {
         Word::Lit(text) if !text.is_empty() => Ok(Word::Trim {
@@ -104,7 +112,7 @@ fn trim(
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
-    word_inner(chars, false)
+    word_inner(chars, false, false)
 }
 
 /// Lex one word. When `in_default` is set, an unquoted `}` ends the
@@ -116,6 +124,9 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
     let mut quote = None;
     let mut saw_glob = false;
     while let Some(&c) = chars.peek() {
+        if stop_slash && quote.is_none() && c == '/' {
+            break;
+        }
         if quote.is_none() && " \t\n;|&<>".contains(c) {
             break;
         }

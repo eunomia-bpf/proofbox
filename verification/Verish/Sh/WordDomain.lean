@@ -19,6 +19,32 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
+/-- The remainder of `s` after a literal prefix `pat`, or `none`
+when `s` does not start with `pat`. -/
+def stripPrefix : List Char → List Char → Option (List Char)
+  | [], s => some s
+  | _, [] => none
+  | p :: ps, c :: cs => if p == c then stripPrefix ps cs else none
+
+/-- Replace the first (or, when `all`, every non-overlapping)
+occurrence of the literal `pat` in `s` by `r`. The scan advances
+past each replaced match, so a `pat` occurring inside `r` is never
+re-scanned, matching shell substitution. The fuel bounds the scan
+by the input length, which the recursion never exceeds. -/
+def substLitList : Nat → List Char → Bool → List Char → List Char → List Char
+  | 0, s, _, _, _ => s
+  | _ + 1, [], _, _, _ => []
+  | fuel + 1, s, all, pat, r =>
+    match stripPrefix pat s with
+    | some rest => r ++ if all then substLitList fuel rest true pat r else rest
+    | none =>
+      match s with
+      | [] => []
+      | c :: cs => c :: substLitList fuel cs all pat r
+
+def substLit (s : String) (all : Bool) (pat r : String) : String :=
+  String.ofList (substLitList (s.length + 1) s.toList all pat.toList r.toList)
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -46,6 +72,10 @@ def evalWord (env : List (String × String)) : Word → Option String
         some ((kv.2.take (kv.2.length - pat.length)).toString)
       else some kv.2
     | none => none
+  | .subst name all pat repl =>
+    match env.find? (fun kv => kv.1 == name), evalWord env repl with
+    | some kv, some r => some (substLit kv.2 all pat r)
+    | _, _ => none
   | .length name =>
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (Nat.repr kv.2.length)
@@ -113,6 +143,11 @@ def evalWordAbstract (env : Env) : Word → WordVal
         else if !isPrefix && s.endsWith pat then
           some ((s.take (s.length - pat.length)).toString)
         else some s
+  | .subst name all pat repl =>
+    match Env.get env name, evalWordAbstract env repl with
+    | some xs, some ys => some (xs.flatMap fun s => ys.map fun r => substLit s all pat r)
+    | none, _ => none
+    | _, none => none
   | .length name =>
     (Env.get env name).map fun xs => xs.map fun s => Nat.repr s.length
   | .opaqueWord _ => none
@@ -380,6 +415,36 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         cases ha
         refine List.mem_filterMap.mpr ⟨kv.2, hmem, ?_⟩
         exact hc
+    | subst name all pat repl =>
+      intro xs ha s hc
+      have hsize : sizeOf repl < m := by
+        simp only [Word.subst.sizeOf_spec] at hw
+        omega
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        cases hga : Env.get aenv name with
+        | none => simp [evalWordAbstract, hga] at ha
+        | some _ =>
+          cases hrep : evalWordAbstract aenv repl with
+          | none => simp [evalWordAbstract, hxs', hrep] at ha
+          | some ys =>
+            simp only [evalWordAbstract, hxs', hrep, Option.some.injEq] at ha
+            cases hcv : evalWord env repl with
+            | none => simp [evalWord, hf, hcv] at hc
+            | some r =>
+              simp only [evalWord, hf, hcv] at hc
+              rw [← ha]
+              rw [List.mem_flatMap]
+              refine ⟨kv.2, hmem, ?_⟩
+              rw [List.mem_map]
+              exact ⟨r, ih repl hsize ys hrep r hcv, Option.some.inj hc⟩
     | length name =>
       intro xs ha s hc
       cases hf : env.find? (fun kv => kv.1 == name) with

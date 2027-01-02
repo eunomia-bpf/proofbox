@@ -36,6 +36,18 @@ pub enum Word {
         longest: bool,
         pattern: String,
     },
+    /// A `${name/pat/repl}`, `${name//pat/repl}`, `${name/pat}` or
+    /// `${name//pat}` pattern substitution. The pattern is a
+    /// literal word only, so every occurrence sits at a unique
+    /// position; `all` selects every occurrence, otherwise only
+    /// the first. The replacement is a general word, decided by
+    /// the checker from the environment it binds.
+    Subst {
+        name: String,
+        all: bool,
+        pattern: String,
+        replacement: Box<Word>,
+    },
     /// A `${#name}` length expansion.
     Length {
         name: String,
