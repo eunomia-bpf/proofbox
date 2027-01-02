@@ -1240,6 +1240,9 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "enumerate" => (1, 2),
         "reversed" => (1, 1),
         "tuple" => (0, 1),
+        "slice" => (1, 3),
+        "memoryview" => (1, 1),
+        "dir" | "vars" => (0, 1),
         _ => return None,
     })
 }
@@ -1334,6 +1337,10 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "zip",
         "enumerate",
         "reversed",
+        "slice",
+        "memoryview",
+        "dir",
+        "vars",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),

@@ -92,6 +92,9 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "enumerate" => some (1, 2)
   | "reversed" => some (1, 1)
   | "tuple" => some (0, 1)
+  | "slice" => some (1, 3)
+  | "memoryview" => some (1, 1)
+  | "dir" | "vars" => some (0, 1)
   | _ => none
 
 /-- Whether a call matches `valueOnlyArity`, for the `.seq`
@@ -108,7 +111,8 @@ def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
-    "pow", "divmod", "zip", "enumerate", "reversed"].contains x
+    "pow", "divmod", "zip", "enumerate", "reversed", "slice", "memoryview",
+    "dir", "vars"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a

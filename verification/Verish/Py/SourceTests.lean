@@ -467,6 +467,32 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "enumerate = 1"
 #guard rejects "reversed = 1"
 #guard rejects "tuple = 1"
+-- `slice`, `memoryview`, `dir` and `vars` join the same generic
+-- `callPure` rule: `slice` takes one to three arguments,
+-- `memoryview` one, and `dir`/`vars` at most one. A count outside
+-- the range, a keyword, a read in a guard or iterable, and a
+-- rebinding stay refused.
+#guard accepts "print(slice(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(slice(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(slice(open('a').read(), open('b').read(), open('c').read()))" ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
+#guard accepts "print(memoryview(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dir(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dir())" []
+#guard accepts "print(vars(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(vars())" []
+#guard rejects "print(slice())"
+#guard rejects "print(slice(open('a').read(), 2, 3, 4))"
+#guard rejects "print(slice(open('a').read(), stop=2))"
+#guard rejects "print(memoryview())"
+#guard rejects "print(memoryview(open('a').read(), 1))"
+#guard rejects "print(dir(open('a').read(), 1))"
+#guard rejects "print(vars(open('a').read(), 1))"
+#guard rejects "if slice(open('a').read()):\n    print(1)"
+#guard rejects "for x in dir(open('a').read()):\n    print(x)"
+#guard rejects "slice = 1"
+#guard rejects "memoryview = 1"
+#guard rejects "dir = 1"
+#guard rejects "vars = 1"
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
