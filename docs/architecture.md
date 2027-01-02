@@ -545,11 +545,16 @@ Single-argument, value-only builtins (`len`, `str`, `int`, `repr`, `sorted`,
 `bytearray`, `dict`, `complex`)
 lower through the one generic `call_pure` rule over their operand in both
 frontends: they carry no effect of their own, so only the operand's effects
-reach the checker. A second argument (a base, digit count, default,
-encoding, or real/imaginary part) and keyword forms stay opaque, and
-rebinding a gated name is refused. The narrower `list`/`set` reduction
-forms (CSV readers, distinct line sets, generator reductions) keep their
-own lowering where they model a different shape.
+reach the checker. Multi-argument, value-only builtins join the same rule
+over every argument, under one argument-count range per name: `pow` and
+`divmod` take two or three, `round`, `int`, `float` and `str` take one or
+two, `min`, `max` and `zip` take at least one, `enumerate` takes one or
+two, `reversed` takes one, and `tuple` takes at most one. A count outside
+a name's range, a second argument for a name outside those ranges, and
+keyword forms stay opaque, and rebinding a gated name is refused. The
+narrower `list`/`set` reduction forms (CSV readers, distinct line sets,
+generator reductions) keep their own lowering where they model a different
+shape.
 
 Collection literals decide through the one generic `call_pure` rule in
 both frontends: a list, tuple or set lowers over every element, and a
