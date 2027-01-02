@@ -811,8 +811,13 @@ fn substitute(expr: &Expr, params: &[String], args: &[Expr]) -> Expr {
 /// resolved; `Data` records that the name has some other value.
 #[derive(Clone)]
 pub(super) enum Binding {
-    File { path: Value, mode: String },
-    Path { value: Value },
+    File {
+        path: Value,
+        mode: String,
+    },
+    Path {
+        value: Value,
+    },
     Data,
     /// A `with` target after its block: the handle is closed, so any
     /// later use of the name stays opaque.
@@ -1105,9 +1110,16 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             Constant::Int(_) | Constant::Bool(_) | Constant::None => Ok(Value::LitOther),
             _ => bail!("unsupported Python literal"),
         },
-        Expr::Name(_) => Ok(Value::Var {
-            name: name(expr)?.to_owned(),
-        }),
+        Expr::Name(_) => {
+            let id = name(expr)?;
+            ensure!(
+                !matches!(lookup(bindings, id), Some(Binding::Closed)),
+                "use of a closed file handle"
+            );
+            Ok(Value::Var {
+                name: id.to_owned(),
+            })
+        }
         Expr::ListComp(list) => generators::projection(list),
         Expr::SetComp(set) => {
             let source = generators::prefix_source(&set.elt, &set.generators)?;

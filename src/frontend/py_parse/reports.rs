@@ -162,15 +162,21 @@ pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result
             name(&call.func)? == "print" && call.keywords.is_empty() && name(source)? == handle,
             "expected a printed read from the opened file"
         );
-        return Ok(Value::Stdout {
-            val: Box::new(Value::Open { path, mode }),
-        });
+        return Ok((
+            Value::Stdout {
+                val: Box::new(Value::Open { path, mode }),
+            },
+            handle.to_owned(),
+        ));
     }
     ensure!(matches!(mode.as_str(), "w" | "a"), "expected a text output");
-    Ok(Value::PathWrite {
-        path,
-        val: Box::new(written_value(bindings, handle, call)?),
-    })
+    Ok((
+        Value::PathWrite {
+            path,
+            val: Box::new(written_value(bindings, handle, call)?),
+        },
+        handle.to_owned(),
+    ))
 }
 
 fn written_value(bindings: &Bindings, handle: &str, call: &ast::ExprCall) -> Result<Value> {
