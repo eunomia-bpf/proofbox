@@ -1,6 +1,45 @@
 use super::{Fixture, Result, fs, json, report};
 
 #[test]
+fn while_and_until_preserve_condition_and_body() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "while grep -q needle data; do cat data; done")?;
+    assert_eq!(tree["op"], "while_do");
+    assert_eq!(tree["cond"]["op"], "simple");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "grep"}));
+    assert_eq!(tree["body"]["op"], "simple");
+    assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
+    // `until` negates only the condition's exit status.
+    let tree = f.ast("sh", "until grep -q needle data; do cat data; done")?;
+    assert_eq!(tree["op"], "while_do");
+    assert_eq!(tree["cond"]["op"], "neg");
+    assert_eq!(tree["cond"]["child"]["cmd"], json!({"lit": "grep"}));
+    assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
+    // Loops nest and compose with sequences.
+    let tree = f.ast(
+        "sh",
+        "while grep -q a data; do while grep -q b data; do cat data; done; done; echo done",
+    )?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "while_do");
+    assert_eq!(tree["left"]["body"]["op"], "while_do");
+    // A `do` body and a `done` inside a string are ordinary words.
+    let tree = f.ast("sh", "while grep -q 'do' data; do echo done; done")?;
+    assert_eq!(tree["op"], "while_do");
+    for code in [
+        "while",
+        "while grep -q needle data",
+        "while grep -q needle data; do cat data",
+        "while grep -q needle data; cat data; done",
+        "until grep -q needle data; do",
+        "while grep -q needle data; do done",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn if_without_else_and_elif_desugar_to_nested_if_else() -> Result<()> {
     let f = Fixture::new()?;
     // `if C; then T; fi` lowers the omitted `else` to the inert `true`.
