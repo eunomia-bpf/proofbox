@@ -2251,3 +2251,60 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let pure = |args: Value| json!({"e":"call_pure","args":args});
+    // The exception and cause are evaluated in order, each through
+    // the generic rule: a constructor's arguments are decided, and a
+    // direct read in the exception reaches the checker.
+    let tree = f.ast("py", r#"raise ValueError(open("data").read())"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":pure(json!([pure(json!([read("data")]))]))}])
+    );
+    let tree = f.ast("py", r#"raise ValueError("bad") from open("data").read()"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":pure(json!([
+            pure(json!([json!({"e":"lit_str","v":"bad"})])),
+            read("data")
+        ]))}])
+    );
+    let tree = f.ast("py", r#"raise open("data").read()"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":pure(json!([read("data")]))}])
+    );
+    // A modeled call as the exception keeps its full semantics.
+    let tree = f.ast("py", r#"raise open("data")"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":pure(json!([read("data")]))}])
+    );
+    let tree = f.ast("py", r#"raise ValueError()"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":pure(json!([pure(json!([]))]))}])
+    );
+    // A bare raise re-raises and decides nothing.
+    let tree = f.ast("py", "raise")?;
+    assert_eq!(tree["stmts"], json!([{"op":"expr","expr":pure(json!([]))}]));
+    // The embedded `python3 -c` path shares the same lowering.
+    assert_eq!(
+        f.ast("sh", "python3 -c 'raise ValueError(open(\"data\").read())'")?["embedded_py"],
+        f.ast("py", r#"raise ValueError(open("data").read())"#)?
+    );
+    // Refusals: attribute constructors, keyword arguments, and a bare
+    // raise with a cause (a syntax error).
+    for code in [
+        "raise errors.ValueError(open(\"data\"))",
+        "raise ValueError(msg=open(\"data\"))",
+        "raise from open(\"data\")",
+    ] {
+        assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
