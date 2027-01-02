@@ -3125,16 +3125,16 @@ fn method(
     // effects or taint of the receiver and arguments, so every input
     // decides through the one generic `call_pure` rule, exactly as
     // the zero-argument `strip`/`lower` forms already do. The table
-    // records only each method's arity; `split` with a separator and
-    // the `splitlines` flag forms keep their narrower literal gates
-    // above, and a call on a module attribute (`os.path.split`) is
-    // not a string method. Keywords and wrong arities stay opaque.
+    // records only each method's arity; a call on a module attribute
+    // (`os.path.split`) is not a string method. Keywords and wrong
+    // arities stay opaque.
     let value_args = match method {
         "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => Some((0, 1)),
         "replace" | "partition" | "rpartition" => Some((2, 2)),
         "startswith" | "endswith" => Some((1, 1)),
         "find" | "index" | "rfind" | "rindex" => Some((1, 3)),
-        "rsplit" => Some((0, 2)),
+        "split" | "rsplit" => Some((0, 2)),
+        "splitlines" => Some((0, 1)),
         "encode" | "decode" => Some((0, 2)),
         "translate" => Some((1, 1)),
         "center" | "zfill" => Some((1, 1)),
@@ -3172,22 +3172,6 @@ fn method(
         return Ok(Value::CallPure {
             args: vec![text, needle],
         });
-    }
-    if matches!(method, "split" | "splitlines") {
-        let mut inputs = vec![value(bindings, &attr.value)?];
-        match (method, args) {
-            (_, []) => (),
-            ("split", [separator]) => {
-                let sep = value(bindings, separator)?;
-                ensure!(
-                    matches!(&sep, Value::LitStr { v } if !v.is_empty()),
-                    "expected nonempty literal separator"
-                );
-                inputs.push(sep);
-            }
-            _ => bail!("unsupported split arguments"),
-        }
-        return Ok(Value::CallPure { args: inputs });
     }
     // A string `sep.join(items)`, `tmpl.format(...)` and
     // `tmpl.format_map(mapping)` only assemble values: the separator,

@@ -81,6 +81,14 @@ fn lines(expr: &Expr) -> Result<Value> {
         Expr::Name(_) => value(&empty_bindings(), expr),
         Expr::Call(call) => match call.func.as_ref() {
             Expr::Attribute(attr) if attr.attr.as_str() == "splitlines" => {
+                // A line reduction reports the iterable itself, decided
+                // against empty bindings, so it keeps the zero-argument
+                // `splitlines()` shape even though the general
+                // frontend decides a flag argument through `call_pure`.
+                ensure!(
+                    call.args.is_empty() && call.keywords.is_empty(),
+                    "unsupported splitlines arguments"
+                );
                 value(&empty_bindings(), expr)
             }
             Expr::Name(_) => read_open(&empty_bindings(), expr, &["r"]),

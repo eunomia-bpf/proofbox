@@ -64,14 +64,14 @@ def assemblySeq (meth : String) (args : Ast) : Bool :=
 /-- The accepted argument-count range of a value-only string
 method, or `none` for any other name. Every form lowers through
 the one generic `callPure` rule over the receiver and the
-arguments, exactly as the zero-argument `strip`/`lower` forms do;
-`split` with a separator keeps its own literal gate. -/
+arguments, exactly as the zero-argument `strip`/`lower` forms do. -/
 def stringValueArity : String → Option (Nat × Nat)
   | "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => some (0, 1)
   | "replace" | "partition" | "rpartition" => some (2, 2)
   | "startswith" | "endswith" | "center" | "zfill" => some (1, 1)
   | "find" | "index" | "rfind" | "rindex" => some (1, 3)
-  | "rsplit" => some (0, 2)
+  | "split" | "rsplit" => some (0, 2)
+  | "splitlines" => some (0, 1)
   | "encode" | "decode" => some (0, 2)
   | "translate" => some (1, 1)
   | "ljust" | "rjust" => some (1, 2)
@@ -629,7 +629,7 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
+      | "strip", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
       -- `sep.join(items)`, `tmpl.format(...)`, `tmpl.format_map(mapping)`
       -- and the mapping projections only assemble values: the receiver
@@ -766,7 +766,7 @@ def pureTest : Nat → Ast → Bool
         (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
+    (["strip", "lower", "upper"].contains (text meth) ||
       (assemblySeq (text meth) args && !isAttribute recv) ||
       (stringValueAritySeq (text meth) args && !isAttribute recv) ||
       ((["keys", "values", "items"].contains (text meth) && assemblySeqLen args == 0 ||

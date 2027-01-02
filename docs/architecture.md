@@ -748,15 +748,18 @@ with a nonempty literal pattern that is not absolute and has no `..`
 segment. `Path(...).resolve()` and `.stat()` stay opaque: symlink
 resolution and metadata detail are not modeled.
 
-`splitlines()` takes no arguments. `split()` also accepts one nonempty
-literal string separator. A subscript other than a slice only selects
-a value, so the container and the key are decided through the generic
-`call_pure` rule and a read in either reaches the checker. A text
-report can select the first few lines with `splitlines()[:N]`, where
-`N` is a positive integer literal. This slice requires an omitted
-start and no stride, and any other slice stays opaque. The read
-still covers the whole input. `json.load` requires a direct `open`
-with default mode, `"r"` or `"rb"`.
+`split()` takes at most a separator and a limit, and `splitlines()`
+at most a flag, each decided through the generic `call_pure` rule
+like `rsplit`, so a read in the receiver, the separator or the flag
+reaches the checker; keywords and out-of-arity counts stay opaque.
+A subscript other than a slice only selects a value, so the
+container and the key are decided through the generic `call_pure`
+rule and a read in either reaches the checker. A text report can
+select the first few lines with `splitlines()[:N]`, where `N` is a
+positive integer literal. This slice requires an omitted start and
+no stride, and any other slice stays opaque. The read still covers
+the whole input. `json.load` requires a direct `open` with default
+mode, `"r"` or `"rb"`.
 
 For JSON Lines input, a report can inspect the first record or summarize
 a field across the file.
