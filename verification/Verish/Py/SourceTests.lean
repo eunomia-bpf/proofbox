@@ -107,6 +107,17 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "break"
 #guard rejects "if True:\n    continue"
 #guard accepts "for x in 'ab':\n    if True:\n        break" []
+-- A loop `else` runs after the loop, so a `break`/`continue` directly
+-- in it is stray, as in the Rust frontend; a nested loop inside an
+-- `else` still steers itself, and an effectful `else` is decided.
+#guard rejects "while True:\n    pass\nelse:\n    break"
+#guard rejects "while True:\n    pass\nelse:\n    continue"
+#guard rejects "for x in 'ab':\n    pass\nelse:\n    break"
+#guard rejects "for x in 'ab':\n    pass\nelse:\n    continue"
+#guard accepts "while True:\n    pass\nelse:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "for x in 'ab':\n    pass\nelse:\n    while True:\n        break\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
 #guard rejects "for x in 'ab':\n    open(x)"
 #guard rejects "if open('a').read():\n    pass"
 #guard rejects "for x in open('a').read():\n    pass"

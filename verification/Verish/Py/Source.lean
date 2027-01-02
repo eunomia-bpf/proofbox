@@ -337,15 +337,22 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         pure (Γ, [.ifStmt tbOut ebOut])
       | .node .While [test, .seq body, .seq orelse] _ =>
         if !pureTest n test then none else do
-        let (_, bodyOut) ← stmts n Γ (body ++ orelse) (depth + 1)
-        pure (Γ, [.loop bodyOut])
+        -- The `else` runs after the loop, so `break`/`continue` in it
+        -- steer an enclosing loop, not this one: it keeps `depth`
+        -- while the body gets `depth + 1`. Both parts are decided as
+        -- one loop body, over-approximating the else.
+        let (_, bodyOut) ← stmts n Γ body (depth + 1)
+        let (_, orelseOut) ← stmts n Γ orelse depth
+        pure (Γ, [.loop (bodyOut ++ orelseOut)])
       | .node .For [.node .Name (.ident x :: _) _, iter, .seq body, .seq orelse, _] _ =>
         -- The target binds nothing: the body is decided against the
         -- outer scope, so a use of the target inside stays unbound. An
         -- earlier binding of the same name would be used instead.
+        -- As for `While`, the `else` keeps the enclosing `depth`.
         if !pureTest n iter || reserved (text x) || (Γ.lookup (text x)).isSome then none else do
-        let (_, bodyOut) ← stmts n Γ (body ++ orelse) (depth + 1)
-        pure (Γ, [.loop bodyOut])
+        let (_, bodyOut) ← stmts n Γ body (depth + 1)
+        let (_, orelseOut) ← stmts n Γ orelse depth
+        pure (Γ, [.loop (bodyOut ++ orelseOut)])
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
