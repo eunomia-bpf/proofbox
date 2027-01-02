@@ -68,7 +68,7 @@ its definition, recursion, a duplicate definition, a missing
 argument, `$0`, an unbound positional parameter, a glob argument,
 and a call carrying a redirect or assignment prefix stay opaque. So do
 a definition that Bash may skip or makes in a subshell, a program that
-also uses `command` or `builtin`, the names `test` and `true`, and an
+also uses `command`, `builtin` or `exec`, the names `test` and `true`, and an
 argument that uses a loop variable which the body binds again.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion. A `${!name}` indirect expansion
@@ -162,8 +162,9 @@ variable names, and reports no effects of its own: it consumes stdin
 and binds variables, which the checker does not track. A `<` redirect
 records the input read through the redirect rules, and a herestring
 names no file. Value-taking flags (`-a`, `-d`, `-e`, `-n`, `-N`, `-p`,
-`-t`, `-u`), unknown flags, bad names and dynamic words stay opaque,
-and `read` has no native execution plan.
+`-t`, `-u`), unknown flags, bad names, dynamic words, `IFS` and the
+names of `for` variables in the program stay opaque, and `read` has no
+native execution plan.
 
 `exec` with a command desugars to the wrapped pipeline, like `time`:
 the wrapped command runs in place of the shell, so keeping its effects
@@ -171,8 +172,9 @@ and no trailing command is an over-approximation. The flags `-a`
 (which names a different `argv[0]`), `-c` and `-l` are accepted and
 dropped, since the checker models no `argv[0]` or environment effect.
 A bare `exec`, a flag without a command, an unknown flag and a flag
-after the command word stay opaque, and `exec` has no native execution
-plan of its own.
+after the command word stay opaque, as does a program with both `exec`
+and a function definition. `exec` has no native execution plan of its
+own.
 
 These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these

@@ -185,7 +185,7 @@ pub fn parse(source: &str) -> Sh {
         let tree = parser.define(tree, &mut seen)?;
         ensure!(
             seen.is_empty() || !parser.skips_functions,
-            "command or builtin with function definitions"
+            "command, builtin or exec with function definitions"
         );
         parser.functions = seen.into_iter().map(|(name, _)| name).collect();
         // Parsing defers `specs::inspect` until every call has been
@@ -207,7 +207,7 @@ struct Parser {
     /// `${name-op}` word for one of these names is decided by the
     /// checker from the bound value.
     loops: Vec<String>,
-    /// Whether `command` or `builtin` occurred. They run a command
+    /// Whether `command`, `builtin` or `exec` occurred. They run a command
     /// even when a function has its name, but the tree drops them.
     skips_functions: bool,
     /// Every `for` variable of the program, and `IFS`. A program must
@@ -658,7 +658,10 @@ impl Parser {
         // accepted and dropped. `-l` only prepends a dash to
         // `argv[0]`, the same as `-a`. Any other flag, or a flag
         // after the command word, stays opaque.
+        // `exec` does not run a function with the name of `CMD`. A
+        // function with the name `exec` would replace it, too.
         if self.keyword("exec") {
+            self.skips_functions = true;
             while let Some(token) = self.tokens.front().cloned() {
                 match token {
                     Token::Word(Word::Lit(flag)) if matches!(flag.as_str(), "-a" | "-c" | "-l") => {
@@ -1362,6 +1365,16 @@ impl Parser {
                             .any(|(name, _)| self.loop_names.contains(name)),
                     "assignment to a loop variable or IFS"
                 );
+                // `read` stores its input in these variables.
+                if cmd.literal()? == "read" {
+                    for arg in &args {
+                        let name = arg.literal()?;
+                        ensure!(
+                            !self.loop_names.iter().any(|n| n == name),
+                            "read of a loop variable or IFS"
+                        );
+                    }
+                }
                 // `unset` removes a loop variable, or a function if
                 // there is no variable with the name. The tree keeps
                 // the loop value and the function body, so refuse both.
