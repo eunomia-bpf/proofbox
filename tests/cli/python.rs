@@ -119,7 +119,6 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         "print(sorted(rows, key=lambda r, *, x=other: len(r)))",
         "print(sorted(rows, key=lambda r: (lambda q: q)(r)))",
         "print(sorted(rows, key=lambda r: (x := r)))",
-        "print(sorted(rows, key=lambda r: int(r['n'], 16)))",
         "print(sorted(rows, key=len, reverse=True))",
     ] {
         let tree = f.ast("py", code)?;
@@ -2896,10 +2895,10 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
-    // A second argument names a base or default that is not modeled,
-    // and rebinding a conversion name stays opaque.
+    // `float` and `bool` take one argument, so a second argument
+    // stays opaque, and rebinding a conversion name stays opaque.
+    // `int` with a base is decided below by the multi-argument rule.
     for code in [
-        r#"print(int(open("data"), 2))"#,
         r#"print(float(open("data"), 2))"#,
         r#"print(bool(open("data"), True))"#,
         r#"abs = 1"#,
@@ -2950,11 +2949,10 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     }
     // A second argument names a base, digit count or default that is
     // not modeled, keywords stay opaque, and rebinding a gated name
-    // stays opaque.
+    // stays opaque. `int`, `float` and `round` with two positional
+    // arguments are decided below instead.
     for code in [
-        r#"print(int(open("data"), 2))"#,
         r#"print(int(open("data"), base=2))"#,
-        r#"print(round(open("data"), 2))"#,
         r#"print(type(open("data"), int))"#,
         r#"int = 1"#,
         r#"repr = 1"#,
@@ -2976,6 +2974,88 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         "if type(open('a').read()):\n    print(1)",
         "for x in chr(open('a').read()):\n    print(x)",
         "for x in hex(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_multi_argument_value_builtins_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let lit = || json!({"e": "lit_other"});
+    // Multi-argument, value-only builtins carry no effect of their
+    // own: every positional argument is a value, so lowering each
+    // through the one generic `call_pure` rule decides every effect
+    // any of them carries, exactly as a single operand is decided.
+    // A base, digit count, modulus or extra operand is a value
+    // like any other.
+    for (code, args) in [
+        (
+            r#"print(int(open("data").read(), 2))"#,
+            vec![file("data"), lit()],
+        ),
+        (
+            r#"print(round(open("data").read(), 2))"#,
+            vec![file("data"), lit()],
+        ),
+        (
+            r#"print(pow(open("data").read(), open("other").read()))"#,
+            vec![file("data"), file("other")],
+        ),
+        (
+            r#"print(pow(open("data").read(), 2, 3))"#,
+            vec![file("data"), lit(), lit()],
+        ),
+        (
+            r#"print(divmod(open("data").read(), 2))"#,
+            vec![file("data"), lit()],
+        ),
+        (
+            r#"print(min(open("data").read(), open("other").read()))"#,
+            vec![file("data"), file("other")],
+        ),
+        (
+            r#"print(max(open("data").read(), 1, open("other").read()))"#,
+            vec![file("data"), lit(), file("other")],
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(args)}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Keywords stay opaque, as the values they name are not decided
+    // by a positional rule, and rebinding a gated name stays opaque.
+    for code in [
+        r#"print(int(open("data").read(), base=2))"#,
+        r#"print(pow(open("data").read(), 2, mod=3))"#,
+        r#"print(min(open("data").read(), 1, key=len))"#,
+        r#"print(float(open("data").read(), 2))"#,
+        r#"print(bool(open("data").read(), True))"#,
+        r#"pow = 1"#,
+        r#"divmod = 1"#,
+        r#"min = 1"#,
+        r#"max = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard through a multi-argument builtin still
+    // refuses, as the pure gate drops no effect behind a `call_pure`.
+    for code in [
+        "if pow(open('a').read(), 2):\n    print(1)",
+        "for x in divmod(open('a').read(), 2):\n    print(x)",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");

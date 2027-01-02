@@ -1187,6 +1187,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "bin",
         "bool",
         "chr",
+        "divmod",
         "float",
         "hex",
         "int",
@@ -1199,6 +1200,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "oct",
         "open",
         "ord",
+        "pow",
         "print",
         "repr",
         "round",
@@ -2105,10 +2107,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         }
         // Single-argument, value-only builtins carry no effect of
         // their own: only the operand's effects reach the checker,
-        // through the one generic `call_pure` rule. A second
-        // argument names a base, digit count or default that is not
-        // modeled, and keywords stay unmodeled too, so those forms
-        // stay opaque below.
+        // through the one generic `call_pure` rule.
         (
             "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
             | "ord" | "hex" | "oct" | "bin" | "type",
@@ -2117,9 +2116,26 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
+        // Multi-argument, value-only builtins carry no effect of
+        // their own either: every positional argument is a value,
+        // so lowering each through the one generic `call_pure` rule
+        // decides every effect any of them carries, exactly as a
+        // single operand is decided. The conversion needs no
+        // modelling: the checker needs only the inputs' effects,
+        // and a base, digit count, modulus or extra operand is a
+        // value like any other. `min` and `max` keep their existing
+        // one-argument and `key=` forms above this gate; this one
+        // covers the remaining positional shapes, two or more
+        // operands. Keywords stay opaque, as the values they name
+        // are not decided by a positional rule.
+        ("int" | "round" | "pow" | "divmod" | "min" | "max", args @ [_, _, ..], []) => {
+            Ok(Value::CallPure {
+                args: args
+                    .iter()
+                    .map(|a| value(bindings, a))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and

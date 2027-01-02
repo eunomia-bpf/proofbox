@@ -41,7 +41,8 @@ def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type"].contains x || x.startsWith "__"
+    "ord", "hex", "oct", "bin", "type", "pow", "divmod", "min", "max", "sorted"].contains x ||
+  x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -252,6 +253,16 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (expr Γ n args.head!).map fun a => .callPure [a]
       else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      -- Multi-argument, value-only builtins carry no effect of
+      -- their own: every positional argument is a value, so
+      -- lowering each through the one generic `callPure` rule
+      -- decides every effect any of them carries, exactly as a
+      -- single operand is decided. A base, digit count, modulus
+      -- or extra operand is a value like any other; `min` and
+      -- `max` keep their one-argument and `key=` forms above.
+      -- Keywords stay opaque.
+      else if args.length >= 2 && ["int", "round", "pow", "divmod", "min", "max"].contains (text f) then
+        (args.mapM (expr Γ n)).map .callPure
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
@@ -433,9 +444,13 @@ stay. An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
-    ["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
-      "bin", "type"].contains (text f) &&
-      pureTest n args && pureTest n kws
+    match args with
+    | .seq as_ =>
+      (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
+        "bin", "type"].contains (text f) && as_.length == 1 ||
+       ["int", "round", "pow", "divmod", "min", "max"].contains (text f) && as_.length >= 2) &&
+        pureTest n args && pureTest n kws
+    | _ => false
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws

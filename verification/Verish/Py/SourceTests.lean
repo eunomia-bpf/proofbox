@@ -322,12 +322,33 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(oct(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+-- Multi-argument, value-only builtins decide every positional
+-- argument through the one generic `callPure` rule, as a single
+-- operand is decided: a base, digit count, modulus or extra
+-- operand is a value like any other. A read in any argument
+-- reaches the checker; a keyword form stays rejected.
+#guard accepts "print(int(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2, 3))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(divmod(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(min(open('a').read(), open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(max(open('a').read(), 1, open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard rejects "print(int(open('a').read(), base=2))"
-#guard rejects "print(int(open('a').read(), 2))"
+#guard rejects "print(pow(open('a').read(), 2, mod=3))"
+#guard rejects "print(min(open('a').read(), 1, key=len))"
 #guard rejects "print(float(open('a').read(), 2))"
 #guard rejects "print(bool(open('a').read(), True))"
-#guard rejects "print(round(open('a').read(), 2))"
 #guard rejects "print(type(open('a').read(), int))"
+#guard rejects "pow = 1"
+#guard rejects "divmod = 1"
+#guard rejects "min = 1"
+#guard rejects "max = 1"
+#guard rejects "if pow(open('a').read(), 2):\n    print(1)"
+#guard rejects "for x in divmod(open('a').read(), 2):\n    print(x)"
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
