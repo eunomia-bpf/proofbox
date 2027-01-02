@@ -2943,6 +2943,16 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
+    // A function call has its arguments in place before `shift` runs, and
+    // the parser replaces `break` and `continue`.
+    for code in [
+        "g() { shift; cat $1; }; g a b",
+        "g() { if true; then shift; fi; cat $1; }; g a b",
+        "break() { cat a; }; for x in 1; do break; done",
+        "continue() { cat a; }",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     for code in ["type $x", "hash $x"] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
@@ -3937,11 +3947,19 @@ fn brace_expansions_fan_out_to_literal_words() -> Result<()> {
         ("echo {a}", "{a}"),
         ("echo {1..}", "{1..}"),
         ("echo {a,b", "{a,b"),
-        ("echo {a..c}", "{a..c}"),
         ("echo {1..5..x}", "{1..5..x}"),
     ] {
         assert_eq!(f.ast("sh", code)?["args"], json!([{"lit": lit}]), "{code}");
     }
+    // A comma makes a list, also if the text has `..`.
+    let tree = f.ast("sh", "cat {a,../b}")?;
+    assert_eq!(tree["args"], json!([{"lit": "a"}, {"lit": "../b"}]));
+    // The length of the longer bound, with its sign, sets the padding.
+    for (code, first) in [("echo {01..100..50}", "001"), ("echo {-01..1}", "-01")] {
+        assert_eq!(f.ast("sh", code)?["args"][0]["lit"], first, "{code}");
+    }
+    let tree = f.ast("sh", "echo {-01..1}")?;
+    assert_eq!(tree["args"][1]["lit"], "000");
     // A quoted group is literal, never expanded.
     let tree = f.ast("sh", "echo \"{a,b}\"")?;
     assert_eq!(tree["args"], json!([{"lit": "{a,b}"}]));
@@ -3953,6 +3971,19 @@ fn brace_expansions_fan_out_to_literal_words() -> Result<()> {
         "echo {5..1..2}",
         "echo {1..5..-1}",
         "echo {1..65}",
+        "echo {a..c}",
+        "echo {{1..3}",
+        "echo {a},b}",
+        "echo {{a,b}../c}",
+        "echo {a}../b{,}}",
+        "echo {\",\"a}",
+        "echo \"\"{a,b}",
+        "echo $x{a,b}",
+        "echo \"\"{1..3}",
+        "echo {[a]b,c}",
+        "x={a,b}",
+        "{x=a,b}",
+        "echo {x}> out",
         "echo {a,$x}",
         "echo {a,b}$HOME",
         "echo {a,b}*.txt",
