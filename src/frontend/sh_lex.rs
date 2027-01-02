@@ -126,6 +126,8 @@ fn parse_unary(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
             while let Some(d) = chars.next_if(|c| c.is_ascii_digit()) {
                 digits.push(d);
             }
+            // A leading zero makes the number octal in Bash.
+            ensure!(c != '0' || digits == "0", "unsupported expansion");
             digits
                 .parse::<i64>()
                 .map_err(|_| anyhow::anyhow!("unsupported expansion"))
