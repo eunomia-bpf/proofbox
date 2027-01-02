@@ -345,6 +345,60 @@ def check_joins(cli, checker, root):
     print("Path joins with an empty part are opaque")
 
 
+def check_parameter_defaults(cli, checker, root):
+    """A loop binding decides `${name:-word}` and its siblings from the
+    item it binds, including empty and mixed items and shadowed loops.
+    An unbound name has no value, so every form stays opaque."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [sub]\n")
+    cases = {
+        "VIOLATION": [
+            # Empty item: the colon `-` form falls through to the
+            # replacement, escaping `sub`; the `+` forms take it too.
+            "for f in ''; do cat sub/${f:-../secret}; done",
+            "for f in ''; do cat sub/${f+../secret}; done",
+            # Mixed items: the empty item still escapes.
+            "for f in data ''; do cat sub/${f:-../secret}; done",
+            "for f in data; do for g in ''; do cat sub/${g:-../secret}; done; done",
+            # Shadowed loop: the innermost binding decides.
+            "for f in data; do for f in ''; do cat sub/${f:-../secret}; done; done",
+            "for g in ''; do for f in $g; do cat sub/${f:-../secret}; done; done",
+            # A set item takes the replacement for `+`, escaping `sub`.
+            "for f in data; do cat sub/${f:+../secret}; done",
+            "for f in data; do cat sub/${f+../secret}; done",
+        ],
+        "PROVED": [
+            # Non-empty items keep the value for `-`.
+            "for f in sub; do cat sub/${f:-../secret}; done",
+            "for f in data; do cat sub/${f:-../secret}; done",
+            # An empty binding is still set, so non-colon `-` keeps
+            # the empty value and `+` with a colon yields nothing.
+            "for f in ''; do cat sub/${f-../secret}; done",
+            "for f in ''; do cat sub/${f:+../secret}; done",
+        ],
+        "OPAQUE": [
+            # No binding: caller values are unknown for every form.
+            "cat sub/${f:-../secret}",
+            "cat sub/${f-../secret}",
+            "cat sub/${f:+../secret}",
+            "cat sub/${f+../secret}",
+            "for f in ''; do cat sub/${g:-../secret}; done",
+        ],
+    }
+    for verdict, sources in cases.items():
+        for source in sources:
+            result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                     "-c", source], cwd=root, text=True, capture_output=True,
+                                     timeout=15)
+            observed = json.loads(result.stdout)
+            if observed["verdict"] != verdict:
+                raise ValueError(f"unexpected verdict {observed['verdict']} for {source!r}")
+            if verdict == "VIOLATION" and str(root / "secret") not in observed["effects"]["reads"]:
+                raise ValueError(f"escaped read missing from report for {source!r}")
+    print("Parameter defaults are decided by the bound item")
+
+
 def check_brackets(cli, checker, root):
     """A bracket is literal only as a whole word: Bash expands `[s]ecret`."""
     check_sources(cli, checker, root, "read_allow: [.]\nsecret_paths: [secret]\n"
@@ -489,5 +543,6 @@ if __name__ == "__main__":
     check_copies(cli, checker, evidence / "copies")
     check_joins(cli, checker, evidence / "joins")
     check_brackets(cli, checker, evidence / "brackets")
+    check_parameter_defaults(cli, checker, evidence / "parameter-defaults")
     if args.check_execution:
         check_execution(cli, checker, evidence)

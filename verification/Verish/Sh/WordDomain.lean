@@ -40,28 +40,36 @@ def evalWord (env : List (String × String)) : Word → Option String
     | none => none
   | .opaqueWord _ => none
 
+/-- A set, non-empty binding decides every form from the value or the
+replacement, for any replacement word. -/
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
-    (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
-    evalWord env (.default name true false (.lit "repl")) = some val ∧
-    evalWord env (.default name false false (.lit "repl")) = some "repl" ∧
-    evalWord env (.default name true true (.lit "repl")) = some val ∧
-    evalWord env (.default name false true (.lit "repl")) = some "repl" := by
-  simp only [evalWord, hf]
+    (hne : val ≠ "") (hrep : evalWord env repl = some r)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.default name true false repl) = some val ∧
+    evalWord env (.default name false false repl) = some r ∧
+    evalWord env (.default name true true repl) = some val ∧
+    evalWord env (.default name false true repl) = some r := by
+  simp only [evalWord, hf, hrep]
   refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [hne]
+/-- An empty binding: the colon forms fall through to the replacement
+or to nothing, while the non-colon forms keep the set value. -/
 theorem evalWord_default_empty (env : List (String × String)) (name : String)
+    (hrep : evalWord env repl = some r)
     (hf : env.find? (fun kv => kv.1 == name) = some (name, "")) :
-    evalWord env (.default name true true (.lit "repl")) = some "repl" ∧
-    evalWord env (.default name false true (.lit "repl")) = some "" ∧
-    evalWord env (.default name true false (.lit "repl")) = some "" ∧
-    evalWord env (.default name false false (.lit "repl")) = some "repl" := by
-  simp only [evalWord, hf]
+    evalWord env (.default name true true repl) = some r ∧
+    evalWord env (.default name false true repl) = some "" ∧
+    evalWord env (.default name true false repl) = some "" ∧
+    evalWord env (.default name false false repl) = some r := by
+  simp only [evalWord, hf, hrep]
   refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
+/-- An unset binding has no value, so every form is undetermined and
+the check fails closed. -/
 theorem evalWord_default_unset (env : List (String × String)) (name : String)
     (hf : env.find? (fun kv => kv.1 == name) = none) :
-    evalWord env (.default name true true (.lit "repl")) = none ∧
-    evalWord env (.default name false true (.lit "repl")) = none ∧
-    evalWord env (.default name true false (.lit "repl")) = none ∧
-    evalWord env (.default name false false (.lit "repl")) = none := by
+    evalWord env (.default name true true repl) = none ∧
+    evalWord env (.default name false true repl) = none ∧
+    evalWord env (.default name true false repl) = none ∧
+    evalWord env (.default name false false repl) = none := by
   simp only [evalWord, hf]
   exact ⟨trivial, trivial, trivial, trivial⟩
 
