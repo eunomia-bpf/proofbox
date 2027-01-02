@@ -222,6 +222,8 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
     let mut nested: Vec<&[Stmt]> = Vec::new();
     match stmt {
         Stmt::Assign(s) => s.targets.iter().for_each(|t| target_names(t, &mut names)),
+        Stmt::AugAssign(s) => target_names(&s.target, &mut names),
+        Stmt::AnnAssign(s) if s.value.is_some() => target_names(&s.target, &mut names),
         Stmt::For(s) => {
             target_names(&s.target, &mut names);
             nested.extend([&s.body[..], &s.orelse]);
@@ -269,6 +271,24 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
             targets: s.targets.clone(),
             value: Box::new(expand_expr(&s.value, defs, depth, &[])?),
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::AugAssign(s) => Ok(Stmt::AugAssign(ast::StmtAugAssign {
+            range: s.range,
+            target: s.target.clone(),
+            op: s.op,
+            value: Box::new(expand_expr(&s.value, defs, depth, &[])?),
+        })),
+        Stmt::AnnAssign(s) => Ok(Stmt::AnnAssign(ast::StmtAnnAssign {
+            range: s.range,
+            target: s.target.clone(),
+            annotation: Box::new(expand_expr(&s.annotation, defs, depth, &[])?),
+            value: s
+                .value
+                .as_ref()
+                .map(|value| expand_expr(value, defs, depth, &[]))
+                .transpose()?
+                .map(Box::new),
+            simple: s.simple,
         })),
         Stmt::If(s) => Ok(Stmt::If(ast::StmtIf {
             range: s.range,
@@ -985,6 +1005,36 @@ fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
     bindings.insert(0, (var.to_owned(), bound.unwrap_or(Binding::Data)));
 }
 
+/// Drop the binding of `var`, so a later use cannot resolve a path or
+/// handle it held before an augmented assignment. A self-dependent
+/// binding is dropped the same way.
+fn degrade(bindings: &mut Bindings, var: &str) {
+    bindings.retain(|(name, _)| name != var);
+    for (_, binding) in bindings.iter_mut() {
+        if binding.depends_on(var) {
+            *binding = Binding::Data;
+        }
+    }
+    bindings.insert(0, (var.to_owned(), Binding::Data));
+}
+
+/// Accept an annotation only when lowering it yields a pure value.
+/// The annotation is never evaluated, so anything carrying an effect
+/// stays opaque; an unannotated value expression lowers through the
+/// same generic rules as any other value. An annotation that itself
+/// binds a name (`:=`) is refused, as it would rebind during lowering.
+fn pure_annotation(bindings: &Bindings, annotation: &Expr) -> Result<()> {
+    ensure!(
+        !matches!(annotation, Expr::NamedExpr(_)),
+        "assignment in type annotation"
+    );
+    ensure!(
+        pure(&value(bindings, annotation)?),
+        "effectful type annotation"
+    );
+    Ok(())
+}
+
 const MODULES: &[&str] = &[
     "ast",
     "csv",
@@ -1120,6 +1170,39 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
             record(bindings, &var, &s.value, &expr);
             Ok(Statement::Assign { var, expr })
         }
+        // `x <op>= v` desugars to `x = call_pure(x, v)`: the generic
+        // `call_pure` rule decides the current value and the new value
+        // for every operator at once, so no per-operator table is
+        // needed and the checker never needs the combined value. The
+        // binding degrades to `Data`: `x <op>= y` is not `y`, and a
+        // path or handle `x` held before does not survive the update.
+        Stmt::AugAssign(s) => {
+            let var = name(&s.target)?.to_owned();
+            let rhs = value(bindings, &s.value)?;
+            let expr = Value::CallPure {
+                args: vec![Value::Var { name: var.clone() }, rhs],
+            };
+            degrade(bindings, &var);
+            Ok(Statement::Assign { var, expr })
+        }
+        // `x: T = v` lowers exactly as `x = v`; a bare `x: T` binds
+        // nothing and is inert. The annotation is decided only for
+        // its shape, never evaluated, so a call inside one stays
+        // opaque even though the value is discarded.
+        Stmt::AnnAssign(s) if s.simple => {
+            pure_annotation(bindings, &s.annotation)?;
+            match &s.value {
+                Some(rhs) => {
+                    let var = name(&s.target)?.to_owned();
+                    let expr = value(bindings, rhs)?;
+                    record(bindings, &var, rhs, &expr);
+                    Ok(Statement::Assign { var, expr })
+                }
+                None => Ok(Statement::Expr {
+                    expr: Value::LitOther,
+                }),
+            }
+        }
         Stmt::Expr(s) => Ok(Statement::Expr {
             expr: value(bindings, &s.value)?,
         }),
@@ -1244,10 +1327,12 @@ fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
         // an assignment inside a branch would not be seen by a later
         // statement; reject it here rather than emit a branch the
         // checker refuses.
-        ensure!(
-            !matches!(stmt, Stmt::Assign(_)),
-            "assignment inside control flow"
-        );
+        let assigns = match stmt {
+            Stmt::Assign(_) | Stmt::AugAssign(_) => true,
+            Stmt::AnnAssign(ann) => ann.value.is_some(),
+            _ => false,
+        };
+        ensure!(!assigns, "assignment inside control flow");
         out.push(statement(&mut local, stmt)?);
     }
     Ok(out)

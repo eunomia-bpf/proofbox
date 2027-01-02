@@ -331,6 +331,81 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
 }
 
 #[test]
+fn python_augmented_and_annotated_assignments_decide_both_sides() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let var = |name: &str| json!({"e":"var","name":name});
+    // Every augmented operator desugars to the same generic
+    // `call_pure` over the current value and the new value, so the
+    // emitted tree does not depend on the operator.
+    for source in [
+        "x = 1\nx += 2",
+        "x = 1\nx -= 2",
+        "x = 1\nx *= 2",
+        "x = 1\nx /= 2",
+        "x = 1\nx //= 2",
+        "x = 1\nx %= 2",
+        "x = 1\nx **= 2",
+        "x = 1\nx <<= 2",
+        "x = 1\nx >>= 2",
+        "x = 1\nx &= 2",
+        "x = 1\nx |= 2",
+        "x = 1\nx ^= 2",
+        "x = 1\nx @= 2",
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"],
+            json!([
+                {"op":"assign","var":"x","expr":{"e":"lit_other"}},
+                {"op":"assign","var":"x","expr":{"e":"call_pure","args":[
+                    var("x"), {"e":"lit_other"}]}}
+            ]),
+            "{source}"
+        );
+    }
+    // The right-hand side keeps its own effects.
+    let tree = f.ast("py", "x -= open(\"data\").read()")?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"assign","var":"x","expr":{"e":"call_pure","args":[
+            var("x"), file.clone()]}}])
+    );
+    // An annotated assignment lowers exactly as a plain assignment,
+    // and a bare annotation binds nothing.
+    let tree = f.ast("py", "x: int = open(\"data\").read()")?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"assign","var":"x","expr":file}])
+    );
+    let tree = f.ast("py", "x: int")?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":{"e":"lit_other"}}])
+    );
+    // The same lowering is used for `python3 -c` scripts.
+    let code = "x = 1\nx += open(\"data\").read()";
+    assert_eq!(
+        f.ast("py", code)?,
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
+    );
+    // The binding degrades: a path or handle held before an augmented
+    // assignment or an annotated reassignment no longer resolves.
+    for source in [
+        "x += open(\"data\")\nprint(x.read())",
+        "f = open(\"a\")\nf += \"x\"\nprint(f.read())",
+        "p = open(\"a\")\np: str = \"x\"\nprint(p.read())",
+        "d[0] += 1",
+        "x: open(\"data\") = 1",
+        "if True:\n    x += 1",
+        "if True:\n    x: int = 1",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_match_decides_every_case_like_an_if() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});

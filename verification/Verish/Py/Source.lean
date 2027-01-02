@@ -292,6 +292,17 @@ def assign (Γ : Scope) (n : Nat) (x : String) (v : Ast) : Option (Scope × List
     | some e, some Γ => some (Γ, [.assign x e])
     | _, _ => none
 
+/-- Lower `x <op>= v` as `x = call_pure(x, v)`: the generic `call_pure`
+rule decides the current value and the new value for every operator at
+once, so no per-operator table is needed and the checker never needs
+the combined value. The name is bound as `.data`, since `x <op>= v`
+is not `v` and a string or path `x` held before does not survive. -/
+def augAssign (Γ : Scope) (n : Nat) (x : String) (v : Ast) :
+    Option (Scope × List PyStmt) :=
+  match expr Γ n v, bind Γ x .data with
+  | some rhs, some Γ => some (Γ, [.assign x (.callPure [.var x, rhs])])
+  | _, _ => none
+
 /-- Is a condition or iterable effect-free? The checker decides only the
 branches of an `if` and one iteration of a loop, so an effect nested in
 the test or iterable would be dropped. A call to `open` or `print`, a
@@ -311,6 +322,23 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
 
+/-- Whether an annotation carries no effect of its own. It is never
+evaluated, but an annotation that opens or prints would be dropped
+by the lowering, so only the effect-free shapes `pureTest` admits
+are accepted. -/
+def pureAnnotation : Nat → Ast → Bool
+  | 0, _ => false
+  | n + 1, e => pureTest n e
+
+/-- Lower `x: T = v` exactly as `x = v`, and a bare `x: T` as nothing.
+The annotation is decided only for its shape: an effectful annotation
+is rejected even though its value is discarded. -/
+def annAssign (Γ : Scope) (n : Nat) (x : String) (t v : Ast) :
+    Option (Scope × List PyStmt) :=
+  match v with
+  | .null => if pureAnnotation n t then some (Γ, []) else none
+  | _ => if pureAnnotation n t then assign Γ n x v else none
+
 /-- Lower a statement list; `none` rejects the whole program. -/
 def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
   | _, Γ, [] => some (Γ, [])
@@ -321,6 +349,8 @@ def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
         if text m == "pathlib" then imports true Γ names else none
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
+      | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ => augAssign Γ n (text x) v
+      | .node .AnnAssign [.node .Name (.ident x :: _) _, t, v, .int 1] _ => annAssign Γ n (text x) t v
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
       | .node .If [test, .seq tb, .seq eb] _ =>

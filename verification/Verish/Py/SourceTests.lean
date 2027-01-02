@@ -108,6 +108,20 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "p = 'a'\nfor p in 'b':\n    print('x')\nprint(open(p).read())"
 #guard rejects "p = 'a'\nfor i in 'xy':\n    print(open(p).read())\n    for p in 'b':\n        print('x')"
 #guard rejects "p = 'a'\nfor i, p in 'b':\n    print(open(p).read())"
+-- Augmented and annotated assignments: every operator decides the
+-- current value and the new value through `call_pure`, and an
+-- annotation is decided only for its shape.
+#guard accepts "x = 'a'\nx += open('b').read()\nprint(x)"
+  ["read w/b", "flow w/b __stdout__"]
+#guard accepts "x = 'a'\nx: int = open('b').read()\nprint(x)"
+  ["read w/b", "flow w/b __stdout__"]
+#guard accepts "x: int" []
+#guard accepts "x = 'a'\nx -= 'b'" []
+#guard rejects "x += open('b').read()\nprint(x.read())"
+#guard rejects "x: open('b') = 1"
+#guard rejects "d[0] += 1"
+#guard (runSource ["w"] "x: int = 1\nif True:\n    x += 1") == none
+
 -- A branch that assigns lowers, but the checker drops bindings across
 -- branches, so the run is rejected: the assignment must not leak.
 #guard (runSource ["w"] "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)") == none

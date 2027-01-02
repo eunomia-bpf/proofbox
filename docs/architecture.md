@@ -341,7 +341,15 @@ reads and printing. Use one unaliased import per statement from `ast`, `csv`,
 `json`, `os`, `re`, `statistics`, `sys` or `tomllib`, or use
 `from pathlib import Path` or `from collections import Counter`.
 Assignments, loop variables and selector parameters cannot shadow these
-names or the builtins used by the grammar.
+names or the builtins used by the grammar. An augmented assignment
+(`x += v` and its siblings) desugars to `x = call_pure(x, v)`, so the
+checker decides the current value and the new value for every operator
+through the same generic rule; the binding degrades to data, since
+`x <op>= v` is not `v`. An annotated assignment (`x: T = v`) lowers
+exactly as `x = v`, and a bare `x: T` binds nothing; the annotation
+must lower to a pure value, so a call or read inside one stays opaque.
+Non-name targets (`d[0] += 1`) and assignments inside control flow stay
+opaque.
 
 A top-level `def` with only positional parameters and a single `return`
 with a value is inlined at each later call site, substituting the
