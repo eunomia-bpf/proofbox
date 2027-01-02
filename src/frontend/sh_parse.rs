@@ -234,6 +234,26 @@ fn binds(sh: &Sh, var: &str) -> bool {
     }
 }
 
+/// Whether a tree has a `shift` command.
+fn shifts(sh: &Sh) -> bool {
+    match sh {
+        Sh::Simple { cmd, .. } => matches!(cmd, Word::Lit(name) if name == "shift"),
+        Sh::Opaque { .. } => false,
+        Sh::Neg { child } | Sh::Subshell { child } => shifts(child),
+        Sh::Pipe { left, right }
+        | Sh::Seq { left, right }
+        | Sh::And { left, right }
+        | Sh::Or { left, right } => shifts(left) || shifts(right),
+        Sh::ForIn { body, .. } | Sh::FuncDef { body, .. } => shifts(body),
+        Sh::IfElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => shifts(cond) || shifts(then_branch) || shifts(else_branch),
+        Sh::WhileDo { cond, body } => shifts(cond) || shifts(body),
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub struct Redir {
     pub kind: &'static str,
@@ -1203,6 +1223,11 @@ impl Parser {
         // `f () { …; }` with a bare name, so either way the header
         // check comes first.
         if let Some(name) = self.function_name()? {
+            // The parser replaces these two before it looks for functions.
+            ensure!(
+                name != "break" && name != "continue",
+                "function with the name of a loop command"
+            );
             let body = self.function_body()?;
             return Ok(Sh::FuncDef {
                 name,
@@ -2142,6 +2167,9 @@ impl Parser {
                         "redirection or assignment on a function call"
                     );
                     let substituted = substitute_tree(body, &args)?;
+                    // The arguments are in place, so a later `$1` would keep
+                    // its old value.
+                    ensure!(!shifts(&substituted), "shift in a function");
                     return self.expand(substituted, depth + 1, seen);
                 }
                 Ok(Sh::Simple {

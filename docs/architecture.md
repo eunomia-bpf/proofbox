@@ -178,13 +178,13 @@ per alternative, before any other word expansion: comma lists
 (`{a,b}`, `{a,}`, `{,}`), nested groups (`{a{b,c}d}`, `{a,b}{c,d}`)
 and integer ranges (`{1..3}`, `{3..1}`, `{1..5..2}`, `{01..3}`,
 `{-03..-01}`), with prefixes and suffixes kept on each alternative.
-A group with no top-level comma and no integer range stays literal
-text, as does an unterminated group and a quoted group; a character
-range (`{a..c}`) and a malformed range (`{1..}`, `{1..5..x}`) are
-literal too. A zero step, a step away from the bound, an expansion,
-quote, escape or glob inside or next to a group, or a fan-out past
-64 words stays opaque. The IR, checker and native executor do not
-change: each fanned word is an ordinary literal word.
+A group with no top-level comma and no range stays literal text, as does
+an unterminated group, a quoted group and a malformed range (`{1..}`,
+`{1..5..x}`). Each result follows the rules for an ordinary word. A
+character range (`{a..c}`), a zero step, a step away from the bound, an
+expansion, quote, escape or glob inside or next to a group, a word of the
+form `name={a,b}`, or a fan-out past 64 words stays opaque. The IR, checker
+and native executor do not change.
 
 The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 `-d`, `-s`, `-r`, `-w`, `-x`, `-L`, `-h`, `-O`, `-G`, `-N`, `-b`, `-c`, `-p`,
