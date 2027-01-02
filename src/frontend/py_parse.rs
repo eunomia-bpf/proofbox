@@ -2117,9 +2117,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
@@ -2459,15 +2456,33 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
-    if method == "keys" && args.is_empty() {
+    // Mapping projections only repackage the mapping: `keys`,
+    // `values` and `items` take no arguments and `get` takes a key
+    // and an optional default. Deciding the receiver and every
+    // argument through the one generic `call_pure` rule keeps every
+    // read they carry, exactly as for `keys` alone before. A mutating
+    // mapping method, a keyword form or a wrong arity stays opaque.
+    if matches!(method, "keys" | "values" | "items") && args.is_empty() {
         let mapping = value(bindings, &attr.value)?;
         ensure!(
             matches!(mapping, Value::Var { .. } | Value::CallPure { .. }),
-            "unsupported keys receiver"
+            "unsupported mapping receiver"
         );
         return Ok(Value::CallPure {
             args: vec![mapping],
         });
+    }
+    if method == "get" && (args.len() == 1 || args.len() == 2) {
+        let mapping = value(bindings, &attr.value)?;
+        ensure!(
+            matches!(mapping, Value::Var { .. } | Value::CallPure { .. }),
+            "unsupported mapping receiver"
+        );
+        let mut inputs = vec![mapping];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        return Ok(Value::CallPure { args: inputs });
     }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.

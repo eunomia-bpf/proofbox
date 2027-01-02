@@ -2982,3 +2982,74 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_mapping_projections_decide_receiver_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let rows = json!({"e": "var", "name": "rows"});
+    // Mapping projections only repackage the mapping: the receiver
+    // and every `get` argument reach the checker through the one
+    // generic `call_pure` rule, exactly as `keys` alone did before.
+    for (code, expected) in [
+        (r#"print(rows.keys())"#, pure(vec![rows.clone()])),
+        (r#"print(rows.values())"#, pure(vec![rows.clone()])),
+        (r#"print(rows.items())"#, pure(vec![rows.clone()])),
+        (
+            r#"print(rows.get("name"))"#,
+            pure(vec![rows.clone(), json!({"e": "lit_str", "v": "name"})]),
+        ),
+        (
+            r#"print(rows.get("name", open("fallback").read()))"#,
+            pure(vec![
+                rows.clone(),
+                json!({"e": "lit_str", "v": "name"}),
+                file("fallback"),
+            ]),
+        ),
+        (
+            r#"import json; print(json.load(open("data")).values())"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"]
+                .as_array()
+                .and_then(|s| s.last())
+                .map(|s| &s["expr"]),
+            Some(&json!({"e": "stdout", "val": expected})),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Keywords, wrong arities, mutating methods and an unknown call
+    // stay opaque.
+    for code in [
+        r#"print(rows.keys("name"))"#,
+        r#"print(rows.values(1))"#,
+        r#"print(rows.get())"#,
+        r#"print(rows.get("a", "b", "c"))"#,
+        r#"print(rows.get("a", default="b"))"#,
+        r#"print(rows.pop("a"))"#,
+        r#"print(rows.update("a"))"#,
+        r#"print(unknown().values())"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard through a projection still refuses.
+    for code in [
+        "if rows.get(open('a').read()):\n    print(1)",
+        "if open('a').read().values():\n    print(1)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

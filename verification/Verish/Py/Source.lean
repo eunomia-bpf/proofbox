@@ -337,6 +337,27 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => none
       | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
+      -- Mapping projections only repackage the mapping: `keys`,
+      -- `values` and `items` take no arguments and `get` takes a
+      -- key and an optional default. Deciding the receiver and
+      -- every argument through the one generic `callPure` rule
+      -- keeps every read they carry. Mutating methods, keywords
+      -- and wrong arities stay opaque.
+      | "keys", [] | "values", [] | "items", [] =>
+        match expr Γ n recv with
+        | some (.var x) => some (.callPure [.var x])
+        | some (.callPure xs) => some (.callPure [.callPure xs])
+        | _ => none
+      | "get", [key] =>
+        match expr Γ n recv, expr Γ n key with
+        | some (.var x), some k => some (.callPure [.var x, k])
+        | some (.callPure xs), some k => some (.callPure [.callPure xs, k])
+        | _, _ => none
+      | "get", [key, default] =>
+        match expr Γ n recv, expr Γ n key, expr Γ n default with
+        | some (.var x), some k, some d => some (.callPure [.var x, k, d])
+        | some (.callPure xs), some k, some d => some (.callPure [.callPure xs, k, d])
+        | _, _, _ => none
       | _, _ => none
     | _ => none
 
@@ -436,9 +457,11 @@ def pureTest : Nat → Ast → Bool
     ["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
       "bin", "type"].contains (text f) &&
       pureTest n args && pureTest n kws
-  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
-      pureTest n recv && pureTest n args && pureTest n kws
+  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, kws] _ =>
+    ((["strip", "split", "splitlines", "lower", "upper"].contains (text meth)) ||
+      (["keys", "values", "items"].contains (text meth) && args.isEmpty) ||
+      (text meth == "get" && (args.length == 1 || args.length == 2))) &&
+      pureTest n recv && pureTest n (.seq args) && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
   | n + 1, .seq xs => xs.all (pureTest n)

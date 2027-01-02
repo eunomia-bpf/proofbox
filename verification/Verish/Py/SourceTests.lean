@@ -342,6 +342,21 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "type = 1"
 #guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "for x in chr(open('a').read()):\n    print(x)"
+-- Mapping projections repackage the mapping only, so the receiver
+-- and every `get` argument decide through `callPure`; a read inside
+-- one still reaches the checker, and a read behind a guard refuses.
+#guard accepts "print(rows.values())" []
+#guard accepts "print(rows.items())" []
+#guard accepts "print(rows.get('name'))" []
+#guard accepts "print(rows.get('name', open('fallback').read()))"
+  ["read w/fallback", "flow w/fallback __stdout__"]
+#guard rejects "print(rows.get())"
+#guard rejects "print(rows.get('a', 'b', 'c'))"
+#guard rejects "print(rows.get('a', default='b'))"
+#guard rejects "print(rows.keys('name'))"
+#guard rejects "print(rows.pop('a'))"
+#guard rejects "if rows.get(open('a').read()):\n    pass"
+#guard rejects "if open('a').read().values():\n    pass"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("
