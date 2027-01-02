@@ -412,8 +412,9 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
+  | "mapfile" | "readarray"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "alias" | "unalias" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -789,15 +790,95 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
-/-- `umask` with no argument prints the mask and with one octal argument
-sets it; both only touch shell state and name no file. A symbolic
-mode (`u=rwx,go=rx`) is a different spelling of the same state and
-stays refused, as does any second argument or a non-octal word. -/
-def umaskOk (args : List String) : Bool :=
-  match args with
-  | [] => true
-  | [a] => !a.isEmpty && a.toList.all fun c => "01234567".toList.contains c
+/-- `mapfile`/`readarray` option shape: the valueless flags `-r` and
+`-t` and exactly one literal array name. Every other flag takes a
+value that changes what is read (`-d`, `-n`, `-O`, `-s`, `-u`) or
+names a callback (`-C`, `-c`) that can run commands, so those
+forms stay refused. The builtin consumes stdin and binds one
+array, which the checker does not track, so it reports no events
+of its own. -/
+def mapfileOk : List String → Bool
+  | [] => false
+  | "-r" :: rest => mapfileOk rest
+  | "-t" :: rest => mapfileOk rest
+  | [a] => isName a
   | _ => false
+
+/-- Whether a word is a non-empty run of ASCII letters and `-`, as in a
+long `ulimit` resource name. -/
+def isLongName (s : String) : Bool :=
+  !s.isEmpty && s.toList.all fun c => c.isAlpha || c == '-'
+
+/-- Arguments of `ulimit`: zero or more resource options, then at most
+one limit word. A resource option is a short cluster of `-H`/`-S`
+mode flags and at most one resource letter (`-n`, `-Hn`, `-nH`) or
+a long `--name`. The limit is a decimal number, `unlimited`, `hard`
+or `soft`; no limit word prints the current limit. A limit in the
+wrong position, a second limit, or a flag-like word that is neither
+an option nor a limit stays refused. -/
+def ulimitOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a.startsWith "--" && isLongName (a.drop 2).toString then ulimitOk rest
+    else match a.toList with
+      | '-' :: cs =>
+        !cs.isEmpty && cs.all Char.isAlpha && !cs.contains 'h' &&
+          (cs.filter fun c => c != 'H' && c != 'S').length ≤ 1 &&
+          ulimitOk rest
+      | _ => (a == "unlimited" || a == "hard" || a == "soft" || isDigitsStr a) && rest.isEmpty
+
+/-- Whether a word is a symbolic `umask` mode: comma-separated
+clauses, each an optional run of `u`/`g`/`o`/`a` classes, then one
+or more `+`/`-`/`=` operations, each over at least one permission
+letter. The two flags record whether an operation has been seen in
+the current clause and whether the current operation has a
+permission letter yet; a `,` closes the clause and restarts. -/
+def symbolicModeOk : List Char → Bool → Bool → Bool
+  | [], seenOp, seenPerm => seenOp && seenPerm
+  | c :: cs, seenOp, seenPerm =>
+    if c == ',' then
+      seenOp && seenPerm && symbolicModeOk cs false false
+    else if !seenOp && (c == 'u' || c == 'g' || c == 'o' || c == 'a') then
+      symbolicModeOk cs false false
+    else if c == '+' || c == '-' || c == '=' then
+      if seenOp && !seenPerm then false else symbolicModeOk cs true false
+    else if seenOp && "rwxugots".toList.contains c then
+      symbolicModeOk cs true true
+    else false
+
+/-- Whether a word is a symbolic `umask` mode. -/
+def symbolicModeOkStr (mode : String) : Bool :=
+  !mode.isEmpty && symbolicModeOk mode.toList false false
+
+/-- Arguments of `umask`: zero or more print flags (`-S`/`-p`),
+then at most one mode word. A mode is a decimal (octal-valued)
+number or a symbolic mode; any other word stays refused. -/
+def umaskOk : List String → Bool
+  | [] => true
+  | "-S" :: rest | "-p" :: rest => umaskOk rest
+  | "--" :: rest => rest.length ≤ 1 && (rest == [] || (match rest with
+      | [a] => isDigitsStr a || symbolicModeOkStr a
+      | _ => false))
+  | [a] => !a.startsWith "-" && (isDigitsStr a || symbolicModeOkStr a)
+  | _ => false
+
+/-- Whether a word is a `name` or `name=value` alias definition: the
+part before any `=` is a plain identifier. -/
+def aliasDefOk (a : String) : Bool :=
+  match a.splitOn "=" with
+  | n :: _ => isName n
+  | [] => false
+
+/-- Arguments of `alias`/`unalias`: literal names. `alias` takes no
+argument (print the table) or `name=value` definitions, with `-p`
+to print; `unalias` takes names, with `-a` to drop the table, and
+needs at least one argument. A name is a plain identifier. `-d`,
+`-r`, `-v` and other flags stay refused, as do dynamic words. -/
+def aliasOk : String → List String → Bool
+  | "alias", args => args.all fun a => a == "-p" || aliasDefOk a
+  | "unalias", args => !args.isEmpty && args.all fun a =>
+      a == "-a" || (!a.contains "=" && isName a)
+  | _, _ => false
 
 /-- Arguments of `wait`, `jobs`, `disown`, `fg` and `bg`: job or process ids
 and the given options. `jobs -x` runs a command and `wait -p` sets a
@@ -816,36 +897,6 @@ def suspendOk : List String → Bool
       | _ => isName a
   | _ => false
 
-/-- A `ulimit` resource flag: `-` followed by one letter naming a
-limit the shell reports. A clustered form stays refused. -/
-def ulimitResourceOk (a : String) : Bool :=
-  match a.toList with
-  | '-' :: c :: [] => "abcdefilmnpqrstuvx".contains c
-  | _ => false
-
-/-- A `ulimit` limit value: a non-negative number, or the words
-`unlimited`, `hard` and `soft`. -/
-def ulimitValueOk (a : String) : Bool :=
-  isDigitsStr a || ["unlimited", "hard", "soft"].contains a
-
-/-- `ulimit` arguments: mode flags `-H`, `-S` and `-h` in any
-number, at most one resource flag and at most one limit value.
-A bare `ulimit` prints every limit. Unknown letters, other
-flags, a negative or non-numeric value and extra operands stay
-refused. -/
-def ulimitOk : List String → Bool
-  | [] => true
-  | "-H" :: rest => ulimitOk rest
-  | "-S" :: rest => ulimitOk rest
-  | "-h" :: rest => ulimitOk rest
-  | a :: rest =>
-    if ulimitResourceOk a then
-      match rest with
-      | [] => true
-      | [v] => ulimitValueOk v
-      | _ => false
-    else if ulimitValueOk a then rest.isEmpty
-    else false
 
 /-- Arguments of `shift`: at most one bare non-negative decimal
 count, or none. A signed or non-numeric word names a count the
@@ -889,6 +940,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "mapfile" | "readarray" => mapfileOk args
+  | "alias" | "unalias" => aliasOk cmd args
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
@@ -1012,8 +1065,9 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown"
+  | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
+  | "alias" | "unalias" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1675,28 +1729,69 @@ theorem cmdEvents_read_no_args :
 
 theorem cmdEvents_umask_octal :
     cmdEvents ["w"] "umask" ["022"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk, isDigitsStr]
 
 theorem cmdEvents_umask_no_args :
     cmdEvents ["w"] "umask" [] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk]
 
+theorem cmdEvents_mapfile_no_events :
+    cmdEvents ["w"] "mapfile" ["-t", "lines"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, mapfileOk, isName]
+
+theorem cmdEvents_mapfile_readarray_no_events :
+    cmdEvents ["w"] "readarray" ["-r", "-t", "arr"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, mapfileOk, isName]
+
+theorem cmdEvents_mapfile_callback_flag :
+    cmdEvents ["w"] "mapfile" ["-C", "callback", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_count_flag :
+    cmdEvents ["w"] "mapfile" ["-n", "2", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_delimiter_flag :
+    cmdEvents ["w"] "mapfile" ["-d", ",", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_skip_flag :
+    cmdEvents ["w"] "mapfile" ["-s", "1", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_two_names :
+    cmdEvents ["w"] "mapfile" ["a", "b"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_bad_name :
+    cmdEvents ["w"] "mapfile" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk, isName]
+
+theorem cmdEvents_mapfile_no_args :
+    cmdEvents ["w"] "mapfile" [] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem symbolicModeOk_umask_example :
+    symbolicModeOkStr "u=rwx,go=rx" = true := by
+  decide +kernel
+
 theorem cmdEvents_umask_symbolic :
-    cmdEvents ["w"] "umask" ["u=rwx,go=rx"] = none := by
-  simp [cmdEvents, toolOptionsOk, umaskOk]
+    cmdEvents ["w"] "umask" ["u=rwx,go=rx"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk,
+    symbolicModeOk_umask_example]
 
 theorem cmdEvents_umask_two_args :
     cmdEvents ["w"] "umask" ["022", "077"] = none := by
   simp [cmdEvents, toolOptionsOk, umaskOk]
 
-theorem cmdEvents_ulimit_resource :
-    cmdEvents ["w"] "ulimit" ["-n", "1024"] = some [] := by
+theorem cmdEvents_ulimit_clustered :
+    cmdEvents ["w"] "ulimit" ["-Hn", "4096"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, ulimitOk,
-    ulimitResourceOk, ulimitValueOk, isDigitsStr]
+    isDigitsStr, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
-theorem cmdEvents_ulimit_unknown_resource :
-    cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
-  simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
+theorem cmdEvents_ulimit_two_letter_cluster :
+    cmdEvents ["w"] "ulimit" ["-zz", "1"] = none := by
+  simp [cmdEvents, toolOptionsOk, ulimitOk, isDigitsStr]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by

@@ -2986,42 +2986,66 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     for code in ["type $x", "hash $x"] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // `umask` only prints or sets the file creation mask, and
-    // `ulimit` only prints or sets process limits.
+    // `umask` only prints or sets the file creation mask, `ulimit`
+    // only prints or sets process limits, and `alias`/`unalias`
+    // only change the alias table: all shell-local state.
     for code in [
         "umask",
+        "umask -S",
+        "umask -p",
+        "umask -S 022",
+        "umask -p u=rwx,go=rx",
+        "umask -- 022",
+        "umask -- -x",
+        "umask +r",
         "umask 022",
         "umask 077",
         "umask 0",
+        "umask u=rwx,go=rx",
         "ulimit",
         "ulimit -n",
         "ulimit -n 1024",
         "ulimit -H -n unlimited",
         "ulimit -S -u soft",
-        "ulimit -h -f",
+        "ulimit -Hn 4096",
+        "ulimit -Sn 2048",
+        "ulimit -nH 1024",
+        "ulimit -s unlimited",
+        "ulimit --open-files 1024",
         "ulimit 1024",
+        "alias",
+        "alias -p",
+        "alias ll='ls -l'",
+        "unalias ll",
+        "unalias -a",
+        "unalias -a ll",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
-    // Non-octal or symbolic masks, unknown resources, bad values,
-    // clustered forms, extra operands and dynamic words stay
-    // opaque. `fg -n` and `bg %cat` parse as simple commands;
-    // the checker's option gates refuse them, as the
-    // ToolOptions guards assert.
+    // Malformed modes, bad values, misplaced limits, listing and
+    // removal flags, and dynamic words stay opaque. `fg -n` and
+    // `bg %cat` parse as simple commands; the checker's option
+    // gates refuse them, as the ToolOptions guards assert.
     for code in [
-        "umask 8",
-        "umask 0228",
-        "umask u=rwx,go=rx",
-        "umask 022 077",
         "umask $x",
-        "ulimit -z 1",
-        "ulimit -n -1",
-        "ulimit -n 1x",
-        "ulimit -n 1 2",
-        "ulimit -HS n",
-        "ulimit -n $x",
-        "ulimit -n 1 u",
+        "umask 022 077",
+        "umask -x",
+        "umask u=",
+        "umask u=rwx,",
+        "ulimit $n",
+        "ulimit -n 1024 extra",
+        "ulimit -h",
+        "ulimit -n -5",
+        "ulimit -n 1024 -Hn",
+        "ulimit 1024 -n",
+        "ulimit -n x",
+        "alias -d ll",
+        "alias -v ll",
+        "alias 1bad=x",
+        "unalias",
+        "unalias ll=now",
+        "unalias -d ll",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
@@ -3399,13 +3423,61 @@ fn read_and_exec_bindings_and_replacement_are_analysis_only() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // `read` has no native lowering.
+    // `mapfile`/`readarray` consume stdin and bind one array, which
+    // the checker does not track; the `<` redirect records the
+    // input read. Only the valueless `-r` and `-t` flags and one
+    // literal name are accepted.
+    let tree = f.ast("sh", "mapfile -t lines < data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "mapfile"}));
+    assert_eq!(tree["args"], json!([{"lit": "-t"}, {"lit": "lines"}]));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "in", "target": {"lit": "data"}}])
+    );
+    for code in [
+        "mapfile lines",
+        "mapfile -r -t lines",
+        "readarray arr < data",
+        "readarray -t arr <<< line",
+        "mapfile -t lines < data; echo done",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Value-taking flags, callbacks, bad names, extra names and
+    // dynamic words stay opaque.
+    for code in [
+        "mapfile",
+        "mapfile -d ',' lines",
+        "mapfile -n 2 lines",
+        "mapfile -O 1 lines",
+        "mapfile -s 1 lines",
+        "mapfile -u 3 lines",
+        "mapfile -C callback lines",
+        "mapfile -c 1 lines",
+        "mapfile a b",
+        "mapfile 1x",
+        "mapfile $name",
+        "mapfile *.txt",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `read` and `mapfile` have no native lowering.
     f.peer(&report("PROVED").to_string(), 0)?;
     let out = f.cli().args(["run", "-c", "read x < data"]).output()?;
     assert_eq!(out.status.code(), Some(1));
     assert!(
         String::from_utf8(out.stderr)?.contains("unsupported native"),
         "read x < data"
+    );
+    let out = f
+        .cli()
+        .args(["run", "-c", "mapfile -t lines < data"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out.stderr)?.contains("unsupported native"),
+        "mapfile -t lines < data"
     );
     // `exec cat data` desugars to `cat data`, which the native
     // planner accepts only through a checker decision; a bare

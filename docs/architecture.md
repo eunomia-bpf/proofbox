@@ -34,10 +34,13 @@ and `wait -p` are refused. `fg` and `bg` take a job id only and
 `suspend` takes at most one signal; both report no effects.
 `command -v` / `command -V` / `builtin -v` only report how a name
 resolves, so they desugar to the inert `true` command (a leading
-`-p` changes only the search path). `umask` takes no argument or one octal word, and `ulimit` takes
-`-H`/`-S`/`-h` flags, at most one known resource letter and a
-numeric, `unlimited`, `hard` or `soft` value: both touch
-only shell state and report no effects. A leading whole-word
+`-p` changes only the search path). `umask` takes print flags
+(`-S`/`-p`) and at most one decimal or symbolic mode word, and
+`ulimit` takes short clusters of `-H`/`-S` mode flags and at most
+one resource letter, or a long `--name` resource, plus at most one
+numeric, `unlimited`, `hard` or `soft` value; `alias` takes
+`name=value` definitions or `-p`, and `unalias` takes names or
+`-a`. All of them touch only shell state and report no effects. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
@@ -238,6 +241,15 @@ Python, as with `python3 -c`; heredocs stay checker-only. Value-taking
 flags (`-a`, `-d`, `-e`, `-n`, `-N`, `-p`, `-t`, `-u`), unknown flags,
 bad names, dynamic words, `IFS` and the names of `for` variables in
 the program stay opaque, and `read` has no native execution plan.
+
+The `mapfile`/`readarray` builtins accept the valueless flags `-r`
+and `-t` and one literal array name, and report no effects of their
+own: they consume stdin and bind an array, which the checker does
+not track. A `<` redirect records the input read through the
+redirect rules, and a herestring names no file. Value-taking flags
+(`-d`, `-n`, `-O`, `-s`, `-u`), callbacks (`-C`, `-c`), bad names,
+extra names and dynamic words stay opaque, and `mapfile` has no
+native execution plan.
 
 `coproc` desugars to a subshell around the wrapped pipeline, like a
 `&` backgrounding: the command runs in a subshell connected by a pair

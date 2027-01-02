@@ -102,60 +102,188 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
-/// Literal `umask` arguments: none (print the mask) or one nonempty
-/// octal word. A symbolic mode names the same shell state but is a
-/// different spelling, and any second argument is refused.
+/// Literal `mapfile`/`readarray` options and array name: only the
+/// valueless flags `-r` (keep backslashes literal) and `-t` (strip
+/// the trailing delimiter) and one plain identifier. Every other
+/// flag takes a value that changes what is read (`-d` delimiter,
+/// `-n` count, `-O` origin, `-s` skip, `-u` descriptor) or names a
+/// callback (`-C`/`-c`), which can run commands, so those forms
+/// stay opaque. The builtin consumes stdin and binds one array,
+/// which the checker does not track, so it reports no effects of
+/// its own; a `<` redirect records the input read through the
+/// redirect rules. `mapfile` and `readarray` are the same builtin.
+fn mapfile_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported mapfile arguments");
+    let mut rest = args;
+    let mut names = 0;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        match flag {
+            "-r" | "-t" => rest = &rest[1..],
+            _ if flag.starts_with('-') => bail!("unsupported mapfile arguments"),
+            _ => {
+                ensure!(
+                    super::sh_lex::identifier(flag),
+                    "unsupported mapfile arguments"
+                );
+                names += 1;
+                rest = &rest[1..];
+            }
+        }
+    }
+    ensure!(names == 1, "unsupported mapfile arguments");
+    Ok(())
+}
+
+/// Literal `umask` forms only: no argument (print), `-S` or `-p` to
+/// print symbolically or in shell syntax, or one mode word. A mode is
+/// a decimal (octal-valued) number, or a symbolic mode of `u`/`g`/`o`/`a`
+/// classes with `+`, `-` or `=` operations over `r`, `w`, `x`, `u`, `g`,
+/// `o`, `t` and `s` letters, as in `umask 022` or `umask u=rwx,go=rx`.
+/// `umask` only changes the shell's file-creation mask, which no
+/// command's file effect depends on here, so it reports no effects;
+/// a dynamic word or any other shape stays opaque.
 fn umask_ok(args: &[Word]) -> Result<()> {
-    ensure!(args.len() <= 1, "unsupported umask arguments");
-    if let Some(word) = args.first() {
-        let value = word.literal()?;
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        if flag == "-S" || flag == "-p" {
+            rest = &rest[1..];
+            continue;
+        }
+        break;
+    }
+    // `umask -- mode` drops the separator; a lone `--` prints. A
+    // mode starting with `-` is a symbolic mode only after `--`,
+    // where the option parser has stopped.
+    let mut after_separator = false;
+    if let Some(word) = rest.first()
+        && word.literal()? == "--"
+    {
+        after_separator = true;
+        rest = &rest[1..];
+        if rest.is_empty() {
+            return Ok(());
+        }
+    }
+    if rest.is_empty() {
+        return Ok(());
+    }
+    ensure!(rest.len() == 1, "unsupported umask arguments");
+    let mode = rest[0].literal()?;
+    ensure!(
+        !mode.is_empty()
+            && (after_separator || !mode.starts_with('-'))
+            && (mode.bytes().all(|c| c.is_ascii_digit()) || symbolic_mode_ok(mode)),
+        "unsupported umask arguments"
+    );
+    Ok(())
+}
+
+/// One symbolic `umask` mode: comma-separated classes, each an
+/// optional run of `ugo a` letters (or none, meaning all classes)
+/// followed by one or more `+`/`-`/`=` operations over permission
+/// letters. Anything else names no mode the shell would accept.
+fn symbolic_mode_ok(mode: &str) -> bool {
+    !mode.is_empty()
+        && mode.split(',').all(|clause| {
+            let bytes = clause.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() && b"ugoa".contains(&bytes[i]) {
+                i += 1;
+            }
+            let mut ops = 0;
+            while i < bytes.len() && b"+-=".contains(&bytes[i]) {
+                i += 1;
+                ops += 1;
+                let mut perms = 0;
+                while i < bytes.len() && b"rwxugots".contains(&bytes[i]) {
+                    i += 1;
+                    perms += 1;
+                }
+                if perms == 0 {
+                    return false;
+                }
+            }
+            ops > 0 && i == bytes.len()
+        })
+}
+
+/// Literal `ulimit` forms only: zero or more resource options, each
+/// `-H`/`-S` (hard/soft) and at most one short resource letter in a
+/// single cluster (`-n`, `-Hn`, `-nH`), or a long `--` resource
+/// name, followed by at most one limit word. A limit is a decimal
+/// number, `unlimited`, `hard` or `soft`; no limit word prints the
+/// current limit. `ulimit` only changes the shell's own resource
+/// limits, which no file effect depends on here, so it reports no
+/// effects; a dynamic word, a limit in the wrong position, or any
+/// other shape stays opaque.
+fn ulimit_ok(args: &[Word]) -> Result<()> {
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        if (flag.starts_with("--")
+            && flag.len() > 2
+            && flag[2..]
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == '-'))
+            // A short cluster: `-H`/`-S` mode flags and at most one
+            // resource letter, in any order (`-n`, `-Hn`, `-nH`).
+            || (flag.len() > 1
+                && flag.starts_with('-')
+                && !flag.starts_with("--")
+                && flag[1..].chars().all(|c| c.is_ascii_alphabetic())
+                && flag[1..].chars().filter(|c| !matches!(c, 'H' | 'S')).count() <= 1
+                && !flag[1..].chars().any(|c| c == 'h'))
+        {
+            rest = &rest[1..];
+            continue;
+        }
+        break;
+    }
+    ensure!(rest.len() <= 1, "unsupported ulimit arguments");
+    if let Some(word) = rest.first() {
+        let limit = word.literal()?;
         ensure!(
-            !value.is_empty() && value.bytes().all(|c| (b'0'..=b'7').contains(&c)),
-            "unsupported umask arguments"
+            matches!(limit, "unlimited" | "hard" | "soft")
+                || (!limit.is_empty() && limit.bytes().all(|c| c.is_ascii_digit())),
+            "unsupported ulimit arguments"
         );
     }
     Ok(())
 }
 
-/// `ulimit` forms the checker accepts (`ulimitOk`): mode flags
-/// `-H`/`-S`/`-h` in any number, at most one `-x` resource flag and
-/// at most one numeric, `unlimited`, `hard` or `soft` value. A bare
-/// `ulimit` prints every limit. Unknown letters, clustered forms,
-/// other flags, a negative or non-numeric value and extra operands
-/// stay opaque.
-fn ulimit_ok(args: &[Word]) -> Result<()> {
-    let mut rest = args;
-    while let Some(word) = rest.first() {
-        match word.literal()? {
-            "-H" | "-S" | "-h" => rest = &rest[1..],
-            flag if flag.len() == 2
-                && flag.starts_with('-')
-                && "abcdefilmnpqrstuvx".contains(flag.as_bytes()[1] as char) =>
-            {
-                rest = &rest[1..];
-                match rest {
-                    [] => return Ok(()),
-                    [value] => {
-                        let value = value.literal()?;
-                        ensure!(
-                            (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
-                                || matches!(value, "unlimited" | "hard" | "soft"),
-                            "unsupported ulimit arguments"
-                        );
-                        return Ok(());
-                    }
-                    _ => bail!("unsupported ulimit arguments"),
-                }
-            }
-            value
-                if !value.is_empty()
-                    && value.bytes().all(|b| b.is_ascii_digit())
-                    && rest.len() == 1 =>
-            {
-                return Ok(());
-            }
-            _ => bail!("unsupported ulimit arguments"),
+/// Literal `alias`/`unalias` forms only. `alias` with no argument
+/// prints the table, and `alias name=value` defines one name; the
+/// value is inert shell text that no accepted command expands
+/// (aliases are not re-parsed here). `unalias` drops names, or the
+/// whole table with `-a`. `alias -p` prints, and `-d`/`-r`/`-v`
+/// change how definitions are listed or removed, so only the plain
+/// forms and `-p` for `alias` / `-a` for `unalias` are accepted;
+/// any other flag, an empty name, or a dynamic word stays opaque.
+fn alias_ok(cmd: &str, args: &[Word]) -> Result<()> {
+    ensure!(
+        !args.is_empty() || cmd == "alias",
+        "unsupported alias arguments"
+    );
+    for word in args {
+        let flag = word.literal()?;
+        if cmd == "alias" && flag == "-p" {
+            continue;
         }
+        if cmd == "unalias" && flag == "-a" {
+            continue;
+        }
+        ensure!(!flag.starts_with('-'), "unsupported alias arguments");
+        ensure!(
+            (cmd == "alias" || !flag.contains('='))
+                && !flag.is_empty()
+                && super::sh_lex::identifier(match flag.split_once('=') {
+                    Some((n, _)) => n,
+                    None => flag,
+                }),
+            "unsupported alias arguments"
+        );
     }
     Ok(())
 }
@@ -243,6 +371,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             read_ok(args)?;
             return Ok(None);
         }
+        // `mapfile` and `readarray` consume stdin and bind one array,
+        // which the checker does not track: no file effect of their
+        // own. A `<` redirect records the input read through the
+        // redirect rules, and a herestring names no file. The gate
+        // mirrors the checker (`mapfileOk`): only the valueless
+        // `-r` and `-t` flags and one literal array name. It is
+        // analysis-only and has no native lowering.
+        "mapfile" | "readarray" => {
+            mapfile_ok(args)?;
+            return Ok(None);
+        }
         // `wait`, `jobs`, `disown`, `fg` and `bg` only inspect,
         // detach or bring forward the shell's own job table: they
         // spawn nothing and open no file. `jobs -x` runs a command
@@ -265,16 +404,22 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             );
             return Ok(None);
         }
-        // `umask` only prints or sets the file creation mask, and
-        // `ulimit` only prints or sets process limits: neither
-        // opens a file. Both are analysis-only and have no
-        // native lowering.
+        // `umask`, `ulimit`, `alias` and `unalias` only change
+        // shell-local state (the creation mask, resource limits and
+        // the alias table) that no accepted command's file effect
+        // depends on, so they report no events. The checker gates
+        // their argument shapes (`umaskOk`, `ulimitOk`, `aliasOk`).
+        // None has a native lowering, so `run` still refuses them.
         "umask" => {
             umask_ok(args)?;
             return Ok(None);
         }
         "ulimit" => {
             ulimit_ok(args)?;
+            return Ok(None);
+        }
+        "alias" | "unalias" => {
+            alias_ok(cmd, args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and

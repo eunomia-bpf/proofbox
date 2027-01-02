@@ -439,23 +439,53 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
 
--- `umask` prints or sets the file creation mask only, so it reports no
--- events; symbolic modes, non-octal words and extra operands refuse.
-#guard [("umask", []), ("umask", ["022"]), ("umask", ["077"]), ("umask", ["0"])].all
+-- `mapfile`/`readarray` consume stdin and bind one array only, so
+-- they report no events; value-taking flags, callbacks, bad names
+-- and extra names refuse.
+#guard [("mapfile", ["lines"]), ("mapfile", ["-t", "lines"]),
+    ("mapfile", ["-r", "-t", "lines"]), ("readarray", ["-t", "arr"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
-#guard [("umask", ["8"]), ("umask", ["0228"]), ("umask", ["u=rwx,go=rx"]),
-    ("umask", ["022", "077"]), ("umask", [""])].all
+#guard [("mapfile", []), ("mapfile", ["-d", ",", "lines"]), ("mapfile", ["-n", "2", "lines"]),
+    ("mapfile", ["-O", "1", "lines"]), ("mapfile", ["-s", "1", "lines"]),
+    ("mapfile", ["-u", "3", "lines"]), ("mapfile", ["-C", "cb", "lines"]),
+    ("mapfile", ["-c", "1", "lines"]), ("mapfile", ["a", "b"]), ("mapfile", ["1x"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
+-- `umask` prints or sets the file creation mask only, so it reports no
+-- events; print flags, decimal modes and symbolic modes accept, while
+-- malformed modes and extra operands refuse.
+#guard [("umask", []), ("umask", ["-S"]), ("umask", ["-p"]), ("umask", ["-S", "022"]),
+    ("umask", ["-p", "u=rwx,go=rx"]), ("umask", ["--", "022"]), ("umask", ["--", "-x"]),
+    ("umask", ["+r"]), ("umask", ["022"]), ("umask", ["u=rwx,go=rx"]),
+    ("umask", ["u+rwx,g-w"]), ("umask", ["=rwx"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("umask", ["-x"]), ("umask", ["022", "077"]), ("umask", ["u="]),
+    ("umask", ["u=rwx,"]), ("umask", ["u"]), ("umask", [""]), ("umask", ["u+rwx,go"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
 -- `ulimit` prints or sets process limits only, so it reports no
--- events; unknown resources, bad values and extra operands refuse.
+-- events; clustered and long resource options accept, while bad
+-- values and misplaced limits refuse.
 #guard [("ulimit", []), ("ulimit", ["-n"]), ("ulimit", ["-n", "1024"]),
     ("ulimit", ["-H", "-n", "unlimited"]), ("ulimit", ["-S", "-u", "soft"]),
-    ("ulimit", ["-h", "-f"]), ("ulimit", ["1024"])].all
+    ("ulimit", ["-Hn", "4096"]), ("ulimit", ["-Sn", "2048"]), ("ulimit", ["-s", "unlimited"]),
+    ("ulimit", ["-n", "hard"]), ("ulimit", ["-n", "soft"]), ("ulimit", ["-nH", "1024"]),
+    ("ulimit", ["--open-files", "1024"]), ("ulimit", ["-z", "1"]), ("ulimit", ["1024"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
-#guard [("ulimit", ["-z", "1"]), ("ulimit", ["-n", "-1"]), ("ulimit", ["-n", "1x"]),
-    ("ulimit", ["-n", "1", "2"]), ("ulimit", ["-HS", "-n"]), ("ulimit", ["-n", "1", "-u"]),
-    ("ulimit", ["-n", "hard", "extra"])].all
+#guard [("ulimit", ["-zz", "1"]), ("ulimit", ["-n", "-1"]), ("ulimit", ["-n", "1x"]),
+    ("ulimit", ["-n", "1", "2"]), ("ulimit", ["-n", "1", "-u"]), ("ulimit", ["-n", "1024", "2048"]),
+    ("ulimit", ["-n", "1024", "-Hn"]), ("ulimit", ["1024", "-n"]), ("ulimit", ["-1"]),
+    ("ulimit", ["--"]), ("ulimit", ["-n", "x"]), ("ulimit", ["-h"]), ("ulimit", ["-hn"]),
+    ("ulimit", ["-n", "-5"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
+-- `alias` and `unalias` change only the alias table, so the accepted
+-- shapes report no events; listing and removal flags refuse.
+#guard [("alias", []), ("alias", ["-p"]), ("alias", ["ll=ls -l"]),
+    ("unalias", ["ll"]), ("unalias", ["-a"]), ("unalias", ["-a", "ll"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("alias", ["-d", "ll"]), ("alias", ["-v", "ll"]), ("alias", ["1bad=x"]),
+    ("unalias", []), ("unalias", ["ll=now"]), ("unalias", ["-d", "ll"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
 #guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all
