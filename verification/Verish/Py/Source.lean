@@ -61,6 +61,13 @@ def assemblySeq (meth : String) (args : Ast) : Bool :=
   | .seq xs => assemblyList meth xs
   | _ => false
 
+/-- Whether `e` is a call to the `set` builtin, whose iterable the
+`sorted(..., reverse=...)` arm keeps behind the Rust frontend's
+line-set gate. -/
+def isSetCall : Ast → Bool
+  | .node .Call [.node .Name (.ident g :: _) _, _, _] _ => text g == "set"
+  | _ => false
+
 /-- The accepted argument-count range of a value-only string
 method, or `none` for any other name. Every form lowers through
 the one generic `callPure` rule over the receiver and the
@@ -69,7 +76,7 @@ def stringValueArity : String → Option (Nat × Nat)
   | "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => some (0, 1)
   | "replace" | "partition" | "rpartition" => some (2, 2)
   | "startswith" | "endswith" | "center" | "zfill" => some (1, 1)
-  | "find" | "index" | "rfind" | "rindex" => some (1, 3)
+  | "find" | "index" | "rfind" | "rindex" | "count" => some (1, 3)
   | "split" | "rsplit" => some (0, 2)
   | "splitlines" => some (0, 1)
   | "encode" | "decode" => some (0, 2)
@@ -98,6 +105,9 @@ so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
   | "pow" | "divmod" | "isinstance" | "issubclass" => some (2, 3)
   | "hasattr" => some (2, 2)
+  -- The three-argument form carries a default value, which
+  -- decides through the same rule as the other arguments.
+  | "getattr" => some (2, 3)
   | "ascii" => some (1, 1)
   -- `int()`, `float()` and `str()` are valid zero-argument calls;
   -- `round`, `sum` and `next` raise with none.
@@ -143,7 +153,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "range", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input",
+    "iter", "isinstance", "issubclass", "hasattr", "getattr", "slice", "memoryview", "dir", "vars", "ascii", "input",
     "map", "filter"].contains x
     || x.startsWith "__"
 
@@ -559,21 +569,61 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- The walrus check is a local scan: `names` is defined after
     -- this function, so the body is refused by a direct match
     -- on the tree below instead.
+    -- `sorted(iterable, reverse=<bool literal>)` only changes the
+    -- order of the result, not which values it is built from, so
+    -- the iterable and the flag decide through the one generic
+    -- `callPure` rule, as the Rust frontend does. A non-literal
+    -- flag, a `key=`, or any other keyword stays refused, as does
+    -- `reverse` on `min`/`max`. This arm precedes the `key=`
+    -- arm below, whose single-keyword shape it would otherwise
+    -- fall through to. A `set(...)` iterable keeps the line-set
+    -- gate in the Rust frontend, so it stays refused here too.
     | .node .Call [.node .Name (.ident f :: _) _, .seq [input],
-        .seq [.node .keyword_ [.ident k, body] _]] _ =>
-      if !(["min", "max", "sorted"].contains (text f)) || text k != "key" then none
-      else match body with
-      | .node .Lambda [.node .arguments_ [.seq [], .seq [param], .null, .seq [], .seq [], .null, .seq []] _, b] _ =>
-        match param with
-        | .node .arg_ [.ident x, .null, .null] _ =>
-          if reserved (text x) || (text x).startsWith "__" then none
-          else if hasNamedExpr n b then none
-          else if bodyFreeName n b (text x) then none
-          else match expr Γ n input, expr [] n b with
-          | some a, some c => some (.callPure [a, c])
+        .seq [.node .keyword_ [.ident k, flag] _]] _ =>
+      if text f == "sorted" && text k == "reverse" then
+        if isSetCall input then none
+        else match flag with
+        | .node .Constant (.const .true_ :: _) _
+        | .node .Constant (.const .false_ :: _) _ =>
+          match expr Γ n input, expr Γ n flag with
+          | some a, some b => some (.callPure [a, b])
           | _, _ => none
         | _ => none
-      | _ => none
+      else if text k == "key" && (["min", "max", "sorted"].contains (text f))
+        then match flag with
+        | .node .Lambda [.node .arguments_ [.seq [], .seq [param], .null, .seq [], .seq [], .null, .seq []] _, b] _ =>
+          match param with
+          | .node .arg_ [.ident x, .null, .null] _ =>
+            if reserved (text x) || (text x).startsWith "__" then none
+            else if hasNamedExpr n b then none
+            else if bodyFreeName n b (text x) then none
+            else match expr Γ n input, expr [] n b with
+            | some a, some c => some (.callPure [a, c])
+            | _, _ => none
+          | _ => none
+        | _ => none
+      else none
+    -- `dict(name=value, ...)` with only named arguments builds a
+    -- mapping from those values: each value decides through the
+    -- one generic `callPure` rule, as the Rust frontend does.
+    -- A `**` unpacking lowers to a `.null` key and a positional
+    -- argument is not a keyword, so both stay refused, as does a
+    -- duplicate name, and `fromkeys` is a reserved `dict`
+    -- keyword with its own form, not a mapping key.
+    | .node .Call [.node .Name (.ident f :: _) _, .seq [], .seq kws] _ =>
+      if text f != "dict" || kws.isEmpty then none
+      else
+        let values := kws.filterMap (fun kw => match kw with
+          | .node .keyword_ [.ident key, v] _ =>
+            if text key != "fromkeys" && (kws.filter fun other => match other with
+                | .node .keyword_ [.ident otherKey, _] _ => text otherKey == text key
+                | _ => false).length == 1
+            then (expr Γ n v).map fun e => (text key, e)
+            else none
+          | _ => none)
+        if !values.isEmpty && values.length == kws.length
+        then some (.callPure (values.map Prod.snd))
+        else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
       | "read", [] => target Γ n false recv
@@ -658,17 +708,61 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         else none
     | _ => none
 
+/-- A literal string value, or `none` for any other shape. Only a
+literal decides here: a bound name or a concatenation is a value
+the frontend cannot re-check as a literal at the print site, so it
+stays refused, as in the Rust frontend's `labelled_print`. -/
+def litStr : Ast → Option String
+  | .node .Constant (.const (.str s) :: _) _ => some (text s)
+  | _ => none
+
+/-- Whether `e` is a literal boolean constant: `True` or `False`. -/
+def constBool : Ast → Bool
+  | .node .Constant (.const .true_ :: _) _ => true
+  | .node .Constant (.const .false_ :: _) _ => true
+  | _ => false
+
+/-- The printed columns of a `print` call: every positional argument
+decides through the one generic `callPure` rule, so a read in any
+column reaches the checker. The separator and terminator only choose
+how the columns join on stdout, and flushing only changes when they
+arrive, so a literal string `sep=` or `end=` value is appended to
+the columns, as in the Rust frontend, and a literal boolean
+`flush=` flag decides nothing. A computed separator, terminator or
+flush flag, a `file=` target, an unknown keyword, or a duplicate
+keyword stays refused. -/
+def printArgs (Γ : Scope) (n : Nat) (seenSep seenEnd seenFlush : Bool) :
+    List Ast → List Ast → Option (List PyExpr)
+  | args, [] => (args.mapM (expr Γ n)).map fun a => a
+  | args, .node .keyword_ [.ident k, v] _ :: rest =>
+    if text k == "sep" && !seenSep then
+      (litStr v).bind fun s => printArgs Γ n true seenEnd seenFlush (args ++ [Ast.node .Constant [.const (.str (s.toList.map Char.toNat))] none]) rest
+    else if text k == "end" && !seenEnd then
+      (litStr v).bind fun s => printArgs Γ n seenSep true seenFlush (args ++ [Ast.node .Constant [.const (.str (s.toList.map Char.toNat))] none]) rest
+    else if text k == "flush" && !seenFlush then
+      if constBool v then printArgs Γ n seenSep seenEnd true args rest else none
+    else none
+  | _, _ => none
+
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   match e with
-  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
+  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
     if text f == "print" then
-      (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)
-    else if text f == "open" then
-      (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
-    else expr Γ n e
-  | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
-    match text meth, args with
+      -- A lone column with no keyword keeps its bare value, as
+      -- before; every other form joins its columns through
+      -- `callPure`, as in the Rust frontend.
+      if args.length == 1 && kws.isEmpty then
+        (args.head?.bind (expr Γ n)).map .stdout
+      else (printArgs Γ n false false false args kws).map fun a => .stdout (.callPure a)
+    else if kws.isEmpty then
+      if text f == "open" then
+        (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
+      else expr Γ n e
+    else none
+  | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq kws] _ =>
+    if !kws.isEmpty then none
+    else match text meth, args with
     | "readline", [] => target Γ n false recv
     | "write", [d] =>
       match recv with
@@ -766,7 +860,7 @@ def pureTest : Nat → Ast → Bool
         (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    (["strip", "lower", "upper"].contains (text meth) ||
+    (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
       (assemblySeq (text meth) args && !isAttribute recv) ||
       (stringValueAritySeq (text meth) args && !isAttribute recv) ||
       ((["keys", "values", "items"].contains (text meth) && assemblySeqLen args == 0 ||
