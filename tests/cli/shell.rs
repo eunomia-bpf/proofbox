@@ -40,6 +40,61 @@ fn while_and_until_preserve_condition_and_body() -> Result<()> {
 }
 
 #[test]
+fn arithmetic_commands_and_c_style_for_loops_lower_to_inert_forms() -> Result<()> {
+    let f = Fixture::new()?;
+    // A standalone `(( expr ))` updates only shell variables, so it
+    // lowers to the inert `true` command.
+    let tree = f.ast("sh", "((i++)); cat data")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "simple");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["left"]["args"], json!([]));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    // Assignments, comparisons, shifts and ternaries share the one
+    // generic arithmetic rule; none of them opens a file.
+    for code in [
+        "((x = 1 + 2 * 3))",
+        "((x += 1 << 2))",
+        "((x > 0 ? 1 : 0))",
+        "(( 2 ** 3 ))",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+        assert_eq!(f.ast("sh", code)?["cmd"], json!({"lit": "true"}), "{code}");
+    }
+    // A redirect on an arithmetic command keeps its write.
+    let tree = f.ast("sh", "((x)) > out/log")?;
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "out/log"}));
+    // `for ((init; cond; incr))` is a `whileDo` with an inert
+    // condition, so the body is evaluated once by the checker.
+    let tree = f.ast("sh", "for ((i=0;i<3;i++)); do cat data; done")?;
+    assert_eq!(tree["op"], "while_do");
+    assert_eq!(tree["cond"]["op"], "simple");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
+    // Empty clauses are allowed, and `do` may follow on the same line.
+    let tree = f.ast("sh", "for ((i=0;;i++)) do cat data; done")?;
+    assert_eq!(tree["op"], "while_do");
+    assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
+    // A malformed form stays opaque.
+    for code in [
+        "((x",
+        "(( ))",
+        "(( 1 + ))",
+        "(( \"x\" ))",
+        "((x = $y))",
+        "((i++)) extra",
+        "for ((i=0;i<3)); do cat data; done",
+        "for ((i=0;i<3;i++)); cat data; done",
+        "for ((i=0;i<3;i++)); do cat data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn if_without_else_and_elif_desugar_to_nested_if_else() -> Result<()> {
     let f = Fixture::new()?;
     // `if C; then T; fi` lowers the omitted `else` to the inert `true`.
@@ -1490,7 +1545,8 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
     assert_eq!(tree["op"], "pipe");
     let tree = f.ast("sh", "{ cat data; } && echo done")?;
     assert_eq!(tree["op"], "and");
-    let tree = f.ast("sh", "((cat data))")?;
+    // Adjacent `((` is arithmetic, so a nested subshell needs a space.
+    let tree = f.ast("sh", "( (cat data) )")?;
     assert_eq!(tree["child"]["child"]["op"], "simple");
     let tree = f.ast("sh", "(cat data; )")?;
     assert_eq!(tree["child"]["op"], "simple");

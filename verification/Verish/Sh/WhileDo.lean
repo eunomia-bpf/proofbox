@@ -84,6 +84,16 @@ private def onlyData : Policy := { reads := .single ["work", "data"] }
     (.simple (.lit "grep") [.lit "-q", .lit "needle", .lit "data"] [] [] none)
     (.simple (.lit "cat") [.lit "private"] [] [] none))) onlyData
 
+-- A C-style `for ((init; cond; incr))` is a `whileDo` whose condition is
+-- the inert `true` command: the arithmetic clauses update only shell
+-- variables, so the loop's summary is the body's, exactly as here.
+#guard PathSet.mem ["work", "data"] (analyzeSh [] ["work"] (.whileDo
+    (.simple (.lit "true") [] [] [] none)
+    (.simple (.lit "cat") [.lit "data"] [] [] none))).reads
+#guard !checkPolicy (analyzeSh [] ["work"] (.whileDo
+    (.simple (.lit "true") [] [] [] none)
+    (.simple (.lit "cat") [.lit "private"] [] [] none))) onlyData
+
 -- A `cd` in the condition or the body leaves the directory unknown after
 -- an unknown number of iterations, so both are refused.
 #guard !cdOk (.whileDo (.simple (.lit "cd") [.lit "sub"] [] [] none)
