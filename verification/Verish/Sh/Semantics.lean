@@ -412,7 +412,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
+  | "umask" | "ulimit" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -795,6 +796,41 @@ def jobArgsOk (options : List String) (args : List String) : Bool :=
   args.all fun a => options.contains a || isDigitsStr a ||
     ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
 
+/-- Arguments of `umask`: no argument prints the current mask,
+one symbolic form names `u`, `g`, `o` and `a` permission
+classes with `+`, `-` or `=` and `r`, `w` or `x` letters,
+and one octal value sets it. Anything else, including a
+value with a leading `+`, names a mask the shell would
+reject, so it stays refused. -/
+def umaskOk : List String → Bool
+  | [] => true
+  | [a] =>
+      (!a.isEmpty && a.toList.all (fun c => "01234567".toList.contains c)) ||
+        (!a.isEmpty &&
+          a.toList.all (fun c => "ugorwxa,+-=".toList.contains c) &&
+          (a.toList.contains '+' || a.toList.contains '-' || a.toList.contains '='))
+  | _ => false
+
+/-- Arguments of `ulimit`: mode flags `-H`, `-S` and `-h` in
+any number, at most one known resource flag, and at most
+one value, which is a non-negative decimal or one of
+`unlimited`, `hard` or `soft`. A bare `ulimit` prints every
+limit. Clustered or unknown flags, a second resource flag
+or value, and a signed or non-numeric value stay refused. -/
+def ulimitValueOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a || ["unlimited", "hard", "soft"].contains a
+  | _ => false
+
+def ulimitOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+      if ["-H", "-S", "-h"].contains a then ulimitOk rest
+      else match a.toList with
+        | '-' :: [c] =>
+            if "acdefilmnpqrstuvx".contains c then ulimitValueOk rest else false
+        | _ => ulimitValueOk (a :: rest)
+
 /-- Arguments of `shift`: at most one bare non-negative decimal
 count, or none. A signed or non-numeric word names a count the
 shell would reject, and any other word would be a second
@@ -855,6 +891,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "hash" => hashArgsOk args
   | "fg" | "bg" => jobArgsOk [] args
   | "suspend" => suspendOk args
+  | "umask" => umaskOk args
+  | "ulimit" => ulimitOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -968,7 +1006,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

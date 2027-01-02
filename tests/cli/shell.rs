@@ -2954,9 +2954,23 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "suspend",
         "suspend TERM",
         "suspend -9",
+        "umask",
+        "umask 022",
+        "umask u=rw,g=r,o=",
+        "ulimit",
+        "ulimit -n",
+        "ulimit -n 1024",
+        "ulimit -Hn unlimited",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // `ulimit -Hn` clusters the mode and resource flags; the
+    // frontend only requires literal words, so the checker
+    // refuses the cluster. A dynamic word stays opaque.
+    assert_eq!(f.ast("sh", "ulimit -Hn")?["op"], "simple");
+    for code in ["fg $job", "umask $m", "ulimit -n $n"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // `type` and `hash` only report or forget command-table state:
     // they open no file, so they reach the checker as simple

@@ -220,6 +220,19 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             );
             return Ok(None);
         }
+        // `umask` only prints or sets the calling process's file
+        // creation mask, and `ulimit` only prints or sets its
+        // resource limits: neither opens a file nor spawns
+        // anything. The checker gates their arguments
+        // (`umaskOk`, `ulimitOk`), so the frontend only requires
+        // literal words. Both are analysis-only and have no
+        // native lowering.
+        "umask" | "ulimit" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
         // The checker threads the directory into later commands
         // (evalShCwd), so one nonempty literal argument is all it needs.
         // `cd` has no native lowering, so `run` still refuses it.
