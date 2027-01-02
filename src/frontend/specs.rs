@@ -300,6 +300,16 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             );
             return Ok(None);
         }
+        // `dirs` only prints the directory stack, which the checker
+        // does not track. The checker gates its print forms and
+        // `+N`/`-N` entry selectors (`dirsArgsOk`), so the frontend
+        // only requires literal arguments. It has no native lowering.
+        "dirs" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
         // The checker gates `curl` to http(s) URLs and value-free
         // short flags (`fetchOptionsOk`) and reports one net event
         // per URL; the frontend mirrors that gate on literal words.

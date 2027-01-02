@@ -689,7 +689,7 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
     match &tree {
         Sh::Simple { cmd, .. } => {
             ensure!(
-                !matches!(cmd, Word::Lit(c) if c == "cd"),
+                !matches!(cmd, Word::Lit(c) if c == "cd" || c == "pushd"),
                 "cd in process substitution"
             );
         }
@@ -1833,9 +1833,10 @@ impl Parser {
             redirects.push(Redir { kind, target });
         }
         // The checker threads `cd`'s directory and drops its redirections,
-        // so a redirected `cd` must never reach it.
+        // so a redirected `cd` (or its `pushd` spelling) must never reach it.
+        let cmd_name = cmd.literal()?;
         ensure!(
-            cmd.literal()? != "cd" || redirects.is_empty(),
+            !(cmd_name == "cd" || cmd_name == "pushd") || redirects.is_empty(),
             "redirected cd"
         );
         // `specs::inspect` runs in `validate`, after function calls
@@ -1937,6 +1938,29 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
+                // `pushd DIR` changes the working directory exactly
+                // like `cd DIR`: it additionally pushes the old
+                // directory on the stack, which no checker rule reads,
+                // so the form desugars to `cd`. The stack forms
+                // (`-n`, `+N`, `-N`, several arguments) and any
+                // redirection or assignment prefix stay opaque, as
+                // for `cd`; `popd` stays opaque because the stack
+                // depth is not modeled.
+                let mut cmd = cmd;
+                if matches!(&cmd, Word::Lit(c) if c == "pushd") {
+                    let dir = args
+                        .first()
+                        .and_then(|a| a.literal().ok())
+                        .filter(|d| !d.is_empty() && !d.starts_with('-') && !d.starts_with('+'));
+                    ensure!(
+                        redirects.is_empty()
+                            && env_assigns.is_empty()
+                            && args.len() == 1
+                            && dir.is_some(),
+                        "unsupported pushd arguments"
+                    );
+                    cmd = Word::Lit("cd".to_owned());
+                }
                 // `python3 -` reads its program from stdin, so a
                 // heredoc on the command is the program: parse its
                 // body with the Python frontend, exactly as a

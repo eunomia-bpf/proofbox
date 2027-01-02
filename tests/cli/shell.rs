@@ -460,6 +460,53 @@ fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn pushd_desugars_to_cd_and_dirs_reports_no_effect() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "pushd sub; cat data")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "cd"}));
+    assert_eq!(tree["left"]["args"], json!([{"lit": "sub"}]));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    let tree = f.ast("sh", "pushd sub && cat data")?;
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "cd"}));
+    for code in [
+        "pushd",
+        "pushd ''",
+        "pushd a b",
+        "pushd $dir",
+        "pushd -n sub",
+        "pushd +1",
+        "pushd -1",
+        "pushd sub > out/log",
+        "FOO=bar pushd sub",
+        "popd",
+        "popd 1",
+        "diff <(pushd sub) b",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "dirs",
+        "dirs -v",
+        "dirs -l -p",
+        "dirs +0",
+        "dirs -1",
+        "dirs -c +12",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "dirs"}), "{code}");
+    }
+    // Flag-level refusals parse as simple commands here; the
+    // checker's `dirsArgsOk` gate refuses them, as the
+    // ToolOptions guards assert.
+    for code in ["dirs --", "dirs -x echo", "dirs sub", "dirs +", "dirs +x"] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

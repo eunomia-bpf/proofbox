@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "dirs" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -883,9 +883,25 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- `dirs` only prints the directory stack, which no checker rule
+reads: bare, `-v`/`-l`/`-p`/`-c` print forms, and `+N`/`-N`
+select one entry. `--` ends the options and any other word names
+a stack entry to display, which the model does not track; both
+stay refused, as do `-x` (a command) and dynamic words. Matched
+on character lists so the gate reduces by `decide`. -/
+def dirsArgsOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    (match a.toList with
+     | ['-', 'v'] | ['-', 'l'] | ['-', 'p'] | ['-', 'c'] => true
+     | '+' :: r => !r.isEmpty && r.all Char.isDigit
+     | '-' :: r => !r.isEmpty && r.all Char.isDigit
+     | _ => false) && dirsArgsOk rest
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
+  | "dirs" => dirsArgsOk args
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
@@ -1013,7 +1029,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1353,6 +1369,29 @@ theorem mapM_single_redir (env : List (String × String)) (r : Redir) :
   cases h : evalWord env r.target with
   | none => left; simp [h]
   | some t => right; exact ⟨t, by simp [h]⟩
+
+-- `dirs` print forms and entry selectors have no file effect, and
+-- `--`, `-x` and bare names stay refused, mirroring `dirsArgsOk`.
+theorem cmdEvents_dirs :
+    cmdEvents ["w"] "dirs" ["-v", "-l", "+2", "-1"] = some [] := by
+  have hok : dirsArgsOk ["-v", "-l", "+2", "-1"] = true := by decide
+  simp [cmdEvents, toolOptionsOk, hok, cmdEventsList, cmdSpecOk]
+
+theorem cmdEvents_dirs_bare :
+    cmdEvents ["w"] "dirs" [] = some [] := by
+  simp [cmdEvents, toolOptionsOk, dirsArgsOk, cmdEventsList, cmdSpecOk]
+
+theorem cmdEvents_dirs_long_option_refused :
+    cmdEvents ["w"] "dirs" ["--"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsArgsOk]
+
+theorem cmdEvents_dirs_x_refused :
+    cmdEvents ["w"] "dirs" ["-x", "echo", "hi"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsArgsOk]
+
+theorem cmdEvents_dirs_name_refused :
+    cmdEvents ["w"] "dirs" ["sub"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsArgsOk]
 
 theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [r] [] none) = none := by

@@ -219,6 +219,12 @@ accept the queries described below.
 when they are joined with `&&`, since a failed `cd` leaves the directory
 unchanged. `cd` in a pipeline, loop or `if` is opaque. An inherited `CDPATH`
 is assumed unset, and paths are resolved without following symlinks.
+`pushd DIR` desugars to the same `cd` form: it additionally pushes the old
+directory on the stack, which no checker rule reads, so it follows the
+`cd` rules exactly, and `popd` stays opaque because the stack depth is not
+modeled. `dirs` accepts only its print forms (`-v`, `-l`, `-p`, `-c`) and
+`+N`/`-N` entry selectors and reports no effects; `--`, `-x` and bare
+names stay opaque.
 The `unset` builtin accepts literal variable names (with `-v`, the
 default, allowed anywhere) and reports no effects: dropping a shell
 binding names no file. Function (`-f`) and nameref (`-n`) unsets,

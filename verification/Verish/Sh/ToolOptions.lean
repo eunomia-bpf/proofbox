@@ -458,6 +458,16 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("ulimit", ["-n", "hard", "extra"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `dirs` only prints the directory stack, so print forms and
+-- `+N`/`-N` entry selectors report no events; `--`, `-x` and bare
+-- names stay refused.
+#guard [("dirs", []), ("dirs", ["-v"]), ("dirs", ["-l", "-p"]), ("dirs", ["+0"]),
+    ("dirs", ["-1"]), ("dirs", ["-c", "+12"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("dirs", ["--"]), ("dirs", ["-x", "echo"]), ("dirs", ["sub"]), ("dirs", ["+"]),
+    ("dirs", ["+x"]), ("dirs", ["-"]), ("dirs", ["--verbose"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 #guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
 #guard [("shift", ["-1"]), ("shift", ["+1"]), ("shift", ["1x"]), ("shift", ["x"]),
