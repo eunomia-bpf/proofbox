@@ -222,6 +222,9 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
     let mut nested: Vec<&[Stmt]> = Vec::new();
     match stmt {
         Stmt::Assign(s) => s.targets.iter().for_each(|t| target_names(t, &mut names)),
+        Stmt::AnnAssign(s) => target_names(&s.target, &mut names),
+        Stmt::AugAssign(s) => target_names(&s.target, &mut names),
+        Stmt::Delete(s) => s.targets.iter().for_each(|t| target_names(t, &mut names)),
         Stmt::For(s) => {
             target_names(&s.target, &mut names);
             nested.extend([&s.body[..], &s.orelse]);
@@ -274,6 +277,24 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
             targets: s.targets.clone(),
             value: Box::new(expand_expr(&s.value, defs, depth, &[])?),
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::AnnAssign(s) => Ok(Stmt::AnnAssign(ast::StmtAnnAssign {
+            range: s.range,
+            target: s.target.clone(),
+            annotation: Box::new(expand_expr(&s.annotation, defs, depth, &[])?),
+            value: s
+                .value
+                .as_deref()
+                .map(|v| expand_expr(v, defs, depth, &[]))
+                .transpose()?
+                .map(Box::new),
+            simple: s.simple,
+        })),
+        Stmt::AugAssign(s) => Ok(Stmt::AugAssign(ast::StmtAugAssign {
+            range: s.range,
+            target: s.target.clone(),
+            op: s.op,
+            value: Box::new(expand_expr(&s.value, defs, depth, &[])?),
         })),
         Stmt::If(s) => Ok(Stmt::If(ast::StmtIf {
             range: s.range,
@@ -942,6 +963,19 @@ impl Binding {
     }
 }
 
+/// Bind `var` as an unknown value, invalidating every binding whose
+/// lowered path mentions it. Used when the new value's shape is not
+/// tracked, as for an augmented assignment.
+fn bind_data(bindings: &mut Bindings, var: &str) {
+    bindings.retain(|(name, _)| name != var);
+    for (_, binding) in bindings.iter_mut() {
+        if binding.depends_on(var) {
+            *binding = Binding::Data;
+        }
+    }
+    bindings.insert(0, (var.to_owned(), Binding::Data));
+}
+
 /// Record what an assignment binds, after its right-hand side has been
 /// lowered against the previous bindings. Any other right-hand side
 /// is recorded as `Data`, so a rebinding never keeps a stale path.
@@ -1125,6 +1159,53 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             record(bindings, &var, &s.value, &expr);
             Ok(Statement::Assign { var, expr })
         }
+        // An annotated assignment with a value is an ordinary
+        // assignment: the annotation is evaluated for its effects
+        // only, so it must lower to a pure value (a name or a
+        // collection of names), and a non-simple target stays
+        // opaque. Without a value nothing is bound.
+        Stmt::AnnAssign(s) => {
+            ensure!(s.simple, "non-simple annotated assignment");
+            let var = name(&s.target)?.to_owned();
+            ensure!(
+                pure(&value(bindings, &s.annotation)?),
+                "effectful annotation"
+            );
+            let Some(rhs) = s.value.as_deref() else {
+                return Ok(Statement::Expr {
+                    expr: Value::LitOther,
+                });
+            };
+            let expr = value(bindings, rhs)?;
+            record(bindings, &var, rhs, &expr);
+            Ok(Statement::Assign { var, expr })
+        }
+        // `x op= v` reads the old value of `x` and stores the
+        // result. The checker decides a generic `call_pure` over the
+        // old binding and the right-hand side for every operator
+        // alike, so no operator needs a special case; the new value
+        // is of unknown shape, hence a `Data` binding.
+        Stmt::AugAssign(s) => {
+            let var = name(&s.target)?.to_owned();
+            let expr = Value::CallPure {
+                args: vec![Value::Var { name: var.clone() }, value(bindings, &s.value)?],
+            };
+            bind_data(bindings, &var);
+            Ok(Statement::Assign { var, expr })
+        }
+        // `del` names only: dropping a binding makes later uses of
+        // the name unresolved again, and the statement itself has no
+        // effect. Subscript or attribute targets write through the
+        // container, so they stay opaque.
+        Stmt::Delete(s) => {
+            for target in &s.targets {
+                let var = name(target)?.to_owned();
+                bindings.retain(|(name, _)| *name != var);
+            }
+            Ok(Statement::Expr {
+                expr: Value::LitOther,
+            })
+        }
         Stmt::Expr(s) => Ok(Statement::Expr {
             expr: value(bindings, &s.value)?,
         }),
@@ -1261,7 +1342,10 @@ fn branch(bindings: &Bindings, stmts: &[Stmt], in_loop: bool) -> Result<Vec<Stat
         // statement; reject it here rather than emit a branch the
         // checker refuses.
         ensure!(
-            !matches!(stmt, Stmt::Assign(_)),
+            !matches!(
+                stmt,
+                Stmt::Assign(_) | Stmt::AnnAssign(_) | Stmt::AugAssign(_)
+            ),
             "assignment inside control flow"
         );
         out.push(statement(&mut local, stmt, in_loop)?);

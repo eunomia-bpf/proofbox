@@ -364,6 +364,72 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
 }
 
 #[test]
+fn python_annotated_augmented_and_deleted_names() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    // An annotated assignment with a value is an ordinary assignment;
+    // without one it binds nothing and is inert.
+    assert_eq!(
+        f.ast("py", "x: str = open('a')")?["stmts"],
+        json!([{"op":"assign","var":"x","expr":read("a")}])
+    );
+    assert_eq!(
+        f.ast("py", "x: str")?["stmts"],
+        json!([{"op":"expr","expr":{"e":"lit_other"}}])
+    );
+    assert_eq!(
+        f.ast("py", "x: str\nx = open('a')")?["stmts"],
+        json!([
+            {"op":"expr","expr":{"e":"lit_other"}},
+            {"op":"assign","var":"x","expr":read("a")}
+        ])
+    );
+    // Augmented assignment decides the old value and the right-hand
+    // side through the generic `call_pure` rule, for every operator.
+    for op in [
+        "+=", "-=", "*=", "/=", "%=", "//=", "**=", "<<=", ">>=", "&=", "|=", "^=", "@=",
+    ] {
+        assert_eq!(
+            f.ast("py", &format!("x {op} open('a')"))?["stmts"],
+            json!([{"op":"assign","var":"x","expr":{"e":"call_pure","args":[
+                {"e":"var","name":"x"}, read("a")
+            ]}}]),
+            "{op}"
+        );
+    }
+    // An augmented assignment of a bound path drops the binding, so
+    // a later method call on the name stays opaque.
+    assert_eq!(
+        f.ast("py", "p = Path('d') / 'f'\np += 'g'\nprint(p.read_text())")?["stmts"][0]["op"],
+        "opaque"
+    );
+    // `del` drops the binding: the statement is inert and a later use
+    // of the name is unresolved.
+    assert_eq!(
+        f.ast("py", "del x")?["stmts"],
+        json!([{"op":"expr","expr":{"e":"lit_other"}}])
+    );
+    assert_eq!(
+        f.ast("py", "p = Path('d') / 'f'\ndel p\nprint(p.read_text())")?["stmts"][0]["op"],
+        "opaque"
+    );
+    // Non-simple targets, effectful annotations, assignments in
+    // control flow, and `del` through a container stay opaque.
+    for source in [
+        "x.y: str = 'a'",
+        "x[0]: str = 'a'",
+        "x: open('a') = 'b'",
+        "if flag:\n    x: str = 'a'",
+        "if flag:\n    x += 'a'",
+        "del x[0]",
+        "del x.y",
+        "x += 'a'\nif flag:\n    x: str = 'b'",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+#[test]
 fn python_match_decides_every_case_like_an_if() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});

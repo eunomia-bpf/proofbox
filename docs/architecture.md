@@ -403,11 +403,17 @@ The frontend records input dependencies with [`call_pure`](ir-schema.md#python).
 It does not open the files, import modules, compile patterns or infer
 runtime types. The checker must account for the imports and nested
 effects or return OPAQUE. General attribute access, reflection, dynamic
-code and unknown calls make the whole script opaque. `if`, `for` and
-`while` lower to the checker's over-approximation: both branches of an
+code and unknown calls make the whole script opaque. `if`, `for` and `while` lower to the checker's over-approximation: both branches of an
 `if` and one iteration of a loop (its `else` folded in) are decided,
 with no binding leaking out of a branch, so a branch that assigns is
-opaque. `pass`, `break` and `continue` lower to an inert expression:
+opaque. An annotated assignment with a value lowers like an ordinary
+assignment, provided the annotation is pure; without a value it is
+inert. An augmented assignment (`x += v` and every other operator)
+lowers to an assignment of a generic `call_pure` over the old value of
+`x` and `v`, so the checker decides both sides for every operator
+alike, and the new value binds nothing the frontend tracks. `del`
+drops a name binding and is inert; a subscript or attribute target
+stays opaque. `pass`, `break` and `continue` lower to an inert expression:
 they carry no effect, and a `break` or `continue` inside a loop body
 only steers the one iteration the checker decides. A `break` or
 `continue` outside a loop body, including in a loop `else`, is opaque.
