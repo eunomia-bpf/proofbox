@@ -28,9 +28,21 @@ const VALUE_FLAGS: &[&str] = &[
     "-links",
     // `-printf` takes a format only; it writes to stdout, like `-print`.
     "-printf",
+    // A regex engine, filesystem type, reference date and BSD flag only
+    // filter the scan; each takes exactly one value, never a path.
+    "-regextype",
+    "-fstype",
+    "-newermt",
+    "-flag",
 ];
 
-const INERT_ACTIONS: &[&str] = &["-print", "-ls", "-prune"];
+const INERT_ACTIONS: &[&str] = &[
+    "-print", "-ls", "-prune",
+    // `-print0` and `-empty` write to stdout or test emptiness, like
+    // `-print`; `-depth` only changes visit order and `-quit` only stops
+    // the scan. None opens a file or runs a command.
+    "-print0", "-empty", "-depth", "-quit",
+];
 
 // `!`, `(`, `)` and `,` start the expression, so find would search `.`.
 fn root(value: &str) -> bool {

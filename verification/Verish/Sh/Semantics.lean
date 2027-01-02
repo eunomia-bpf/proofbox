@@ -134,7 +134,8 @@ action.  `-printf` takes a format only and writes to stdout, like
 def findValueFlags : List String :=
   ["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type",
    "-maxdepth", "-mindepth", "-size", "-mtime", "-atime", "-ctime",
-   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-printf"]
+   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-printf",
+   "-regextype", "-fstype", "-newermt", "-flag"]
 
 /-- Files whose timestamps `find` compares with. -/
 def findNewerFiles : List String → List String
@@ -505,9 +506,10 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
 /-- `find` actions the specification does not describe: commands run per
 matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a
 named file (`-fprintf`, `-fls`, `-fprint0`).  These are refused; the
-predicates the model does describe (`-print`, `-ls`, `-prune`, `-delete`,
-and `-printf`, whose format writes to stdout) stay.  A missing value for
-a predicate or `-printf` is refused too. -/
+actions the model does describe (`-print`, `-print0`, `-ls`, `-prune`,
+`-delete`, `-empty`, `-depth`, `-quit` and `-printf`, whose format
+writes to stdout) stay: none of them opens a file or runs a command.
+A missing value for a predicate or `-printf` is refused too. -/
 def findActionOk : List String → Bool
   | [] => true
   | "--" :: _ => true
@@ -1185,6 +1187,22 @@ theorem cmdEvents_stat_bad_format :
 theorem cmdEvents_file_bad_option :
     cmdEvents ["w"] "file" ["-m", "magic", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk, filesOf, valueOk, clusterOk]
+
+theorem cmdEvents_find_print0 :
+    cmdEvents ["w"] "find" [".", "-type", "f", "-print0"] =
+      some [OsEvent.read (joinPath ["w"] ".")] := by
+  simp [cmdEvents, toolOptionsOk, findActionOk, cmdEventsList, findValueFlags,
+    operandsSkipping, findNewerFiles, cmdSpecOk]
+
+theorem cmdEvents_find_regextype :
+    cmdEvents ["w"] "find" [".", "-regextype", "posix-extended", "-regex", ".*"] =
+      some [OsEvent.read (joinPath ["w"] ".")] := by
+  simp [cmdEvents, toolOptionsOk, findActionOk, cmdEventsList, findValueFlags,
+    operandsSkipping, findNewerFiles, cmdSpecOk]
+
+theorem cmdEvents_find_fstype_missing_value :
+    cmdEvents ["w"] "find" [".", "-fstype"] = none := by
+  simp [cmdEvents, toolOptionsOk, findActionOk, findValueFlags]
 
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by

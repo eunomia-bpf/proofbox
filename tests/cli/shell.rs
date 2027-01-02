@@ -662,6 +662,55 @@ fn find_printf_preserves_roots_and_refuses_named_files() -> Result<()> {
 }
 
 #[test]
+fn find_stdout_actions_and_filter_predicates() -> Result<()> {
+    let f = Fixture::new()?;
+    // `-print0`, `-empty`, `-depth` and `-quit` only change what the
+    // scan prints or when it stops; the checker records the root read.
+    for code in [
+        "find . -type f -print0",
+        "find . -type f -empty",
+        "find . -depth -type f -print0",
+        "find . -type f -quit",
+        "find . -regextype posix-extended -regex '.*\\.py'",
+        "find . -fstype ext4 -type f",
+        "find . -newermt '2026-01-01' -type f",
+        "find . -flag nosuid -type f",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "find"}), "{code}");
+    }
+    let tree = f.ast("sh", "find src -type f -print0 | sort")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "find"}));
+    let tree = f.ast("sh", "find . -type f -print0")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "."}, {"lit": "-type"}, {"lit": "f"}, {"lit": "-print0"}])
+    );
+    // A predicate value is never misread as a root or an action, and a
+    // missing value stays opaque. Command and named-file actions stay
+    // opaque as well.
+    for code in [
+        "find . -fstype",
+        "find . -regextype",
+        "find . -type f -exec rm {} ;",
+        "find . -type f -ok rm {} ;",
+        "find . -type f -fprintf out '%p'",
+        "find . -type f -fls out",
+        "find . -type f -fprint0 out",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `-print0` and `-print` together still write to stdout only.
+    assert_ne!(
+        f.ast("sh", "find . -type f -print0 -print")?["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
