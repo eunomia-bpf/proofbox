@@ -113,6 +113,10 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard (runSource ["w"] "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)") == none
 #guard (runSource ["w"] "for x in 'ab':\n    p = 'secret'") == none
 #guard rejects "def f():\n    pass"
+-- A `with` block is not required to be last; its handle closes after it.
+#guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
+  ["read w/a", "read w/a", "flow w/a __stdout__"]
+#guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("
