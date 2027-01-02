@@ -1524,6 +1524,81 @@ fn substring_counts_preserve_text_dependencies_through_floor_division() -> Resul
 }
 
 #[test]
+fn count_decides_receiver_and_bounds_through_the_generic_rule() -> Result<()> {
+    let f = Fixture::new()?;
+    let receiver = json!({"e":"var","name":"body"});
+    for (source, args) in [
+        (
+            r#"body.count("")"#,
+            json!([receiver, {"e":"lit_str","v":""}]),
+        ),
+        (
+            "body.count(needle)",
+            json!([receiver, {"e":"var","name":"needle"}]),
+        ),
+        (
+            r#"body.count("x", 1)"#,
+            json!([receiver, {"e":"lit_str","v":"x"}, {"e":"lit_other"}]),
+        ),
+        (
+            r#"body.count("x", 1, 5)"#,
+            json!([receiver, {"e":"lit_str","v":"x"}, {"e":"lit_other"}, {"e":"lit_other"}]),
+        ),
+        (
+            r#"open("data").read().count("x")"#,
+            json!([
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}},
+                {"e":"lit_str","v":"x"}
+            ]),
+        ),
+        (
+            r#"open("data", "rb").read().count("x")"#,
+            json!([
+                {"e":"open","mode":"rb","path":{"e":"lit_str","v":"data"}},
+                {"e":"lit_str","v":"x"}
+            ]),
+        ),
+        (
+            r#"open("data", "w").read().count("x")"#,
+            json!([
+                {"e":"open","mode":"w","path":{"e":"lit_str","v":"data"}},
+                {"e":"lit_str","v":"x"}
+            ]),
+        ),
+        (
+            r#"Path("data").read_bytes().count("x")"#,
+            json!([
+                {"e":"path_read","path":{"e":"lit_str","v":"data"}},
+                {"e":"lit_str","v":"x"}
+            ]),
+        ),
+    ] {
+        let py = f.ast("py", &format!("print({source})"))?;
+        assert_eq!(
+            py["stmts"][0]["expr"],
+            json!({"e":"stdout","val":{"e":"call_pure","args":args}}),
+            "{source}"
+        );
+    }
+    // A read in the receiver or a bound reaches the checker, and the
+    // `pure` gate keeps a read in a guard opaque.
+    let py = f.ast(
+        "py",
+        r#"print(open("data").read().count(open("needle").read()))"#,
+    )?;
+    assert_eq!(
+        py["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}},
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"needle"}}
+        ]}})
+    );
+    let py = f.ast("py", r#"if body.count(open("needle").read()): pass"#)?;
+    assert_eq!(py["stmts"][0]["op"], "opaque");
+    Ok(())
+}
+
+#[test]
 fn unsupported_substring_counts_reject_the_whole_report() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
