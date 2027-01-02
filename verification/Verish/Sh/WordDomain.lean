@@ -57,13 +57,48 @@ theorem evalWord_default_empty (env : List (String × String)) (name : String)
   simp only [evalWord, hf]
   refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
 theorem evalWord_default_unset (env : List (String × String)) (name : String)
-    (hf : env.find? (fun kv => kv.1 == name) = none) :
-    evalWord env (.default name true true (.lit "repl")) = none ∧
-    evalWord env (.default name false true (.lit "repl")) = none ∧
-    evalWord env (.default name true false (.lit "repl")) = none ∧
-    evalWord env (.default name false false (.lit "repl")) = none := by
+    (repl : Word) (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.default name true true repl) = none ∧
+    evalWord env (.default name false true repl) = none ∧
+    evalWord env (.default name true false repl) = none ∧
+    evalWord env (.default name false false repl) = none := by
   simp only [evalWord, hf]
   exact ⟨trivial, trivial, trivial, trivial⟩
+
+/-- A bound, non-empty value is taken by the `-` forms and the replacement
+by the `+` forms, for every replacement word, colon or not. -/
+theorem evalWord_default_bound_nonempty (env : List (String × String))
+    (name val r : String) (repl : Word) (hne : val ≠ "")
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val))
+    (hr : evalWord env repl = some r) :
+    evalWord env (.default name true false repl) = some val ∧
+    evalWord env (.default name false false repl) = some r ∧
+    evalWord env (.default name true true repl) = some val ∧
+    evalWord env (.default name false true repl) = some r := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [hne, hr]
+
+/-- A bound empty value is taken by the non-colon `-` form and the
+replacement by the non-colon `+` form; the colon forms treat it as
+unset, so `-` takes the replacement and `+` takes the empty value,
+for every replacement word. -/
+theorem evalWord_default_bound_empty (env : List (String × String))
+    (name r : String) (repl : Word)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, ""))
+    (hr : evalWord env repl = some r) :
+    evalWord env (.default name true true repl) = some r ∧
+    evalWord env (.default name false true repl) = some "" ∧
+    evalWord env (.default name true false repl) = some "" ∧
+    evalWord env (.default name false false repl) = some r := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [hr]
+
+/-- The innermost binding wins: a head binding shadows every outer
+binding of the same name, so a shadowed loop variable decides the
+expansion from its own item. -/
+theorem find?_shadow (name val : String) (rest : List (String × String)) :
+    ((name, val) :: rest).find? (fun kv => kv.1 == name) = some (name, val) := by
+  simp
 
 /-- Variables in scope: variable name -> word value. -/
 abbrev Env := List (String × WordVal)
