@@ -204,6 +204,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if len((x := 'ab')):\n    print(open('a').read())"
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
+-- A module-level `global` declaration binds nothing and carries no
+-- effect, so the surrounding read is decided exactly as without it;
+-- a `nonlocal` has no enclosing function scope and stays rejected.
+#guard accepts "global x, y\nprint(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a')\nglobal x\nprint(x.read())"
+  ["read w/a", "read w/a", "flow w/a __stdout__"]
+#guard rejects "nonlocal x"
+#guard rejects "nonlocal x\nprint(open('a').read())"
 -- A `with` block is not required to be last; its handle closes after it.
 -- A binary operation other than `+` or `/` decides both operands
 -- through the generic `callPure` rule, so a read in either reaches

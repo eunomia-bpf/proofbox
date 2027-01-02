@@ -255,6 +255,7 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         | Stmt::Import(_)
         | Stmt::ImportFrom(_)
         | Stmt::Pass(_)
+        | Stmt::Global(_)
         | Stmt::Break(_)
         | Stmt::Continue(_)
         | Stmt::Assert(_)
@@ -1445,6 +1446,14 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // lower the same way. Outside a loop body they are a CPython
         // syntax error, so they stay opaque.
         Stmt::Pass(_) => Ok(Statement::Expr {
+            expr: Value::LitOther,
+        }),
+        // A `global` declaration names module-scope variables, which
+        // is already the scope of every accepted statement: it binds
+        // nothing and carries no effect, so it lowers like `pass`.
+        // A `nonlocal` has no enclosing function scope at module
+        // level, so CPython rejects it and it stays opaque.
+        Stmt::Global(_) => Ok(Statement::Expr {
             expr: Value::LitOther,
         }),
         Stmt::Break(_) | Stmt::Continue(_) if in_loop => Ok(Statement::Expr {

@@ -387,6 +387,22 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
         json!([{"op":"loop","body":[{"op":"if","then_body":[inert.clone()],"else_body":[]},
             json!({"op":"expr","expr":print_read("a")})]}])
     );
+    // A module-level `global` declaration binds nothing and carries no
+    // effect, so it lowers like `pass` and a binding before or after
+    // it is untouched. A `nonlocal` has no enclosing function scope
+    // at module level, so it stays opaque.
+    assert_eq!(
+        f.ast("py", "global x, y\nprint(open('a').read())")?["stmts"],
+        json!([inert.clone(), {"op":"expr","expr":print_read("a")}])
+    );
+    assert_eq!(
+        f.ast("py", "x = open('a')\nglobal x\nprint(x.read())")?["stmts"],
+        json!([{"op":"assign","var":"x","expr":read("a")}, inert.clone(),
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"path_read","path":{"e":"lit_str","v":"a"}}}}])
+    );
+    for source in ["nonlocal x", "nonlocal x\nprint(open('a').read())"] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
     // A `break`/`continue` outside a loop body, including in a loop
     // `else`, is a syntax error and stays opaque.
     for source in [
