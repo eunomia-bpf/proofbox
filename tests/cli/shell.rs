@@ -2998,7 +2998,10 @@ fn select_desugars_to_for_in_over_its_literal_words() -> Result<()> {
     let tree = f.ast("sh", "select f in a b; do cat $f; done")?;
     assert_eq!(tree["op"], "for_in");
     assert_eq!(tree["var"], "f");
-    assert_eq!(tree["items"], json!([{"lit": "a"}, {"lit": "b"}, {"lit": ""}]));
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "a"}, {"lit": "b"}, {"lit": ""}])
+    );
     assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
     assert_eq!(tree["body"]["args"][0], json!({"var": "f"}));
     // Loop-variable defaults resolve inside a `select` body, as in
