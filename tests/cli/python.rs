@@ -2948,13 +2948,14 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
-    // A second argument names a base, digit count or default that is
-    // not modeled, keywords stay opaque, and rebinding a gated name
-    // stays opaque.
+    // A second argument to a one-argument conversion names a base or
+    // a default that is not modeled, keywords stay opaque, and
+    // rebinding a gated name stays opaque. `round` with a digit
+    // count is decided by the multi-argument rule instead.
     for code in [
         r#"print(int(open("data"), 2))"#,
         r#"print(int(open("data"), base=2))"#,
-        r#"print(round(open("data"), 2))"#,
+        r#"print(round(open("data"), ndigits=2))"#,
         r#"print(type(open("data"), int))"#,
         r#"int = 1"#,
         r#"repr = 1"#,

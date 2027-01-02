@@ -1155,10 +1155,12 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "len"
             | "list"
             | "map"
+            | "divmod"
             | "max"
             | "min"
             | "open"
             | "print"
+            | "pow"
             | "set"
             | "sorted"
             | "str"
@@ -1188,6 +1190,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "bool",
         "chr",
         "float",
+        "divmod",
         "hex",
         "int",
         "isinstance",
@@ -1199,6 +1202,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "oct",
         "open",
         "ord",
+        "pow",
         "print",
         "repr",
         "round",
@@ -2116,6 +2120,24 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             [],
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
+        }),
+        // Multi-argument value-only builtins: `round` takes an
+        // optional digit count, `pow` an optional modulus and
+        // `divmod` two operands. Each carries no effect beyond its
+        // operands, so every operand lowers through the one generic
+        // `call_pure` rule, as the single-argument forms above do.
+        // Keywords and wrong arities stay opaque below.
+        ("round", [a, b], []) | ("divmod", [a, b], []) | ("pow", [a, b], []) => {
+            Ok(Value::CallPure {
+                args: vec![value(bindings, a)?, value(bindings, b)?],
+            })
+        }
+        ("pow", [a, b, c], []) => Ok(Value::CallPure {
+            args: vec![
+                value(bindings, a)?,
+                value(bindings, b)?,
+                value(bindings, c)?,
+            ],
         }),
         ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],

@@ -729,6 +729,50 @@ fn python_text_reports_retain_receiver_effects() -> Result<()> {
 }
 
 #[test]
+fn python_multi_arg_value_builtins_use_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
+    for (code, args) in [
+        (
+            "print(round(open('data').read(), 2))",
+            json!([read.clone(), {"e":"lit_other"}]),
+        ),
+        (
+            "print(pow(open('data').read(), 2))",
+            json!([read.clone(), {"e":"lit_other"}]),
+        ),
+        (
+            "print(pow(open('data').read(), 2, 7))",
+            json!([read.clone(), {"e":"lit_other"}, {"e":"lit_other"}]),
+        ),
+        (
+            "print(divmod(open('data').read(), 2))",
+            json!([read.clone(), {"e":"lit_other"}]),
+        ),
+    ] {
+        let ast = f.ast("py", code)?;
+        assert_eq!(
+            ast["stmts"][0]["expr"],
+            json!({"e":"stdout","val":{"e":"call_pure","args":args}}),
+            "{code}"
+        );
+    }
+    // Keywords and wrong arities stay opaque, as do rebinding.
+    for code in [
+        "print(round(open('data').read(), ndigits=2))",
+        "print(pow(open('data').read(), 2, 7, 3))",
+        "print(divmod(open('data').read()))",
+        "print(pow(open('data').read()))",
+        "pow = 1",
+        "divmod = 1",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_json_reports_match_embedded_queries() -> Result<()> {
     let f = Fixture::new()?;
     let code = r#"import json; print(json.load(open("data", "rb"))["items"][0]["name"])"#;

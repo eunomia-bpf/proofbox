@@ -326,7 +326,14 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(int(open('a').read(), 2))"
 #guard rejects "print(float(open('a').read(), 2))"
 #guard rejects "print(bool(open('a').read(), True))"
-#guard rejects "print(round(open('a').read(), 2))"
+#guard accepts "print(round(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2, 7))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(divmod(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(round(open('a').read(), ndigits=2))"
+#guard rejects "print(pow(open('a').read(), 2, 7, 3))"
+#guard rejects "print(divmod(open('a').read()))"
+#guard rejects "print(pow(open('a').read()))"
 #guard rejects "print(type(open('a').read(), int))"
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
@@ -340,6 +347,8 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "oct = 1"
 #guard rejects "bin = 1"
 #guard rejects "type = 1"
+#guard rejects "pow = 1"
+#guard rejects "divmod = 1"
 #guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "for x in chr(open('a').read()):\n    print(x)"
 -- Closed files, syntax errors and non-ASCII source.

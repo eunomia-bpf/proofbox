@@ -41,7 +41,7 @@ def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type"].contains x || x.startsWith "__"
+    "ord", "hex", "oct", "bin", "type", "pow", "divmod"].contains x || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -252,6 +252,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (expr Γ n args.head!).map fun a => .callPure [a]
       else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      -- Multi-argument value-only builtins: `round` takes an
+      -- optional digit count, `pow` an optional modulus and
+      -- `divmod` two operands. Each carries no effect beyond its
+      -- operands, so every operand lowers through the one generic
+      -- `callPure` rule, as the single-argument forms above do.
+      -- Keywords and wrong arities stay rejected.
+      else if ["round", "divmod", "pow"].contains (text f) &&
+          (args.length == 2 || (text f == "pow" && args.length == 3)) then
+        (args.mapM (expr Γ n)).map .callPure
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
