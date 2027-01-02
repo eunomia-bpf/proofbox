@@ -556,10 +556,10 @@ over every argument, under one argument-count range per name: `pow`,
 `divmod` and `isinstance` take two or three, `round` and `next` take one
 or two, `int`, `float`, `str` and `sum` take at most two, `min` and
 `max` take at least one, `zip` takes any number, `enumerate` takes one or
-two, `reversed`, `any`, `all` and `iter` take one, `tuple` takes at most
-one, and `list`, `set` and `frozenset` take at most one. A zero-argument
-call lowers through the same rule over no arguments, where a name's range
-allows zero. A count outside a
+two, `reversed`, `any`, `all`, `iter` and `ascii` take one, `tuple` takes
+at most one, and `list`, `set` and `frozenset` take at most one. A
+zero-argument call lowers through the same rule over no arguments, where
+a name's range allows zero. A count outside a
 name's range, a second argument for a name outside those ranges, and
 keyword forms stay opaque, and rebinding a gated name is refused. The
 `isinstance` class arguments must stay type shapes and lower as

@@ -74,6 +74,7 @@ def stringValueArity : String → Option (Nat × Nat)
   | "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
     | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii"
     | "title" | "capitalize" | "swapcase" | "casefold" => some (0, 0)
+  | "expandtabs" => some (0, 1)
   | _ => none
 
 /-- Whether a call matches `stringValueArity`, for the `.seq`
@@ -92,6 +93,7 @@ single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
   | "pow" | "divmod" | "isinstance" => some (2, 3)
+  | "ascii" => some (1, 1)
   | "round" | "next" => some (1, 2)
   | "int" | "float" | "str" | "sum" => some (0, 2)
   | "min" | "max" => some (1, 1000000)
@@ -100,8 +102,13 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "enumerate" => some (1, 2)
   | "reversed" | "any" | "all" | "iter" | "memoryview" => some (1, 1)
   | "slice" => some (1, 3)
-  | "dir" | "vars" => some (0, 1)
+  -- `vars()` returns the value of each variable, also of a secret one, but
+  -- the call names none of them. `dir()` returns only names.
+  | "dir" => some (0, 1)
+  | "vars" => some (1, 1)
   | "tuple" => some (0, 1)
+  | "bool" => some (0, 1)
+  | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
   | _ => none
 
 /-- Whether a call matches `valueOnlyArity`, for the `.seq`
@@ -119,7 +126,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "slice", "memoryview", "dir", "vars"].contains x
+    "iter", "isinstance", "slice", "memoryview", "dir", "vars", "ascii"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a

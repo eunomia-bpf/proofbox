@@ -1245,6 +1245,7 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
 fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" => (2, 3),
+        "ascii" => (1, 1),
         "round" | "next" => (1, 2),
         "int" | "float" | "str" | "sum" => (0, 2),
         "min" | "max" => (1, usize::MAX),
@@ -1253,8 +1254,13 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
         "slice" => (1, 3),
-        "dir" | "vars" => (0, 1),
+        // `vars()` returns the value of each variable, also of a secret one,
+        // but the call names none of them. `dir()` returns only names.
+        "dir" => (0, 1),
+        "vars" => (1, 1),
         "tuple" => (0, 1),
+        "bool" => (0, 1),
+        "complex" | "bytes" | "bytearray" | "dict" => (0, 2),
         _ => return None,
     })
 }
@@ -1360,6 +1366,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "memoryview",
         "dir",
         "vars",
+        "ascii",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2800,7 +2807,8 @@ fn method(
         | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii" => {
             Some((0, 0))
         }
-        "title" | "capitalize" | "swapcase" | "casefold" => Some((0, 0)),
+        "title" | "capitalize" | "swapcase" | "casefold" | "lower" | "upper" => Some((0, 0)),
+        "expandtabs" => Some((0, 1)),
         _ => None,
     };
     if let Some((lo, hi)) = value_args

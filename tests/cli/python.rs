@@ -94,12 +94,17 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
             ]}
         ]})
     );
-    // A pure string method on the parameter decides the same way
-    // in the Lean source frontend; the Rust frontend keeps it
-    // opaque, so only the field and conversion forms above are
-    // asserted here.
+    // A zero-argument case method on the parameter decides the
+    // same way: the body lowers through the generic `call_pure`
+    // rule over the parameter, as in the Lean source frontend.
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: r.upper()))")?;
-    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[{"e":"var","name":"r"}]}
+        ]})
+    );
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: open('x').read()))")?;
     assert_eq!(
         tree["stmts"][0]["expr"]["val"],
@@ -124,6 +129,50 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
         assert_eq!(tree["stmts"][0]["line"], 1, "{code}");
+    }
+    Ok(())
+}
+
+// Case methods and `expandtabs` are value-only string methods:
+// the receiver and each argument decide through the one generic
+// `call_pure` rule, so a read reaches the checker through them.
+// Wrong arities and keywords stay opaque.
+#[test]
+fn case_methods_and_expandtabs_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    for (source, expected) in [
+        (r#"print(open("data").read().lower())"#, pure(file.clone())),
+        (r#"print(open("data").read().upper())"#, pure(file.clone())),
+        (
+            r#"print(open("data").read().lower().expandtabs())"#,
+            pure(pure(file.clone())),
+        ),
+        (
+            r#"print(open("data").read().expandtabs(4))"#,
+            json!({"e":"call_pure","args":[file.clone(), {"e":"lit_other"}]}),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{source}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            "{source}"
+        );
+    }
+    for source in [
+        r#"print(open("data").read().lower(x))"#,
+        r#"print(open("data").read().expandtabs(1, 2))"#,
+        r#"print(open("data").read().expandtabs(tabsize=4))"#,
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{source}");
     }
     Ok(())
 }
@@ -3159,7 +3208,7 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
     // a conversion name stay opaque. A second argument inside the
     // arity is decided by the multi-argument rule.
     for code in [
-        r#"print(bool(open("data"), True))"#,
+        r#"print(bool(open("data"), True, 1))"#,
         r#"abs = 1"#,
         r#"float = 1"#,
         r#"bool = 1"#,
@@ -3239,9 +3288,10 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     // inside the arity is decided by the multi-argument rule below.
     for code in [
         r#"print(int(open("data"), base=2))"#,
-        r#"print(bytes('data', 'utf-8'))"#,
+        r#"print(bytes(open("data"), 1, 2))"#,
         r#"print(dict(**rows))"#,
-        r#"print(complex(1, 2))"#,
+        r#"print(dict(open("data"), 1, 2))"#,
+        r#"print(complex(1, 2, 3))"#,
         r#"print(tuple(rows, other))"#,
         r#"print(list(rows, extra))"#,
         r#"print(set(rows, key=other))"#,
@@ -3359,6 +3409,7 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         ),
         (r#"print(tuple(open("a").read()))"#, pure(vec![file("a")])),
         (r#"print(tuple())"#, pure(vec![])),
+        (r#"print(ascii(open("a").read()))"#, pure(vec![file("a")])),
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(
@@ -3394,6 +3445,10 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(reversed(open("a").read(), 1))"#,
         r#"print(tuple(open("a").read(), 1))"#,
         r#"print(min(open("a").read(), key=other))"#,
+        r#"print(ascii())"#,
+        r#"print(ascii(open("a").read(), 1))"#,
+        r#"print(ascii(open("a").read(), encoding="utf-8"))"#,
+        r#"ascii = 1"#,
         r#"print(max(open("a").read(), default=1))"#,
         r#"pow = 1"#,
         r#"divmod = 1"#,
@@ -3517,6 +3572,82 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
 }
 
 #[test]
+fn python_bool_complex_bytes_bytearray_dict_zero_and_two_arg_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `bool()` and the zero- and two-argument forms of `complex`,
+    // `bytes`, `bytearray` and `dict` carry no effect of their own:
+    // every argument decides through the one generic `call_pure`
+    // rule, exactly as the single-argument forms do, so a read in
+    // any argument reaches the checker. The shell-embedded form
+    // lowers identically.
+    for (code, expected) in [
+        (r#"print(bool())"#, pure(vec![])),
+        (
+            r#"print(complex(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(bytes(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(bytearray(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(dict(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (r#"print(complex())"#, pure(vec![])),
+        (r#"print(bytes())"#, pure(vec![])),
+        (r#"print(bytearray())"#, pure(vec![])),
+        (r#"print(dict())"#, pure(vec![])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Pure zero-argument forms in a guard stay decidable, but a
+    // read through one in a guard or iterable, a count outside the
+    // arity, a keyword, and a rebinding of a gated name stay opaque.
+    for code in ["if bool():\n    print(1)", "if dict():\n    print(1)"] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
+    }
+    for code in [
+        "if bool(open('a').read()):\n    print(1)",
+        "if dict(open('a').read()):\n    print(1)",
+        "for x in bytes(open('a').read()):\n    print(x)",
+        "for x in complex(open('a').read()):\n    print(x)",
+        r#"print(bool(open("a").read(), True, 1))"#,
+        r#"print(complex(1, 2, 3))"#,
+        r#"print(bytes(open("a").read(), encoding="utf-8"))"#,
+        r#"print(bytearray(open("a").read(), 1, 2))"#,
+        r#"print(dict(open("a").read(), fromkeys=[]))"#,
+        r#"print(dict(**rows))"#,
+        r#"bool = 1"#,
+        r#"complex = 1"#,
+        r#"bytes = 1"#,
+        r#"bytearray = 1"#,
+        r#"dict = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
     let f = Fixture::new()?;
     let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
@@ -3542,7 +3673,6 @@ fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
         ),
         (r#"print(dir())"#, pure(vec![])),
         (r#"print(dir(open("a").read()))"#, pure(vec![file("a")])),
-        (r#"print(vars())"#, pure(vec![])),
         (r#"print(vars(open("a").read()))"#, pure(vec![file("a")])),
     ] {
         let tree = f.ast("py", code)?;
@@ -3577,6 +3707,10 @@ fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
         r#"print(memoryview(open("a").read(), format='x'))"#,
         r#"print(dir(open("a").read(), 1))"#,
         r#"print(dir(obj=open("a").read()))"#,
+        // This prints the value of each variable, but names none.
+        r#"print(vars())"#,
+        r#"print(vars()["x"])"#,
+        "v = vars()",
         r#"print(vars(open("a").read(), 1))"#,
         r#"print(vars(obj=open("a").read()))"#,
         r#"slice = 1"#,
