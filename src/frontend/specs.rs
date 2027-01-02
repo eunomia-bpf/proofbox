@@ -191,9 +191,24 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // variable, so the checker accepts only job ids and the
         // other options. `shift` only discards positional
         // parameters the checker does not track, so a count is
-        // all it needs. A dynamic word stays opaque, as for the
-        // other analysis-only builtins.
-        "wait" | "jobs" | "disown" | "shift" => {
+        // all it needs. `fg`, `bg` and `suspend` only move or
+        // stop jobs in that same table, so they take only job
+        // ids. A dynamic word stays opaque, as for the other
+        // analysis-only builtins.
+        "wait" | "jobs" | "disown" | "shift" | "fg" | "bg" | "suspend" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
+        // `umask` only prints or sets the calling process's file
+        // creation mask, and `ulimit` only prints or sets its
+        // resource limits: neither opens a file nor spawns
+        // anything. The checker gates their arguments
+        // (`umaskOk`, `ulimitOk`), so the frontend only requires
+        // literal words. Both are analysis-only and have no
+        // native lowering.
+        "umask" | "ulimit" => {
             for a in args {
                 a.literal()?;
             }

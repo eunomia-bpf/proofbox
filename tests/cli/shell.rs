@@ -2859,7 +2859,11 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     assert_eq!(tree["op"], "simple");
     assert_eq!(tree["redirects"][0]["kind"], "out");
     // `wait`, `jobs` and `disown` only touch the job table, and
-    // `shift` only discards positional parameters.
+    // `shift` only discards positional parameters. `fg`, `bg`
+    // and `suspend` only move or stop jobs in the same table,
+    // and `umask` and `ulimit` only print or set process state:
+    // none opens a file, so they reach the checker as simple
+    // commands. The checker gates their arguments.
     for code in [
         "wait",
         "wait 1",
@@ -2869,9 +2873,27 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "shift",
         "shift 0",
         "shift 2",
+        "fg",
+        "fg %1",
+        "bg %+",
+        "suspend",
+        "umask",
+        "umask 022",
+        "umask u=rw,g=r,o=",
+        "ulimit",
+        "ulimit -n",
+        "ulimit -n 1024",
+        "ulimit -Hn unlimited",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // `ulimit -Hn` clusters the mode and resource flags; the
+    // frontend only requires literal words, so the checker
+    // refuses the cluster. A dynamic word stays opaque.
+    assert_eq!(f.ast("sh", "ulimit -Hn")?["op"], "simple");
+    for code in ["fg $job", "umask $m", "ulimit -n $n"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // `type` and `hash` only report or forget command-table state:
     // they open no file, so they reach the checker as simple
@@ -3147,6 +3169,45 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
         "builtin -p echo hi",
         "time -x cat data",
         "cat a | time cat b",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn command_and_builtin_reports_are_inert() -> Result<()> {
+    let f = Fixture::new()?;
+    // `command -v` / `command -V` / `builtin -v` only report how a
+    // name resolves: they run nothing and open no file, so the IR
+    // is the inert `true` command, exactly as for a plain `true`.
+    for code in [
+        "command -v cat",
+        "command -V cat",
+        "command -v cat grep",
+        "command -p -v cat",
+        "command -v -p cat",
+        "builtin -v echo",
+        "builtin -v -p cat",
+    ] {
+        assert_eq!(f.ast("sh", code)?, f.ast("sh", "true")?, "{code}");
+    }
+    // A report composes with `!` and keeps its redirect on the
+    // inert command, so a redirect still records its file event.
+    let tree = f.ast("sh", "! command -v cat")?;
+    assert_eq!(tree["op"], "neg");
+    assert_eq!(tree["child"]["cmd"], json!({"lit": "true"}));
+    let tree = f.ast("sh", "command -v cat > out/log")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "out");
+    // `command -p` without a report stays opaque, as before, and
+    // a report of a dynamic name stays opaque.
+    for code in [
+        "command -v",
+        "command -v $name",
+        "command -x cat",
+        "command -p cat data",
+        "builtin -p echo hi",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

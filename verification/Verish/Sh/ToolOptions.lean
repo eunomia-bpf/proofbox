@@ -423,6 +423,36 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("jobs", ["-x", "cat", "a"]), ("wait", ["-p", "PATH", "1"]), ("wait", ["-np", "x"]),
     ("jobs", ["cat"]), ("disown", ["%cat"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+-- `fg`, `bg` and `suspend` only move or stop jobs in the
+-- shell's own job table, so they have no file effect. At most
+-- one job specification is accepted, as for `shift`'s count.
+#guard [("fg", []), ("fg", ["%1"]), ("bg", ["%+"]), ("suspend", []), ("suspend", ["%%"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("fg", ["1"]), ("fg", ["%cat"]), ("fg", ["%1", "%2"]), ("bg", ["--"]), ("suspend", [""])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
+-- `umask` only prints or sets the calling process's file
+-- creation mask, so it has no file effect. One octal value or
+-- one symbolic form is accepted; anything else stays refused.
+#guard [("umask", []), ("umask", ["022"]), ("umask", ["u=rw,g=r,o="]),
+    ("umask", ["a+rwx"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("umask", ["888"]), ("umask", ["+022"]), ("umask", ["u"]), ("umask", ["022", "077"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
+-- `ulimit` only prints or sets the calling process's resource
+-- limits, so it has no file effect. Mode flags and at most one
+-- known resource flag, with at most one numeric or named
+-- value, are accepted; clustered, unknown or repeated flags,
+-- and signed or non-numeric values stay refused.
+#guard [("ulimit", []), ("ulimit", ["-n"]), ("ulimit", ["-n", "1024"]),
+    ("ulimit", ["-H", "-n", "unlimited"]), ("ulimit", ["-h", "1024"]),
+    ("ulimit", ["-S", "-f", "hard"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("ulimit", ["-Hn"]), ("ulimit", ["-z", "1024"]), ("ulimit", ["-n", "-1"]),
+    ("ulimit", ["-n", "1024", "2048"]), ("ulimit", ["-n", "-m"]), ("ulimit", ["-n", "many"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
 #guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all

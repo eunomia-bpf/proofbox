@@ -378,7 +378,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -750,6 +751,51 @@ def jobArgsOk (options : List String) (args : List String) : Bool :=
   args.all fun a => options.contains a || isDigitsStr a ||
     ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
 
+/-- Arguments of `fg`, `bg` and `suspend`: at most one job
+specification. A bare word names no job the shell would
+resolve, and any other word would be a second argument, so
+both stay refused. -/
+def jobMoveOk : List String → Bool
+  | [] => true
+  | [a] => a.startsWith "%" && (a == "%%" || a == "%+" || a == "%-" ||
+      isDigitsStr (a.drop 1).toString)
+  | _ => false
+
+/-- Arguments of `umask`: no argument prints the current mask,
+one symbolic form names `u`, `g`, `o` and `a` permission
+classes with `+`, `-` or `=` and `r`, `w` or `x` letters,
+and one octal value sets it. Anything else, including a
+value with a leading `+`, names a mask the shell would
+reject, so it stays refused. -/
+def umaskOk : List String → Bool
+  | [] => true
+  | [a] =>
+      (!a.isEmpty && a.toList.all (fun c => "01234567".toList.contains c)) ||
+        (!a.isEmpty &&
+          a.toList.all (fun c => "ugorwxa,+-=".toList.contains c) &&
+          (a.toList.contains '+' || a.toList.contains '-' || a.toList.contains '='))
+  | _ => false
+
+/-- Arguments of `ulimit`: mode flags `-H`, `-S` and `-h` in
+any number, at most one known resource flag, and at most
+one value, which is a non-negative decimal or one of
+`unlimited`, `hard` or `soft`. A bare `ulimit` prints every
+limit. Clustered or unknown flags, a second resource flag
+or value, and a signed or non-numeric value stay refused. -/
+def ulimitValueOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a || ["unlimited", "hard", "soft"].contains a
+  | _ => false
+
+def ulimitOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+      if ["-H", "-S", "-h"].contains a then ulimitOk rest
+      else match a.toList with
+        | '-' :: [c] =>
+            if "acdefilmnpqrstuvx".contains c then ulimitValueOk rest else false
+        | _ => ulimitValueOk (a :: rest)
+
 /-- Arguments of `shift`: at most one bare non-negative decimal
 count, or none. A signed or non-numeric word names a count the
 shell would reject, and any other word would be a second
@@ -795,6 +841,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
+  | "fg" | "bg" | "suspend" => jobMoveOk args
+  | "umask" => umaskOk args
+  | "ulimit" => ulimitOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -911,7 +960,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
