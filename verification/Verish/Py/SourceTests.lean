@@ -32,6 +32,14 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["flow __env__/TOKEN __stdout__"]
 
 -- Statements after a `with` block are still checked.
+-- A loop variable holds a part of the iterable, or its old value.
+#guard accepts "x = open('a').read()\nfor y in x:\n    print(y)" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nfor y, z in [x]:\n    print(z)" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nfor y in x:\n    pass\nfor y in '':\n    pass\nprint(y)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "x = open('a').read()\nif x:\n    for y in x:\n        pass\nprint(y)"
+#guard rejects "x = open('a').read()\nfor z in 'ab':\n    if z:\n        print(y)\n    for y in x:\n        pass"
+#guard accepts "x = open('a').read()\nfor y in x:\n    for z in y:\n        print(z)" ["read w/a", "flow w/a __stdout__"]
 -- `os.replace` renames a file. It is not the string method.
 #guard rejects "import os\nos.replace('a', 'b')"
 #guard rejects "import os\nprint(os.replace('a', 'b'))"

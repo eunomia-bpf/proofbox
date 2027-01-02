@@ -344,6 +344,52 @@ fn python_search_queries_retain_text_dependencies() -> Result<()> {
     Ok(())
 }
 
+/// A loop without the assignments to its targets.
+fn without_targets(stmt: &Value) -> Value {
+    match stmt["stmts"].as_array() {
+        Some(parts) => parts.last().cloned().unwrap_or_default(),
+        None => stmt.clone(),
+    }
+}
+
+/// A loop variable holds a part of the iterable, or its old value.
+#[test]
+fn python_loop_variable_holds_the_iterable() -> Result<()> {
+    let f = Fixture::new()?;
+    let item = |name: &str| {
+        json!({"op":"assign","var":name,"expr":{"e":"call_pure","args":[
+            {"e":"var","name":name},{"e":"var","name":"rows"}]}})
+    };
+    let show =
+        |name: &str| json!([{"op":"expr","expr":{"e":"stdout","val":{"e":"var","name":name}}}]);
+    assert_eq!(
+        f.ast("py", "for x in rows:\n    print(x)")?["stmts"],
+        json!([{"op":"seq","stmts":[item("x"), {"op":"loop","body":show("x")}]}])
+    );
+    assert_eq!(
+        f.ast("py", "for a, b in rows:\n    print(b)")?["stmts"],
+        json!([{"op":"seq","stmts":[item("a"), item("b"), {"op":"loop","body":show("b")}]}])
+    );
+    // The checker would not see these values.
+    for code in [
+        "if flag:\n    for x in rows:\n        pass\nprint(x)",
+        "if flag:\n    for x in rows:\n        pass\nprint(f'{x}')",
+        "if flag:\n    for x in rows:\n        pass\nfor x in '':\n    pass\nelse:\n    print(x)",
+        "for a in 'ab':\n    if a == 'b':\n        print(x)\n    for x in rows:\n        pass",
+    ] {
+        assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // Each use is in a loop that gives the name a new value.
+    for code in [
+        "for x in rows:\n    pass\nprint(x)",
+        "if flag:\n    for x in rows:\n        print(x)\nelse:\n    for x in 'ab':\n        print(x)",
+        "for a in rows:\n    for x in a:\n        print(x)",
+    ] {
+        assert_ne!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
 #[test]
 fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
     let f = Fixture::new()?;
@@ -369,8 +415,8 @@ fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
         let body = json!([expr_stmt("a")]);
         let tree = f.ast("py", source)?;
         assert_eq!(
-            tree["stmts"],
-            json!([{"op":"loop","body":body}]),
+            without_targets(&tree["stmts"][0]),
+            json!({"op":"loop","body":body}),
             "{source}"
         );
         assert_eq!(
@@ -393,14 +439,16 @@ fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
     }
     // The `else` folds into the one decided iteration, body first.
     assert_eq!(
-        f.ast(
-            "py",
-            "for k, v in pairs:\n    pass\nelse:\n    print(open(\"a\").read())"
-        )?["stmts"],
-        json!([{"op":"loop","body":[
+        without_targets(
+            &f.ast(
+                "py",
+                "for k, v in pairs:\n    pass\nelse:\n    print(open(\"a\").read())"
+            )?["stmts"][0]
+        ),
+        json!({"op":"loop","body":[
             {"op":"expr","expr":{"e":"lit_other"}},
             expr_stmt("a"),
-        ]}])
+        ]})
     );
     // A starred, repeated or non-name unpacked target, and a
     // tuple target reusing a bound name, stay opaque. Using an
@@ -450,8 +498,8 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
         ),
     ] {
         assert_eq!(
-            f.ast("py", source)?["stmts"],
-            json!([{"op":"loop","body":body}])
+            without_targets(&f.ast("py", source)?["stmts"][0]),
+            json!({"op":"loop","body":body})
         );
     }
     // An effect in the condition or iterable, or an assignment inside a
@@ -470,20 +518,22 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
     let inert = json!({"op":"expr","expr":{"e":"lit_other"}});
     assert_eq!(f.ast("py", "pass")?["stmts"], json!([inert.clone()]));
     assert_eq!(
-        f.ast("py", "for x in 'ab':\n    pass")?["stmts"],
-        json!([{"op":"loop","body":[inert.clone()]}])
+        without_targets(&f.ast("py", "for x in 'ab':\n    pass")?["stmts"][0]),
+        json!({"op":"loop","body":[inert.clone()]})
     );
     assert_eq!(
         f.ast("py", "while flag:\n    print(open('a').read())\n    break")?["stmts"],
         json!([{"op":"loop","body":[json!({"op":"expr","expr":print_read("a")}), inert.clone()]}])
     );
     assert_eq!(
-        f.ast(
-            "py",
-            "for x in 'ab':\n    if flag:\n        continue\n    print(open('a').read())"
-        )?["stmts"],
-        json!([{"op":"loop","body":[{"op":"if","then_body":[inert.clone()],"else_body":[]},
-            json!({"op":"expr","expr":print_read("a")})]}])
+        without_targets(
+            &f.ast(
+                "py",
+                "for x in 'ab':\n    if flag:\n        continue\n    print(open('a').read())"
+            )?["stmts"][0]
+        ),
+        json!({"op":"loop","body":[{"op":"if","then_body":[inert.clone()],"else_body":[]},
+            json!({"op":"expr","expr":print_read("a")})]})
     );
     // A module-level `global` declaration binds nothing and carries no
     // effect, so it lowers like `pass` and a binding before or after

@@ -142,6 +142,7 @@ pub fn parse(source: &str) -> Python {
     if let Some(offset) = reused_target(&tokens) {
         return Python::opaque(line(offset), "use of an assignment expression's name");
     }
+    let names = name_uses(&tokens);
     let suite = match ast::Suite::parse_tokens(tokens, "<input>") {
         Ok(suite) => suite,
         Err(err) => {
@@ -167,6 +168,9 @@ pub fn parse(source: &str) -> Python {
             Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
         }
     }
+    if let Some(offset) = nested_loop_target(&suite, &names) {
+        return Python::opaque(line(offset), "nested loop variable used outside its loop");
+    }
     Python { stmts }
 }
 
@@ -191,6 +195,87 @@ fn reused_target(tokens: &[lexer::LexResult]) -> Option<usize> {
             _ => false,
         });
         used.then(|| span.start().to_usize())
+    })
+}
+
+/// The offset and the text of each name and each f-string.
+fn name_uses(tokens: &[lexer::LexResult]) -> Vec<(usize, String, bool)> {
+    tokens
+        .iter()
+        .flatten()
+        .filter_map(|(token, span)| match token {
+            Tok::Name { name } => Some((span.start().to_usize(), name.clone(), false)),
+            Tok::String { value, kind, .. } if kind.is_any_fstring() => {
+                Some((span.start().to_usize(), value.clone(), true))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where a loop inside a branch or another loop has a target that the program
+/// also has outside the bodies of its loops. The checker drops the assignments
+/// of a branch after it, and decides only one iteration, so such a use would
+/// not get the value.
+fn nested_loop_target(suite: &[Stmt], names: &[(usize, String, bool)]) -> Option<usize> {
+    fn loops<'a>(stmts: &'a [Stmt], nested: bool, out: &mut Vec<(&'a ast::StmtFor, bool)>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::For(s) => {
+                    out.push((s, nested));
+                    loops(&s.body, true, out);
+                    loops(&s.orelse, true, out);
+                }
+                Stmt::While(s) => {
+                    loops(&s.body, true, out);
+                    loops(&s.orelse, true, out);
+                }
+                Stmt::If(s) => {
+                    loops(&s.body, true, out);
+                    loops(&s.orelse, true, out);
+                }
+                Stmt::Match(s) => s.cases.iter().for_each(|case| loops(&case.body, true, out)),
+                Stmt::With(s) => loops(&s.body, nested, out),
+                Stmt::Try(s) => {
+                    for part in [&s.body, &s.orelse, &s.finalbody] {
+                        loops(part, nested, out);
+                    }
+                    for handler in &s.handlers {
+                        let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                        loops(&handler.body, nested, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let targets = |s: &ast::StmtFor| {
+        let mut out = Vec::new();
+        target_names(&s.target, &mut out);
+        out
+    };
+    let mut all = Vec::new();
+    loops(suite, false, &mut all);
+    all.iter().filter(|(_, nested)| *nested).find_map(|(s, _)| {
+        let leaks = targets(s).iter().any(|target| {
+            names.iter().any(|(at, text, fstring)| {
+                (if *fstring {
+                    text.contains(target.as_str())
+                } else {
+                    text == target
+                }) && !all.iter().any(|(other, _)| {
+                    let start = other.start().to_usize();
+                    // An `else` also runs if the iterable is empty.
+                    let end = other
+                        .orelse
+                        .first()
+                        .map_or(other.end(), |stmt| stmt.start())
+                        .to_usize();
+                    (start..end).contains(at) && targets(other).contains(target)
+                })
+            })
+        });
+        leaks.then(|| s.start().to_usize())
     })
 }
 
@@ -1351,9 +1436,11 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             Ok(Statement::Loop { body })
         }
         Stmt::For(s) if s.type_comment.is_none() => {
-            // The target(s) get no binding, so a use of any of them is
-            // unresolved. An earlier value of the same name would be
-            // used instead. A tuple or list target unpacks the item
+            // Each target holds a part of the iterable, or its old value if
+            // the iterable is empty, so the loop follows an assignment of
+            // both to each target. The targets get
+            // no frontend binding, and an earlier binding of the same name
+            // would be used instead. A tuple or list target unpacks the item
             // into plain names, which the body decides against the
             // outer scope exactly as for a single name; a starred or
             // non-name element, a repeated name, or a name the
@@ -1375,12 +1462,28 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                 "repeated loop target"
             );
             ensure!(!has_walrus(&s.iter), "assignment expression in iterable");
-            ensure!(pure(&value(bindings, &s.iter)?), "effectful iterable");
+            let iterable = value(bindings, &s.iter)?;
+            ensure!(pure(&iterable), "effectful iterable");
             // The `else` runs when the loop is exhausted, so a
             // `break`/`continue` there is stray and stays opaque.
             let mut body = branch(bindings, &s.body, true)?;
             body.extend(branch(bindings, &s.orelse, false)?);
-            Ok(Statement::Loop { body })
+            let mut stmts: Vec<_> = targets
+                .iter()
+                .map(|target| Statement::Assign {
+                    var: (*target).to_owned(),
+                    expr: Value::CallPure {
+                        args: vec![
+                            Value::Var {
+                                name: (*target).to_owned(),
+                            },
+                            iterable.clone(),
+                        ],
+                    },
+                })
+                .collect();
+            stmts.push(Statement::Loop { body });
+            Ok(Statement::Seq { stmts })
         }
         // Each context expression is lowered against the bindings before
         // its target exists, so an opening is decided by the same rules
