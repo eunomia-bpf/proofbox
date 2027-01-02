@@ -95,6 +95,69 @@ fn if_without_else_and_elif_desugar_to_nested_if_else() -> Result<()> {
     Ok(())
 }
 #[test]
+fn comments_terminate_the_line_and_mid_word_hash_is_literal() -> Result<()> {
+    let f = Fixture::new()?;
+    // A `#` at a word boundary discards the rest of the line, so the
+    // AST is exactly the uncommented program's AST.
+    let tree = f.ast("sh", "echo hi # comment")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "echo"}));
+    assert_eq!(tree["args"], json!([{"lit": "hi"}]));
+    assert_eq!(
+        f.ast("sh", "grep -n foo file.txt # search")?,
+        f.ast("sh", "grep -n foo file.txt")?
+    );
+    // A comment still separates the lines it ends: the command after
+    // the newline is a sequence element, not an argument.
+    let tree = f.ast("sh", "echo one # first\necho two")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["args"], json!([{"lit": "two"}]));
+    // Comments after operators and on their own lines behave the same.
+    assert_eq!(
+        f.ast("sh", "cat data; # between\necho done")?,
+        f.ast("sh", "cat data; echo done")?
+    );
+    assert_eq!(f.ast("sh", "# header\ncat data")?, f.ast("sh", "cat data")?);
+    assert_eq!(
+        f.ast("sh", "cat data | # pipe\ngrep needle")?,
+        f.ast("sh", "cat data | grep needle")?
+    );
+    // A trailing comment with no newline still ends the program.
+    assert_eq!(
+        f.ast("sh", "cat data # trailing")?,
+        f.ast("sh", "cat data")?
+    );
+    // Comments inside compound commands discard only their own line.
+    assert_eq!(
+        f.ast("sh", "if cat data; then # check\necho yes; fi")?,
+        f.ast("sh", "if cat data; then echo yes; fi")?
+    );
+    assert_eq!(
+        f.ast("sh", "for x in a b; do # items\necho $x; done")?,
+        f.ast("sh", "for x in a b; do echo $x; done")?
+    );
+    // A mid-word `#` is literal text, and a quoted `#` is never a
+    // comment. Escaped `\#` stays literal too.
+    let tree = f.ast("sh", "echo a#b foo#bar.txt")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "a#b"}, {"lit": "foo#bar.txt"}])
+    );
+    let tree = f.ast("sh", "echo '#not comment' \"also#not\"")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "#not comment"}, {"lit": "also#not"}])
+    );
+    let tree = f.ast("sh", r"echo a\#b")?;
+    assert_eq!(tree["args"], json!([{"lit": "a#b"}]));
+    // A comment-only program has no command, as a blank line does.
+    for code in ["# only a comment", "# comment\n# another", "#"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn negation_preserves_the_pipeline_and_refuses_bare_and_argument_forms() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast("sh", "! grep -q needle data")?;

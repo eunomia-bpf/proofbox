@@ -109,6 +109,11 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 saw_glob = true;
                 lit.push(c);
             }
+            // A `#` inside a word is literal text, as in `a#b` or
+            // `foo#bar.txt`. Only a `#` at the start of a word is a
+            // comment, and the top-level loop discards those before
+            // a word starts.
+            (None, '#') => lit.push(c),
             // `~` and `^` are literal mid-word, as in `HEAD~1` and `v1^`.
             // Bash expands `~` at the start of a word and in an argument
             // that looks like an assignment, such as `a=~/f`.
@@ -208,6 +213,20 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             chars.next();
             continue;
         }
+        // A `#` at the start of a word starts a comment: discard the
+        // rest of the line. The newline itself is left in place so
+        // the comment still separates the words before and after it
+        // exactly as a line break does. A `#` inside a word never
+        // reaches here, because `word` consumes the whole word.
+        if c == '#' {
+            while let Some(&d) = chars.peek() {
+                if d == '\n' {
+                    break;
+                }
+                chars.next();
+            }
+            continue;
+        }
         if let Some(op) = stderr_operator(&mut chars)? {
             tokens.push(Token::Op(op));
             operators += 1;
@@ -250,7 +269,21 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         }
         chars.next();
         let op = match c {
-            '\n' if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) => continue,
+            // A newline right after a pipe or logical operator is a
+            // continuation, not a separator: the next command still
+            // belongs to the same pipeline. This is also what lets a
+            // comment end a line after `|`, `&&` or `||`.
+            '\n' if tokens.is_empty()
+                || matches!(
+                    tokens.last(),
+                    Some(Token::Op(";"))
+                        | Some(Token::Op("|"))
+                        | Some(Token::Op("&&"))
+                        | Some(Token::Op("||"))
+                ) =>
+            {
+                continue;
+            }
             ';' => {
                 if chars.next_if_eq(&';').is_some() {
                     if chars.next_if_eq(&'&').is_some() {
