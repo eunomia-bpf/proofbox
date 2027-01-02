@@ -44,6 +44,11 @@ def assemblySeqLen : Ast → Nat
   | .seq xs => xs.length
   | _ => 0
 
+/-- Whether every element of a `.seq` field after the first satisfies `p`. -/
+def seqTailAll (p : Ast → Bool) : Ast → Bool
+  | .seq (_ :: rest) => rest.all p
+  | _ => false
+
 /-- A string assembly method of the given arity: `join` and
 `format_map` take exactly one argument, `format` at least one. -/
 def assemblyList (meth : String) (args : List Ast) : Bool :=
@@ -86,11 +91,11 @@ generic `callPure` rule over every argument, exactly as the
 single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
-  | "pow" | "divmod" => some (2, 3)
-  | "round" | "int" | "float" | "str" => some (1, 2)
+  | "pow" | "divmod" | "isinstance" => some (2, 3)
+  | "round" | "int" | "float" | "str" | "sum" | "next" => some (1, 2)
   | "min" | "max" | "zip" => some (1, 1000000)
   | "enumerate" => some (1, 2)
-  | "reversed" => some (1, 1)
+  | "reversed" | "any" | "all" | "iter" => some (1, 1)
   | "tuple" => some (0, 1)
   | _ => none
 
@@ -108,7 +113,8 @@ def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
-    "pow", "divmod", "zip", "enumerate", "reversed"].contains x
+    "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
+    "iter", "isinstance"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
@@ -287,6 +293,40 @@ def isAttribute : Ast → Bool
   | .node .Attribute _ _ => true
   | _ => false
 
+/-- Is an annotation a type expression? A name, literal, attribute or
+subscript chain, a list or tuple of types, or a union joined by `|`.
+Calls and other expressions are rejected, so an annotation cannot
+carry an effect when it is evaluated. -/
+def pureType : Ast → Bool
+  | .node .Name _ _ | .node .Constant _ _ => true
+  | .node .Attribute [v, _] _ => pureType v
+  | .node .Subscript [v, s, _] _ => pureType v && pureType s
+  | .node .BinOp [l, .node .BitOr _ _, r] _ => pureType l && pureType r
+  | .node .Tuple [.seq [], _] _ | .node .List [.seq [], _] _ => true
+  | .node .Tuple [.seq (x :: xs), _] _ | .node .List [.seq (x :: xs), _] _ =>
+      pureType x && pureType (.seq xs)
+  | .seq [] => true
+  | .seq (a :: rest) => pureType a && pureType (.seq rest)
+  | _ => false
+  termination_by a => sizeOf a
+
+/-- Lower a type argument of `isinstance`: a name, attribute chain,
+subscript, union or tuple of types carries no effect, so it lowers
+to a constant. A reserved name such as `str` is a type here, not a
+value load, so it does not go through `expr`'s reserved-name gate. -/
+def typeArg : Ast → Option PyExpr
+  | .node .Name _ _ | .node .Constant _ _ => some .litOther
+  | .node .Attribute [v, _] _ => typeArg v
+  | .node .Subscript [v, s, _] _ => (typeArg v).bind fun _ => typeArg s
+  | .node .BinOp [l, .node .BitOr _ _, r] _ => (typeArg l).bind fun _ => typeArg r
+  | .node .Tuple [.seq [], _] _ | .node .List [.seq [], _] _ => some .litOther
+  | .node .Tuple [.seq (x :: xs), _] _ | .node .List [.seq (x :: xs), _] _ =>
+      (typeArg x).bind fun _ => typeArg (.seq xs)
+  | .seq [] => some .litOther
+  | .seq (x :: xs) => (typeArg x).bind fun _ => typeArg (.seq xs)
+  | _ => none
+  termination_by a => sizeOf a
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -412,10 +452,20 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- their own: every argument decides through the one generic
         -- `callPure` rule, exactly as the single-argument forms
         -- above do, so a read in any argument reaches the checker.
-        -- The arity table is the only per-name fact; a count
-        -- outside it, a keyword, or a name an earlier arm claims
-        -- with a narrower shape stays refused.
-        (args.mapM (expr Γ n)).map fun as => .callPure as
+        -- `isinstance` tests only the first argument against a type
+        -- argument, so every argument after it must stay a type
+        -- shape, as in the Rust frontend: a read smuggled in a
+        -- class argument would otherwise lower as a plain variable
+        -- and hide behind the gate. The arity table is the only
+        -- other per-name fact; a count outside it, a keyword, or a
+        -- name an earlier arm claims with a narrower shape stays
+        -- refused.
+        if text f == "isinstance" then
+          match args with
+          | first :: rest =>
+              (expr Γ n first).bind fun a => (rest.mapM typeArg).map fun cs => .callPure (a :: cs)
+          | _ => none
+        else (args.mapM (expr Γ n)).map fun as => .callPure as
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
@@ -617,7 +667,8 @@ def pureTest : Nat → Ast → Bool
       "bin", "type", "hash", "callable", "id", "list", "tuple", "set", "frozenset",
       "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
       text f == "format" && assemblySeqLen args == 2 ||
-      valueOnlyAritySeq (text f) args) &&
+      valueOnlyAritySeq (text f) args &&
+        (text f != "isinstance" || seqTailAll pureType args)) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
@@ -630,19 +681,6 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .node _ fields _ => fields.all (pureTest n)
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
-
-/-- Is an annotation a type expression? A name, literal, attribute or
-subscript chain, a list or tuple of types, or a union joined by `|`.
-Calls and other expressions are rejected, so an annotation cannot
-carry an effect when it is evaluated. -/
-def pureType : Ast → Bool
-  | .node .Name _ _ | .node .Constant _ _ => true
-  | .node .Attribute [v, _] _ => pureType v
-  | .node .Subscript [v, s, _] _ => pureType v && pureType s
-  | .node .BinOp [l, .node .BitOr _ _, r] _ => pureType l && pureType r
-  | .seq [] => true
-  | .seq (a :: rest) => pureType a && pureType (.seq rest)
-  | _ => false
 
 /-- Is a `match` pattern free of effects and captures? Value and
 singleton patterns, and nested structural patterns, qualify when

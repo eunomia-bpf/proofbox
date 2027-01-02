@@ -216,7 +216,6 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "map(len, open('data', 'w'))",
         "list(map(int, open('data', 'rb')))",
         "sum(map(int, open('data').read()))",
-        "sum(map(int, rows), other)",
         "min(rows, key=other)",
         "min(rows, key=len, default=other)",
         "max(rows, key=other)",
@@ -1549,7 +1548,6 @@ fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
         r#"ast.parse(open("data", "rb").read())"#,
         "ast.walk(tree)",
         "node.name",
-        "isinstance(node, ast.FunctionDef)",
         "[n.name for n in ast.walk(t)]",
         "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) if flag]",
         "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) for x in other]",
@@ -3405,6 +3403,114 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"enumerate = 1"#,
         r#"reversed = 1"#,
         r#"tuple = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `isinstance`, `sum` with a start, `next` with a default and the
+    // single-argument `any`/`all`/`iter` over plain inputs carry no
+    // effect of their own: every argument decides through the one
+    // generic `call_pure` rule, exactly as the multi-argument forms
+    // do, so a read in any argument reaches the checker. The
+    // shell-embedded form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(isinstance(open("data").read(), str))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(isinstance(open("data").read(), (int, str)))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(isinstance(open("data").read(), int | str))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(sum(open("data").read(), open("b").read()))"#,
+            pure(vec![file("data"), file("b")]),
+        ),
+        (
+            r#"print(next(open("data").read(), open("b").read()))"#,
+            pure(vec![file("data"), file("b")]),
+        ),
+        (
+            r#"print(next(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(any(open("data").read().splitlines()))"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(all(open("data").read().splitlines()))"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(iter(open("data").read().splitlines()))"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(sum(map(int, rows), other))"#,
+            pure(vec![
+                pure(vec![json!({"e": "var", "name": "rows"})]),
+                json!({"e": "var", "name": "other"}),
+            ]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure `isinstance`/`next` in a guard stays decidable, but a
+    // read through one in a guard or iterable, a non-type class
+    // argument, a count outside the arity, a keyword, and a
+    // rebinding of a gated name stay opaque.
+    for code in [
+        "if isinstance(1, str):\n    print(1)",
+        "if next(x, 0):\n    print(1)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
+    }
+    for code in [
+        "if isinstance(open('a').read(), str):\n    print(1)",
+        "if sum(open('a').read(), 0):\n    print(1)",
+        "for x in iter(open('a').read()):\n    print(x)",
+        "for x in next(open('a').read()):\n    print(x)",
+        r#"print(isinstance(open("a").read(), open("b").read()))"#,
+        r#"print(isinstance(open("a").read(), str, open("b").read()))"#,
+        r#"print(isinstance(open("a").read(), str, len()))"#,
+        r#"print(isinstance(open("a").read(), str, open("b").read().splitlines()))"#,
+        r#"print(isinstance(open("a").read()))"#,
+        r#"print(sum(open("a").read(), 0, 1))"#,
+        r#"print(next(open("a").read(), 0, 1))"#,
+        r#"print(any(open("a").read(), open("b").read()))"#,
+        r#"print(all())"#,
+        r#"print(iter())"#,
+        r#"print(any(open("a").read(), start=0))"#,
+        r#"print(isinstance = 1)"#,
+        r#"isinstance = 1"#,
+        r#"sum = 1"#,
+        r#"any = 1"#,
+        r#"all = 1"#,
+        r#"iter = 1"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
