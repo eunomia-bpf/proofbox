@@ -2998,13 +2998,25 @@ fn select_desugars_to_for_in_over_its_literal_words() -> Result<()> {
     let tree = f.ast("sh", "select f in a b; do cat $f; done")?;
     assert_eq!(tree["op"], "for_in");
     assert_eq!(tree["var"], "f");
-    assert_eq!(tree["items"], json!([{"lit": "a"}, {"lit": "b"}]));
+    // The trailing empty item is the run where a reply names no word
+    // and leaves `f` empty, so the body is decided for that run too.
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "a"}, {"lit": "b"}, {"lit": ""}])
+    );
     assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
     assert_eq!(tree["body"]["args"][0], json!({"var": "f"}));
     // Loop-variable defaults resolve inside a `select` body, as in
     // a `for` body, and a `select` composes with a sequence.
     let tree = f.ast("sh", "select f in data; do cat ${f:-other}; done")?;
-    assert_eq!(tree["body"]["args"][0], json!({"var": "f"}));
+    assert_eq!(
+        tree["body"]["args"][0],
+        json!({"default": {"colon": true, "name": "f",
+            "replacement": {"lit": "other"}, "use_default": true}})
+    );
+    // The empty-binding run decides the default: an empty `f` falls
+    // through to `other`, so a policy allowing only `data` refuses.
+    assert_eq!(tree["items"], json!([{"lit": "data"}, {"lit": ""}]));
     let tree = f.ast("sh", "select f in a; do cat $f; done; echo done")?;
     assert_eq!(tree["op"], "seq");
     assert_eq!(tree["left"]["op"], "for_in");
@@ -3023,6 +3035,6 @@ fn select_desugars_to_for_in_over_its_literal_words() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     let tree = f.ast("sh", "select f in $x; do cat $f; done")?;
-    assert_eq!(tree["items"], json!([{"var": "x"}]));
+    assert_eq!(tree["items"], json!([{"var": "x"}, {"lit": ""}]));
     Ok(())
 }
