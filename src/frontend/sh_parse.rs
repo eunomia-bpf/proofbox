@@ -1223,10 +1223,10 @@ impl Parser {
         // `f () { …; }` with a bare name, so either way the header
         // check comes first.
         if let Some(name) = self.function_name()? {
-            // The parser replaces these two before it looks for functions.
+            // The parser replaces these before it looks for functions.
             ensure!(
-                name != "break" && name != "continue",
-                "function with the name of a loop command"
+                !matches!(name.as_str(), "break" | "continue" | "exit" | "return"),
+                "function with the name of a control command"
             );
             let body = self.function_body()?;
             return Ok(Sh::FuncDef {
