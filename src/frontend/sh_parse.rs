@@ -816,6 +816,10 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
         }
         Word::Var(_) => Ok(word.clone()),
         Word::Lit(_) | Word::Glob(_) => Ok(word.clone()),
+        // A trim or length names a variable only; its pattern is a
+        // literal string, so no positional parameter can occur
+        // inside and the word passes through unchanged.
+        Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,

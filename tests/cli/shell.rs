@@ -1694,6 +1694,17 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     );
     let tree = f.ast("sh", "greet() { cat $1; }; greet $HOME")?;
     assert_eq!(tree["right"]["args"], json!([{"var": "HOME"}]));
+    // Trims and length expansions inside a body name a variable
+    // only, so they pass substitution unchanged while a
+    // positional parameter next to them is replaced.
+    let tree = f.ast(
+        "sh",
+        "greet() { cat ${f#data} $1 ${#f}; }; greet data",
+    )?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([trim_word("f", true, false, "data"), {"lit": "data"}, {"length": {"name": "f"}}])
+    );
     // Extra arguments are ignored, and a definition alone is inert.
     let tree = f.ast("sh", "greet() { echo $1; }; greet a b")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": "a"}]));
