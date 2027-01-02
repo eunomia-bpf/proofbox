@@ -1260,6 +1260,10 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         // the generic `call_pure` rule, as for the shell `read`.
         "input" => (0, 1),
         "slice" => (1, 3),
+        // `range` bounds are values only; a read in a bound decides
+        // through the generic `call_pure` rule, and the `pure` gate
+        // at the `for` site rejects one there.
+        "range" => (1, 3),
         // `vars()` returns the value of each variable, also of a secret one,
         // but the call names none of them. `dir()` returns only names.
         "dir" => (0, 1),
@@ -1379,6 +1383,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "vars",
         "ascii",
         "input",
+        "range",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2390,18 +2395,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ("format", [v, spec], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?, value(bindings, spec)?],
         }),
-        // `range` bounds are values only: lowering each through the
-        // generic `call_pure` rule decides any read they carry, and the
-        // `pure` gate at the `for` site rejects one. Keywords and
-        // extra arguments stay opaque below.
-        ("range", bounds @ [..], []) if !bounds.is_empty() && bounds.len() <= 3 => {
-            Ok(Value::CallPure {
-                args: bounds
-                    .iter()
-                    .map(|bound| value(bindings, bound))
-                    .collect::<Result<Vec<_>>>()?,
-            })
-        }
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
         }

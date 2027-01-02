@@ -108,6 +108,10 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "enumerate" => some (1, 2)
   | "reversed" | "any" | "all" | "iter" | "memoryview" => some (1, 1)
   | "slice" => some (1, 3)
+  -- `range` bounds are values only; a read in a bound decides
+  -- through the generic `callPure` rule, and the `pureTest` gate
+  -- at the `for` site rejects one there.
+  | "range" => some (1, 3)
   -- `vars()` returns the value of each variable, also of a secret one, but
   -- the call names none of them. `dir()` returns only names.
   | "dir" => some (0, 1)
@@ -139,7 +143,8 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
+    "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input",
+    "range"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a

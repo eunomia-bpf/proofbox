@@ -571,7 +571,8 @@ over every argument, under one argument-count range per name: `pow`,
 takes two, `round`, `int`, `float`, `str`, `sum` and `next` take one
 or two, `min`, `max` and `zip` take at least one, `enumerate` takes
 one or two, `reversed`, `any`, `all`, `iter` and `ascii` take one, and
-`tuple` takes at most one. A count outside a name's range, a second
+`tuple` takes at most one, and `range` takes one to three bounds.
+A count outside a name's range, a second
 argument for a name outside those ranges, and keyword forms stay
 opaque, and rebinding a gated name is refused. The `isinstance` and
 `issubclass` class arguments must stay type shapes and lower as

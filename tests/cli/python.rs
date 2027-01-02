@@ -4176,3 +4176,63 @@ fn python_subscripts_keep_slices_and_undecided_forms_opaque() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_range_bounds_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `range` bounds are values only: every bound decides through
+    // the one generic `call_pure` rule, so a read in a bound
+    // reaches the checker, and the shell-embedded form lowers
+    // identically. The `for` gate keeps a pure bound decidable
+    // while refusing a read in the iterable.
+    for (code, expected) in [
+        (r#"print(range(3))"#, pure(vec![json!({"e": "lit_other"})])),
+        (
+            r#"print(range(1, 2, 3))"#,
+            pure(vec![
+                json!({"e": "lit_other"}),
+                json!({"e": "lit_other"}),
+                json!({"e": "lit_other"}),
+            ]),
+        ),
+        (r#"print(range(open("a").read()))"#, pure(vec![file("a")])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    let tree = f.ast("py", "for x in range(3):\n    print(x)")?;
+    assert_eq!(tree["stmts"][0]["op"], "seq");
+    assert_eq!(tree["stmts"][0]["stmts"][1]["op"], "loop");
+    assert_eq!(
+        tree["stmts"][0]["stmts"][0]["expr"],
+        pure(vec![
+            json!({"e": "var", "name": "x"}),
+            pure(vec![json!({"e": "lit_other"})])
+        ])
+    );
+    let tree = f.ast("py", "if range(1):\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "for x in range(open('a').read()):\n    print(x)",
+        "if range(open('a').read()):\n    print(1)",
+        r#"print(range())"#,
+        r#"print(range(1, 2, 3, 4))"#,
+        r#"print(range(start=1))"#,
+        "range = 1",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

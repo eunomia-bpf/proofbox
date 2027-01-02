@@ -705,4 +705,18 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "ｅval('1')"
 #guard rejects "x = 1\x00open('a')"
 
+-- `range` bounds decide through the generic `callPure` rule: a
+-- read in a bound reaches the checker, and the `pureTest` gate
+-- refuses one in a `for` iterable. Zero or four bounds, a
+-- keyword, and a rebinding of the name stay refused.
+#guard accepts "for x in range(3):\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(range(1, 2, 3))" []
+#guard accepts "print(range(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "for x in range(open('a').read()):\n    pass"
+#guard rejects "print(range())"
+#guard rejects "print(range(1, 2, 3, 4))"
+#guard rejects "print(range(start=1))"
+#guard rejects "range = 1"
+
 end Verish.Py.Source
