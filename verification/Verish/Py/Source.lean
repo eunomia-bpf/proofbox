@@ -576,16 +576,28 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => none
       | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
-      -- `sep.join(items)`, `tmpl.format(...)` and
-      -- `tmpl.format_map(mapping)` only assemble values: the
-      -- separator, the template and every argument decide through
-      -- the one generic `callPure` rule, as for an f-string. An
-      -- `os.path` receiver is the path join above, not a string
-      -- join; a keyword stays refused by the empty keyword list
-      -- in the caller. The `pureTest` gate at the control-flow
-      -- sites still rejects a guard or iterable carrying a read.
+      -- `sep.join(items)`, `tmpl.format(...)`, `tmpl.format_map(mapping)`
+      -- and the mapping projections only assemble values: the receiver
+      -- and every argument decide through the one generic `callPure`
+      -- rule, as for an f-string. An `os.path` receiver is the path join
+      -- above, not a string join; a keyword stays refused by the empty
+      -- keyword list in the caller. The `pureTest` gate at the
+      -- control-flow sites still rejects a guard or iterable carrying
+      -- a read. A mapping projection's receiver must stay a plain
+      -- name or a pure expression, as for `keys()` in the Rust
+      -- frontend, and mutating methods (`setdefault`, `pop`,
+      -- `update`, ...) never reach this arm.
       | meth, args =>
-        if (assemblyList meth args || stringValueAritySeq meth (.seq args))
+        if (["keys", "values", "items"].contains meth && args.isEmpty ||
+            meth == "get" && (args.length == 1 || args.length == 2)) &&
+            !isAttribute recv then
+          match expr Γ n recv with
+          | some v => match v with
+            | .var _ | .callPure _ | .pathRead _ =>
+                (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+            | _ => none
+          | none => none
+        else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
             && !isAttribute recv then
           (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
         else none
@@ -698,7 +710,10 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
       (assemblySeq (text meth) args && !isAttribute recv) ||
-      (stringValueAritySeq (text meth) args && !isAttribute recv)) &&
+      (stringValueAritySeq (text meth) args && !isAttribute recv) ||
+      ((["keys", "values", "items"].contains (text meth) && assemblySeqLen args == 0 ||
+        text meth == "get" && (assemblySeqLen args == 1 || assemblySeqLen args == 2)) &&
+        !isAttribute recv)) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | n + 1, .node .Subscript [recv, key, _] _ =>
     !isAttribute recv && pureTest n recv && pureTest n key

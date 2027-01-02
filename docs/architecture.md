@@ -730,9 +730,12 @@ or a supported pure expression. Filters, additional clauses and references
 to other variables in the body are opaque. The loop variable cannot
 shadow `json`. The parser checks syntax without inferring runtime types.
 
-`keys()` takes no arguments. Its receiver must be a name or a supported
-pure expression. For `json.dumps`, the only optional keyword is `indent`
-with a nonnegative integer literal.
+`keys()`, `values()` and `items()` take no arguments, and `get()` takes
+one or two. The receiver must be a name or a supported pure expression,
+and the receiver and every argument decide through the one generic
+`call_pure` rule, so a read in any input reaches the checker. For
+`json.dumps`, the only optional keyword is `indent` with a nonnegative
+integer literal.
 
 Directory enumeration reads the directory it enumerates, the same gate
 as `ls` and as `Path(...).is_file()`. `os.listdir` and `os.scandir`

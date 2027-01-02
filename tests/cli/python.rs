@@ -930,9 +930,27 @@ fn json_projections_keep_input_dependencies() -> Result<()> {
             pure(file.clone()),
         ),
         ("rows.keys()", pure(rows.clone())),
+        ("rows.values()", pure(rows.clone())),
+        ("rows.items()", pure(rows.clone())),
+        (
+            r#"rows.get("name")"#,
+            json!({"e":"call_pure","args":[rows.clone(),{"e":"lit_str","v":"name"}]}),
+        ),
+        (
+            r#"rows.get("name", "fallback")"#,
+            json!({"e":"call_pure","args":[rows.clone(),{"e":"lit_str","v":"name"},{"e":"lit_str","v":"fallback"}]}),
+        ),
         (
             r#"json.load(open("data")).keys()"#,
             pure(pure(file.clone())),
+        ),
+        (
+            r#"json.load(open("data")).values()"#,
+            pure(pure(file.clone())),
+        ),
+        (
+            r#"json.load(open("data")).get("name")"#,
+            json!({"e":"call_pure","args":[pure(file.clone()),{"e":"lit_str","v":"name"}]}),
         ),
         (
             "json.dumps(rows, indent=2)",
@@ -959,6 +977,60 @@ fn json_projections_keep_input_dependencies() -> Result<()> {
 }
 
 #[test]
+fn python_mapping_projections_decide_every_input() -> Result<()> {
+    let f = Fixture::new()?;
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let file = |name: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": name}});
+    // `keys`/`values`/`items` with no arguments and `get` with one
+    // or two arguments lower the receiver and every argument through
+    // the one generic `call_pure` rule, so a read in any input
+    // reaches the checker, in both frontends.
+    for (code, expected) in [
+        (
+            r#"print(json.load(open("data")).values())"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(json.load(open("data")).items())"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(json.load(open("data")).get(open("b").read()))"#,
+            pure(vec![pure(vec![file("data")]), file("b")]),
+        ),
+        (
+            r#"print(rows.get("name", open("b").read()))"#,
+            pure(vec![
+                json!({"e": "var", "name": "rows"}),
+                json!({"e": "lit_str", "v": "name"}),
+                file("b"),
+            ]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure projection in a guard stays decidable.
+    for code in [
+        "if rows.values():\n    print(1)",
+        "if rows.get('name'):\n    print(1)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
@@ -976,7 +1048,17 @@ fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
         "[parser.loads(line) for line in rows]",
         "[print(line) for line in rows]",
         "rows.keys('name')",
+        "rows.values('name')",
+        "rows.items('name')",
+        "rows.get()",
+        "rows.get('a', 'b', 'c')",
+        "rows.get('a', default=1)",
+        "rows.setdefault('a', 1)",
+        "rows.pop('a')",
+        "rows.update('a')",
         "unknown().keys()",
+        "unknown().values()",
+        "open('data').values()",
         "json.dumps(rows, indent=level)",
         "json.dumps(rows, indent=True)",
         "json.dumps(rows, indent=2, sort_keys=True)",
