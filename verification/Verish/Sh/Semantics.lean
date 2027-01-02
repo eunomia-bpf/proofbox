@@ -146,6 +146,101 @@ def findNewerFiles : List String → List String
       | v :: t => if a == "-newer" then v :: findNewerFiles t else findNewerFiles t
     else findNewerFiles rest
 
+/-- The leading `find` roots: non-flag, non-operator words before the
+expression. A value flag consumes its value, so `-newer ref` names no
+root. `!`, `-a`, `-o`, `(`, `)` and `,` join predicates and name no
+root either. -/
+def findRoots : List String → List String
+  | [] => []
+  | a :: rest =>
+    if a == "!" || a == "-a" || a == "-o" || a == "(" || a == ")" || a == "," then
+      findRoots rest
+    else if findValueFlags.contains a then
+      match rest with
+      | [] => []
+      | _ :: t => findRoots t
+    else if a.startsWith "-" then findRoots rest
+    else a :: findRoots rest
+
+/-- Split at the first `)`, keeping the head and the tail after it.
+The second component is `none` when no `)` occurs. -/
+def findGroupSplit : List String → List String × Option (List String)
+  | [] => ([], none)
+  | x :: rest =>
+    if x == ")" then ([], some rest)
+    else
+      let (head, tail) := findGroupSplit rest
+      (x :: head, tail)
+
+/-- Whether a `find` group body is nonempty and contains no `)`. -/
+def findGroupBodyOk : List String → Bool
+  | [] => false
+  | _ :: rest => findGroupBodyOk rest || true
+
+mutual
+  /-- Scan one predicate after a possible run of `!` and joiners, leaving
+  the remainder for the caller. A `(`/`)` pair is handled by `findGroup`. -/
+  def findPred : Nat → List String → Option (List String)
+    | 0, _ => none
+    | _ + 1, [] => none
+    | fuel + 1, "!" :: rest => findPred fuel rest
+    | fuel + 1, "-a" :: rest => findPred fuel rest
+    | fuel + 1, "-o" :: rest => findPred fuel rest
+    | fuel + 1, "," :: rest => findPred fuel rest
+    | fuel + 1, "(" :: rest => findGroup fuel rest
+    | _ + 1, ")" :: _ => none
+    | _ + 1, a :: rest =>
+      if findValueFlags.contains a then
+        match rest with
+        | [] => none
+        | _ :: t => some t
+      else if a.startsWith "-" then some rest
+      else none
+
+  /-- One parenthesised group: a nonempty body without `)`, then the tail. -/
+  def findGroup : Nat → List String → Option (List String)
+    | 0, _ => none
+    | fuel + 1, rest =>
+      let (body, tail) := findGroupSplit rest
+      match tail with
+      | none => none
+      | some tail =>
+        if findGroupBodyOk body then
+          match findExprBody (fuel + 1) body with
+          | true => some tail
+          | false => none
+        else none
+
+  /-- A group body: predicates joined by `!`, `-a`, `-o` and `,`. -/
+  def findExprBody : Nat → List String → Bool
+    | 0, _ => false
+    | _ + 1, [] => false
+    | fuel + 1, rest =>
+      match findPred fuel rest with
+      | none => false
+      | some rest => rest.isEmpty || findExprBody fuel rest
+end
+
+/-- Skip the leading roots, then validate the expression that follows.
+A lone root list (`find .`) has no expression and is valid. -/
+def findExprArgs : Nat → List String → Bool
+  | 0, _ => false
+  | _ + 1, [] => true
+  | fuel + 1, "--" :: _ => false
+  | fuel + 1, a :: rest =>
+    if a.startsWith "-" || a == "!" || a == "(" || a == "," then
+      findExprBody (fuel + 1) (a :: rest)
+    else findExprArgs fuel rest
+
+/-- Whether `find` args form a well-formed expression after their roots.
+`!`, `-a`, `-o`, `(`, `)`, `,` and the bare predicates join the
+value-flag predicates already accepted by `findActionOk`; anything
+else — a dangling operator, an unbalanced group or a second root —
+fails. Fuel is the argument count plus one, so every predicate scan
+below is guaranteed a step; a body nested deeper than the argument
+count cannot exist. -/
+def findExpr (args : List String) : Bool := findExprArgs (args.length + 1) args
+
 /-- Working-tree paths read by `git grep`. Only a leading `--cached` keeps it
 in `.git`. A revision does too, but without `--` it looks like a path, so this
 is an over-approximation. Paths after `--` limit the search. Without them, or
@@ -336,7 +431,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "awk" =>
     (awkFiles args).map (fun a => .read (joinPath cwd a))
   | "find" =>
-    let roots := operandsSkipping findValueFlags args
+    let roots := findRoots args
     (roots ++ findNewerFiles args).map (fun r => .read (joinPath cwd r)) ++
       (if args.contains "-delete" then roots.map (fun r => .delete (joinPath cwd r)) else [])
   | "cp" | "mv" =>
@@ -572,7 +667,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
     let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
     optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
       "eABCm" "ABCm" false args
-  | "find" => findActionOk args
+  | "find" => findActionOk args && findExpr args && !(findRoots args).isEmpty
   | "awk" => awkOptionsOk args
   | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&
       (sedScriptsOf args).all sedScriptOk
@@ -1007,6 +1102,73 @@ theorem cmdEvents_touch_reference :
 theorem cmdEvents_touch_value_option :
     cmdEvents ["w"] "touch" ["-t", "202701010101", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk]
+
+-- `find` boolean structure: `!`, `-a`/`-o`, groups and `-print0` name
+-- no path, so the events stay the reads of the roots and `-newer`
+-- files only. A second root, a dangling operator or a root-less
+-- expression fails closed.
+theorem cmdEvents_find_or :
+    cmdEvents ["w"] "find" [".", "-type", "f", "-o", "-type", "l", "-print"] =
+      some [OsEvent.read (joinPath ["w"] ".")] := by
+  have h : cmdEvents ["w"] "find" [".", "-type", "f", "-o", "-type", "l", "-print"] =
+      some (cmdEventsList ["w"] "find" [".", "-type", "f", "-o", "-type", "l", "-print"]) := by
+    simp [cmdEvents, toolOptionsOk, findActionOk, findExpr, findExprArgs, findExprBody,
+      findPred, findGroup, findGroupSplit, findGroupBodyOk, findRoots, cmdSpecOk, findValueFlags]
+  rw [h]
+  simp [cmdEventsList, findRoots, findNewerFiles, findValueFlags]
+
+theorem cmdEvents_find_group_and :
+    cmdEvents ["w"] "find" [".", "(", "-type", "f", "-o", "-type", "l", ")", "-a",
+      "-name", "*.log", "-print"] =
+      some [OsEvent.read (joinPath ["w"] ".")] := by
+  have hok : toolOptionsOk "find" [".", "(", "-type", "f", "-o", "-type", "l", ")", "-a",
+      "-name", "*.log", "-print"] = true := by
+    simp [toolOptionsOk, findActionOk, findExpr, findExprArgs, findExprBody,
+      findPred, findGroup, findGroupSplit, findGroupBodyOk, findRoots, findValueFlags]
+  rw [cmdEvents]
+  simp only [hok, cmdSpecOk, ↓reduceIte, Bool.true_and, Bool.and_true]
+  simp [cmdEventsList, findRoots, findNewerFiles, findValueFlags]
+
+theorem cmdEvents_find_negated_empty :
+    cmdEvents ["w"] "find" [".", "!", "-empty", "-print"] =
+      some [OsEvent.read (joinPath ["w"] ".")] := by
+  have hok : toolOptionsOk "find" [".", "!", "-empty", "-print"] = true := by
+    simp [toolOptionsOk, findActionOk, findExpr, findExprArgs, findExprBody,
+      findPred, findGroup, findGroupSplit, findGroupBodyOk, findRoots, findValueFlags]
+  rw [cmdEvents]
+  simp only [hok, cmdSpecOk, ↓reduceIte, Bool.true_and, Bool.and_true]
+  simp [cmdEventsList, findRoots, findNewerFiles, findValueFlags]
+
+theorem cmdEvents_find_two_roots :
+    cmdEvents ["w"] "find" ["src", "data", "-type", "f"] =
+      some [OsEvent.read (joinPath ["w"] "src"), OsEvent.read (joinPath ["w"] "data")] := by
+  have h : cmdEvents ["w"] "find" ["src", "data", "-type", "f"] =
+      some (cmdEventsList ["w"] "find" ["src", "data", "-type", "f"]) := by
+    simp [cmdEvents, toolOptionsOk, findActionOk, findExpr, findExprArgs, findExprBody,
+      findPred, findGroup, findGroupSplit, findGroupBodyOk, findRoots, cmdSpecOk, findValueFlags]
+  rw [h]
+  simp [cmdEventsList, findRoots, findNewerFiles, findValueFlags]
+
+theorem cmdEvents_find_dangling_operator :
+    cmdEvents ["w"] "find" [".", "-type", "f", "-a"] = none := by
+  have h : toolOptionsOk "find" [".", "-type", "f", "-a"] = false := by
+    simp [toolOptionsOk, findActionOk, findExpr, findExprArgs, findExprBody,
+      findPred, findGroup, findGroupSplit, findGroupBodyOk, findRoots, findValueFlags]
+  simp [cmdEvents, h]
+
+theorem cmdEvents_find_unbalanced_group :
+    cmdEvents ["w"] "find" [".", "(", "-type", "f"] = none := by
+  have h : findExpr [".", "(", "-type", "f"] = false := by
+    simp [findExpr, findExprArgs, findExprBody, findPred, findGroup, findGroupSplit,
+      findGroupBodyOk, findValueFlags]
+  simp [cmdEvents, toolOptionsOk, h]
+
+theorem cmdEvents_find_no_root :
+    cmdEvents ["w"] "find" ["!", "-name", "x", "-print"] = none := by
+  have h : toolOptionsOk "find" ["!", "-name", "x", "-print"] = false := by
+    simp [toolOptionsOk, findActionOk, findExpr, findExprArgs, findExprBody,
+      findPred, findGroup, findGroupSplit, findGroupBodyOk, findRoots, findValueFlags]
+  simp [cmdEvents, h]
 
 theorem cmdEvents_awk_option_after_program :
     cmdEvents ["w"] "awk" ["{print $1}", "-F,", "data"] = none := by

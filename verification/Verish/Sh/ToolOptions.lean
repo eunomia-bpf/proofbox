@@ -94,12 +94,21 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
   fun (cmd, args) => !toolOptionsOk cmd args
 
 #guard [("find", [".", "-name", "-exec"]), ("find", [".", "-type", "f", "-print"]),
-    ("find", [".", "-name", "*.log", "-delete"]), ("find", [".", "-printf", "%s %p\\n"]),
-    ("find", [".", "-printf", "-exec"]), ("find", ["--", "-exec"]),
+    ("find", [".", "-name", "*.log", "-delete"]),     ("find", [".", "-printf", "%s %p\\n"]),
+    ("find", [".", "-printf", "-exec"]),
     ("find", ["src", "-maxdepth", "2", "-type", "f", "-name", "*.rs"]),
     ("find", [".", "-iname", "*.txt", "-size", "+1k", "-mtime", "-7", "-print"]),
     ("find", [".", "-ls"]), ("find", [".", "-prune"]),
     ("find", [".", "-name", "x", "-delete"]),
+    ("find", [".", "!", "-name", "x", "-print"]),
+    ("find", [".", "-type", "f", "-o", "-type", "l", "-print"]),
+    ("find", [".", "-type", "f", "-a", "-name", "*.log", "-print0"]),
+    ("find", [".", "(", "-type", "f", "-o", "-type", "l", ")", "-print"]),
+    ("find", [".", "-type", "f", ",", "-type", "l", "-print"]),
+    ("find", [".", "-empty", "-print"]),
+    ("find", [".", "!", "-empty", "-print"]),
+    ("find", ["src", "data", "-type", "f", "-print"]),
+    ("find", [".", "-newer", "ref", "-type", "f", "-print"]),
     ("du", ["-sh", "src"]), ("du", ["-d", "2", "src"]), ("du", ["-h", "a", "b"]),
     ("du", ["-B", "1K", "src"]), ("diff", ["-u", "a", "b"]), ("diff", ["-u", "-", "a"]),
     ("diff", ["a"]),
@@ -188,7 +197,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("find", [".", "-exec", "rm", "{}"]), ("find", [".", "-execdir", "rm", "{}"]),
     ("find", [".", "-ok", "rm", "{}"]), ("find", [".", "-fprintf", "out", "%p"]),
     ("find", [".", "-fls", "out"]), ("find", [".", "-fprint0", "out"]),
-    ("find", [".", "-name"]), ("find", [".", "-type"]), ("find", [".", "-printf"])].all
+    ("find", [".", "-name"]), ("find", [".", "-type"]),
+    ("find", ["!"]), ("find", [".", "-o"]), ("find", [".", "-a"]),
+    ("find", [".", "("]), ("find", [".", "-type", "f", ")"]),
+    ("find", [".", "-type", "f", "extra"]), ("find", [".", "-type", "f", "-a"]), ("find", [".", "-printf"]),
+    ("find", ["!", "-name", "x", "-print"]), ("find", ["(", "-type", "f", "-o", "-type", "l", ")", "-print"]),
+    ("find", [".", "(", "-type", "f"]), ("find", [".", "-type", "f", ")", "-print"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
 -- `find` reads its starting directories and the files named by `-newer`.
@@ -196,7 +210,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [(["src", "-type", "f", "-printf", "%s %p\\n"], [["w", "src"]]),
     (["data", "-newer", "ref", "-type", "f"], [["w", "data"], ["w", "ref"]]),
     (["data", "-name", "-newer", "-print"], [["w", "data"]]),
-    (["data", "-regex", ".*log", "-uid", "0"], [["w", "data"]])].all
+    (["data", "-regex", ".*log", "-uid", "0"], [["w", "data"]]),
+    (["src", "data", "-type", "f", "-print"], [["w", "src"], ["w", "data"]]),
+    (["data", "-type", "f", "-o", "-type", "l", "-print"], [["w", "data"]]),
+    (["data", "-type", "f", "-a", "-name", "*.log", "-print0"], [["w", "data"]]),
+    (["data", "-type", "f", ",", "-type", "l", "-print"], [["w", "data"]]),
+    (["data", "-empty", "-print"], [["w", "data"]])].all
   fun (args, paths) => reprStr (cmdEventsList ["w"] "find" args) ==
     reprStr (paths.map OsEvent.read)
 

@@ -578,6 +578,17 @@ fn find_predicates_preserve_order_and_refuse_actions() -> Result<()> {
         "find . -delete",
         "find . -type f -delete",
         "find . -name '*.tmp' -delete",
+        "find src data -type f -print",
+        "find . ! -name '*.log' -print",
+        "find . -type f -o -type l -print",
+        "find . -type f -a -name '*.log' -print0",
+        r"find . \( -type f -o -type l \) -print",
+        "find . -type f , -type l -print",
+        "find . -empty -print",
+        "find . ! -empty -print",
+        "find . -newer ref -type f -print",
+        "find . -name '*.log' -o -print",
+        "find . -type f -o -print",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
     }
@@ -594,9 +605,13 @@ fn find_predicates_preserve_order_and_refuse_actions() -> Result<()> {
         "find . -print extra",
         "find",
         "find -name x",
-        "find '!' -name keep -delete",
-        "find '(' -name keep",
-        "find . -name x -o -print",
+        "find ! -name keep -delete",
+        r"find \( -name keep",
+        "find . -type f -o",
+        "find . -type f -a",
+        "find . -type f )",
+        "find . -type f ,",
+        "find . -type f extra",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
