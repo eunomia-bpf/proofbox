@@ -343,10 +343,25 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   match e with
-  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
+  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
     if text f == "print" then
-      (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)
-    else if text f == "open" then
+      -- Every positional argument reaches the checker through the
+      -- one generic `callPure` rule, as the Rust frontend does. A
+      -- `sep`/`end` keyword is kept only as a literal string; a
+      -- `file` keyword or a dynamic separator names a stream or
+      -- text this model does not track. A single argument keeps
+      -- its plain form.
+      match (args.mapM (expr Γ n)).bind fun a =>
+          kws.foldlM (fun acc kw => match kw with
+            | .node .keyword_ [.ident k, v] _ =>
+              if text k == "sep" || text k == "end" then
+                (constStr Γ n v).map fun s => acc ++ [.litStr s]
+              else none
+            | _ => none) a with
+      | some [a] => some (.stdout a)
+      | some a => some (.stdout (.callPure a))
+      | none => none
+    else if text f == "open" && kws.isEmpty then
       (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
     else expr Γ n e
   | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>

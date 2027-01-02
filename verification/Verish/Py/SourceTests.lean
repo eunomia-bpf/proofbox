@@ -23,6 +23,17 @@ private def rejects (src : String) : Bool := (translate src).isNone
 
 #guard accepts "print(open('a.txt').read())"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
+-- `print` joins every positional argument through the generic
+-- rule, with a literal `sep` or `end` kept as text only. A
+-- dynamic separator or a `file` keyword stays rejected.
+#guard accepts "print(open('a.txt').read(), len(open('b.txt').read()))"
+  ["read w/a.txt", "read w/b.txt", "flow w/a.txt __stdout__", "flow w/b.txt __stdout__"]
+#guard accepts "print('rows', open('a.txt').read(), sep=',', end='')"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print()" []
+#guard rejects "print('rows', sep=label)"
+#guard rejects "print('rows', end=None)"
+#guard rejects "print('rows', file=stream)"
 #guard accepts "from pathlib import Path\np = Path('d') / 'f'\ns = p.read_text()\nPath('o').write_text(s)"
   ["read w/d/f", "write w/o", "flow w/d/f w/o"]
 #guard accepts "with open('in') as f:\n    d = f.read()\nwith open('out', 'w') as g:\n    g.write(d.strip())"

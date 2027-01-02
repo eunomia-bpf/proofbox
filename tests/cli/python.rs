@@ -1149,6 +1149,30 @@ fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
             {"e":"call_pure","args":[{"e":"open","mode":"rb","path":{"e":"lit_str","v":"data"}}]}
         ]}})
     );
+    // Any first argument joins the same generic rule, not only a
+    // literal label, and a literal `end` joins as the separator
+    // does. `print()` decides nothing.
+    let plain = f.ast("py", r#"print(open("data").read(), len(open("data")))"#)?;
+    assert_eq!(
+        plain["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}},
+            {"e":"call_pure","args":[{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}]}
+        ]}})
+    );
+    let ended = f.ast("py", r#"print("rows", open("data").read(), end="")"#)?;
+    assert_eq!(
+        ended["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_str","v":"rows"},
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}},
+            {"e":"lit_str","v":""}
+        ]}})
+    );
+    assert_eq!(
+        f.ast("py", "print()")?["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[]}})
+    );
     Ok(())
 }
 
@@ -1156,13 +1180,11 @@ fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
 fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()> {
     let f = Fixture::new()?;
     for arguments in [
-        "label, n",
-        "1, 2",
         r#""rows", *items"#,
         r#""rows", n, unknown()"#,
         r#""rows", n, sep=label"#,
         r#""rows", n, sep=None"#,
-        r#""rows", n, sep=",", end="""#,
+        r#""rows", n, end=None"#,
         r#""rows", n, file=stream"#,
         r#""rows", n, **options"#,
     ] {

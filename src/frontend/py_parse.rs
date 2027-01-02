@@ -2060,12 +2060,9 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 val: Box::new(Value::CallPure { args: vec![] }),
             })
         }
-        ("print", [v], []) => Ok(Value::Stdout {
-            val: boxed(bindings, v)?,
+        ("print", args, keywords) => Ok(Value::Stdout {
+            val: Box::new(labelled_print(bindings, args, keywords)?),
         }),
-        ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
-            labelled_print(bindings, args, keywords)
-        }
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(bindings, path)?,
             mode: "r".into(),
@@ -2117,9 +2114,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
@@ -2149,31 +2143,35 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
     }
 }
 
+/// Lower a `print` call: every positional argument is decided through
+/// the one generic `call_pure` rule, so a read in any column reaches
+/// the checker. Only literal `sep`/`end` strings add nothing but
+/// themselves, and `file` or a dynamic separator/end names a stream
+/// or text this model does not track. A single column keeps the
+/// plain form its callers already use.
 fn labelled_print(
     bindings: &Bindings,
     columns: &[Expr],
     keywords: &[ast::Keyword],
 ) -> Result<Value> {
-    // Only joining the columns is pure. Each value can carry its own reads.
     let mut args = columns
         .iter()
         .map(|c| value(bindings, c))
         .collect::<Result<Vec<_>>>()?;
-    match keywords {
-        [] => (),
-        [kw] if kw.arg.as_deref() == Some("sep") => {
-            let separator = value(bindings, &kw.value)?;
-            ensure!(
-                matches!(separator, Value::LitStr { .. }),
-                "expected a literal print separator"
-            );
-            args.push(separator);
-        }
-        _ => bail!("unsupported print keyword"),
+    for kw in keywords {
+        let literal = value(bindings, &kw.value)?;
+        ensure!(
+            matches!(kw.arg.as_deref(), Some("sep") | Some("end"))
+                && matches!(literal, Value::LitStr { .. }),
+            "unsupported print keyword"
+        );
+        args.push(literal);
     }
-    Ok(Value::Stdout {
-        val: Box::new(Value::CallPure { args }),
-    })
+    if args.len() == 1 {
+        Ok(args.remove(0))
+    } else {
+        Ok(Value::CallPure { args })
+    }
 }
 
 // Check the source shape before lowering. A subsequent .read() would
