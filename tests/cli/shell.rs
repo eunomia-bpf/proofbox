@@ -1793,6 +1793,54 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
 }
 
 #[test]
+fn unset_names_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "unset FOO",
+        "unset FOO BAR",
+        "unset -v FOO",
+        "unset -v FOO BAR",
+        "unset FOO -v BAR",
+        "unset x_1 _y",
+        "unset FOO; cat data",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "unset -v FOO")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "unset"}));
+    assert_eq!(tree["args"], json!([{"lit": "-v"}, {"lit": "FOO"}]));
+    // Function and nameref unsets, bad names, flags and dynamic words
+    // stay opaque.
+    for code in [
+        "unset",
+        "unset -v",
+        "unset -f f",
+        "unset -n ref",
+        "unset -x",
+        "unset 1x",
+        "unset FOO=bar",
+        "unset $name",
+        "unset *.txt",
+        "unset FOO -f",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // No native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["unset FOO", "unset FOO; echo done"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn set_options_and_colon_are_analysis_only() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

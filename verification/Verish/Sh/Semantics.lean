@@ -299,7 +299,7 @@ def testFiles (cmd : String) (args : List String) : List String :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -608,10 +608,27 @@ def setRestOk : List String → Bool
 /-- A `set` invocation: at least one option word, all in `setRestOk`. -/
 def setOk (args : List String) : Bool := !args.isEmpty && setRestOk args
 
+/-- A shell variable name: a letter or `_`, then letters, digits or `_`. -/
+def isName (s : String) : Bool :=
+  match s.toList with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlpha || c.isDigit || c == '_'
+  | [] => false
+
+/-- An `unset` invocation: at least one argument, each a literal variable
+name, with `-v` (the default variable form) allowed anywhere. `-f`
+(functions) and `-n` (namerefs) name state the checker does not model,
+so they stay refused, as do any other flag-like words. -/
+def unsetOk : List String → Bool
+  | [] => false
+  | "-v" :: rest => !rest.isEmpty && unsetOk rest
+  | a :: rest =>
+    if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
   | "set" => setOk args
+  | "unset" => unsetOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -723,7 +740,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" => true
+  | ":" | "set" | "unset" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1239,6 +1256,22 @@ theorem cmdEvents_set_bad_name :
 theorem cmdEvents_set_positional :
     cmdEvents ["w"] "set" ["--", "arg"] = none := by
   simp [cmdEvents, toolOptionsOk, setOk, setRestOk, clusterOk]
+
+theorem cmdEvents_unset_no_events :
+    cmdEvents ["w"] "unset" ["FOO", "-v", "x_1"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, unsetOk, isName]
+
+theorem cmdEvents_unset_function_flag :
+    cmdEvents ["w"] "unset" ["-f", "f"] = none := by
+  simp [cmdEvents, toolOptionsOk, unsetOk]
+
+theorem cmdEvents_unset_bad_name :
+    cmdEvents ["w"] "unset" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, unsetOk, isName]
+
+theorem cmdEvents_unset_no_args :
+    cmdEvents ["w"] "unset" [] = none := by
+  simp [cmdEvents, toolOptionsOk, unsetOk]
 
 theorem cmdEvents_stat_bad_format :
     cmdEvents ["w"] "stat" ["-c"] = none := by
