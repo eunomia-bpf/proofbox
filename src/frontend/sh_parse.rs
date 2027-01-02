@@ -735,6 +735,39 @@ impl Parser {
                 embedded_py: None,
             });
         }
+        // `let` evaluates each argument as an arithmetic expression,
+        // exactly as `(( expr ))` does, so it lowers through the same
+        // generic arithmetic rule: only shell variables are updated,
+        // no file is opened, and the result is the inert `true`
+        // command, keeping any redirects. A bare `let` evaluates
+        // nothing. A user-defined function named `let` is handled by
+        // the call expansion, which runs before this gate sees the
+        // final tree.
+        if matches!(
+            self.tokens.front(),
+            Some(Token::Word(Word::Lit(s))) if s == "let"
+        ) {
+            self.tokens.pop_front();
+            self.let_builtin = true;
+            let mut saw_arith = false;
+            while let Some(Token::Word(Word::Lit(arg))) = self.tokens.front().cloned() {
+                ensure!(valid_arith(&arg), "unsupported arithmetic");
+                saw_arith = true;
+                self.tokens.pop_front();
+            }
+            ensure!(
+                saw_arith || matches!(self.tokens.front(), Some(Token::Op(_)) | None),
+                "unsupported arithmetic"
+            );
+            let redirects = self.arith_redirects()?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects,
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
 
         let mut env_assigns = Vec::new();
         let mut cmd = self.word()?;
