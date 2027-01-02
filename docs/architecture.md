@@ -553,9 +553,11 @@ reach the checker. Multi-argument, value-only builtins join the same rule
 over every argument, under one argument-count range per name: `pow` and
 `divmod` take two or three, `round`, `int`, `float` and `str` take one or
 two, `min`, `max` and `zip` take at least one, `enumerate` takes one or
-two, `reversed` takes one, and `tuple` takes at most one. A count outside
-a name's range, a second argument for a name outside those ranges, and
-keyword forms stay opaque, and rebinding a gated name is refused. The
+two, `reversed` takes one, `slice` takes one to three, `memoryview`,
+`dir` and `vars` take at most one, and `tuple` takes at most one. A count
+outside a name's range, a starred unpacking, a second argument for a name
+outside those ranges, and keyword forms stay opaque, and rebinding a
+gated name is refused. The
 narrower `list`/`set` reduction forms (CSV readers, distinct line sets,
 generator reductions) keep their own lowering where they model a different
 shape.

@@ -1239,6 +1239,8 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "min" | "max" | "zip" => (1, usize::MAX),
         "enumerate" => (1, 2),
         "reversed" => (1, 1),
+        "slice" => (1, 3),
+        "memoryview" | "dir" | "vars" => (0, 1),
         "tuple" => (0, 1),
         _ => return None,
     })
@@ -1260,6 +1262,7 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "bytes"
             | "complex"
             | "dict"
+            | "dir"
             | "float"
             | "frozenset"
             | "int"
@@ -1267,14 +1270,17 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "list"
             | "map"
             | "max"
+            | "memoryview"
             | "min"
             | "open"
             | "print"
             | "set"
+            | "slice"
             | "sorted"
             | "str"
             | "sum"
             | "tuple"
+            | "vars"
     ) || MODULES.contains(&id)
 }
 
@@ -1334,6 +1340,10 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "zip",
         "enumerate",
         "reversed",
+        "slice",
+        "memoryview",
+        "dir",
+        "vars",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2320,14 +2330,20 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // `call_pure` rule, exactly as the single-argument forms
         // above do, so a read in any argument reaches the checker.
         // The arity table is the only per-name fact; an argument
-        // count outside it, a keyword, or a name the earlier arms
-        // claim with a narrower shape stays opaque below.
-        (name, args, []) if value_only_arity_ok(name, args.len()) => Ok(Value::CallPure {
-            args: args
-                .iter()
-                .map(|arg| value(bindings, arg))
-                .collect::<Result<Vec<_>>>()?,
-        }),
+        // count outside it, a starred unpacking, a keyword, or a
+        // name the earlier arms claim with a narrower shape stays
+        // opaque below.
+        (name, args, [])
+            if value_only_arity_ok(name, args.len())
+                && !args.iter().any(|arg| matches!(arg, Expr::Starred(_))) =>
+        {
+            Ok(Value::CallPure {
+                args: args
+                    .iter()
+                    .map(|arg| value(bindings, arg))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
