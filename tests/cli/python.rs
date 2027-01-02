@@ -89,8 +89,8 @@ fn sorted_distinct_lines_keep_the_read_or_named_input() -> Result<()> {
 
 // An assignment expression decides its value through the generic
 // `call_pure` rule and binds nothing: a read nested in the value
-// reaches the checker, and a later use of the target resolves as
-// before, never to the walrus value. A walrus in a condition,
+// reaches the checker. Another use of the target is opaque, because
+// the tree does not have the assignment. A walrus in a condition,
 // iterable, match subject or pattern stays opaque, where the
 // rebinding would be dropped.
 #[test]
@@ -104,21 +104,21 @@ fn python_assignment_expressions_decide_the_value_without_binding() -> Result<()
         tree,
         f.ast("sh", "python3 -c \"(x := open('data'))\"")?["embedded_py"]
     );
-    // A plain value keeps its shape, and no binding is recorded: a
-    // later use of the target is an ordinary variable, and a prior
-    // binding is untouched, so `p.read()` still reads the file `p`
-    // was opened on, never the walrus value.
-    let tree = f.ast("py", "(x := 1)\nprint(x)")?;
+    let tree = f.ast("py", "(x := 1)\nprint(2)")?;
     assert_eq!(tree["stmts"][0]["expr"], pure(json!({"e":"lit_other"})));
-    assert_eq!(
-        tree["stmts"][1]["expr"]["val"],
-        json!({"e":"var","name":"x"})
-    );
-    let tree = f.ast("py", "p = open('a')\n(p := 'b')\nprint(p.read())")?;
-    assert_eq!(
-        tree["stmts"][2]["expr"]["val"],
-        json!({ "e":"path_read","path":{"e":"lit_str","v":"a"} })
-    );
+    // No binding is recorded, so any other use of the name is opaque.
+    for code in [
+        "(x := 1)\nprint(x)",
+        "p = open('a')\n(p := 'b')\nprint(p.read())",
+        "p = 'a'\n(p := 'b')\nprint(open(p).read())",
+        "(x := open('a').read())\nprint(f'{x}')",
+        "print([(x := 'b'), x])",
+        "for i in [1]:\n    print(x)\n    (x := open('a').read())",
+        "(x := 1)\n(x := 2)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
     // The value's read reaches the checker inside a larger expression.
     let tree = f.ast("py", "print([(x := open('data'))])")?;
     assert_eq!(tree["stmts"][0]["expr"]["val"], pure(pure(file)));
