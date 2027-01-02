@@ -35,10 +35,15 @@ theorem operandsSkipping_nil (valFlags : List String) : operandsSkipping valFlag
 def headTailFiles (args : List String) : List String :=
   operandsSkipping ["-n", "-c"] args
 
+/-- `grep` file filters.  Their values are filename patterns, never files,
+so they are skipped like the other value-taking options. -/
+def grepFilterFlags : List String := ["--include", "--exclude"]
+
 /-- `grep`/`rg` file operands.  With `-e`/`-f` every non-flag is a file;
 without them the first non-flag is the pattern. -/
 def grepFiles (args : List String) : List String :=
-  let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] args
+  let rest := operandsSkipping
+    (["-e", "-f", "-m", "-A", "-B", "-C"] ++ grepFilterFlags) args
   if args.contains "-e" || args.contains "-f" then rest else rest.drop 1
 
 /-- The value of the `-t` option of `cp`/`mv`, if present. -/
@@ -502,6 +507,35 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
     | '-' :: cs => clusterOk plain joined cs && optionsOk plain apart joined dash rest
     | _ => optionsOk plain apart joined dash rest
 
+/-- `grep` options, like `optionsOk` but with `--include`/`--exclude`:
+the attached (`--include=PAT`) and separate (`--include PAT`) forms
+both take a filename pattern, which is not a file.  A missing or
+option-like value, an empty attached pattern, and every other long
+option stay refused. -/
+def grepOptionsOk (plain : String) : List String → Bool
+  | [] => true
+  | "--" :: rest => rest.all fun b => !b.startsWith "-"
+  | a :: rest =>
+    if grepFilterFlags.contains a then
+      match rest with
+      | [] => false
+      | v :: t => !v.startsWith "-" && grepOptionsOk plain t
+    else if a.startsWith "--include=" then
+      a.length > "--include=".length && grepOptionsOk plain rest
+    else if a.startsWith "--exclude=" then
+      a.length > "--exclude=".length && grepOptionsOk plain rest
+    else if a.startsWith "--" then false
+    else match a.toList with
+      | ['-'] => false
+      | ['-', c] =>
+        if "eABCm".contains c then
+          match rest with
+          | [] => false
+          | v :: t => valueOk c v && grepOptionsOk plain t
+        else plain.contains c && grepOptionsOk plain rest
+      | '-' :: cs => clusterOk plain "ABCm" cs && grepOptionsOk plain rest
+      | _ => grepOptionsOk plain rest
+
 /-- `find` actions the specification does not describe: commands run per
 matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a
 named file (`-fprintf`, `-fls`, `-fprint0`).  These are refused; the
@@ -599,8 +633,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "uniq" => optionsOk "cdDiuz" "fsw" "fsw" false args
   | "grep" =>
     let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
-    optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
-      "eABCm" "ABCm" false args
+    grepOptionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR") args
   | "find" => findActionOk args
   | "awk" => awkOptionsOk args
   | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&

@@ -357,6 +357,48 @@ fn file_report_tools_preserve_literal_operands() -> Result<()> {
         assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
         assert_eq!(tree["args"], args, "{code}");
     }
+    // `grep` filter values are filename patterns, not files: the
+    // frontend passes them through literally and the checker skips
+    // them when reporting reads.
+    for (code, args) in [
+        (
+            "grep --include='*.rs' foo .",
+            json!([{"lit": "--include=*.rs"}, {"lit": "foo"}, {"lit": "."}]),
+        ),
+        (
+            "grep --include '*.rs' --exclude '*.log' -n foo .",
+            json!([
+                {"lit": "--include"},
+                {"lit": "*.rs"},
+                {"lit": "--exclude"},
+                {"lit": "*.log"},
+                {"lit": "-n"},
+                {"lit": "foo"},
+                {"lit": "."}
+            ]),
+        ),
+        (
+            "grep -R --include='*.rs' foo src",
+            json!([
+                {"lit": "-R"},
+                {"lit": "--include=*.rs"},
+                {"lit": "foo"},
+                {"lit": "src"}
+            ]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // An unquoted glob in the pattern is pathname expansion, which
+    // the frontend refuses before the checker sees it.
+    assert_eq!(
+        f.ast("sh", "grep --include=*.rs foo .")?["op"],
+        "opaque",
+        "unquoted include pattern"
+    );
+
     // Dynamic words stay opaque in the frontend; flag-level refusals
     // (`--output`, `-c`, `--pre`) are the checker's gate.
     for code in [

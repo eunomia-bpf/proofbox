@@ -93,8 +93,11 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("awk", ["-F"]), ("awk", ["-v", "x=1", "{print $1}", "data"]),
     ("awk", ["-f", "script", "data"]), ("awk", ["{print $1}", "-F,", "data"]),
     ("wc", ["--files0-from=list"]), ("grep", ["-f", "list", "data"]),
-    ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
-    ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
+    ("grep", ["-flist", "data"]),     ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
+    ("grep", ["-ea", "data"]), ("grep", ["--include"]), ("grep", ["--include=", "foo", "."]),
+    ("grep", ["--include", "-n", "foo", "."]), ("grep", ["--exclude", "--", "foo", "."]),
+    ("grep", ["--files-with-matches", "foo", "."]), ("grep", ["--color=auto", "foo", "."]),
+    ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
     ("head", ["--", "-data"]), ("rg", ["a"]), ("rg", ["--pre=sh", "a", "data"]),
     ("base64", ["--decode", "data"]), ("base64", ["-x", "data"]),
     ("od", ["-z", "data"]), ("od", ["--address-radix=x", "data"]),
@@ -122,7 +125,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
-    ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
+    ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]),
+    ("grep", ["--include=*.rs", "foo", "."]), ("grep", ["--include", "*.rs", "foo", "."]),
+    ("grep", ["--exclude=*.log", "--exclude", "*.tmp", "foo", "."]),
+    ("grep", ["-R", "--include=*.rs", "foo", "src"]), ("grep", ["-rn", "--include=*.rs", "foo", "src"]),
+    ("grep", ["--include=*.rs", "-e", "foo", "data"]), ("grep", ["-h", "foo", "--include", "*.rs", "--", "data"]),
+    ("uniq", ["-c"]),
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
@@ -293,6 +301,17 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["rev-parse", "--git-dir"], [OsEvent.read ["w", ".git"]]),
     (["rev-parse", "--show-prefix"], [OsEvent.read ["w", ".git"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
+
+-- `grep --include`/`--exclude` values are filename patterns, not
+-- files: the reads stay exactly the pattern and the file operands,
+-- in order, wherever the filter appears.
+#guard [(["--include=*.rs", "foo", "."], [OsEvent.read ["w"]]),
+    (["--include", "*.rs", "foo", "."], [OsEvent.read ["w"]]),
+    (["--exclude=*.log", "--exclude", "*.tmp", "foo", "."], [OsEvent.read ["w"]]),
+    (["-R", "--include=*.rs", "foo", "src"], [OsEvent.read ["w", "src"]]),
+    (["--include=*.rs", "-e", "foo", "data"], [OsEvent.read ["w", "data"]]),
+    (["-h", "foo", "--include", "*.rs", "--", "data"], [OsEvent.read ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "grep" args) == reprStr evs
 
 -- `test` / `[` file primaries report reads of their operands, in order;
 -- string, integer and `-t` primaries report none.  Negation, parentheses

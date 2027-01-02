@@ -78,7 +78,10 @@ The frontend passes the arguments of `cat`, `wc`, `grep`, `head`, `tail`,
 `cut`, `sort`, `uniq` and `ls` to the checker without inspecting them. The
 checker accepts a fixed set of short options for each, in `toolOptionsOk`.
 Long options, and options that name another file such as `grep -f`, are
-opaque. `sort -o out data` is accepted with a separate output path only.
+opaque, except `grep --include`/`--exclude`: their values are filename
+patterns, not files, so the attached and separate forms are accepted and
+the pattern is never reported as a read. `sort -o out data` is accepted
+with a separate output path only.
 
 `tee` and `touch` also take only literal arguments in the frontend and
 are gated by `toolOptionsOk` in the checker. `tee` writes each file
