@@ -394,6 +394,24 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
+-- A `map` or `filter` with a fixed callback decides only its data
+-- source through the generic `callPure` rule, as in the Rust
+-- frontend: the source is a plain name, a direct text `open`, or a
+-- nested `map`, `filter` or `list` call. An arbitrary callback, a
+-- write-mode or binary `open`, a keyword, or any other source is
+-- refused, and rebinding either name is refused.
+#guard accepts "print(sum(map(len, filter(json.loads, open('a')))))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(list(filter(len, open('a', 'r'))))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = filter(int, rows)\nprint(x)" []
+#guard rejects "print(filter(convert, rows))"
+#guard rejects "print(filter(json.load, open('a')))"
+#guard rejects "print(filter(len, open('a', 'w')))"
+#guard rejects "print(filter(int, open('a', 'rb')))"
+#guard rejects "print(filter(int, open('a').read()))"
+#guard rejects "print(filter(int, rows, strict=True))"
+#guard rejects "map = 1"
+#guard rejects "filter = 1"
+#guard rejects "print(map(int, open('a', 'w')))"
 -- Single-argument value-only builtins decide only their operand
 -- through the generic `callPure` rule, as `len` and `str` do; a
 -- second argument (a base, digit count or default) or a keyword

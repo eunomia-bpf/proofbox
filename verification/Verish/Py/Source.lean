@@ -139,7 +139,8 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
+    "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input",
+    "map", "filter"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
@@ -352,6 +353,15 @@ def typeArg : Ast → Option PyExpr
   | _ => none
   termination_by a => sizeOf a
 
+/-- Whether a `map` or `filter` callback is a fixed function with no
+inputs beyond the item: `int`, `len`, or `json.loads` on the `json`
+module. -/
+def fixedCallback : Ast → Bool
+  | .node .Name (.ident f :: _) _ => text f == "int" || text f == "len"
+  | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ =>
+      text m == "json" && text a == "loads"
+  | _ => false
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -472,6 +482,29 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- both inputs decide through the one generic `callPure` rule,
         -- as for an f-string's parts. A third argument stays refused.
         (args.mapM (expr Γ n)).map fun as => .callPure as
+      else if (text f == "map" || text f == "filter") && args.length == 2 then
+        -- A `map` or `filter` with a fixed callback changes only
+        -- which items reach the caller, so the source decides
+        -- through the one generic `callPure` rule, as for `map`
+        -- in the Rust frontend. The source is a plain name, a
+        -- direct text `open`, or a nested `map`, `filter` or
+        -- `list` call, lowered in the empty scope so a bound
+        -- handle stays a plain name; an arbitrary callback, a
+        -- write-mode `open`, or any other source stays refused.
+        match args with
+        | cb :: src :: [] =>
+            if !fixedCallback cb then none
+            else match src with
+              | .node .Name _ _ => (expr [] n src).map fun v => .callPure [v]
+              | .node .Call [.node .Name (.ident g :: _) _, _, .seq []] _ =>
+                  if text g == "open" then
+                    (openCall [] n src).bind fun (p, m) =>
+                      if m == "r" then some (.callPure [.open (.litStr p) m]) else none
+                  else if ["map", "filter", "list"].contains (text g) then
+                    (expr [] n src).map fun v => .callPure [v]
+                  else none
+              | _ => none
+        | _ => none
       else if valueOnlyAritySeq (text f) (.seq args) then
         -- Multi-argument, value-only builtins carry no effect of
         -- their own: every argument decides through the one generic

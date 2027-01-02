@@ -1350,6 +1350,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "len",
         "list",
         "map",
+        "filter",
         "max",
         "min",
         "oct",
@@ -2450,7 +2451,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("map", [callback, input], []) => reductions::mapped(callback, input),
+        ("map" | "filter", [callback, input], []) => reductions::mapped(callback, input),
         ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
             Ok(Value::CallPure {
                 args: vec![value(bindings, input)?],

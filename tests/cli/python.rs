@@ -254,6 +254,80 @@ fn python_assignment_expressions_decide_the_value_without_binding() -> Result<()
 }
 
 #[test]
+fn python_filter_keeps_reads_through_fixed_callbacks() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let rows = json!({"e":"var","name":"rows"});
+    // A `filter` with a fixed callback over a data source lowers
+    // exactly as `map` does: the source alone decides through the
+    // generic `call_pure` rule, so the read reaches the checker.
+    for (source, assigned, printed) in [
+        (
+            r#"import json; rows = filter(json.loads, open("data")); print(sum(map(len, rows)))"#,
+            pure(file.clone()),
+            pure(pure(rows.clone())),
+        ),
+        (
+            r#"import json; rows = filter(len, open("data", "r")); print(rows)"#,
+            pure(file.clone()),
+            rows.clone(),
+        ),
+        (
+            r#"rows = filter(int, map(int, open("data"))); print(rows)"#,
+            pure(pure(file.clone())),
+            rows.clone(),
+        ),
+        (
+            r#"rows = list(filter(int, open("data"))); print(rows)"#,
+            pure(pure(file.clone())),
+            rows.clone(),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            "{source}"
+        );
+        // An import statement precedes the assignment when present.
+        let base = if source.starts_with("import") { 1 } else { 0 };
+        assert_eq!(
+            tree["stmts"][base],
+            json!({"op":"assign","var":"rows","expr":assigned}),
+            "{source}"
+        );
+        assert_eq!(
+            tree["stmts"][base + 1],
+            json!({"op":"expr","expr":{"e":"stdout","val":printed}}),
+            "{source}"
+        );
+    }
+    // An arbitrary callback, a write-mode or binary `open`, an extra
+    // argument or keyword, and a non-source iterable stay opaque,
+    // exactly as for `map`.
+    for code in [
+        "filter(convert, rows)",
+        "filter(other.loads, rows)",
+        "filter(json.load, rows)",
+        "filter(int, rows, extra)",
+        "filter(int, rows, strict=True)",
+        "filter(len, open('data', 'w'))",
+        "filter(int, open('data', 'rb'))",
+        "filter(int, open('data').read())",
+        "filter(int, unknown())",
+        "filter(int, rows, key=int)",
+    ] {
+        let tree = f.ast("py", &format!("import json\n{code}"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 2, "{code}");
+    }
+    let tree = f.ast("py", "filter = other")?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    Ok(())
+}
+
+#[test]
 fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
