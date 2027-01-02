@@ -329,6 +329,7 @@ pub fn parse(source: &str) -> Sh {
             tokens: VecDeque::from(lex(source)?),
             depth: 0,
             loop_depth: 0,
+            func_depth: 0,
             loops: Vec::new(),
             skips_functions: false,
             loop_names: vec!["IFS".to_owned()],
@@ -381,6 +382,9 @@ struct Parser {
     /// `break` and `continue` lower to the inert `true` only inside
     /// one, where steering the iteration names no file.
     loop_depth: usize,
+    /// Number of function bodies enclosing the command being parsed.
+    /// `local` only binds inside one, so it stays opaque outside.
+    func_depth: usize,
     /// Names bound by enclosing `for` loops, innermost last. The
     /// checker binds a loop variable for each item, so a
     /// `${name-op}` word for one of these names is decided by the
@@ -660,6 +664,7 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
         tokens: VecDeque::from(tokens),
         depth: 0,
         loop_depth: 0,
+        func_depth: 0,
         loops: Vec::new(),
         skips_functions: false,
         loop_names: vec!["IFS".to_owned()],
@@ -1805,6 +1810,11 @@ impl Parser {
             have_cmd || !redirects.is_empty() || !env_assigns.is_empty(),
             "expected shell word"
         );
+        // `local` binds only inside a function body, which the
+        // parser knows here but the expanded tree no longer shows.
+        if cmd.literal()? == "local" && self.func_depth == 0 {
+            bail!("local outside a function");
+        }
         let mut args = Vec::new();
         while let Some(token) = self.tokens.front().cloned() {
             // Descriptor-numbered forms share the one fd rule.
@@ -1935,7 +1945,9 @@ impl Parser {
         // in it does not steer that loop.
         let saved = self.loop_depth;
         self.loop_depth = 0;
+        self.func_depth += 1;
         let result = self.function_body_inner();
+        self.func_depth -= 1;
         self.loop_depth = saved;
         result
     }
@@ -2033,6 +2045,29 @@ impl Parser {
                         ensure!(
                             !special_variable(name) && !arith_names(&self.arith).any(|n| n == name),
                             "read of a variable that arithmetic, Bash or a tool uses"
+                        );
+                    }
+                }
+                // A declaration binds these variables, which the
+                // tree still tracks for loop variables and functions,
+                // so a declaration of one of them is refused. The
+                // gate in `decl_ok` only saw the literal words.
+                if ["export", "declare", "local", "readonly", "typeset"].contains(&cmd.literal()?) {
+                    for arg in &args {
+                        let word = arg.literal()?;
+                        if word.starts_with('-') || word.starts_with('+') {
+                            continue;
+                        }
+                        let name = word.split_once('=').map_or(word, |(n, _)| n);
+                        ensure!(
+                            !self.loop_names.iter().any(|n| n == name),
+                            "declaration of a loop variable or IFS"
+                        );
+                        ensure!(
+                            !self.functions.iter().any(|n| n == name)
+                                && !special_variable(name)
+                                && !arith_names(&self.arith).any(|n| n == name),
+                            "declaration of a function or a variable that arithmetic, Bash or a tool uses"
                         );
                     }
                 }
