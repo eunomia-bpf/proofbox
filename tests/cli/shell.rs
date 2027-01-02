@@ -1391,6 +1391,57 @@ fn trim_word(name: &str, prefix: bool, longest: bool, pattern: &str) -> Value {
 }
 
 #[test]
+fn function_bodies_keep_trims_and_lengths_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Trim and length words inside a function body survive call
+    // expansion unchanged: they name a variable, never a positional
+    // parameter, so the checker decides them from the environment it
+    // binds, exactly as outside a function.
+    let tree = f.ast(
+        "sh",
+        "greet() { for f in datapath; do cat ${f#data}; done; }; greet x",
+    )?;
+    assert_eq!(tree["right"]["op"], "for_in");
+    assert_eq!(
+        tree["right"]["body"]["args"][0],
+        trim_word("f", true, false, "data")
+    );
+    let tree = f.ast("sh", "greet() { cat ${f%txt}; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"][0],
+        trim_word("f", false, false, "txt")
+    );
+    let tree = f.ast("sh", "greet() { cat ${#f}; }; greet x")?;
+    assert_eq!(tree["right"]["args"][0], json!({"length": {"name": "f"}}));
+    let tree = f.ast("sh", "greet() { cat pre${f#data}post; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"][0],
+        json!({"concat": [
+            {"lit": "pre"},
+            trim_word("f", true, false, "data"),
+            {"lit": "post"},
+        ]})
+    );
+    // A trim or length next to a substituted positional keeps both
+    // forms, so the checker sees the argument and the expansion.
+    let tree = f.ast("sh", "greet() { cat $1 ${f#data}; }; greet data")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"lit": "data"}, trim_word("f", true, false, "data")])
+    );
+    // Glob patterns, expansions in the pattern, and an unbound
+    // positional parameter stay opaque inside a body too.
+    for code in [
+        "greet() { cat ${f#*.}; }; greet x",
+        "greet() { cat ${f#${g}}; }; greet x",
+        "greet() { cat $1 $2; }; greet data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
     // Literal patterns and lengths keep their shape in the IR for

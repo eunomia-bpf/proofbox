@@ -794,7 +794,11 @@ fn contains_positional(w: &Word) -> bool {
         Word::Var(name) => name.len() == 1 && name.as_bytes()[0].is_ascii_digit(),
         Word::Concat(parts) => parts.iter().any(contains_positional),
         Word::Default { replacement, .. } => contains_positional(replacement),
-        _ => false,
+        // A trim or length names a single variable, and the lexer
+        // only builds one from a non-digit identifier, so neither
+        // can carry a positional parameter.
+        Word::Trim { .. } | Word::Length { .. } => false,
+        Word::Lit(_) | Word::Glob(_) => false,
     }
 }
 
@@ -816,6 +820,10 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
         }
         Word::Var(_) => Ok(word.clone()),
         Word::Lit(_) | Word::Glob(_) => Ok(word.clone()),
+        // A trim or length reads a named variable, never a
+        // positional parameter, so it passes through unchanged and
+        // the checker decides it from the environment it binds.
+        Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,
