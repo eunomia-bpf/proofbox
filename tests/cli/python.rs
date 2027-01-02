@@ -129,6 +129,10 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
     Ok(())
 }
 
+// Single-argument container and numeric conversions decide their
+// operand through the one generic `call_pure` rule, in the embedded
+// Python lowering as in the direct one. A second argument or a
+// keyword stays opaque, and a rebinding stays opaque.
 #[test]
 fn sorted_distinct_lines_keep_the_read_or_named_input() -> Result<()> {
     let f = Fixture::new()?;
@@ -1349,7 +1353,6 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         "set = rows",
-        "set(rows)",
         "sorted(set())",
         "sorted(set(rows, other))",
         "sorted(set(rows, key=other))",
@@ -1561,7 +1564,7 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"set(open("a")) - set(open("b","w"))"#,
         r#"set(open("a")) - set(open("b").read())"#,
         r#"set(rows) - set(rows, key=k)"#,
-        r#"set(rows) - other"#,
+        r#"set(rows) - set(rows, extra)"#,
         r#"{key: Path("a").read_text()}"#,
         r#"{"a": Path("a").read_text(), **extra}"#,
         r#"{"a": Path("a").read_text(), "b": other()}"#,

@@ -533,11 +533,15 @@ checker would drop it. Each source is limited to 64 KiB. The parsers also bound 
 and nesting.
 
 Single-argument, value-only builtins (`len`, `str`, `int`, `repr`, `sorted`,
-`abs`, `float`, `bool`, `round`, `chr`, `ord`, `hex`, `oct`, `bin`, `type`)
+`abs`, `float`, `bool`, `round`, `chr`, `ord`, `hex`, `oct`, `bin`, `type`,
+`list`, `tuple`, `set`, `frozenset`, `bytes`, `bytearray`, `dict`, `complex`)
 lower through the one generic `call_pure` rule over their operand in both
 frontends: they carry no effect of their own, so only the operand's effects
-reach the checker. A second argument (a base, digit count or default) and
-keyword forms stay opaque, and rebinding a gated name is refused.
+reach the checker. A second argument (a base, digit count, default,
+encoding, or real/imaginary part) and keyword forms stay opaque, and
+rebinding a gated name is refused. The narrower `list`/`set` reduction
+forms (CSV readers, distinct line sets, generator reductions) keep their
+own lowering where they model a different shape.
 
 An annotated assignment with a value lowers like an ordinary assignment;
 Python runs the annotation too, so it may contain only names, constants,
