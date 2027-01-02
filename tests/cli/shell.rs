@@ -1693,20 +1693,135 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
         assert_eq!(tree["op"], "for_in", "{code}");
         assert_eq!(tree["body"]["args"][0], arg, "{code}");
     }
-    // Glob patterns in trims, other parameter operators,
-    // command-substitution replacements, and unterminated
-    // expansions stay opaque.
+    // Glob patterns in trims, command-substitution replacements,
+    // and unterminated expansions stay opaque.
     for code in [
         "for f in data; do cat ${f#*.}; done",
         "for f in data; do cat ${f%.*}; done",
-        "for f in data; do cat ${f:=data}; done",
-        "for f in data; do cat ${f:?missing}; done",
         "for f in data; do cat ${f:-$(echo x)}; done",
         "for f in data; do cat ${f:-data; done",
-        "for f in data; do cat ${f:?}; done",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+fn assign_word(name: &str, colon: bool, replacement: Value) -> Value {
+    json!({"assign": {"name": name, "colon": colon, "replacement": replacement}})
+}
+
+fn error_word(name: &str, colon: bool, message: Value) -> Value {
+    json!({"error": {"name": name, "colon": colon, "message": message}})
+}
+
+#[test]
+fn assign_and_error_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Assign-default and error expansions keep their shape in the
+    // IR for every name; the checker decides them from the
+    // environment it binds, as with the default forms above.
+    for (code, arg) in [
+        (
+            "cat ${f:=data}",
+            assign_word("f", true, json!({"lit": "data"})),
+        ),
+        (
+            "cat ${f=data}",
+            assign_word("f", false, json!({"lit": "data"})),
+        ),
+        (
+            "cat ${f:?missing}",
+            error_word("f", true, json!({"lit": "missing"})),
+        ),
+        (
+            "cat ${f?missing}",
+            error_word("f", false, json!({"lit": "missing"})),
+        ),
+        ("cat ${f:?}", error_word("f", true, json!({"lit": ""}))),
+        (
+            "cat pre${f:=/x}",
+            json!({"concat": [
+                {"lit": "pre"},
+                assign_word("f", true, json!({"lit": "/x"})),
+            ]}),
+        ),
+        (
+            "cat ${f:=pre${g:=/x}}",
+            assign_word(
+                "f",
+                true,
+                json!({"concat": [
+                    {"lit": "pre"},
+                    assign_word("g", true, json!({"lit": "/x"})),
+                ]}),
+            ),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["args"][0], arg, "{code}");
+    }
+    for (code, arg) in [
+        (
+            "for f in data; do cat ${f:=other}; done",
+            assign_word("f", true, json!({"lit": "other"})),
+        ),
+        (
+            "for f in data; do cat ${f:?missing}; done",
+            error_word("f", true, json!({"lit": "missing"})),
+        ),
+        (
+            "for f in data; do cat ${g:=data}; done",
+            assign_word("g", true, json!({"lit": "data"})),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "for_in", "{code}");
+        assert_eq!(tree["body"]["args"][0], arg, "{code}");
+    }
+    // Assign and error words inside a function body pass through
+    // positional substitution unchanged: they name a plain variable
+    // and a word that is substituted in place, so a call's argument
+    // enters the replacement but never the name.
+    let tree = f.ast("sh", "show() { cat ${f:=$1} ${g:?msg}; }; show data")?;
+    assert_eq!(
+        tree["right"]["args"][0],
+        assign_word("f", true, json!({"lit": "data"}))
+    );
+    assert_eq!(
+        tree["right"]["args"][1],
+        error_word("g", true, json!({"lit": "msg"}))
+    );
+    let tree = f.ast("sh", "show() { cat ${f:=$1}; }; show ${g:=x}")?;
+    assert_eq!(tree["op"], "seq");
+    // The argument word substitutes in place, so the outer
+    // expansion's replacement is the nested expansion itself.
+    assert_eq!(
+        tree["right"]["args"][0],
+        assign_word("f", true, assign_word("g", true, json!({"lit": "x"})),)
+    );
+    // A glob replacement keeps the glob word, as it does for the
+    // `:-` form: the checker decides the expansion from the
+    // binding and never pattern-expands the replacement itself.
+    assert_eq!(
+        f.ast("sh", "cat ${f:=*}")?["args"][0],
+        assign_word("f", true, json!({"glob": "*"}))
+    );
+    assert_eq!(
+        f.ast("sh", "cat ${f:?*}")?["args"][0],
+        error_word("f", true, json!({"glob": "*"}))
+    );
+    // Command substitution, an unterminated expansion and a
+    // missing operator stay opaque.
+    for code in [
+        "cat ${f:=$(echo x)}",
+        "cat ${f:?$(echo x)}",
+        "cat ${f:=data",
+        "cat ${f:?missing",
+        "cat ${f:}",
+        "cat ${f:=$*}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     Ok(())
 }

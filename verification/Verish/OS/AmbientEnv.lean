@@ -82,6 +82,46 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
             simpa using he
           · simp only [huse] at he ⊢
             exact ih repl s hsz he
+    | assign name colon repl =>
+      have hsz : sizeOf repl < n := by
+        simp only [Word.assign.sizeOf_spec] at hw
+        omega
+      cases hf : e.find? (fun p => p.1 == name) with
+      | none =>
+        simp only [evalWord, hf] at he
+        cases hfe' : e'.find? (fun p => p.1 == name) with
+        | none =>
+          simp only [evalWord, hfe'] at ⊢
+          exact absurd he (by simp)
+        | some _ =>
+          exact absurd he (by simp)
+      | some kv =>
+        have hkv : e'.find? (fun p => p.1 == name) = some kv := h name kv hf
+        have hkey : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hfind' : e'.find? (fun p => p.1 == name) = some (name, kv.2) := by
+          rw [hkv]; subst hkey; rfl
+        simp only [evalWord, hf, hfind'] at he ⊢
+        by_cases hcond : (colon && kv.2 == "") = true
+        · simp only [hcond] at he ⊢
+          exact ih repl s hsz he
+        · simp only [hcond] at he ⊢
+          simpa using he
+    | error name _colon _message =>
+      cases hf : e.find? (fun p => p.1 == name) with
+      | none =>
+        simp only [evalWord, hf] at he
+        cases hfe' : e'.find? (fun p => p.1 == name) with
+        | none =>
+          simp only [evalWord, hfe'] at ⊢
+          exact absurd he (by simp)
+        | some _ =>
+          exact absurd he (by simp)
+      | some kv =>
+        have hkv : e'.find? (fun p => p.1 == name) = some kv := h name kv hf
+        simp only [evalWord, hf, hkv] at he ⊢
+        exact he
     | trim name isPrefix _longest pat =>
       cases hf : e.find? (fun kv => kv.1 == name) with
       | none => simp [evalWord, hf] at he

@@ -40,6 +40,26 @@ pub enum Word {
     Length {
         name: String,
     },
+    /// A `${name:=word}` or `${name=word}` assign-default. `colon`
+    /// records the `:` form, which also treats an empty value as
+    /// unset. The assignment itself is unmodeled (the checker
+    /// tracks no bindings), so only the expanded value is decided,
+    /// and an unbound name stays undecided like the `:-` form.
+    Assign {
+        name: String,
+        colon: bool,
+        replacement: Box<Word>,
+    },
+    /// A `${name:?word}` or `${name?word}` error expansion.
+    /// `colon` records the `:` form, which also treats an empty
+    /// value as unset. A usable value expands to itself; an
+    /// unusable one stays undecided, and the message word is
+    /// never evaluated.
+    Error {
+        name: String,
+        colon: bool,
+        message: Box<Word>,
+    },
     /// A `${name:offset[:length]}` substring. The offset and the
     /// optional length are integer literals, so the slice is
     /// decided from the bound value; a negative offset counts
@@ -1075,6 +1095,8 @@ fn contains_positional(w: &Word) -> bool {
         Word::Var(name) => name.len() == 1 && name.as_bytes()[0].is_ascii_digit(),
         Word::Concat(parts) => parts.iter().any(contains_positional),
         Word::Default { replacement, .. } => contains_positional(replacement),
+        Word::Assign { replacement, .. } => contains_positional(replacement),
+        Word::Error { message, .. } => contains_positional(message),
         _ => false,
     }
 }
@@ -1115,6 +1137,24 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
             colon: *colon,
             replacement: Box::new(substitute(replacement, args)?),
         }),
+        Word::Assign {
+            name,
+            colon,
+            replacement,
+        } => Ok(Word::Assign {
+            name: name.clone(),
+            colon: *colon,
+            replacement: Box::new(substitute(replacement, args)?),
+        }),
+        Word::Error {
+            name,
+            colon,
+            message,
+        } => Ok(Word::Error {
+            name: name.clone(),
+            colon: *colon,
+            message: Box::new(substitute(message, args)?),
+        }),
         Word::Concat(parts) => {
             let mut out: Vec<Word> = Vec::with_capacity(parts.len());
             for part in parts {
@@ -1141,6 +1181,10 @@ fn mentions(word: &Word, var: &str) -> bool {
         Word::Default {
             name, replacement, ..
         } => name == var || mentions(replacement, var),
+        Word::Assign {
+            name, replacement, ..
+        } => name == var || mentions(replacement, var),
+        Word::Error { name, message, .. } => name == var || mentions(message, var),
     }
 }
 

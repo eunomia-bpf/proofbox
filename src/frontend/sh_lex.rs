@@ -213,19 +213,40 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     // `${name+word}`. The replacement word is parsed with the same
     // word rules, so nested expansions keep their structure.
     let colon = chars.next_if_eq(&':').is_some();
-    let use_default = match chars.next_if(|c| *c == '-' || *c == '+') {
-        Some('-') => true,
-        Some('+') => false,
+    match chars.next_if(|c| matches!(c, '-' | '+' | '=' | '?')) {
+        Some(op @ ('-' | '+')) => {
+            // `${name:-word}` / `${name-word}` select the
+            // replacement when unset (or empty under `:`);
+            // `${name:+word}` / `${name+word}` select it when set.
+            let replacement = word_inner(chars, true)?;
+            ensure!(chars.next() == Some('}'), "unsupported expansion");
+            Ok(Word::Default {
+                name,
+                use_default: op == '-',
+                colon,
+                replacement: Box::new(replacement),
+            })
+        }
+        Some('=') => {
+            let replacement = word_inner(chars, true)?;
+            ensure!(chars.next() == Some('}'), "unsupported expansion");
+            Ok(Word::Assign {
+                name,
+                colon,
+                replacement: Box::new(replacement),
+            })
+        }
+        Some('?') => {
+            let message = word_inner(chars, true)?;
+            ensure!(chars.next() == Some('}'), "unsupported expansion");
+            Ok(Word::Error {
+                name,
+                colon,
+                message: Box::new(message),
+            })
+        }
         _ => bail!("unsupported expansion"),
-    };
-    let replacement = word_inner(chars, true)?;
-    ensure!(chars.next() == Some('}'), "unsupported expansion");
-    Ok(Word::Default {
-        name,
-        use_default,
-        colon,
-        replacement: Box::new(replacement),
-    })
+    }
 }
 
 /// Parse the pattern of a `${name#pat}` or `${name%pat}` trim up
@@ -417,7 +438,9 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
         return if saw_glob {
             match part {
                 Word::Lit(s) => Ok(Word::Glob(s)),
-                Word::Default { .. } => bail!("unsupported expansion"),
+                Word::Default { .. } | Word::Assign { .. } | Word::Error { .. } => {
+                    bail!("unsupported expansion")
+                }
                 other => Ok(other),
             }
         } else {
@@ -426,7 +449,10 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
     }
     if saw_glob {
         ensure!(
-            !parts.iter().any(|p| matches!(p, Word::Default { .. })),
+            !parts.iter().any(|p| matches!(
+                p,
+                Word::Default { .. } | Word::Assign { .. } | Word::Error { .. }
+            )),
             "unsupported expansion"
         );
         Ok(Word::Glob(
