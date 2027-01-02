@@ -169,6 +169,22 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match expr Γ n l, expr Γ n r with
       | some a, some b => some (.callPure [a, b])
       | _, _ => none
+    | .node .BoolOp [_op, .seq vs] _ =>
+      -- `and`/`or` evaluate only until the deciding operand, so
+      -- deciding every operand through `call_pure` keeps a superset
+      -- of the effects, as the Rust frontend does.
+      (vs.mapM (expr Γ n)).map .callPure
+    | .node .IfExp [b, t, e] _ =>
+      -- A conditional expression takes one branch, but which one the
+      -- test picks is not decided here; deciding both branches and
+      -- the test keeps every effect either branch could perform.
+      match expr Γ n b, expr Γ n t, expr Γ n e with
+      | some a, some c, some d => some (.callPure [a, c, d])
+      | _, _, _ => none
+    | .node .UnaryOp [_, v] _ =>
+      -- `not`, unary `+`/`-` and `~` change only the value, not the
+      -- effects or taint of their operand.
+      (expr Γ n v).map fun a => .callPure [a]
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     -- An assignment expression decides its value through the one

@@ -263,6 +263,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(open('a').read() - open('b').read())"
   ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard rejects "if open('a').read() * 2:\n    print(1)"
+-- A choice, conditional or unary expression decides every operand
+-- through the generic `callPure` rule, so a read in any operand
+-- reaches the checker; a read in a guard still stays rejected.
+#guard accepts "print(open('a').read() or open('b').read())"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(open('a').read() if True else open('b').read())"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(not open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "if open('a').read() or True:\n    print(1)"
+#guard rejects "for x in open('a').read() if True else []:\n    print(x)"
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
