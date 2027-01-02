@@ -296,6 +296,41 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
 -- Closed files, syntax errors and non-ASCII source.
+-- Single-argument conversions carry no effect of their own: the
+-- operand's read reaches the checker through `callPure`, as for
+-- `len` and `str`. `round` decides one or both of its values. A
+-- second argument, a keyword form, or a rebinding stays rejected.
+#guard accepts "print(abs(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(float(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bool(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(tuple(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dict(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(frozenset(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytes(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(chr(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(ord(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hex(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(oct(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(int(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(repr(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read(), open('n').read()))"
+  ["read w/a", "read w/n", "flow w/a __stdout__", "flow w/n __stdout__"]
+#guard rejects "print(int(open('a'), 2))"
+#guard rejects "print(float(open('a'), 2))"
+#guard rejects "print(bool(open('a'), True))"
+#guard rejects "print(round(open('a'), 1, 2))"
+#guard rejects "print(round(open('a'), ndigits=1))"
+#guard rejects "print(abs())"
+#guard rejects "print(type(open('a'), open('n')))"
+#guard rejects "print(type(open('a'), bases=()))"
+#guard rejects "abs = 1"
+#guard rejects "round = 1"
+#guard rejects "type = 1"
+#guard rejects "if abs(open('a').read()):\n    print(1)"
+#guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("
 #guard rejects "ｅval('1')"

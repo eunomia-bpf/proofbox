@@ -1157,11 +1157,22 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     const RESERVED: &[&str] = &[
         "Counter",
         "Path",
+        "abs",
         "all",
         "any",
+        "bin",
         "bool",
+        "bytes",
+        "chr",
+        "dict",
         "float",
+        "frozenset",
+        "hex",
         "int",
+        "oct",
+        "ord",
+        "round",
+        "tuple",
         "isinstance",
         "len",
         "list",
@@ -1174,6 +1185,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "sorted",
         "str",
         "sum",
+        "type",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2070,7 +2082,37 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
+        ("len" | "str" | "int" | "repr" | "sorted", [v], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, v)?],
+        }),
+        // Single-argument conversions of a value carry no effect of
+        // their own: only the operand's effects reach the checker,
+        // exactly as `len` and `str` above. Extra arguments are not
+        // modeled: a parse base for `int`/`float` or a default for
+        // `bool` would change which value is produced, so those
+        // forms stay opaque below. Keywords are likewise unmodeled.
+        // `tuple`, `dict` and `frozenset` build a container from the
+        // single iterable they take, so they decide through the
+        // same generic rule over that one operand.
+        ("abs" | "float" | "bool" | "tuple" | "dict" | "frozenset" | "bytes" | "type", [v], []) => {
+            Ok(Value::CallPure {
+                args: vec![value(bindings, v)?],
+            })
+        }
+        // `round` with one argument, or with a second digits argument
+        // that is itself a value only, decides both arguments through
+        // the generic rule. A keyword form stays opaque below.
+        ("round", args @ [..], []) if !args.is_empty() && args.len() <= 2 => Ok(Value::CallPure {
+            args: args
+                .iter()
+                .map(|a| value(bindings, a))
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        // `chr` and `ord` convert between a code point and a one
+        // character string; `hex`, `oct` and `bin` render an integer.
+        // Each takes exactly one value, so each decides that one
+        // operand through the generic rule.
+        ("chr" | "ord" | "hex" | "oct" | "bin", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // `range` bounds are values only: lowering each through the
