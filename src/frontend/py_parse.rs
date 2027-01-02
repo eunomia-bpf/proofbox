@@ -235,7 +235,12 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
-        Stmt::Expr(_) | Stmt::Import(_) | Stmt::ImportFrom(_) => {}
+        Stmt::Expr(_)
+        | Stmt::Import(_)
+        | Stmt::ImportFrom(_)
+        | Stmt::Pass(_)
+        | Stmt::Break(_)
+        | Stmt::Continue(_) => {}
         _ => ensure!(
             defs.is_empty(),
             "unsupported Python statement after a function definition"
@@ -1151,6 +1156,16 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
                 names: vec![alias.name.to_string()],
             })
         }
+        // `pass` has no effect and binds nothing, and `break`/`continue`
+        // only steer the enclosing loop, which the checker already
+        // decides once over-approximately. Dropping them preserves the
+        // effects of every surrounding statement, so they lower to a
+        // no-op expression like the Lean lowering's `Pass` arm. A
+        // stray `break` or `continue` is a syntax error in CPython,
+        // so one reaching here is always inside a loop.
+        Stmt::Pass(_) | Stmt::Break(_) | Stmt::Continue(_) => Ok(Statement::Expr {
+            expr: Value::LitOther,
+        }),
         _ => bail!("unsupported Python statement"),
     }
 }

@@ -331,6 +331,53 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
 }
 
 #[test]
+fn python_pass_break_and_continue_are_noops() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"op":"expr","expr":{"e":"stdout","val":read(file)}});
+    // `pass` binds nothing and has no effect, so a script of passes is
+    // an inert sequence of no-op expressions.
+    assert_eq!(
+        f.ast("py", "pass\npass")?["stmts"],
+        json!([{"op":"expr","expr":{"e":"lit_other"}},
+            {"op":"expr","expr":{"e":"lit_other"}}])
+    );
+    // `pass` and `break` inside a loop body keep the decided effects
+    // around them: the checker decides one iteration over-approximaly,
+    // so steering the loop changes nothing in the report.
+    assert_eq!(
+        f.ast("py", "while True:\n    print(open('a').read())\n    break")?["stmts"],
+        json!([{"op":"loop","body":[print_read("a"),
+            {"op":"expr","expr":{"e":"lit_other"}}]}])
+    );
+    assert_eq!(
+        f.ast(
+            "py",
+            "for x in 'ab':\n    continue\n    print(open('b').read())"
+        )?["stmts"],
+        json!([{"op":"loop","body":[
+            {"op":"expr","expr":{"e":"lit_other"}}, print_read("b")]}])
+    );
+    // `pass` in a branch behaves like the empty arm.
+    assert_eq!(
+        f.ast(
+            "py",
+            "if flag:\n    pass\nelse:\n    print(open('c').read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[
+            {"op":"expr","expr":{"e":"lit_other"}}],
+            "else_body":[print_read("c")]}])
+    );
+    // A `return` inside a loop still stays opaque: only the three
+    // control forms above are inert.
+    assert_eq!(
+        f.ast("py", "while True:\n    return")?["stmts"][0]["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
 fn python_match_decides_every_case_like_an_if() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});

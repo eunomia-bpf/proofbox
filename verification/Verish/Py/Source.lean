@@ -311,43 +311,50 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
 
-/-- Lower a statement list; `none` rejects the whole program. -/
-def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
-  | _, Γ, [] => some (Γ, [])
-  | 0, _, _ => none
-  | n + 1, Γ, s :: rest => do
+/-- Lower a statement list; `none` rejects the whole program. The last
+argument is the enclosing loop depth: `break`/`continue` are syntax
+errors outside a loop in CPython, and the PEG parser does not check
+that, so the depth gates them. -/
+def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
+  | _, Γ, [], _ => some (Γ, [])
+  | 0, _, _, _ => none
+  | n + 1, Γ, s :: rest, depth => do
     let (Γ, out) ← match s with
       | .node .Import [.seq names, .int 0] _ => imports false Γ names
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
         if text m == "pathlib" then imports true Γ names else none
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
+      -- `break`/`continue` only steer the enclosing loop, which the
+      -- checker decides once over-approximately, so they lower to
+      -- nothing like `pass`; a stray one outside a loop is rejected.
       | .node .Pass _ _ => some (Γ, [])
+      | .node .Break _ _ | .node .Continue _ _ => if depth = 0 then none else some (Γ, [])
       | .node .If [test, .seq tb, .seq eb] _ =>
         if !pureTest n test then none else do
-        let (_, tbOut) ← stmts n Γ tb
-        let (_, ebOut) ← stmts n Γ eb
+        let (_, tbOut) ← stmts n Γ tb depth
+        let (_, ebOut) ← stmts n Γ eb depth
         pure (Γ, [.ifStmt tbOut ebOut])
       | .node .While [test, .seq body, .seq orelse] _ =>
         if !pureTest n test then none else do
-        let (_, bodyOut) ← stmts n Γ (body ++ orelse)
+        let (_, bodyOut) ← stmts n Γ (body ++ orelse) (depth + 1)
         pure (Γ, [.loop bodyOut])
       | .node .For [.node .Name (.ident x :: _) _, iter, .seq body, .seq orelse, _] _ =>
         -- The target binds nothing: the body is decided against the
         -- outer scope, so a use of the target inside stays unbound. An
         -- earlier binding of the same name would be used instead.
         if !pureTest n iter || reserved (text x) || (Γ.lookup (text x)).isSome then none else do
-        let (_, bodyOut) ← stmts n Γ (body ++ orelse)
+        let (_, bodyOut) ← stmts n Γ (body ++ orelse) (depth + 1)
         pure (Γ, [.loop bodyOut])
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
         let inner ← bind Γ (text f) (.file p m)
-        let (after, out) ← stmts n inner body
+        let (after, out) ← stmts n inner body depth
         let after ← bind after (text f) .closed
         pure (after, .expr (.open (.litStr p) m) :: out)
       | _ => none
-    let (Γ, tail) ← stmts n Γ rest
+    let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
@@ -357,7 +364,7 @@ def translate (src : String) : Option PyAst :=
   if !cps.all (fun c => 0 < c && c < 128) then none else
   match Peg.parseStr {} cps .file with
   | .ok (.node .Module (.seq body :: _) _) =>
-    (stmts (cps.length + 16) [] body).map fun r => ⟨r.2⟩
+    (stmts (cps.length + 16) [] body 0).map fun r => ⟨r.2⟩
   | _ => none
 
 /-- Events of a source program; `none` when it is outside the accepted subset. -/

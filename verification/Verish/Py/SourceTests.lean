@@ -96,6 +96,17 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "while True:\n    print(open('a').read())"
   ["read w/a", "flow w/a __stdout__"]
+-- `pass`, `break` and `continue` lower to nothing: the loop decides one
+-- iteration over-approximately, so steering it changes no effect. A
+-- `break` outside a loop is a parse error and stays rejected.
+#guard accepts "while True:\n    print(open('a').read())\n    break"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "for x in 'ab':\n    continue\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "pass\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "break"
+#guard rejects "if True:\n    continue"
+#guard accepts "for x in 'ab':\n    if True:\n        break" []
 #guard rejects "for x in 'ab':\n    open(x)"
 #guard rejects "if open('a').read():\n    pass"
 #guard rejects "for x in open('a').read():\n    pass"
