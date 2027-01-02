@@ -1184,7 +1184,7 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // leaks out, and a branch that assigns is rejected, matching
         // the checker's `isAssign` gate.
         Stmt::If(s) => {
-            ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
+            ensure!(pure_source(bindings, &s.test)?, "effectful condition");
             Ok(Statement::If {
                 then_body: branch(bindings, &s.body, in_loop)?,
                 else_body: branch(bindings, &s.orelse, in_loop)?,
@@ -1198,13 +1198,13 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // pattern is ever visible to a body or a later statement.
         Stmt::Match(s) => {
             ensure!(
-                pure(&value(bindings, &s.subject)?),
+                pure_source(bindings, &s.subject)?,
                 "effectful match subject"
             );
             match_cases(bindings, &s.cases, in_loop)
         }
         Stmt::While(s) => {
-            ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
+            ensure!(pure_source(bindings, &s.test)?, "effectful condition");
             // The `else` runs when the loop finishes normally, so a
             // `break`/`continue` there is stray and stays opaque.
             let mut body = branch(bindings, &s.body, true)?;
@@ -1219,7 +1219,7 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                 bindings.iter().all(|(n, _)| n != target),
                 "loop target already assigned"
             );
-            ensure!(pure(&value(bindings, &s.iter)?), "effectful iterable");
+            ensure!(pure_source(bindings, &s.iter)?, "effectful iterable");
             // The `else` runs when the loop is exhausted, so a
             // `break`/`continue` there is stray and stays opaque.
             let mut body = branch(bindings, &s.body, true)?;
@@ -1400,7 +1400,7 @@ fn match_cases(bindings: &Bindings, cases: &[ast::MatchCase], in_loop: bool) -> 
 fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
     match pattern {
         ast::Pattern::MatchValue(v) => {
-            ensure!(pure(&value(bindings, &v.value)?), "effectful match pattern");
+            ensure!(pure_source(bindings, &v.value)?, "effectful match pattern");
             Ok(())
         }
         ast::Pattern::MatchSingleton(_) => Ok(()),
@@ -1413,7 +1413,7 @@ fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
         ast::Pattern::MatchMapping(m) => {
             ensure!(m.rest.is_none(), "binding match pattern");
             for key in &m.keys {
-                ensure!(pure(&value(bindings, key)?), "effectful match pattern");
+                ensure!(pure_source(bindings, key)?, "effectful match pattern");
             }
             for sub in &m.patterns {
                 pure_pattern(bindings, sub)?;
@@ -1421,7 +1421,7 @@ fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
             Ok(())
         }
         ast::Pattern::MatchClass(c) => {
-            ensure!(pure(&value(bindings, &c.cls)?), "effectful match pattern");
+            ensure!(pure_source(bindings, &c.cls)?, "effectful match pattern");
             for sub in c.patterns.iter().chain(c.kwd_patterns.iter()) {
                 pure_pattern(bindings, sub)?;
             }
@@ -1471,6 +1471,78 @@ fn branch(bindings: &Bindings, stmts: &[Stmt], in_loop: bool) -> Result<Vec<Stat
     Ok(out)
 }
 
+/// Does a source expression contain an assignment expression? A
+/// lowered walrus is a plain `call_pure`, so the lowered value cannot
+/// show it; the `if`/`while`/`for` and `match` sites check the source
+/// expression, since a rebinding there would be dropped by the
+/// checker that decides only one iteration or both branches.
+fn contains_walrus(expr: &Expr) -> bool {
+    match expr {
+        Expr::NamedExpr(_) => true,
+        Expr::BoolOp(op) => op.values.iter().any(contains_walrus),
+        Expr::BinOp(op) => contains_walrus(&op.left) || contains_walrus(&op.right),
+        Expr::UnaryOp(op) => contains_walrus(&op.operand),
+        Expr::IfExp(op) => {
+            contains_walrus(&op.test) || contains_walrus(&op.body) || contains_walrus(&op.orelse)
+        }
+        Expr::Compare(op) => {
+            contains_walrus(&op.left) || op.comparators.iter().any(contains_walrus)
+        }
+        Expr::Call(op) => {
+            contains_walrus(&op.func)
+                || op.args.iter().any(contains_walrus)
+                || op.keywords.iter().any(|kw| contains_walrus(&kw.value))
+        }
+        Expr::Attribute(op) => contains_walrus(&op.value),
+        Expr::Subscript(op) => contains_walrus(&op.value) || contains_walrus(&op.slice),
+        Expr::Slice(op) => [op.lower.as_deref(), op.upper.as_deref(), op.step.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(contains_walrus),
+        Expr::List(list) => list.elts.iter().any(contains_walrus),
+        Expr::Tuple(tuple) => tuple.elts.iter().any(contains_walrus),
+        Expr::Set(set) => set.elts.iter().any(contains_walrus),
+        Expr::Dict(op) => {
+            op.keys.iter().flatten().any(contains_walrus) || op.values.iter().any(contains_walrus)
+        }
+        Expr::Starred(op) => contains_walrus(&op.value),
+        Expr::JoinedStr(op) => op.values.iter().any(contains_walrus),
+        Expr::FormattedValue(op) => {
+            contains_walrus(&op.value) || op.format_spec.as_deref().is_some_and(contains_walrus)
+        }
+        Expr::ListComp(list) => {
+            let comprehension = |clause: &ast::Comprehension| {
+                contains_walrus(&clause.iter) || clause.ifs.iter().any(contains_walrus)
+            };
+            contains_walrus(&list.elt) || list.generators.iter().any(comprehension)
+        }
+        Expr::SetComp(set) => {
+            let comprehension = |clause: &ast::Comprehension| {
+                contains_walrus(&clause.iter) || clause.ifs.iter().any(contains_walrus)
+            };
+            contains_walrus(&set.elt) || set.generators.iter().any(comprehension)
+        }
+        Expr::GeneratorExp(gen_exp) => {
+            let comprehension = |clause: &ast::Comprehension| {
+                contains_walrus(&clause.iter) || clause.ifs.iter().any(contains_walrus)
+            };
+            contains_walrus(&gen_exp.elt) || gen_exp.generators.iter().any(comprehension)
+        }
+        Expr::DictComp(dict) => {
+            let comprehension = |clause: &ast::Comprehension| {
+                contains_walrus(&clause.iter) || clause.ifs.iter().any(contains_walrus)
+            };
+            contains_walrus(&dict.key)
+                || contains_walrus(&dict.value)
+                || dict.generators.iter().any(comprehension)
+        }
+        Expr::Await(op) => contains_walrus(&op.value),
+        Expr::Yield(op) => op.value.as_deref().is_some_and(contains_walrus),
+        Expr::YieldFrom(op) => contains_walrus(&op.value),
+        Expr::Lambda(_) | Expr::Name(_) | Expr::Constant(_) => false,
+    }
+}
+
 /// Does a lowered value carry no effect of its own? A value holding a
 /// file open, a path or environment read, or a print can sit inside a
 /// pure-looking wrapper, so the check recurses through every compound.
@@ -1482,6 +1554,13 @@ fn pure(v: &Value) -> bool {
         Value::CallPure { args } => args.iter().all(pure),
         _ => false,
     }
+}
+
+/// A condition, iterable or match subject is usable only when it is
+/// effect-free and binds nothing: a walrus lowers to a plain
+/// `call_pure`, so the source expression is checked for one too.
+fn pure_source(bindings: &Bindings, expr: &Expr) -> Result<bool> {
+    Ok(!contains_walrus(expr) && pure(&value(bindings, expr)?))
 }
 
 fn positive_integer(expr: &Expr) -> bool {
@@ -1588,6 +1667,22 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 .collect::<Result<Vec<_>>>()?,
         }),
         Expr::FormattedValue(fv) if fv.format_spec.is_none() => Ok(value(bindings, &fv.value)?),
+        // An assignment expression evaluates its right-hand side and
+        // binds the target. The checker drops bindings made inside an
+        // expression, so the target is never bound here: a later use
+        // resolves exactly as it would without the walrus. Only the
+        // right-hand side is decided, through the one generic
+        // `call_pure` rule as every other effectful expression, so a
+        // read nested in the value reaches the checker. The target
+        // must be a plain name, and the `pure` gate at the
+        // `if`/`while`/`for` sites still rejects a walrus in a
+        // condition or iterable, where a rebinding would be dropped.
+        Expr::NamedExpr(named) => {
+            name(&named.target)?;
+            Ok(Value::CallPure {
+                args: vec![value(bindings, &named.value)?],
+            })
+        }
         // Check the numerator before lowering erases the method name.
         Expr::BinOp(b)
             if b.op == ast::Operator::FloorDiv

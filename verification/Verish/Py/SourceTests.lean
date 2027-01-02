@@ -152,7 +152,19 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "assert open('a').read()\nprint(open('b').read())"
   ["read w/a", "read w/b", "flow w/b __stdout__"]
 #guard accepts "assert True, open('a').read()" ["read w/a"]
-#guard accepts "assert open('a')" ["read w/a"]
+#guard accepts "assert open('a')"
+  ["read w/a"]
+-- A walrus (`n := value`) decides only its right-hand side through
+-- the generic `callPure` rule, exactly as an `assert` does, and binds
+-- nothing: a later use of the name stays unresolved, and a walrus in
+-- a condition or iterable is rejected by the purity gate.
+#guard accepts "print((n := open('a').read()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print((n := 1) + 1)" []
+#guard accepts "x = (n := open('a').read())\nprint(x)" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "(n := open('a').read())\nprint(n)"
+#guard rejects "if (n := open('a').read()):\n    print('x')"
+#guard rejects "for i in (n := open('a')):\n    print(i)"
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.

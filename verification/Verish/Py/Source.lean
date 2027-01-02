@@ -140,6 +140,13 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match expr Γ n l, expr Γ n r with
       | some a, some b => some (.binop a b)
       | _, _ => none
+    -- An assignment expression evaluates its right-hand side and
+    -- binds the target, but the lowering drops bindings made inside
+    -- an expression, so the target is never bound: only the
+    -- right-hand side is decided, through the one generic `callPure`
+    -- rule as every other effectful expression. `pureTest` still
+    -- rejects it in a condition or iterable.
+    | .node .NamedExpr [_, v] _ => (expr Γ n v).map fun e => .callPure [e]
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
@@ -216,6 +223,9 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   match e with
+  -- An assignment expression in effect position decides its
+  -- right-hand side through the same rule as `expr` above.
+  | .node .NamedExpr [_, v] _ => (effect Γ n v).map fun e => .callPure [e]
   | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
     if text f == "print" then
       (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)

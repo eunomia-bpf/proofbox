@@ -2234,6 +2234,64 @@ print(sorted(Path("tests").rglob("*.rs")))"#;
 }
 
 #[test]
+fn walrus_decides_value_through_call_pure_without_binding() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |args: Value| json!({"e":"call_pure","args":args});
+    // A walrus decides its right-hand side through the one generic
+    // `call_pure` rule, exactly as an `assert` does: a read nested in
+    // the value reaches the checker.
+    let tree = f.ast("py", r#"print((n := open("data").read()))"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":pure(json!([file.clone()]))})
+    );
+    assert_eq!(
+        f.ast("sh", r#"python3 -c 'print((n := open("data").read()))'"#)?["embedded_py"],
+        tree
+    );
+    // The walrus may sit inside a larger expression.
+    let tree = f.ast("py", r#"print((n := 1) + 1)"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"binop",
+            "left":pure(json!([json!({"e":"lit_other"})])),
+            "right":{"e":"lit_other"}}})
+    );
+    // A walrus as the value of an ordinary assignment decides the read
+    // and the assignment keeps its own binding.
+    let tree = f.ast("py", r#"x = (n := open("data").read())"#)?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op":"assign","var":"x","expr":pure(json!([file.clone()]))})
+    );
+    // The walrus binds nothing: a later use of the name is a plain
+    // variable, never the walrus value. In particular a walrus-bound
+    // handle does not become a file binding, so a method call on it
+    // stays opaque rather than reading through the stale handle.
+    let tree = f.ast("py", r#"(n := open("data").read()); print(n)"#)?;
+    assert_eq!(
+        tree["stmts"][1]["expr"],
+        json!({"e":"stdout","val":{"e":"var","name":"n"}})
+    );
+    let tree = f.ast("py", r#"(f := open("data")); print(f.read())"#)?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1));
+    // A walrus in a condition or iterable is refused: the checker
+    // decides only one iteration or both branches, so a rebinding
+    // there would be dropped.
+    for code in [
+        "if (n := open(\"data\").read()):\n    print(\"x\")",
+        "while (n := len(\"xy\")):\n    print(\"x\")",
+        "for i in (n := open(\"data\")):\n    print(i)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     let f = Fixture::new()?;
     let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});

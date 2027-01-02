@@ -466,7 +466,11 @@ attributes, subscripts, lists, tuples and `|`. A bare annotation
 binds nothing and is opaque. An augmented assignment lowers through
 the one generic `call_pure` rule over the old value and the
 right-hand side, for every operator, and invalidates the name's
-binding. An `assert` decides the test and, when present, the message
+binding. An assignment expression (`x := value`) lowers its
+right-hand side through the same rule and never binds the target,
+so a later use of the name resolves exactly as it would without
+the walrus; a walrus in a condition or iterable stays opaque.
+An `assert` decides the test and, when present, the message
 through the same rule. `del name` drops the name's binding so a later
 use cannot resolve to a stale handle or path, and touches no file.
 Assignments, augmented assignments and `del` inside control flow, and
