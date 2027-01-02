@@ -411,7 +411,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
+  | "umask" | "ulimit" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -785,6 +786,16 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- `umask` with no argument prints the mask and with one octal argument
+sets it; both only touch shell state and name no file. A symbolic
+mode (`u=rwx,go=rx`) is a different spelling of the same state and
+stays refused, as does any second argument or a non-octal word. -/
+def umaskOk (args : List String) : Bool :=
+  match args with
+  | [] => true
+  | [a] => !a.isEmpty && a.toList.all fun c => "01234567".toList.contains c
+  | _ => false
+
 /-- Arguments of `wait`, `jobs`, `disown`, `fg` and `bg`: job or process ids
 and the given options. `jobs -x` runs a command and `wait -p` sets a
 variable. `fg` and `bg` take a job id only, so any flag stays refused. -/
@@ -998,7 +1009,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
