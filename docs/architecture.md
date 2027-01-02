@@ -264,7 +264,12 @@ reads and printing. Use one unaliased import per statement from `ast`, `csv`,
 `json`, `os`, `re`, `statistics`, `sys` or `tomllib`, or use
 `from pathlib import Path` or `from collections import Counter`.
 Assignments, loop variables and selector parameters cannot shadow these
-names or the builtins used by the grammar.
+names or the builtins used by the grammar. Augmented assignment
+`x += value` desugars to `x = x + value`: the right side lowers as an
+ordinary expression inside a `binop`, so the checker unions its events
+and taint with the previous value. Other augmented operators and
+non-name targets stay opaque, and `+=` inside a branch or loop is
+opaque, like any assignment there.
 
 The frontend records input dependencies with [`call_pure`](ir-schema.md#python).
 It does not open the files, import modules, compile patterns or infer

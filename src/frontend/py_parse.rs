@@ -361,6 +361,23 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
             record(bindings, &var, &s.value, &expr);
             Ok(Statement::Assign { var, expr })
         }
+        // `x += value` is exactly `x = x + value`. Desugar to an
+        // ordinary assignment of the `binop`, whose checker
+        // evaluation unions the events and taint of both sides, so a
+        // read in the new value stays visible. Only `+=` on a plain
+        // name: other operators have no `binop` form, and a
+        // subscript or attribute target is not a name. `branch`
+        // rejects assignments inside control flow, so an augmented
+        // assignment there stays opaque, like any assignment.
+        Stmt::AugAssign(s) if s.op == ast::Operator::Add => {
+            let var = name(&s.target)?.to_owned();
+            let expr = Value::Binop {
+                left: Box::new(Value::Var { name: var.clone() }),
+                right: boxed(bindings, &s.value)?,
+            };
+            record(bindings, &var, &s.value, &expr);
+            Ok(Statement::Assign { var, expr })
+        }
         Stmt::Expr(s) => Ok(Statement::Expr {
             expr: value(bindings, &s.value)?,
         }),
@@ -409,7 +426,7 @@ fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
         // statement; reject it here rather than emit a branch the
         // checker refuses.
         ensure!(
-            !matches!(stmt, Stmt::Assign(_)),
+            !matches!(stmt, Stmt::Assign(_) | Stmt::AugAssign(_)),
             "assignment inside control flow"
         );
         out.push(statement(&mut local, stmt, i + 1 == stmts.len())?);
