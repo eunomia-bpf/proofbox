@@ -206,7 +206,9 @@ const SCALAR_CALLS: &[&str] = &[
     "str",
 ];
 
-/// Methods that return a number or a string.
+/// Methods that return a number, a string or a truth value. A method that
+/// returns a list, a set or a dict must not be here, also if the object is new:
+/// `l.copy()` shares the items of `l`, and `d = s.union(t); e = d` shares `d`.
 const SCALAR_METHODS: &[&str] = &[
     "read",
     "readline",
@@ -242,14 +244,9 @@ const SCALAR_METHODS: &[&str] = &[
     "startswith",
     "endswith",
     "hexdigest",
-    "union",
-    "intersection",
-    "difference",
-    "symmetric_difference",
     "issubset",
     "issuperset",
     "isdisjoint",
-    "copy",
     "hex",
 ];
 

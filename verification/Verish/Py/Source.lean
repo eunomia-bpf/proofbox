@@ -1151,13 +1151,16 @@ def scalarCalls : List String :=
   ["abs", "all", "any", "ascii", "bin", "bool", "chr", "complex", "float", "format",
     "hash", "hex", "id", "int", "isinstance", "len", "oct", "ord", "repr", "round", "str"]
 
-/-- Methods that return a number or a string. -/
+/-- Methods that return a number, a string or a truth value. A method that returns
+a list, a set or a dict must not be here, also if the object is new: `l.copy()`
+shares the items of `l`, and `d = s.union(t); e = d` shares `d`. -/
 def scalarMethods : List String :=
   ["read", "readline", "read_text", "read_bytes", "strip", "lstrip", "rstrip",
     "removeprefix", "removesuffix", "lower", "upper", "title", "capitalize",
     "casefold", "swapcase", "expandtabs", "replace", "join", "format", "translate",
     "encode", "decode", "zfill", "center", "ljust", "rjust", "count", "find", "rfind",
-    "index", "rindex", "startswith", "endswith", "hexdigest"]
+    "index", "rindex", "startswith", "endswith", "hexdigest", "issubset",
+    "issuperset", "isdisjoint", "hex"]
 
 /-- Does an expression give a value that cannot change in place? `xs` has the
 variables that hold only such values. -/

@@ -56,6 +56,10 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nl = [1]\nd = {'a': l}\nm = d.get('a')\nm += [x]\nprint(l)"
   ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [[1]]\nm = l.copy()[0]\nm += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\ns = {1}\nd = s.union({2})\ne = d\ne |= {x}\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
 -- It makes a new string or number.
 #guard accepts "x = open('a').read()\nl = 'a'\nm = l\nm += x\nprint(l)" ["read w/a"]
 #guard accepts "x = open('a').read()\nl = [1]\nn = len(l)\nl += [x]\nprint(n)" ["read w/a"]
