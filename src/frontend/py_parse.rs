@@ -1935,12 +1935,16 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             // Normalise to the effect class, as the Lean source
             // frontend does: text and binary spellings of one access
             // share the read/write decision, and `x` creates the
-            // file like `w`. A `+` mode can both read and write and
-            // stays opaque.
+            // file like `w`. A `+` mode is the same access with
+            // both directions enabled, so it normalises to the one
+            // read-write class `rw` below, in either spelling order
+            // and with either text or binary suffix.
             let mode = match v.as_str() {
                 "r" | "rt" => "r",
                 "rb" => "rb",
                 "w" | "wb" | "a" | "ab" | "x" | "xb" => "w",
+                "r+" | "rb+" | "r+b" | "w+" | "wb+" | "w+b" | "a+" | "ab+" | "a+b" | "x+"
+                | "xb+" | "x+b" => "rw",
                 _ => bail!("unsupported open mode"),
             };
             Ok(Value::Open {
@@ -2115,7 +2119,7 @@ fn report_text(bindings: &Bindings, expr: &Expr) -> Result<Value> {
         (Value::LitStr { .. } | Value::Var { .. }, None)
         | (Value::EnvRead { .. }, Some("getenv"))
         | (Value::PathRead { .. }, Some("read_text")) => Ok(input),
-        (Value::Open { mode, .. }, Some("read")) if mode == "r" => Ok(input),
+        (Value::Open { mode, .. }, Some("read")) if mode == "r" || mode == "rw" => Ok(input),
         _ => bail!("expected a text input"),
     }
 }
@@ -2152,15 +2156,19 @@ fn bound_method(
 ) -> Result<Value> {
     ensure!(keywords.is_empty(), "unsupported Python keyword");
     match (binding, method, args) {
-        (Binding::File { path, mode }, "read" | "readline", []) if mode == "r" || mode == "rb" => {
+        (Binding::File { path, mode }, "read" | "readline", [])
+            if mode == "r" || mode == "rb" || mode == "rw" =>
+        {
             Ok(Value::PathRead {
                 path: Box::new(path.clone()),
             })
         }
-        (Binding::File { path, mode }, "write", [v]) if mode == "w" => Ok(Value::PathWrite {
-            path: Box::new(path.clone()),
-            val: boxed(bindings, v)?,
-        }),
+        (Binding::File { path, mode }, "write", [v]) if mode == "w" || mode == "rw" => {
+            Ok(Value::PathWrite {
+                path: Box::new(path.clone()),
+                val: boxed(bindings, v)?,
+            })
+        }
         (Binding::File { .. }, "read" | "readline" | "write", _) => {
             bail!("unsupported file handle method")
         }
@@ -2263,7 +2271,7 @@ fn method(
                 "json.dump data is the destination handle"
             );
             if let Some(Binding::File { path, mode }) = lookup(bindings, dest_name.id.as_str())
-                && mode == "w"
+                && (mode == "w" || mode == "rw")
             {
                 return Ok(Value::PathWrite {
                     path: Box::new(path.clone()),
@@ -2361,7 +2369,7 @@ fn method(
             return value(bindings, &attr.value);
         }
         if method == "readline" && args.is_empty() {
-            return read_open(bindings, &attr.value, &["r"]);
+            return read_open(bindings, &attr.value, &["r", "rw"]);
         }
         let [path] = call.args.as_slice() else {
             bail!("unsupported path")
@@ -2414,10 +2422,10 @@ fn method(
             key: boxed(bindings, key)?,
         }),
         ("json", "load", [input]) => Ok(Value::CallPure {
-            args: vec![read_open(bindings, input, &["r", "rb"])?],
+            args: vec![read_open(bindings, input, &["r", "rb", "rw"])?],
         }),
         ("tomllib", "load", [input]) => Ok(Value::CallPure {
-            args: vec![read_open(bindings, input, &["rb"])?],
+            args: vec![read_open(bindings, input, &["rb", "rw"])?],
         }),
         ("ast", "parse", [text]) | ("tomllib", "loads", [text]) => Ok(Value::CallPure {
             args: vec![report_text(bindings, text)?],

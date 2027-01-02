@@ -154,7 +154,7 @@ def check_open_modes(cli, checker, root):
     # The frontends normalise every mode spelling to one of the three
     # effect classes before the checker sees it, so only those reach
     # the checker; every other spelling is opaque.
-    expected = {"r": "VIOLATION", "rb": "VIOLATION", "w": "PROVED"}
+    expected = {"r": "VIOLATION", "rb": "VIOLATION", "w": "PROVED", "rw": "VIOLATION"}
     for mode in [*expected, "r+", "w+", "a+", "rt", "r+b", "x", "a", "wb", ""]:
         node["mode"] = mode
         result = subprocess.run([checker], input=json.dumps(request), text=True,

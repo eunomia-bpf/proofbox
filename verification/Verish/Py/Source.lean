@@ -53,11 +53,16 @@ def plainPath (s : String) : Option String :=
 def joinConst (a b : String) : Option String :=
   if b.startsWith "/" || b.isEmpty || a.isEmpty then none else some (a ++ "/" ++ b)
 
-/-- Open modes, normalised to the spelling `runPy` interprets. -/
+/-- Open modes, normalised to the spelling `runPy` interprets. A
+`+` mode is the same access with both directions enabled, so it
+normalises to the one read-write class `rw`, in either spelling
+order and with either text or binary suffix. -/
 def openMode : String → Option String
   | "r" | "rt" => some "r"
   | "rb" => some "rb"
   | "w" | "wb" | "a" | "ab" | "x" | "xb" => some "w"
+  | "r+" | "rb+" | "r+b" | "w+" | "wb+" | "w+b" | "a+" | "ab+" | "a+b"
+  | "x+" | "xb+" | "x+b" => some "rw"
   | _ => none
 
 /-- The value of a constant string expression. -/
@@ -115,15 +120,25 @@ def openCall (Γ : Scope) (n : Nat) : Ast → Option (String × String)
     | _ => none
   | _ => none
 
-/-- The file a method receiver denotes, when it is used with mode class `write`. -/
-def target (Γ : Scope) (n : Nat) (write : Bool) (e : Ast) : Option String :=
-  let ok (m : String) := (m == "w") == write
+/-- The file a method receiver denotes, when it is used with mode class `write`, as the
+checker expression that reads it. A bound handle is read through a plain
+`pathRead`: its opening already emitted its own event. An inline `open`
+receiver whose mode is read-only or write-only is the same, since its
+single event is the one the method carries. An inline `rw` receiver is
+kept as the `.open` node instead, so its read and write both reach the
+checker: replacing it with a `pathRead` would drop the write. -/
+def target (Γ : Scope) (n : Nat) (write : Bool) (e : Ast) : Option PyExpr :=
+  -- `rw` opens for both directions, so it satisfies either gate.
+  let ok (m : String) := m == "rw" || (m == "w") == write
   match e with
   | .node .Name (.ident x :: _) _ =>
     match Γ.lookup (text x) with
-    | some (.file p m) => if ok m then some p else none
+    | some (.file p m) => if ok m then some (.pathRead (.litStr p)) else none
     | _ => none
-  | _ => (openCall Γ n e).bind fun (p, m) => if ok m then some p else none
+  | _ => (openCall Γ n e).bind fun (p, m) =>
+    if ok m then if m == "rw" then some (.open (.litStr p) m)
+                 else some (.pathRead (.litStr p))
+    else none
 
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
@@ -170,7 +185,7 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
-      | "read", [] => (target Γ n false recv).map fun p => .pathRead (.litStr p)
+      | "read", [] => target Γ n false recv
       -- Existence and type are weaker than the size and identity
       -- metadata, so the same read gate covers them.
       | "getsize", [a] | "exists", [a] | "isfile", [a] | "isdir", [a] |
@@ -239,7 +254,7 @@ def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
     else expr Γ n e
   | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
     match text meth, args with
-    | "readline", [] => (target Γ n false recv).map fun p => .pathRead (.litStr p)
+    | "readline", [] => target Γ n false recv
     | "write", [d] =>
       match recv with
       | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>
@@ -248,7 +263,12 @@ def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
         | _, _ => none
       | _ =>
         match target Γ n true recv, expr Γ n d with
-        | some p, some d => some (.pathWrite (.litStr p) d)
+        -- A bound handle, or an inline read-only/write-only open, is
+        -- read through its plain `pathRead`. An inline `rw` receiver
+        -- stays the `.open` node, so the write of its opening and the
+        -- write of the payload both reach the checker.
+        | some (.pathRead (.litStr p)), some d => some (.pathWrite (.litStr p) d)
+        | some (.open (.litStr p) "rw"), some d => some (.callPure [.open (.litStr p) "rw", .pathWrite (.litStr p) d])
         | _, _ => none
     | "write_text", [d] | "write_bytes", [d] =>
       match (constPath Γ n recv).bind plainPath, expr Γ n d with
