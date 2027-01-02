@@ -3025,6 +3025,57 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // Report-only queries of `shopt`, `enable` and `trap` and
+    // `dirs` listings only print shell state.
+    for code in [
+        "shopt -q noclobber",
+        "shopt -p",
+        "shopt -o",
+        "shopt -q noclobber -p",
+        "enable -p",
+        "enable -a",
+        "enable -pa",
+        "trap -p",
+        "trap -l",
+        "trap -pl",
+        "dirs",
+        "dirs -v",
+        "dirs -l",
+        "dirs -vl",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    // Setting an option, a bare name, enabling or disabling a
+    // builtin, installing a handler and `dirs` stack mutations or
+    // indices stay opaque, as do `pushd` and `popd`.
+    for code in [
+        "shopt",
+        "shopt -s noclobber",
+        "shopt -u noclobber",
+        "shopt noclobber",
+        "shopt -q",
+        "shopt -q $x",
+        "shopt -z noclobber",
+        "enable",
+        "enable echo",
+        "enable -n echo",
+        "enable -p echo",
+        "trap",
+        "trap handler EXIT",
+        "trap '' EXIT",
+        "trap -s",
+        "dirs -c",
+        "dirs -p",
+        "dirs -n",
+        "dirs 1",
+        "dirs +1",
+        "dirs -1",
+        "dirs $x",
+        "pushd sub",
+        "popd",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     assert_eq!(f.ast("sh", "fg -n")?["op"], "simple");
     assert_eq!(f.ast("sh", "bg %cat")?["op"], "simple");
 

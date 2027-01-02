@@ -160,6 +160,73 @@ fn ulimit_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal report-only `shopt`, `enable` and `trap` query forms,
+/// mirroring the checker's `shoptOk`/`enableOk`/`trapOk`: `shopt -q
+/// name`, `shopt -p` and `shopt -o` print or test options;
+/// `enable -p`/`-a` and `trap -p`/`-l` clusters only list state.
+/// Setting an option (`shopt -s`/`-u`, a bare name), enabling or
+/// disabling a builtin, and installing a handler stay opaque.
+fn query_cluster(word: &Word, letters: &[u8]) -> Result<bool> {
+    let value = word.literal()?;
+    Ok(value.len() > 1
+        && value.starts_with('-')
+        && value.bytes().skip(1).all(|c| letters.contains(&c)))
+}
+
+fn shopt_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported shopt arguments");
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        match word.literal()? {
+            "-q" => {
+                let name = rest
+                    .get(1)
+                    .ok_or_else(|| anyhow::anyhow!("unsupported shopt arguments"))?
+                    .literal()?;
+                let mut chars = name.chars();
+                ensure!(
+                    chars
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                    "unsupported shopt arguments"
+                );
+                rest = &rest[2..];
+            }
+            "-p" | "-o" => rest = &rest[1..],
+            _ => bail!("unsupported shopt arguments"),
+        }
+    }
+    Ok(())
+}
+
+fn enable_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported enable arguments");
+    for a in args {
+        ensure!(query_cluster(a, b"pa")?, "unsupported enable arguments");
+    }
+    Ok(())
+}
+
+fn trap_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported trap arguments");
+    for a in args {
+        ensure!(query_cluster(a, b"pl")?, "unsupported trap arguments");
+    }
+    Ok(())
+}
+
+/// `dirs` with no argument or only `-v`/`-l` clusters, mirroring
+/// the checker's `dirsOk`: report-only listings of the directory
+/// stack. `-c`, `-p`, `-n`, indices and any other word stay opaque,
+/// as do `pushd` and `popd`, which are not listed here.
+fn dirs_ok(args: &[Word]) -> Result<()> {
+    for a in args {
+        ensure!(query_cluster(a, b"vl")?, "unsupported dirs arguments");
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -275,6 +342,26 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "ulimit" => {
             ulimit_ok(args)?;
+            return Ok(None);
+        }
+        // `shopt`, `enable` and `trap` query forms and `dirs`
+        // listings only print shell state: they open no file and
+        // change nothing. Mutating forms stay opaque. All are
+        // analysis-only and have no native lowering.
+        "shopt" => {
+            shopt_ok(args)?;
+            return Ok(None);
+        }
+        "enable" => {
+            enable_ok(args)?;
+            return Ok(None);
+        }
+        "trap" => {
+            trap_ok(args)?;
+            return Ok(None);
+        }
+        "dirs" => {
+            dirs_ok(args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and

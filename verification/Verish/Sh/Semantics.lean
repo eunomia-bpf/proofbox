@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "shopt" | "enable" | "trap" | "dirs" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -856,6 +856,40 @@ def shiftOk : List String → Bool
   | [a] => isDigitsStr a
   | _ => false
 
+/-- `shopt` query forms: `-q name` tests one option and `-p`/`-o`
+print options, without changing any shell state. The setters
+(`-s`/`-u`, a bare option name) stay refused. `enable -p`/`-a`
+list builtins and `trap -p`/`-l` report traps; enabling or
+disabling a builtin and installing a handler would run commands
+or change resolution, so both stay refused. `dirs` with no
+argument, or with only `-v`/`-l` clusters, only lists the
+directory stack; `-c`, `-p`, `-n`, `+N`, `-N` and any other
+word mutate the stack or select from state the checker does
+not model, as do `pushd` and `popd`, which stay unlisted. -/
+def queryClusterOk (letters : String) : String → Bool
+  | a => match a.toList with
+    | '-' :: cs => !cs.isEmpty && cs.all fun c => letters.toList.contains c
+    | _ => false
+
+def shoptOk : List String → Bool
+  | [] => false
+  | "-q" :: name :: rest => isName name && (rest.isEmpty || shoptOk rest)
+  | "-p" :: rest => shoptOk rest || rest.isEmpty
+  | "-o" :: rest => shoptOk rest || rest.isEmpty
+  | _ => false
+
+def enableOk : List String → Bool
+  | [] => false
+  | a :: rest => queryClusterOk "pa" a && (rest.isEmpty || enableOk rest)
+
+def trapOk : List String → Bool
+  | [] => false
+  | a :: rest => queryClusterOk "pl" a && (rest.isEmpty || trapOk rest)
+
+def dirsOk : List String → Bool
+  | [] => true
+  | a :: rest => queryClusterOk "vl" a && (rest.isEmpty || dirsOk rest)
+
 /-- `type` only reports where a name would be found, so it opens no
 file. At least one name is required: a bare flag form lists aliases
 or functions, which the model does not track. Only the report forms
@@ -896,6 +930,10 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "suspend" => suspendOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
+  | "shopt" => shoptOk args
+  | "enable" => enableOk args
+  | "trap" => trapOk args
+  | "dirs" => dirsOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -1013,7 +1051,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "shopt" | "enable" | "trap" | "dirs" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1697,6 +1735,58 @@ theorem cmdEvents_ulimit_resource :
 theorem cmdEvents_ulimit_unknown_resource :
     cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
   simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
+
+theorem cmdEvents_shopt_query :
+    cmdEvents ["w"] "shopt" ["-q", "noclobber"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk, isName]
+
+theorem cmdEvents_shopt_print :
+    cmdEvents ["w"] "shopt" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]
+
+theorem cmdEvents_shopt_set_refused :
+    cmdEvents ["w"] "shopt" ["-s", "noclobber"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_shopt_bare_refused :
+    cmdEvents ["w"] "shopt" ["noclobber"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_enable_list :
+    cmdEvents ["w"] "enable" ["-pa"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, enableOk, queryClusterOk]
+
+theorem cmdEvents_enable_set_refused :
+    cmdEvents ["w"] "enable" ["echo"] = none := by
+  simp [cmdEvents, toolOptionsOk, enableOk, queryClusterOk]
+
+theorem cmdEvents_trap_list :
+    cmdEvents ["w"] "trap" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk, queryClusterOk]
+
+theorem cmdEvents_trap_install_refused :
+    cmdEvents ["w"] "trap" ["handler", "EXIT"] = none := by
+  simp [cmdEvents, toolOptionsOk, trapOk, queryClusterOk]
+
+theorem cmdEvents_dirs_bare :
+    cmdEvents ["w"] "dirs" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_numbered :
+    cmdEvents ["w"] "dirs" ["-vl"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk, queryClusterOk]
+
+theorem cmdEvents_dirs_clear_refused :
+    cmdEvents ["w"] "dirs" ["-c"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk, queryClusterOk]
+
+theorem cmdEvents_dirs_index_refused :
+    cmdEvents ["w"] "dirs" ["+1"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk, queryClusterOk]
+
+theorem cmdEvents_pushd_refused :
+    cmdEvents ["w"] "pushd" ["sub"] = none := by
+  simp [cmdEvents, cmdSpecOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
