@@ -378,7 +378,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => []
+  | "wait" | "jobs" | "disown" | "fg" | "bg" | "suspend" | "shift" | "type" | "hash" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -750,6 +750,14 @@ def jobArgsOk (options : List String) (args : List String) : Bool :=
   args.all fun a => options.contains a || isDigitsStr a ||
     ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
 
+/-- Arguments of `suspend`: none, or a single `-f` (which only
+forbids job control). Any other word names state the shell would
+reject or a second argument, so it stays refused. -/
+def suspendOk : List String → Bool
+  | [] => true
+  | ["-f"] => true
+  | _ => false
+
 /-- Arguments of `shift`: at most one bare non-negative decimal
 count, or none. A signed or non-numeric word names a count the
 shell would reject, and any other word would be a second
@@ -795,6 +803,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
+  | "fg" | "bg" => jobArgsOk [] args
+  | "suspend" => suspendOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -911,7 +921,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "fg" | "bg" | "suspend"
+  | "shift" | "type" | "hash" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

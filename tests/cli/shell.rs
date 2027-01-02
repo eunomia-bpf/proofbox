@@ -2866,6 +2866,11 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "jobs",
         "jobs -l",
         "disown -h %1",
+        "fg",
+        "fg %1",
+        "bg 42",
+        "suspend",
+        "suspend -f",
         "shift",
         "shift 0",
         "shift 2",
@@ -2888,7 +2893,7 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
-    for code in ["type $x", "hash $x"] {
+    for code in ["type $x", "hash $x", "fg $x", "bg $x", "suspend $x"] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // A dynamic job id, a leading `&` and a missing redirect

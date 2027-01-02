@@ -29,7 +29,9 @@ mid-word, quoted or escaped `#` stays literal. A newline right after
 `|`, `&&` or `||` continues the pipeline. A trailing `&` backgrounds the list parsed so far, desugared to the existing
 `subshell` node: the child runs in its own process, so its trace
 is kept in full and a `cd` in it ends with it. `wait`, `jobs`
-and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
+and `disown` are inert job-table builtins, like `unset`, and `fg` and
+`bg` only move a job between foreground and background, while
+`suspend` only stops the current shell, but `jobs -x`
 and `wait -p` are refused. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan

@@ -187,13 +187,16 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         // `wait`, `jobs` and `disown` only inspect or detach the
         // shell's own job table: they spawn nothing and open no
-        // file. `jobs -x` runs a command and `wait -p` sets a
+        // file. `fg` and `bg` only bring a job to the foreground
+        // or send it back to the background, and `suspend` only
+        // stops the current shell, so they open no file either.
+        // `jobs -x` runs a command and `wait -p` sets a
         // variable, so the checker accepts only job ids and the
         // other options. `shift` only discards positional
         // parameters the checker does not track, so a count is
         // all it needs. A dynamic word stays opaque, as for the
         // other analysis-only builtins.
-        "wait" | "jobs" | "disown" | "shift" => {
+        "wait" | "jobs" | "disown" | "fg" | "bg" | "suspend" | "shift" => {
             for a in args {
                 a.literal()?;
             }

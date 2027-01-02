@@ -417,11 +417,15 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
   fun (cmd, args) => !testExprOk cmd args
 
 -- The job builtins have no file effect, except for the forms that run a
--- command or set a variable.
-#guard [("wait", []), ("wait", ["-n", "%1", "42"]), ("jobs", ["-l"]), ("disown", ["-h", "%+"])].all
+-- command or set a variable. `fg` and `bg` take only job specs and
+-- `suspend` only its `-f` flag.
+#guard [("wait", []), ("wait", ["-n", "%1", "42"]), ("jobs", ["-l"]), ("disown", ["-h", "%+"]),
+    ("fg", []), ("fg", ["%1"]), ("fg", ["42"]), ("bg", ["%+"]), ("suspend", []),
+    ("suspend", ["-f"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
 #guard [("jobs", ["-x", "cat", "a"]), ("wait", ["-p", "PATH", "1"]), ("wait", ["-np", "x"]),
-    ("jobs", ["cat"]), ("disown", ["%cat"])].all
+    ("jobs", ["cat"]), ("disown", ["%cat"]), ("fg", ["-n"]), ("fg", ["cat"]), ("bg", ["%cat"]),
+    ("suspend", ["-x"]), ("suspend", ["-f", "-f"]), ("suspend", ["1"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
