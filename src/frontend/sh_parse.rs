@@ -67,15 +67,15 @@ pub enum Word {
     Indirect {
         name: String,
     },
-    /// `$@` or `${@}`: every positional parameter, one word each.
+    /// `$@` or `${@}`, or `$*` or `${*}` without quotes: every
+    /// positional parameter, one word each.
     /// Function-call expansion splices the call arguments in place;
     /// anywhere else the parameters are unbound and the word is
     /// opaque. The IR never carries this form.
     All,
-    /// `$*` or `${*}`: every positional parameter joined into one
-    /// word. Function-call expansion replaces it with a
-    /// concatenation of the call arguments; anywhere else it is
-    /// opaque. The IR never carries this form.
+    /// `"$*"` or `"${*}"`: every positional parameter joined into one
+    /// word, with a space between them. Function-call expansion
+    /// replaces it with a concatenation; anywhere else it is opaque. The IR never carries this form.
     Star,
 }
 
@@ -161,7 +161,7 @@ pub fn parse(source: &str) -> Sh {
             depth: 0,
             loops: Vec::new(),
             skips_functions: false,
-            loop_names: Vec::new(),
+            loop_names: vec!["IFS".to_owned()],
             arith: String::new(),
             functions: Vec::new(),
         };
@@ -179,7 +179,7 @@ pub fn parse(source: &str) -> Sh {
                 .arith
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .any(|word| parser.loop_names.iter().any(|name| name == word)),
-            "arithmetic on a loop variable"
+            "change of a loop variable or IFS"
         );
         let mut seen: Vec<(String, Sh)> = Vec::new();
         let tree = parser.define(tree, &mut seen)?;
@@ -210,9 +210,12 @@ struct Parser {
     /// Whether `command` or `builtin` occurred. They run a command
     /// even when a function has its name, but the tree drops them.
     skips_functions: bool,
-    /// Every `for` variable of the program.
+    /// Every `for` variable of the program, and `IFS`. A program must
+    /// not change their values in another way: `IFS` decides how Bash
+    /// splits and joins words.
     loop_names: Vec<String>,
-    /// The text of all arithmetic commands and `for ((…))` headers.
+    /// The text of all arithmetic commands and `for ((…))` headers, and
+    /// other names that the program may change.
     arith: String,
     /// Every function name of the program, known after `define`.
     functions: Vec<String>,
@@ -776,6 +779,7 @@ impl Parser {
             }
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
+            ensure!(var != "IFS", "assignment to IFS");
             self.loops.push(var.clone());
             self.loop_names.push(var.clone());
             let body = Box::new(self.sequence(&["done"])?);
@@ -798,6 +802,9 @@ impl Parser {
                 identifier(&var) && self.keyword("in"),
                 "expected select name in"
             );
+            // `select` also stores the line that it reads.
+            self.arith.push_str("REPLY ");
+            ensure!(var != "IFS", "assignment to IFS");
             let mut items = Vec::new();
             while !self.take(";") {
                 items.push(self.word()?);
@@ -1310,7 +1317,7 @@ impl Parser {
                         || !env_assigns
                             .iter()
                             .any(|(name, _)| self.loop_names.contains(name)),
-                    "assignment to a loop variable"
+                    "assignment to a loop variable or IFS"
                 );
                 // `unset` removes a loop variable, or a function if
                 // there is no variable with the name. The tree keeps
@@ -1321,7 +1328,7 @@ impl Parser {
                         ensure!(
                             !self.loop_names.iter().any(|n| n == name)
                                 && !self.functions.iter().any(|n| n == name),
-                            "unset of a loop variable or function"
+                            "unset of a loop variable, IFS or a function"
                         );
                     }
                 }
@@ -1537,11 +1544,11 @@ fn contains_positional(w: &Word) -> bool {
 /// string. A positional parameter inside a concatenation is replaced
 /// in place, so `prefix$1suffix` becomes a concatenation of the
 /// literal pieces and the argument word. A whole-word `$@` splices
-/// every argument in place, and `$*` joins them into one word.
+/// every argument in place, and `"$*"` joins them into one word.
 /// Whether `w` is a standalone word in a position that can take a
 /// spliced list. `$@` splices to zero or more words, so it is only
 /// meaningful as a whole argument, redirect target, assignment value
-/// or command word, never inside a concatenation. `$*` joins into
+/// or command word, never inside a concatenation. `"$*"` joins into
 /// one word, so it may appear inside a concatenation.
 fn splices(w: &Word) -> bool {
     matches!(w, Word::All)
@@ -1551,17 +1558,23 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
     match word {
         Word::All => bail!("$@ must be a whole word"),
         Word::Star => {
-            // `$*` joins every parameter into one word: a
-            // concatenation of the call arguments. Zero arguments
-            // give one empty word, and one argument is the word
-            // itself, exactly as Bash joins nothing.
+            // `"$*"` joins every parameter into one word, with the
+            // first character of `IFS` between them. That is a space,
+            // because a program that changes `IFS` is refused. Zero
+            // arguments give one empty word, and one argument is the
+            // word itself.
             if args.is_empty() {
                 return Ok(Word::Lit(String::new()));
             }
             if args.len() == 1 {
                 return Ok(args[0].clone());
             }
-            Ok(Word::Concat(args.to_vec()))
+            let mut parts = vec![args[0].clone()];
+            for arg in &args[1..] {
+                parts.push(Word::Lit(" ".to_owned()));
+                parts.push(arg.clone());
+            }
+            Ok(Word::Concat(parts))
         }
         Word::Var(name) if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() => {
             let n = (name.as_bytes()[0] - b'0') as usize;

@@ -2395,7 +2395,7 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // `$@` splices every argument into the word list in place, and
-    // `$*` joins them into one word; both keep argument order, and
+    // `"$*"` joins them with spaces; both keep argument order, and
     // a dynamic argument stays a dynamic word for the checker.
     let tree = f.ast("sh", "greet() { cat \"$@\"; }; greet data")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": "data"}]));
@@ -2406,28 +2406,25 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     let tree = f.ast("sh", "greet() { cat \"$*\"; }; greet a b")?;
     assert_eq!(
         tree["right"]["args"],
-        json!([{"concat": [{"lit": "a"}, {"lit": "b"}]}])
+        json!([{"concat": [{"lit": "a"}, {"lit": " "}, {"lit": "b"}]}])
     );
     let tree = f.ast("sh", "greet() { cat \"$*\"; }; greet data")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": "data"}]));
     let tree = f.ast("sh", "greet() { cat \"$*\"; }; greet")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": ""}]));
-    // Unquoted `$@` splices the same way, and `$*` joins inside a
-    // concatenation. `${@}` and `${*}` are the same forms.
+    // Unquoted `$@` and `$*` splice the same way, and `"$*"` joins
+    // inside a concatenation. `${@}` and `${*}` are the same forms.
     let tree = f.ast("sh", "greet() { echo $@; }; greet a b")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
-    let tree = f.ast("sh", "greet() { echo pre$*; }; greet a b")?;
+    let tree = f.ast("sh", "greet() { echo \"pre$*\"; }; greet a b")?;
     assert_eq!(
         tree["right"]["args"],
-        json!([{"concat": [{"lit": "pre"}, {"lit": "a"}, {"lit": "b"}]}])
+        json!([{"concat": [{"lit": "pre"}, {"lit": "a"}, {"lit": " "}, {"lit": "b"}]}])
     );
     let tree = f.ast("sh", "greet() { echo ${@}; }; greet a b")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
     let tree = f.ast("sh", "greet() { echo ${*}; }; greet a b")?;
-    assert_eq!(
-        tree["right"]["args"],
-        json!([{"concat": [{"lit": "a"}, {"lit": "b"}]}])
-    );
+    assert_eq!(tree["right"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
     // `$@` splices in a loop item list, keeps a dynamic argument, and
     // forwards to a nested call.
     let tree = f.ast(
@@ -2458,7 +2455,7 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     let tree = f.ast("sh", "greet() { FOO=$@ cat data; }; greet a b")?;
     assert_eq!(
         tree["right"]["env_assigns"],
-        json!([["FOO", {"concat": [{"lit": "a"}, {"lit": "b"}]}]])
+        json!([["FOO", {"concat": [{"lit": "a"}, {"lit": " "}, {"lit": "b"}]}]])
     );
     let tree = f.ast("sh", "greet() { FOO=$1 cat data; }; greet data")?;
     assert_eq!(
@@ -2479,6 +2476,16 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "echo \"$@\"",
         "echo $*",
         "greet() { echo x$@; }; greet a b",
+        "greet() { echo x$*; }; greet a b",
+        // `IFS` decides how words are split and joined.
+        "IFS=,; greet() { cat \"$*\"; }; greet a b",
+        "IFS=x; for f in axb; do cat $f; done",
+        "for IFS in x; do for f in axb; do cat $f; done; done",
+        "select IFS in x; do cat axb; done",
+        // `select` stores the line that it reads in `REPLY`.
+        "for REPLY in a; do select x in b; do cat $REPLY; done; done",
+        "((IFS=1)); cat data",
+        "unset IFS; cat data",
         "greet() { echo \"$@\"x; }; greet a b",
         "greet() { \"$@\" data; }; greet a b",
         "greet() { cat > \"$@\"; }; greet a b",

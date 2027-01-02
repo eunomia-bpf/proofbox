@@ -58,9 +58,10 @@ are inert: the definition lowers to `true`, and each call expands to its
 body with `$1`..`$9` substituted in place, so the expanded tree uses
 only the existing nodes and no new IR node is needed. A whole-word
 `$@` (or `${@}`) splices every call argument into the word list in
-place, so a zero-argument call drops the word entirely, and `$*`
-(or `${*}`) joins the arguments into one word; an assignment value
-never splits, so a whole-word `$@` there joins like `$*`. `$@` inside
+place, so a zero-argument call drops the word entirely. `$*` (or
+`${*}`) does the same without quotes, and `"$*"` joins the arguments
+into one word with a space between them; an assignment value never
+splits, so a whole-word `$@` there joins like `"$*"`. `$@` inside
 a concatenation, as a command word or redirect target, or outside a
 function body stays opaque. A call before
 its definition, recursion, a duplicate definition, a missing
@@ -81,8 +82,8 @@ interleave with assignment prefixes (`FOO=bar > out/log cat data`);
 they join the trailing list in source order, so the checker records
 the same read or write either way. A statement of only redirections
 and assignments lowers to the inert `true` carrying them. A
-redirected `cd`, and a statement that assigns a `for` variable of the
-program, stay opaque.
+redirected `cd`, and a statement that assigns `IFS` or a `for`
+variable of the program, stay opaque.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models

@@ -372,7 +372,12 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             (Some('\''), _) => lit.push(c),
             (_, '$') => {
                 flush(&mut lit, &mut parts);
-                parts.push(variable(chars)?);
+                parts.push(match variable(chars)? {
+                    // Without quotes, Bash splits `$*` into words, as it
+                    // does for `$@`.
+                    Word::Star if quote.is_none() => Word::All,
+                    other => other,
+                });
             }
             (_, '`') => bail!("command substitution"),
             (_, '\\') => {
