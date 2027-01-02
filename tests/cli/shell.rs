@@ -2986,21 +2986,48 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     for code in ["type $x", "hash $x"] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // A dynamic job id, a leading `&` and a missing redirect
-    // target stay opaque, as do extra `suspend` arguments.
-    // `fg -n` and `bg %cat` stay literal ASTs here; the checker
-    // refuses them, as the ToolOptions guards assert.
+    // `umask` only prints or sets the file creation mask, and
+    // `ulimit` only prints or sets process limits.
     for code in [
-        "wait $x",
-        "& echo hi",
-        "cat data &>",
-        "cat data & &",
-        "fg $x",
-        "suspend TERM INT",
-        "suspend $x",
+        "umask",
+        "umask 022",
+        "umask 077",
+        "umask 0",
+        "ulimit",
+        "ulimit -n",
+        "ulimit -n 1024",
+        "ulimit -H -n unlimited",
+        "ulimit -S -u soft",
+        "ulimit -h -f",
+        "ulimit 1024",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // Non-octal or symbolic masks, unknown resources, bad values,
+    // clustered forms, extra operands and dynamic words stay
+    // opaque. `fg -n` and `bg %cat` parse as simple commands;
+    // the checker's option gates refuse them, as the
+    // ToolOptions guards assert.
+    for code in [
+        "umask 8",
+        "umask 0228",
+        "umask u=rwx,go=rx",
+        "umask 022 077",
+        "umask $x",
+        "ulimit -z 1",
+        "ulimit -n -1",
+        "ulimit -n 1x",
+        "ulimit -n 1 2",
+        "ulimit -HS n",
+        "ulimit -n $x",
+        "ulimit -n 1 u",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    assert_eq!(f.ast("sh", "fg -n")?["op"], "simple");
+    assert_eq!(f.ast("sh", "bg %cat")?["op"], "simple");
+
     // A dynamic job id, a leading `&` and a missing redirect
     // target stay opaque, as does a dynamic `shift` count.
     // `shift 1 2` parses as a simple command; the checker's
