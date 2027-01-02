@@ -2005,6 +2005,34 @@ impl Parser {
                         );
                     }
                 }
+                // A declaration binds a variable the tree keeps, or
+                // lists functions (`-f`/`-F`): the frontend gate
+                // refuses those flags, and here a declaration of a
+                // loop variable, IFS or a function name stays
+                // opaque, as does one of a variable Bash or a tool
+                // reads. `local` outside a function is a runtime
+                // error with no file effect, so it stays inert.
+                if matches!(
+                    cmd.literal()?,
+                    "export" | "declare" | "local" | "readonly" | "typeset"
+                ) {
+                    for arg in &args {
+                        let name = arg
+                            .literal()?
+                            .split_once('=')
+                            .map(|(n, _)| n)
+                            .unwrap_or(arg.literal()?);
+                        ensure!(
+                            !self.loop_names.iter().any(|n| n == name)
+                                && !self.functions.iter().any(|n| n == name),
+                            "declaration of a loop variable, IFS or a function"
+                        );
+                        ensure!(
+                            !special_variable(name),
+                            "declaration of a variable that Bash or a tool reads"
+                        );
+                    }
+                }
                 // `unset` removes a loop variable, or a function if
                 // there is no variable with the name. The tree keeps
                 // the loop value and the function body, so refuse both.

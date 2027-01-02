@@ -412,7 +412,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "mapfile" | "readarray"
+  | "mapfile" | "readarray" | "export" | "declare" | "local" | "readonly" | "typeset"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
   | "umask" | "ulimit" => []
   | "cat" | "wc" =>
@@ -898,6 +898,37 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- The declaration builtins (`export`, `declare`, `local`,
+`readonly`, `typeset`): valueless attribute flags as single-letter
+clusters under `-` or `+`, and literal operands that are a plain
+identifier or a `name=value` word. A value-taking or listing flag
+(`-p`, `-P`, `-f`, `-F`, `-n`, `-u`), a subscripted name (`a[1]`)
+or a bare invocation stays refused: those print state, name
+functions or bind a value the model does not track. The builtins
+only bind
+shell variables, which the checker does not track, so they report
+no events of their own. -/
+def declAttrOk (a : String) : Bool :=
+  (a.startsWith "-" || a.startsWith "+") && a.length ≥ 2 &&
+    (a.toList.drop 1).all fun c => "aegirt".toList.contains c || c == 'x'
+
+/-- The name part of a declaration operand: the characters before
+the first `=`, or the whole word when it carries no value. -/
+def declNameOf : List Char → List Char
+  | '=' :: _ => []
+  | x :: xs => x :: declNameOf xs
+  | [] => []
+
+def declOperandOk (a : String) : Bool :=
+  isName (String.ofList (declNameOf a.toList))
+
+def declOk : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if declAttrOk a then !rest.isEmpty && declOk rest
+    else if a.startsWith "-" || a.startsWith "+" then false
+    else declOperandOk a && (rest.isEmpty || declOk rest)
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -912,6 +943,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "suspend" => suspendOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
+  | "export" | "declare" | "local" | "readonly" | "typeset" => declOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -1029,7 +1061,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit"
+  | "export" | "declare" | "local" | "readonly" | "typeset" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

@@ -193,6 +193,48 @@ fn ulimit_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Declaration builtin operands (`export`, `declare`, `local`,
+/// `readonly` and `typeset`): valueless attribute flags as single
+/// letters under `-` or `+`, and literal operands that are a plain
+/// identifier or a `name=value` word. A value-taking or listing
+/// flag (`-p`, `-P`, `-f`, `-F`, `-n`, `-u`), a subscripted name
+/// (`a[1]`), a dynamic
+/// word and a bare invocation stay opaque: those print state, name
+/// functions or bind a value the checker does not track. The
+/// builtins only bind shell variables, so they report no events.
+fn decl_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported declaration arguments");
+    let mut rest = args;
+    let mut operands = 0;
+    while let Some(word) = rest.first() {
+        let text = word.literal()?;
+        match text {
+            flag if flag.len() >= 2 && (flag.starts_with('-') || flag.starts_with('+')) => {
+                let letters = &flag[1..];
+                ensure!(
+                    letters.chars().all(|c| "aegirt".contains(c) || c == 'x'),
+                    "unsupported declaration arguments"
+                );
+                rest = &rest[1..];
+            }
+            _ if text.starts_with('-') || text.starts_with('+') => {
+                bail!("unsupported declaration arguments")
+            }
+            _ => {
+                let name = text.split_once('=').map(|(n, _)| n).unwrap_or(text);
+                ensure!(
+                    super::sh_lex::identifier(name),
+                    "unsupported declaration arguments"
+                );
+                operands += 1;
+                rest = &rest[1..];
+            }
+        }
+    }
+    ensure!(operands > 0, "unsupported declaration arguments");
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -307,6 +349,15 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
                 args.len() <= 1 && args.iter().all(|a| a.literal().is_ok()),
                 "unsupported suspend arguments"
             );
+            return Ok(None);
+        }
+        // The declaration builtins only bind shell variables, which
+        // the checker does not track: no file effect. The gate
+        // mirrors the checker (`declOk`): valueless attribute
+        // flags and literal `name` / `name=value` operands. They
+        // are analysis-only and have no native lowering.
+        "export" | "declare" | "local" | "readonly" | "typeset" => {
+            decl_ok(args)?;
             return Ok(None);
         }
         // `umask` only prints or sets the file creation mask, and

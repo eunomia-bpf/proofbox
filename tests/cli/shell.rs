@@ -2986,6 +2986,50 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     for code in ["type $x", "hash $x"] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // The declaration builtins only bind shell variables, so they
+    // reach the checker as simple commands. Attribute flags, plain
+    // names and literal assignments are the same generic shape for
+    // all five.
+    for code in [
+        "export NAME",
+        "export NAME=vi",
+        "declare -i count",
+        "declare -a items",
+        "readonly LIMIT=3",
+        "typeset -rg FLAG",
+        "local -a items",
+        "declare -gx FLAG",
+        "declare count=1 other",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // Function-listing and value-taking flags, subscripted names,
+    // dynamic or expansion values, bad names, unknown flags and
+    // bare invocations stay opaque; so does a declaration of a
+    // variable Bash or a tool reads, a loop variable or a function.
+    for code in [
+        "export",
+        "declare",
+        "declare -p",
+        "declare -f",
+        "declare -F",
+        "export -f f",
+        "local -u x",
+        "declare -n ref",
+        "declare a[1]=2",
+        "declare 1x",
+        "export -z x",
+        "export PATH=/bin",
+        "export IFS=:",
+        "export EDITOR=vi",
+        "export NAME=$HOME",
+        "export NAME=\"vi $x\"",
+        "for i in 1; do export i; done",
+        "f() { cat a; }; export f",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // `umask` only prints or sets the file creation mask, and
     // `ulimit` only prints or sets process limits.
     for code in [
