@@ -2233,6 +2233,8 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
         ("cat ${f^}", case_word("f", true, false)),
         ("cat ${f,,}", case_word("f", false, true)),
         ("cat ${f,}", case_word("f", false, false)),
+        ("cat ${f@U}", case_word("f", true, true)),
+        ("cat ${f@L}", case_word("f", false, true)),
         (
             "cat pre${f:1:2}post",
             json!({"concat": [
@@ -2287,6 +2289,14 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
         "cat ${f:1",
         "cat ${f^^x}",
         "cat ${f^#}",
+        // Other `@` operators are not case conversions, and the
+        // `@` forms take exactly one upper- or lower-case letter.
+        "cat ${f@Q}",
+        "cat ${f@E}",
+        "cat ${f@u}",
+        "cat ${f@}",
+        "cat ${f@UU}",
+        "cat ${f@Lx}",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

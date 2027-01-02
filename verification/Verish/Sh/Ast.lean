@@ -31,10 +31,10 @@ inductive Word : Type where
   bytes. A negative offset counts from the end of the value, and
   a negative length counts from the end as well. -/
   | sub : String → Int → Option Int → Word
-  /-- `${name^^}`, `${name^}`, `${name,,}` or `${name,}`. `upper`
-  is true for the `^` forms; `all` distinguishes the doubled
-  form, which converts every character rather than only the
-  first. -/
+  /-- `${name^^}`, `${name^}`, `${name,,}`, `${name,}`,
+  `${name@U}` or `${name@L}`. `upper` is true for the `^` and
+  `@U` forms; `all` distinguishes the doubled and `@` forms,
+  which convert every character rather than only the first. -/
   | case : String → Bool → Bool → Word
   /-- `${!name}`: the value of the variable named by the value of
   `name`. Both bindings must be present for a single result. -/

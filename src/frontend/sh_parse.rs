@@ -63,9 +63,11 @@ pub enum Word {
         #[serde(skip_serializing_if = "Option::is_none")]
         length: Option<i64>,
     },
-    /// A `${name^^}`, `${name^}`, `${name,,}` or `${name,}` case
-    /// conversion, `upper` for the `^` forms. The single-character
-    /// forms convert only the first character of the value.
+    /// A `${name^^}`, `${name^}`, `${name,,}`, `${name,}`,
+    /// `${name@U}` or `${name@L}` case conversion, `upper` for the
+    /// `^` and `@U` forms. The single-character forms convert only
+    /// the first character of the value; the `@` forms convert
+    /// every character.
     Case {
         name: String,
         upper: bool,
