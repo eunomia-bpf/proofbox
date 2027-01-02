@@ -79,6 +79,16 @@ pub(super) fn counter(input: &Expr) -> Result<Value> {
     Ok(pure(words))
 }
 
+/// Whether `expr` is a text report field: a `Path(...).read_text()`,
+/// optionally followed by `.strip()` with no arguments. The report
+/// dictionary gate uses this to keep its exact read shape; any other
+/// dictionary shape is decided through the generic `call_pure` rule
+/// instead of this gate.
+pub(super) fn is_text_field(expr: &Expr) -> bool {
+    let source = receiver(expr, "strip").unwrap_or(expr);
+    receiver(source, "read_text").is_some()
+}
+
 fn text_field(expr: &Expr) -> Result<Value> {
     let stripped = receiver(expr, "strip");
     let source = stripped.unwrap_or(expr);

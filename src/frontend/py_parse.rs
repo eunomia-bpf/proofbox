@@ -1907,7 +1907,51 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 }],
             })
         }
-        Expr::Dict(dict) => reports::text_fields(dict),
+        // A dictionary literal is data: every key and value is decided
+        // through the generic `call_pure` rule, exactly as a list,
+        // tuple or set literal decides its elements. A literal string
+        // key with a `Path(...).read_text()` value (optionally
+        // `.strip()`-ed) still uses the report-dict gate above, which
+        // requires every field to be a text read; any other shape —
+        // a non-literal key, a `**` unpacking, a non-text value — is
+        // decided through `call_pure`, so a read in any key or value
+        // reaches the checker. An empty literal decides nothing. The
+        // report gate runs first because `text_fields` rejects a
+        // non-text value, and the generic rule must not widen it: a
+        // report dict keeps its exact read shape only when every
+        // field qualifies.
+        Expr::Dict(dict) => {
+            if !dict.keys.is_empty()
+                && dict.keys.iter().all(|key| {
+                    matches!(key, Some(Expr::Constant(c)) if matches!(&c.value, Constant::Str(_)))
+                })
+                && dict
+                    .values
+                    .iter()
+                    .all(reports::is_text_field)
+            {
+                reports::text_fields(dict)
+            } else {
+                Ok(Value::CallPure {
+                    args: dict
+                        .keys
+                        .iter()
+                        .flatten()
+                        .chain(dict.values.iter())
+                        .map(|part| value(bindings, part))
+                        .collect::<Result<Vec<_>>>()?,
+                })
+            }
+        }
+        // A starred element unpacks a value into its enclosing list,
+        // tuple, set or call: the unpacking carries no effect of its
+        // own, so only the unpacked value decides, through the one
+        // generic `call_pure` rule, exactly as a plain element does.
+        // The pure gate at the `if`/`while`/`for` sites still rejects
+        // a guard or iterable carrying a read through a starred value.
+        Expr::Starred(starred) => Ok(Value::CallPure {
+            args: vec![value(bindings, &starred.value)?],
+        }),
         // A general comparison decides every operand through the generic
         // `call_pure` rule, exactly as an `Eq` byte comparison and as
         // boolean and ternary choices do: the checker does not need the
