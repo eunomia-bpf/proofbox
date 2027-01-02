@@ -651,6 +651,7 @@ fn python_update_in_place_reaches_each_name_of_the_object() -> Result<()> {
             "m",
         ),
         ("l = [1]\nd = {'a': l}\nm = d\nm |= x\nprint(d)", "d", "m"),
+        ("l = 'a b'.split()\nm = l\nm += x\nprint(l)", "l", "m"),
         ("l = [[1]]\nm = l.copy()[0]\nm += x\nprint(l)", "l", "m"),
         (
             "s = {1}\nl = s.union({2})\nm = l\nm |= x\nprint(l)",
@@ -1815,11 +1816,8 @@ fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> 
             "{source}"
         );
     }
-    // Class constructors on a type name, a missing operand, a keyword
-    // and an attribute receiver stay opaque.
+    // A missing operand, a keyword and an attribute receiver stay opaque.
     for source in [
-        "print(dict.fromkeys('ab'))",
-        "print(bytes.fromhex('aa'))",
         "print(set().union())",
         "print(set().union({1}, other={2}))",
         "print(open('data').read().hex(sep='-'))",

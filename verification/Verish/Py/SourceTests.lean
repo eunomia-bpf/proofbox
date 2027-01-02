@@ -56,6 +56,8 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nl = [1]\nd = {'a': l}\nm = d.get('a')\nm += [x]\nprint(l)"
   ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = 'a b'.split()\nm = l\nm += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nl = [[1]]\nm = l.copy()[0]\nm += [x]\nprint(l)"
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\ns = {1}\nd = s.union({2})\ne = d\ne |= {x}\nprint(d)"
@@ -381,8 +383,6 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard rejects "print(set().union())"
 #guard rejects "print(set().union({1}, other={2}))"
-#guard rejects "print(dict.fromkeys('ab'))"
-#guard rejects "print(bytes.fromhex('aa'))"
 #guard rejects "import os\nprint(os.path.union('a'))"
 #guard rejects "if set().union(open('a').read().splitlines()):\n    pass"
 #guard accepts "print(open('a').read().isdigit())"
