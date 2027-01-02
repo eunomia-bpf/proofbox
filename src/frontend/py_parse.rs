@@ -2806,6 +2806,10 @@ fn method(
         "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => Some((0, 1)),
         "replace" | "partition" | "rpartition" => Some((2, 2)),
         "startswith" | "endswith" => Some((1, 1)),
+        "find" | "index" | "rfind" | "rindex" => Some((1, 3)),
+        "rsplit" => Some((0, 2)),
+        "encode" | "decode" => Some((0, 2)),
+        "translate" => Some((1, 1)),
         "center" | "zfill" => Some((1, 1)),
         "ljust" | "rjust" => Some((1, 2)),
         "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
