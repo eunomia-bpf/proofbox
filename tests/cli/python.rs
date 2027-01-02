@@ -392,6 +392,49 @@ fn python_match_decides_every_case_like_an_if() -> Result<()> {
 }
 
 #[test]
+fn python_try_decides_body_handlers_else_and_finally() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
+    let stmt = |file: &str| json!({"op":"expr","expr":print_read(file)});
+    let source = "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nexcept Exception:\n    print(open(\"c\").read())\nelse:\n    print(open(\"d\").read())\nfinally:\n    print(open(\"e\").read())";
+    let tree = f.ast("py", source)?;
+    // Body and else nest in the then arm, each handler in the else arm
+    // of the previous one, and finally is folded into every arm.
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"if","then_body":[stmt("a"), stmt("d"), stmt("e")],"else_body":[
+            {"op":"if","then_body":[stmt("b"), stmt("e")],"else_body":[
+                {"op":"if","then_body":[stmt("c"), stmt("e")],"else_body":[]}]}]}])
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    // A bare try/finally decides the body and finally.
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open(\"a\").read())\nfinally:\n    print(open(\"e\").read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[stmt("a"), stmt("e")],"else_body":[]}])
+    );
+    // Effects in a handler type, an assignment in any part, or a
+    // handler binding make the whole script opaque.
+    for source in [
+        "try:\n    print('x')\nexcept open(\"a\").read():\n    print('y')",
+        "try:\n    p = 'secret'\nexcept ValueError:\n    print('y')",
+        "try:\n    print('x')\nexcept ValueError:\n    p = 'secret'",
+        "try:\n    print('x')\nfinally:\n    p = 'secret'",
+        "try:\n    print('x')\nexcept ValueError as err:\n    print('y')",
+        "try:\n    print('x')\nexcept ValueError as err:\n    print(err)",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_report_limits_reject_the_whole_script() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

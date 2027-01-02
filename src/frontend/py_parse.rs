@@ -235,6 +235,13 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
+        Stmt::Try(s) => {
+            nested.extend([&s.body[..], &s.orelse[..], &s.finalbody[..]]);
+            nested.extend(s.handlers.iter().map(|h| {
+                let ast::ExceptHandler::ExceptHandler(h) = h;
+                &h.body[..]
+            }));
+        }
         Stmt::Expr(_) | Stmt::Import(_) | Stmt::ImportFrom(_) => {}
         _ => ensure!(
             defs.is_empty(),
@@ -305,6 +312,32 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
                 .collect::<Result<Vec<_>>>()?,
             body: expand_stmts(&s.body, defs, depth)?,
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::Try(s) => Ok(Stmt::Try(ast::StmtTry {
+            range: s.range,
+            body: expand_stmts(&s.body, defs, depth)?,
+            handlers: s
+                .handlers
+                .iter()
+                .map(|handler| {
+                    let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                    Ok(ast::ExceptHandler::ExceptHandler(
+                        ast::ExceptHandlerExceptHandler {
+                            range: handler.range,
+                            type_: handler
+                                .type_
+                                .as_ref()
+                                .map(|type_| expand_expr(type_, defs, depth, &[]))
+                                .transpose()?
+                                .map(Box::new),
+                            name: handler.name.clone(),
+                            body: expand_stmts(&handler.body, defs, depth)?,
+                        },
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?,
+            orelse: expand_stmts(&s.orelse, defs, depth)?,
+            finalbody: expand_stmts(&s.finalbody, defs, depth)?,
         })),
         _ => Ok(stmt.clone()),
     }
@@ -1097,6 +1130,17 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
                 body: branch(bindings, &body)?,
             })
         }
+        // A `try` lowers to the same over-approximation as an `if` and
+        // a `match`: the body is decided, then every handler, the
+        // `else` body and the `finally` body. The `finally` body is
+        // folded into every arm, so its effects are decided on each
+        // path; the `else` body belongs only to the body arm. Handler
+        // type expressions are checked for purity but emit no effect,
+        // and a handler binding name stays unbound, so a later use of
+        // it is unresolved and an assignment anywhere in the try stays
+        // rejected by `branch`. A bare `try`/`except` without a handler
+        // type decides the body and the `finally` alone.
+        Stmt::Try(s) => Ok(try_parts(bindings, s)?),
         // The block's own effect is lowered against the bindings before
         // the handle exists. Shadow the target as closed afterwards, so
         // a later statement cannot resolve it as a still-open file; a
@@ -1153,6 +1197,45 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
         }
         _ => bail!("unsupported Python statement"),
     }
+}
+
+/// Lower a `try` statement to nested `if` statements deciding every
+/// part. The body and `else` bodies nest in the then arm, each
+/// handler body in the else arm of the previous one, and the
+/// `finally` body is folded into every arm. Handler type expressions
+/// must lower to an effect-free value, so a read in a type is never
+/// dropped; the binding name a handler declares stays unbound, so a
+/// use of it is unresolved, matching the body-only binding scope of
+/// `branch`. An assignment in any part stays rejected by `branch`.
+fn try_parts(bindings: &Bindings, s: &ast::StmtTry) -> Result<Statement> {
+    let finally: Vec<Statement> = branch(bindings, &s.finalbody)?;
+    let wrap = |body: Vec<Statement>| -> Vec<Statement> {
+        let mut arm = body;
+        arm.append(&mut finally.clone());
+        arm
+    };
+    let mut rest: Vec<Statement> = Vec::new();
+    for handler in s.handlers.iter().rev() {
+        let ast::ExceptHandler::ExceptHandler(handler) = handler;
+        if let Some(type_) = handler.type_.as_deref() {
+            ensure!(pure(&value(bindings, type_)?), "effectful handler type");
+        }
+        // A handler binding would be visible only inside its handler,
+        // but `branch` bindings do not leak; refusing it keeps a later
+        // use of the name from resolving to a value that never binds.
+        ensure!(handler.name.is_none(), "handler binding");
+        let else_body = std::mem::take(&mut rest);
+        rest = vec![Statement::If {
+            then_body: wrap(branch(bindings, &handler.body)?),
+            else_body,
+        }];
+    }
+    let mut body = branch(bindings, &s.body)?;
+    body.extend(branch(bindings, &s.orelse)?);
+    Ok(Statement::If {
+        then_body: wrap(body),
+        else_body: rest,
+    })
 }
 
 /// Lower the remaining `match` cases to nested `if` statements deciding
