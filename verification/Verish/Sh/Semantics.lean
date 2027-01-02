@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "shopt" | "enable" | "trap" | "umask" | "ulimit" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -789,6 +789,41 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- `shopt` only when it only reports state: no argument prints
+every option, `-p` prints them for re-setting, `-q` tests one
+option, and a bare option word prints that option. Only the
+report forms (`-p`, `-q`) and bare option words are accepted;
+`-q` needs at least one option word. Setting or
+unsetting (`-s`, `-u`, `-o`) changes state the checker does not
+track, and any other flag stays refused. -/
+def shoptOk : List String → Bool
+  | [] => true
+  | "-p" :: rest => rest.all fun a => !a.isEmpty && !a.startsWith "-"
+  | "-q" :: rest => !rest.isEmpty && (rest.all fun a => !a.isEmpty && !a.startsWith "-")
+  | a :: rest =>
+    if a.startsWith "-" then false
+    else !a.isEmpty && (rest.all fun a => !a.isEmpty && !a.startsWith "-")
+
+/-- `enable` only when it lists builtins: no argument, or `-a`
+(all), or `-p` (print shell builtins). Enabling or disabling a
+named builtin (`enable -n name`, `enable name`) changes later
+resolution, which the checker does not track, so those stay
+refused, as do any other flags. -/
+def enableOk : List String → Bool
+  | [] => true
+  | ["-a"] => true
+  | ["-p"] => true
+  | _ => false
+
+/-- `trap` only when it lists traps: no argument prints every
+trap. A trap assignment (`trap action signal`, `trap - signal`)
+changes signal handling, which the checker does not track, and
+`-p`/`-l` with operands name state it does not model, so they
+stay refused. -/
+def trapOk : List String → Bool
+  | [] => true
+  | _ => false
+
 /-- `umask` with no argument prints the mask and with one octal argument
 sets it; both only touch shell state and name no file. A symbolic
 mode (`u=rwx,go=rx`) is a different spelling of the same state and
@@ -894,6 +929,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
   | "fg" | "bg" => jobArgsOk [] args
   | "suspend" => suspendOk args
+  | "shopt" => shoptOk args
+  | "enable" => enableOk args
+  | "trap" => trapOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
   | "shift" => shiftOk args
@@ -1013,7 +1051,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "shopt" | "enable" | "trap" | "umask" | "ulimit" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1672,6 +1710,38 @@ theorem cmdEvents_read_bad_name :
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_shopt_query :
+    cmdEvents ["w"] "shopt" ["-q", "nullglob"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]
+
+theorem cmdEvents_shopt_bare_option :
+    cmdEvents ["w"] "shopt" ["nullglob"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]
+
+theorem cmdEvents_shopt_set_refused :
+    cmdEvents ["w"] "shopt" ["-s", "nullglob"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_shopt_query_no_option :
+    cmdEvents ["w"] "shopt" ["-q"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_enable_list :
+    cmdEvents ["w"] "enable" ["-a"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, enableOk]
+
+theorem cmdEvents_enable_name_refused :
+    cmdEvents ["w"] "enable" ["cat"] = none := by
+  simp [cmdEvents, toolOptionsOk, enableOk]
+
+theorem cmdEvents_trap_list :
+    cmdEvents ["w"] "trap" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk]
+
+theorem cmdEvents_trap_assignment_refused :
+    cmdEvents ["w"] "trap" ["echo hi", "EXIT"] = none := by
+  simp [cmdEvents, toolOptionsOk, trapOk]
 
 theorem cmdEvents_umask_octal :
     cmdEvents ["w"] "umask" ["022"] = some [] := by

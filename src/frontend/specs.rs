@@ -102,6 +102,40 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `shopt` arguments that only report state: no argument
+/// (print every option), `-p` with option words, `-q` with at
+/// least one option word, or bare option words. Setting or
+/// unsetting (`-s`, `-u`, `-o`) and other flags stay opaque.
+fn shopt_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        _ => {
+            let mut rest = args;
+            if rest.first().map(Word::literal).transpose()? == Some("-q") {
+                rest = &rest[1..];
+                ensure!(!rest.is_empty(), "unsupported shopt arguments");
+            } else if rest.first().map(Word::literal).transpose()? == Some("-p") {
+                rest = &rest[1..];
+            }
+            for word in rest {
+                let value = word.literal()?;
+                ensure!(
+                    !value.is_empty() && !value.starts_with('-'),
+                    "unsupported shopt arguments"
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Literal `trap` arguments that only list traps: none. A trap
+/// assignment stays opaque.
+fn trap_ok(args: &[Word]) -> Result<()> {
+    ensure!(args.is_empty(), "unsupported trap arguments");
+    Ok(())
+}
+
 /// Literal `umask` arguments: none (print the mask) or one nonempty
 /// octal word. A symbolic mode names the same shell state but is a
 /// different spelling, and any second argument is refused.
@@ -263,6 +297,30 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
                 args.len() <= 1 && args.iter().all(|a| a.literal().is_ok()),
                 "unsupported suspend arguments"
             );
+            return Ok(None);
+        }
+        // `shopt`, `enable` and `trap` only report shell state in
+        // the forms the checker gates on (`shoptOk`, `enableOk`,
+        // `trapOk`): none opens a file. Mutating forms stay
+        // opaque. All three are analysis-only and have no native
+        // lowering.
+        "shopt" => {
+            shopt_ok(args)?;
+            return Ok(None);
+        }
+        "enable" => {
+            ensure!(
+                args.len() <= 1
+                    && args
+                        .first()
+                        .map(|a| matches!(a.literal(), Ok("-a") | Ok("-p")))
+                        .unwrap_or(true),
+                "unsupported enable arguments"
+            );
+            return Ok(None);
+        }
+        "trap" => {
+            trap_ok(args)?;
             return Ok(None);
         }
         // `umask` only prints or sets the file creation mask, and

@@ -439,6 +439,20 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
 
+-- `shopt`, `enable` and `trap` only report shell state in the
+-- forms accepted above, so they report no events; setting or
+-- unsetting state stays refused.
+#guard [("shopt", []), ("shopt", ["-p"]), ("shopt", ["-p", "nullglob"]),
+    ("shopt", ["-q", "nullglob"]), ("shopt", ["nullglob"]),
+    ("shopt", ["nullglob", "dotglob"]), ("enable", []), ("enable", ["-a"]),
+    ("enable", ["-p"]), ("trap", [])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("shopt", ["-s", "nullglob"]), ("shopt", ["-u", "nullglob"]),
+    ("shopt", ["-q"]), ("shopt", ["-q", "-s"]), ("shopt", ["-p", "-x"]),
+    ("enable", ["cat"]), ("enable", ["-n", "cat"]), ("enable", ["-a", "-p"]),
+    ("trap", ["echo hi", "EXIT"]), ("trap", ["-"]), ("trap", ["-p", "EXIT"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- `umask` prints or sets the file creation mask only, so it reports no
 -- events; symbolic modes, non-octal words and extra operands refuse.
 #guard [("umask", []), ("umask", ["022"]), ("umask", ["077"]), ("umask", ["0"])].all

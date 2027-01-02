@@ -2986,6 +2986,44 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     for code in ["type $x", "hash $x"] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // `shopt`, `enable` and `trap` only report shell state in
+    // the forms the checker gates on.
+    for code in [
+        "shopt",
+        "shopt -p",
+        "shopt -p nullglob",
+        "shopt -q nullglob",
+        "shopt nullglob",
+        "shopt nullglob dotglob",
+        "enable",
+        "enable -a",
+        "enable -p",
+        "trap",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // Setting or unsetting state, or naming a builtin or trap,
+    // stays opaque; the frontend gates them, as the ToolOptions
+    // guards assert for the checker.
+    for code in [
+        "shopt -s nullglob",
+        "shopt -u nullglob",
+        "shopt -q",
+        "shopt -q -s",
+        "shopt -p -x",
+        "enable cat",
+        "enable -n cat",
+        "enable -a -p",
+        "trap 'echo hi' EXIT",
+        "trap - EXIT",
+        "trap -p EXIT",
+        "shopt $x",
+        "enable $x",
+        "trap $x",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // `umask` only prints or sets the file creation mask, and
     // `ulimit` only prints or sets process limits.
     for code in [
