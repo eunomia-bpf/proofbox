@@ -451,6 +451,95 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
     }
 }
 
+/// Read a heredoc delimiter after `<<` or `<<-`. The delimiter is a word
+/// whose quote characters are removed; any quoting makes the body literal
+/// in bash. A bare delimiter with no word, or one containing an expansion
+/// or glob, stays opaque.
+fn heredoc_delimiter(chars: &mut Peekable<Chars<'_>>) -> Result<(String, bool)> {
+    let mut delim = String::new();
+    let mut quoted = false;
+    let mut quote: Option<char> = None;
+    let mut saw = false;
+    while let Some(&c) = chars.peek() {
+        if quote.is_none() && " \t\n;|&<>".contains(c) {
+            break;
+        }
+        chars.next();
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (None, '\'' | '"') => {
+                quoted = true;
+                quote = Some(c);
+            }
+            (Some('\''), _) => {
+                delim.push(c);
+                saw = true;
+            }
+            (_, '$' | '`') => bail!("unsupported heredoc delimiter"),
+            (_, '\\') => {
+                quoted = true;
+                let escaped = chars
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("unfinished escape"))?;
+                ensure!(escaped != '\n', "line continuation");
+                delim.push(escaped);
+                saw = true;
+            }
+            (None, '*' | '?') => bail!("unsupported heredoc delimiter"),
+            (None, _) if !c.is_ascii_alphanumeric() && !"_.-".contains(c) => {
+                bail!("unsupported heredoc delimiter")
+            }
+            _ => {
+                delim.push(c);
+                saw = true;
+            }
+        }
+    }
+    ensure!(
+        quote.is_none() && saw && !delim.is_empty(),
+        "unsupported heredoc delimiter"
+    );
+    Ok((delim, quoted))
+}
+
+/// Collect one heredoc body: lines until a line whose tab-stripped
+/// form equals `delim`. Returns the body text (lines joined with
+/// newlines, no trailing newline). A `<<-` body strips leading tabs
+/// from every line, as bash does. EOF before the delimiter is opaque.
+fn collect_heredoc(
+    chars: &mut Peekable<Chars<'_>>,
+    delim: &str,
+    strip_tabs: bool,
+) -> Result<String> {
+    let mut body = String::new();
+    loop {
+        let mut line = String::new();
+        let mut got = false;
+        while let Some(&c) = chars.peek() {
+            got = true;
+            chars.next();
+            if c == '\n' {
+                break;
+            }
+            line.push(c);
+        }
+        ensure!(got, "unterminated heredoc");
+        let check = if strip_tabs {
+            line.trim_start_matches('\t')
+        } else {
+            &line[..]
+        };
+        if check == delim {
+            return Ok(body);
+        }
+        let stored = if strip_tabs { check.to_owned() } else { line };
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&stored);
+    }
+}
+
 /// Read a stderr redirection at the start of a token. The `2` is a descriptor
 /// only when it is unquoted and touches the operator, so this is decided here:
 /// the parser no longer sees quotes or spaces.
