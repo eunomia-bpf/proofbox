@@ -1250,7 +1250,10 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
         "slice" => (1, 3),
-        "dir" | "vars" => (0, 1),
+        // `vars()` returns the value of each variable, also of a secret one,
+        // but the call names none of them. `dir()` returns only names.
+        "dir" => (0, 1),
+        "vars" => (1, 1),
         "tuple" => (0, 1),
         _ => return None,
     })

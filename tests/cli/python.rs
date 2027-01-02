@@ -3544,7 +3544,6 @@ fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
         ),
         (r#"print(dir())"#, pure(vec![])),
         (r#"print(dir(open("a").read()))"#, pure(vec![file("a")])),
-        (r#"print(vars())"#, pure(vec![])),
         (r#"print(vars(open("a").read()))"#, pure(vec![file("a")])),
     ] {
         let tree = f.ast("py", code)?;
@@ -3579,6 +3578,10 @@ fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
         r#"print(memoryview(open("a").read(), format='x'))"#,
         r#"print(dir(open("a").read(), 1))"#,
         r#"print(dir(obj=open("a").read()))"#,
+        // This prints the value of each variable, but names none.
+        r#"print(vars())"#,
+        r#"print(vars()["x"])"#,
+        "v = vars()",
         r#"print(vars(open("a").read(), 1))"#,
         r#"print(vars(obj=open("a").read()))"#,
         r#"slice = 1"#,
