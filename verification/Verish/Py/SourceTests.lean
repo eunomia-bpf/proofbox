@@ -293,6 +293,23 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(open('a').read().ljust(4, '-'))"
   ["read w/a", "flow w/a __stdout__"]
+-- `count` decides the receiver and every bound through the one generic
+-- `callPure` rule, like `find`: a read in either reaches the checker, and
+-- a read in a guard stays refused. A count outside the arity, a keyword,
+-- or an attribute receiver stays refused.
+#guard accepts "print(open('a').read().count('x'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().count('x', 1, 5))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().count(open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(body.count(''))" []
+#guard accepts "if body.count('x'):\n    print(1)" []
+#guard rejects "print(body.count())"
+#guard rejects "print(body.count('x', 1, 2, 3))"
+#guard rejects "print(body.count(sub='x'))"
+#guard rejects "if body.count(open('b').read()):\n    print(1)"
+#guard rejects "import os\nprint(os.path.count('x'))"
 #guard accepts "print(open('a').read().isdigit())"
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "if 'a'.isdigit():\n    pass" []
