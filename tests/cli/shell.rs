@@ -3573,3 +3573,83 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn brace_expansions_fan_out_to_literal_words() -> Result<()> {
+    let f = Fixture::new()?;
+    // Comma lists, nested groups, prefixes and suffixes: each
+    // alternative becomes one plain literal word, in bash order.
+    let tree = f.ast("sh", "echo {a,b}")?;
+    assert_eq!(tree["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    let tree = f.ast("sh", "echo pre{a,b}post")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "preapost"}, {"lit": "prebpost"}])
+    );
+    let tree = f.ast("sh", "echo {a,b}{c,d}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "ac"}, {"lit": "ad"}, {"lit": "bc"}, {"lit": "bd"}])
+    );
+    let tree = f.ast("sh", "echo {a{b,c}d}")?;
+    assert_eq!(tree["args"], json!([{"lit": "{abd}"}, {"lit": "{acd}"}]));
+    let tree = f.ast("sh", "echo {a,}")?;
+    assert_eq!(tree["args"], json!([{"lit": "a"}, {"lit": ""}]));
+    // Integer ranges: ascending, descending, stepped, zero-padded,
+    // and negative bounds keep the padding of the widest bound.
+    let tree = f.ast("sh", "echo {1..3}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "1"}, {"lit": "2"}, {"lit": "3"}])
+    );
+    let tree = f.ast("sh", "echo {3..1}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "3"}, {"lit": "2"}, {"lit": "1"}])
+    );
+    let tree = f.ast("sh", "echo {1..5..2}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "1"}, {"lit": "3"}, {"lit": "5"}])
+    );
+    let tree = f.ast("sh", "echo {01..3}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "01"}, {"lit": "02"}, {"lit": "03"}])
+    );
+    let tree = f.ast("sh", "echo {-03..-01}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-03"}, {"lit": "-02"}, {"lit": "-01"}])
+    );
+    // Groups that are not expansions stay literal text, including
+    // a single alternative and an unterminated group.
+    for (code, lit) in [
+        ("echo {a}", "{a}"),
+        ("echo {1..}", "{1..}"),
+        ("echo {a,b", "{a,b"),
+        ("echo {a..c}", "{a..c}"),
+        ("echo {1..5..x}", "{1..5..x}"),
+    ] {
+        assert_eq!(f.ast("sh", code)?["args"], json!([{"lit": lit}]), "{code}");
+    }
+    // A quoted group is literal, never expanded.
+    let tree = f.ast("sh", "echo \"{a,b}\"")?;
+    assert_eq!(tree["args"], json!([{"lit": "{a,b}"}]));
+    // A zero step, a step away from the bound, an expansion or a
+    // glob next to a group, or a fan-out past the bound stays
+    // opaque.
+    for code in [
+        "echo {1..5..0}",
+        "echo {5..1..2}",
+        "echo {1..5..-1}",
+        "echo {1..65}",
+        "echo {a,$x}",
+        "echo {a,b}$HOME",
+        "echo {a,b}*.txt",
+        "echo {a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}{o,p}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
