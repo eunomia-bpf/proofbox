@@ -1874,6 +1874,60 @@ fn set_options_and_colon_are_analysis_only() -> Result<()> {
 }
 
 #[test]
+fn declaration_builtins_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "export FOO",
+        "export PATH=/bin",
+        "export PATH=/bin x_1",
+        "declare -i n=0",
+        "declare -a arr x",
+        "declare +x FOO",
+        "local x",
+        "local -r name=value",
+        "typeset -A map",
+        "readonly PATH",
+        "declare x=",
+        "export FOO; cat data",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "declare -i n=0")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "declare"}));
+    assert_eq!(tree["args"], json!([{"lit": "-i"}, {"lit": "n=0"}]));
+    // Printing, functions, namerefs, other flags, bad names, flags
+    // only and dynamic words stay opaque.
+    for code in [
+        "export",
+        "export -p",
+        "declare -p",
+        "declare -f",
+        "declare -n ref",
+        "export -z FOO",
+        "export 1x",
+        "export =v",
+        "declare -i",
+        "local -",
+        "export $name",
+        "export *.txt",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // No native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["export FOO", "declare -i n=0; echo done"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     // `time`, `command` and `builtin` only change how the wrapped

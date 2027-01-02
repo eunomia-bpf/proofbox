@@ -89,6 +89,15 @@ These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
+The variable-declaration builtins `export`, `declare`, `local`,
+`typeset` and `readonly` accept literal variable names or `NAME=value`
+assignments, with only type-attribute clusters (`-a`, `-A`, `-i`, `-r`,
+`-c`, `-x` under `-` or `+`) alongside, and report no effects: they only
+create or change shell bindings, which the checker does not track.
+Printing (`-p`), function (`-f`) and nameref (`-n`) forms, other flags,
+bad names and dynamic words stay opaque, as do these builtins for
+native execution.
+
 The `:` null builtin evaluates its literal words and exits 0, and `set`
 toggles only the shell options `e`, `u`, `f`, `x` (clusters under `-`
 or `+`) and `-o`/`+o pipefail`. Both report no effects and have no

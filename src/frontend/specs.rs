@@ -39,6 +39,38 @@ fn set_options(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Variable-declaration builtins (`export`, `declare`, `local`,
+/// `typeset`, `readonly`): each word is a literal variable name or
+/// `NAME=value` assignment, with only type-attribute clusters
+/// (`-a`, `-A`, `-i`, `-r`, `-c`, `-x`, under `-` or `+`) allowed
+/// alongside. They only create or change shell bindings, which the
+/// checker does not track, so they report no effects. Printing
+/// (`-p`), functions (`-f`), namerefs (`-n`), other flags, bad names
+/// and dynamic words stay opaque.
+fn decl_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported declaration arguments");
+    let mut names = 0;
+    for word in args {
+        let flag = word.literal()?;
+        if flag.starts_with('-') || flag.starts_with('+') {
+            let letters = &flag[1..];
+            ensure!(
+                !letters.is_empty() && letters.chars().all(|c| "aircxA".contains(c)),
+                "unsupported declaration arguments"
+            );
+            continue;
+        }
+        let name = flag.split_once('=').map_or(flag, |(name, _)| name);
+        ensure!(
+            !flag.is_empty() && super::sh_lex::identifier(name),
+            "unsupported declaration arguments"
+        );
+        names += 1;
+    }
+    ensure!(names > 0, "unsupported declaration arguments");
+    Ok(())
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
@@ -59,6 +91,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "set" => {
             set_options(args)?;
+            return Ok(None);
+        }
+        // The declaration builtins only create or change shell
+        // variable bindings, which the checker does not track: no
+        // file effect. Analysis-only; no native lowering.
+        "export" | "declare" | "local" | "typeset" | "readonly" => {
+            decl_ok(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands

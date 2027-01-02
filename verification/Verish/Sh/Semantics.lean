@@ -299,7 +299,8 @@ def testFiles (cmd : String) (args : List String) : List String :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set"
+  | "export" | "declare" | "local" | "typeset" | "readonly" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -608,10 +609,45 @@ def setRestOk : List String → Bool
 /-- A `set` invocation: at least one option word, all in `setRestOk`. -/
 def setOk (args : List String) : Bool := !args.isEmpty && setRestOk args
 
+/-- A shell variable name: a letter or `_`, then letters, digits or `_`. -/
+def isName (s : String) : Bool :=
+  match s.toList with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlpha || c.isDigit || c == '_'
+  | [] => false
+
+/-- Rest of a `NAME=value` word: name characters until the first `=`,
+after which the value is unchecked. -/
+def nameTailOk : List Char → Bool
+  | [] => true
+  | '=' :: _ => true
+  | c :: cs => (c.isAlpha || c.isDigit || c == '_') && nameTailOk cs
+
+def namePrefixOk : List Char → Bool
+  | [] => false
+  | c :: cs => (c.isAlpha || c == '_') && nameTailOk cs
+
+/-- `declOk seen args` accepts the variable-declaration arguments of
+`export`, `declare`, `local`, `typeset` and `readonly`: each argument
+is a literal variable name or `NAME=value`, or a type cluster (`-a`,
+`-A`, `-i`, `-r`, `-c`, `-x` under `-` or `+`). Printing (`-p`),
+functions (`-f`), namerefs (`-n`) and other flags stay refused, as do
+bad names. `seen` records whether a name has appeared: a call with
+no name (bare flags only) is refused. -/
+def declOk (seen : Bool) : List String → Bool
+  | [] => seen
+  | a :: rest =>
+    match a.toList with
+    | '-' :: cs => (!cs.isEmpty && cs.all fun c => "aircxA".toList.contains c) &&
+        declOk seen rest
+    | '+' :: cs => (!cs.isEmpty && cs.all fun c => "aircxA".toList.contains c) &&
+        declOk seen rest
+    | _ => namePrefixOk a.toList && declOk true rest
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
   | "set" => setOk args
+  | "export" | "declare" | "local" | "typeset" | "readonly" => declOk false args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -723,7 +759,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" => true
+  | ":" | "set" | "export" | "declare" | "local" | "typeset" | "readonly" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1252,6 +1288,30 @@ theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
     sedAddress, sedSegment, optionsOk, clusterOk]
+
+theorem cmdEvents_decl_no_events :
+    cmdEvents ["w"] "declare" ["-i", "n=0", "x"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, namePrefixOk, nameTailOk]
+
+theorem cmdEvents_decl_export_value :
+    cmdEvents ["w"] "export" ["PATH=/bin", "x_1"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, namePrefixOk, nameTailOk]
+
+theorem cmdEvents_decl_print_refused :
+    cmdEvents ["w"] "export" ["-p"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_flags_only_refused :
+    cmdEvents ["w"] "local" ["-a"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_bad_name_refused :
+    cmdEvents ["w"] "readonly" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, namePrefixOk, nameTailOk]
+
+theorem cmdEvents_decl_empty_value_ok :
+    cmdEvents ["w"] "declare" ["x="] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, namePrefixOk, nameTailOk]
 
 #guard [.seq (cd "sub") catData, .seq (.and (cd "sub") (cd "..")) catData, .or (cd "sub") catData,
     .and (.or catData (cd "sub")) catData, .pipe (cd "sub") catData, .pipe catData (cd "sub"),
