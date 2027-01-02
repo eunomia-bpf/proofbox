@@ -476,6 +476,7 @@ impl Parser {
         while let Some(token) = self.tokens.peek() {
             let kind = match token {
                 Token::Op("<") => "in",
+                Token::Op("herestring") => "herestring",
                 Token::Op(">") => "out",
                 Token::Op(">>") => "append",
                 Token::Op("2>") => "err_out",

@@ -23,6 +23,8 @@ inductive RedirKind : Type where
   | errAppend : RedirKind
   /-- `2>&1` (stderr merged into stdout). -/
   | errMerge : RedirKind
+  /-- `<<<WORD` (herestring: the word plus a newline on stdin). -/
+  | herestring : RedirKind
   deriving Repr, Inhabited, DecidableEq
 
 structure Redir where

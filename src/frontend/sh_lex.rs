@@ -250,6 +250,15 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         }
         chars.next();
         let op = match c {
+            // `<<<` is a herestring: it feeds one word plus a newline on
+            // stdin. A fourth `<` has no meaning here, so it stays opaque.
+            '<' if chars.next_if_eq(&'<').is_some() => {
+                if chars.next_if_eq(&'<').is_some() {
+                    "herestring"
+                } else {
+                    bail!("unsupported shell metacharacter")
+                }
+            }
             '\n' if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) => continue,
             ';' => {
                 if chars.next_if_eq(&';').is_some() {

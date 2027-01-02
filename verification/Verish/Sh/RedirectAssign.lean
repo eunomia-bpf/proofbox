@@ -289,6 +289,19 @@ theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List Strin
   simp only [readsOf, List.mem_filterMap]
   exact ⟨.read a, hread, rfl⟩
 
+/-- A herestring adds no read and no flow source: `grep x <<< data`
+records only the command's own effects plus their stdout flows,
+never a read of a file named by the word. -/
+theorem analyzeSh_herestring_no_events {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {word : String}
+    (hcd : cmd ≠ "cd") (hc : cmdEvents cwd cmd args = some cevs) :
+    evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
+      [⟨.herestring, .lit word⟩] [] none) =
+      some ((cevs ++ (cevs.filterMap fun ev => match ev with
+        | .read p => some p | _ => none).flatMap fun src =>
+          [.flow src stdoutPath]) ++ []) :=
+  evalSh_simple (by simp) rfl (simpleEvents_herestring hc) hcd
+
 /-- A command read flows to stdout under `2>&1`. -/
 theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} (hcd : cmd ≠ "cd")

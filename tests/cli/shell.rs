@@ -1140,6 +1140,48 @@ fn stderr_redirections_preserve_kinds_and_refuse_duplicates() -> Result<()> {
 }
 
 #[test]
+fn herestring_preserves_word_and_refuses_other_forms() -> Result<()> {
+    let f = Fixture::new()?;
+    // `<<<` feeds one word on stdin; it names no file, so it is a
+    // herestring redirection, not an input file.
+    let tree = f.ast("sh", "grep needle <<< data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "grep"}));
+    assert_eq!(tree["args"], json!([{"lit": "needle"}]));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "herestring", "target": {"lit": "data"}}])
+    );
+    // A quoted word and a pipeline stage keep their structure.
+    let tree = f.ast("sh", "wc -l <<< 'a b' | cat")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(
+        tree["left"]["redirects"],
+        json!([{"kind": "herestring", "target": {"lit": "a b"}}])
+    );
+    // A herestring composes with output redirections.
+    let tree = f.ast("sh", "grep needle <<< data > out/log")?;
+    assert_eq!(
+        tree["redirects"],
+        json!([
+            {"kind": "herestring", "target": {"lit": "data"}},
+            {"kind": "out", "target": {"lit": "out/log"}}
+        ])
+    );
+    // The word is data, so a missing word, a fourth `<`, or a glob
+    // word stays opaque. A dynamic word still emits IR here; the
+    // checker refuses it when it cannot evaluate the target.
+    for code in [
+        "grep needle <<<",
+        "grep needle <<<< data",
+        "cat <<< [s]ecret",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn stderr_file_runs_through_native_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
