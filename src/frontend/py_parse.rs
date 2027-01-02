@@ -2039,6 +2039,23 @@ fn raise_exception(bindings: &Bindings, exc: &Expr) -> Result<Value> {
     }
 }
 
+/// The string a key spells, when it is a string literal or a
+/// concatenation of string literals. Mirrors the Lean frontend's
+/// `constStr` for the `os.environ` gate, which decides the entry
+/// only by its constant name.
+fn const_str(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Constant(c) => match &c.value {
+            Constant::Str(v) => Some(v.clone()),
+            _ => None,
+        },
+        Expr::BinOp(b) if b.op == ast::Operator::Add => {
+            Some(format!("{}{}", const_str(&b.left)?, const_str(&b.right)?))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     match expr {
         Expr::Constant(c) => match &c.value {
@@ -2247,10 +2264,23 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             if let Expr::Slice(slice) = s.slice.as_ref() {
                 return reports::line_prefix(&s.value, slice);
             }
-            // Indexing only selects a value: the container and the
-            // key decide through the generic `call_pure` rule, as for
-            // a comparison, so a read in either reaches the checker.
-            // A slice keeps its own gate above.
+            // `os.environ[key]` reads one environment entry, exactly
+            // as `os.getenv(key)` does: the checker needs the
+            // constant name, and a key it cannot determine stays
+            // opaque. Every other subscript only selects a value:
+            // the container and the key decide through the generic
+            // `call_pure` rule, as for a comparison, so a read in
+            // either reaches the checker.
+            if let Expr::Attribute(attr) = s.value.as_ref()
+                && attr.attr.as_str() == "environ"
+                && let Expr::Name(module) = attr.value.as_ref()
+                && module.id.as_str() == "os"
+                && let Some(key) = const_str(&s.slice)
+            {
+                return Ok(Value::EnvRead {
+                    key: Box::new(Value::LitStr { v: key }),
+                });
+            }
             Ok(Value::CallPure {
                 args: vec![value(bindings, &s.value)?, value(bindings, &s.slice)?],
             })

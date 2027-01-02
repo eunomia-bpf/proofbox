@@ -405,7 +405,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 -- A subscript only selects a value: the container and the key
 -- decide through the generic `callPure` rule, so a read in either
--- reaches the checker. Slices stay refused.
+-- reaches the checker. Slices stay refused. `os.environ` with a
+-- constant key reads one environment entry, exactly as
+-- `os.getenv` does; a key the frontend cannot determine stays
+-- refused.
+#guard accepts "import os\nprint(os.environ['TOKEN'])" ["flow __env__/TOKEN __stdout__"]
+#guard accepts "import os\nprint(os.environ['TO' + 'KEN'])" ["flow __env__/TOKEN __stdout__"]
+#guard rejects "import os\nprint(os.environ[k])"
+#guard rejects "import os\nprint(os.environ[open('a').read()])"
+#guard rejects "import os\nprint(os.environ[1])"
 #guard accepts "print(rows[open('a').read()])" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(open('a').read()['k'])" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(rows['targets'])" []

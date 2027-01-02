@@ -3719,6 +3719,41 @@ fn python_subscripts_decide_container_and_key_through_call_pure() -> Result<()> 
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
+    // `os.environ[key]` reads one environment entry, exactly as
+    // `os.getenv(key)` does: a constant name decides as `env_read`
+    // and a key it cannot determine stays opaque.
+    for (code, expected) in [
+        (
+            r#"import os; print(os.environ["TOKEN"])"#,
+            json!({"e":"env_read","key":{"e":"lit_str","v":"TOKEN"}}),
+        ),
+        (
+            r#"import os; print(os.environ["TO" + "KEN"])"#,
+            json!({"e":"env_read","key":{"e":"lit_str","v":"TOKEN"}}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    for code in [
+        "import os; print(os.environ[k])",
+        "import os; print(os.environ[open('a').read()])",
+        "import os; print(os.environ[1])",
+    ] {
+        // A refusal collapses the whole program to one opaque
+        // statement, as for any other unsupported expression.
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
     Ok(())
 }
 
