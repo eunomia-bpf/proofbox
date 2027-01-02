@@ -996,7 +996,7 @@ def matchCases : Nat → Scope → List Ast → Nat → Option (Scope × List Py
     match c with
     | .node .match_case_ [pat, .null, .seq body] _ =>
       if !purePattern n pat then none else do
-      let (_, bodyOut) ← stmts n Γ body depth
+      let (_, bodyOut) ← stmts n Γ body depth true
       let (_, elseOut) ← matchCases n Γ rest depth
       pure (Γ, [.ifStmt bodyOut elseOut])
     | _ => none
@@ -1105,8 +1105,8 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
       | .node .Break _ _ | .node .Continue _ _ => if depth = 0 then none else some (Γ, [])
       | .node .If [test, .seq tb, .seq eb] _ =>
         if !pureTest n test then none else do
-        let (_, tbOut) ← stmts n Γ tb depth
-        let (_, ebOut) ← stmts n Γ eb depth
+        let (_, tbOut) ← stmts n Γ tb depth true
+        let (_, ebOut) ← stmts n Γ eb depth true
         pure (Γ, [.ifStmt tbOut ebOut])
       | .node .Try [.seq body, .seq handlers, .seq orelse, .seq finalbody] _ =>
         -- A `try` decides every part against the entry scope, like the
@@ -1117,13 +1117,13 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
         -- statement runs, so one carrying an effect is rejected, and
         -- a handler name binds nothing. `except*` stays opaque.
         if handlers.isEmpty && finalbody.isEmpty then none else do
-        let (_, bodyOut) ← stmts n Γ body depth
+        let (_, bodyOut) ← stmts n Γ body depth true
         let all ← handlers.foldlM (fun all h => match h with
           | .node .ExceptHandler [ty, .null, .seq hbody] _ =>
-            if pureTest n ty then (stmts n Γ hbody depth).map fun r => all ++ r.2 else none
+            if pureTest n ty then (stmts n Γ hbody depth true).map fun r => all ++ r.2 else none
           | _ => none) bodyOut
-        let (_, orelseOut) ← stmts n Γ orelse depth
-        let (_, finalOut) ← stmts n Γ finalbody depth
+        let (_, orelseOut) ← stmts n Γ orelse depth true
+        let (_, finalOut) ← stmts n Γ finalbody depth true
         pure (Γ, [.loop (all ++ orelseOut ++ finalOut)])
       | .node .While [test, .seq body, .seq orelse] _ =>
         if !pureTest n test then none else do
@@ -1131,8 +1131,8 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
         -- steer an enclosing loop, not this one: it keeps `depth`
         -- while the body gets `depth + 1`. Both parts are decided as
         -- one loop body, over-approximating the else.
-        let (_, bodyOut) ← stmts n Γ body (depth + 1)
-        let (_, orelseOut) ← stmts n Γ orelse depth
+        let (_, bodyOut) ← stmts n Γ body (depth + 1) true
+        let (_, orelseOut) ← stmts n Γ orelse depth true
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
       | .node .For [target, iter, .seq body, .seq orelse, _] _ =>
         -- Each target holds a part of the iterable, or its old value if
@@ -1146,8 +1146,8 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
         if !pureTest n iter || !forTargetsOk Γ target then none else do
         let item ← expr Γ n iter
         let xs ← forTargetNames target
-        let (_, bodyOut) ← stmts n Γ body (depth + 1)
-        let (_, orelseOut) ← stmts n Γ orelse depth
+        let (_, bodyOut) ← stmts n Γ body (depth + 1) true
+        let (_, orelseOut) ← stmts n Γ orelse depth true
         pure (Γ, [.seq (xs.map (fun x => .assign x (.callPure [.var x, item])) ++
           [.loop (bodyOut ++ orelseOut)])])
       | .node .Match [subj, .seq cases] _ =>
@@ -1156,11 +1156,11 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
         let inner ← bind Γ (text f) (.file p m)
-        let (after, out) ← stmts n inner body depth
+        let (after, out) ← stmts n inner body depth true
         let after ← bind after (text f) .closed
         pure (after, .expr (.open (.litStr p) m) :: out)
       | _ => none
-    let (Γ, tail) ← stmts n Γ rest depth
+    let (Γ, tail) ← stmts n Γ rest depth nested
     return (Γ, out ++ tail)
 end
 
@@ -1300,7 +1300,7 @@ def translate (src : String) : Option PyAst :=
   | .ok (.node .Module (.seq body :: _) _) =>
     if !targetsUnused (cps.length + 16) (.seq body) then none else
     if !nestedTargetsLocal (cps.length + 16) (.seq body) then none else
-    (stmts (cps.length + 16) [] body 0).map fun r => ⟨updateShared (cps.length + 16) body r.2⟩
+    (stmts (cps.length + 16) [] body 0 false).map fun r => ⟨updateShared (cps.length + 16) body r.2⟩
   | _ => none
 
 /-- Events of a source program; `none` when it is outside the accepted subset. -/
