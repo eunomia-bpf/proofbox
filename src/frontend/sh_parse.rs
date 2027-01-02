@@ -684,6 +684,13 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
                 !matches!(cmd, Word::Lit(c) if c == "cd"),
                 "cd in process substitution"
             );
+            // `shift` is a non-simple-program effect on the
+            // enclosing command's positional parameters, which the
+            // checker does not track across the substitution.
+            ensure!(
+                !matches!(cmd, Word::Lit(c) if c == "shift"),
+                "shift in process substitution"
+            );
         }
         _ => bail!("process substitution is not a simple command"),
     }
@@ -2178,6 +2185,14 @@ fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
         } => {
             // `embedded_py` is always `None` here: parsing defers
             // `specs::inspect` to `validate`, after expansion.
+            // A `shift` in a function body drops the positional
+            // parameters that the substitution below maps to call
+            // arguments, so every later `$1`..`$9` in the body
+            // would denote a different argument. Refuse it here.
+            ensure!(
+                !matches!(&cmd, Word::Lit(name) if name == "shift"),
+                "shift in a function body"
+            );
             // A whole-word `$@` splices to zero or more words, so
             // the command word, arguments, redirect targets and
             // assignment values each take a list. Exactly one
