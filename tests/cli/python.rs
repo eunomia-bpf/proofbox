@@ -1885,3 +1885,58 @@ print(sorted(Path("tests").rglob("*.rs")))"#;
     }
     Ok(())
 }
+
+#[test]
+fn plus_equals_desugars_to_a_binop_assignment() -> Result<()> {
+    let f = Fixture::new()?;
+    // `x += value` is `x = x + value`: the read in the new value
+    // stays inside the `binop`, so the checker sees it.
+    let tree = f.ast("py", "text = 'a'\ntext += open('data').read()\nprint(text)")?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op": "assign", "var": "text", "expr": {"e": "binop",
+            "left": {"e": "var", "name": "text"},
+            "right": {"e": "open", "mode": "r",
+                "path": {"e": "lit_str", "v": "data"}}}})
+    );
+    assert_eq!(
+        tree["stmts"][2]["expr"],
+        json!({"e": "stdout", "val": {"e": "var", "name": "text"}})
+    );
+    // A later assignment of the same name still records the fresh
+    // value; repeated `+=` composes as nested `binop`s.
+    let tree = f.ast("py", "n = 'a'\nn += 'b'\nn += 'c'")?;
+    assert_eq!(
+        tree["stmts"][2],
+        json!({"op": "assign", "var": "n", "expr": {"e": "binop",
+            "left": {"e": "var", "name": "n"},
+            "right": {"e": "lit_str", "v": "c"}}})
+    );
+    // The embedded form agrees with the standalone one.
+    assert_eq!(
+        tree,
+        f.ast("sh", "python3 -c \"n = 'a'; n += 'b'; n += 'c'\"")?["embedded_py"]
+    );
+    // Other operators, non-name targets, and `+=` inside control
+    // flow stay opaque.
+    for code in [
+        "n = 'a'\nn -= 'b'",
+        "n = 'a'\nn *= 'b'",
+        "n = 'a'\nn |= 'b'",
+        "rows = 'a'\nrows[0] += 'b'",
+        "obj.x += 'b'",
+        "if True:\n    n = 'a'\n    n += 'b'",
+        "while True:\n    n += 'b'",
+    ] {
+        let tree = f.ast("py", code)?;
+        let stmts = tree["stmts"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("stmts"))?;
+        assert_eq!(
+            stmts.last().ok_or_else(|| anyhow::anyhow!("stmts"))?["op"],
+            "opaque",
+            "{code}"
+        );
+    }
+    Ok(())
+}
