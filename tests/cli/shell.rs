@@ -628,6 +628,23 @@ fn file_report_tools_preserve_literal_operands() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // `paste` preserves its literal operands: the checker consumes the
+    // `-d` separator and `-s` merge order, and reports a read of each
+    // remaining operand; a dynamic operand stays opaque in the frontend.
+    for code in [
+        "paste out/files out/display",
+        "paste -d , out/means out/distinct",
+        "paste -d, out/files out/display",
+        "paste -s out/files",
+        "paste - out/files",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    assert_eq!(
+        f.ast("sh", "paste out/files out/display | head")?["op"],
+        "pipe"
+    );
+    assert_eq!(f.ast("sh", "paste out/files $display")?["op"], "opaque");
     assert_eq!(
         f.ast("sh", "du --output=out a")?["op"],
         "simple",

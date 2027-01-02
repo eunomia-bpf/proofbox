@@ -131,6 +131,14 @@ def diffOperands (args : List String) : List String :=
       else a :: go rest
   go args
 
+/-- `paste` operands: skip the value of a separate `-d` and every other
+flag, keeping a bare `-` as a stdin operand. -/
+def pasteOperands : List String → List String
+  | [] => []
+  | "-d" :: _ :: rest => pasteOperands rest
+  | a :: rest => if a.startsWith "-" && a != "-" then pasteOperands rest
+                 else a :: pasteOperands rest
+
 /-- Awk file operands. A leading `-F` separator (attached or separate) is
 consumed with its value; the program follows, and every remaining
 non-flag word is a file. The separator text is never interpreted. -/
@@ -471,6 +479,13 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     match fs with
     | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
     | fs => fs.map (fun a => .read (joinPath cwd a))
+  | "paste" =>
+    -- `paste` merges its file operands line by line; `-d` names the
+    -- separator and is consumed, and a bare `-` is stdin, which names
+    -- no file. `toolOptionsOk` refuses long options and a missing `-d`
+    -- value, so every remaining operand is a file or stdin.
+    ((pasteOperands args).filter (fun a => a != "-")).map
+      (fun a => .read (joinPath cwd a))
   | "du" =>
     (operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
       args).map (fun a => .read (joinPath cwd a))
@@ -748,6 +763,12 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- only suppress columns.
   | "comm" => optionsOk "123" "" "" true args &&
       (args.filter (fun a => a == "-" || !a.startsWith "-")).length ∈ [1, 2]
+  -- `paste` reads each file operand. `-d` takes the separator as a
+  -- separate or attached value; `-s` only changes the merge order.
+  -- A bare `-` is stdin, which names no file, and long options such as
+  -- `--delimiters` stay refused.
+  | "paste" => optionsOk "s" "d" "d" true args &&
+      !(pasteOperands args).isEmpty
   -- The checksum tools read their file operands. `-c`/`--check` reads
   -- a checksum list instead of hashing, which is a different effect
   -- shape, so it stays refused.
@@ -791,7 +812,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
-  | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
+  | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm" | "paste"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
@@ -1403,6 +1424,46 @@ theorem cmdEvents_stat_bad_format :
 theorem cmdEvents_file_bad_option :
     cmdEvents ["w"] "file" ["-m", "magic", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk, filesOf, valueOk, clusterOk]
+
+-- `paste` reads each file operand; `-d` consumes its separator, `-s`
+-- only changes the merge order, and a bare `-` is stdin, not a file.
+theorem cmdEvents_paste_reads_operands :
+    cmdEvents ["w"] "paste" ["-d", ",", "out/means", "out/distinct"] =
+      some [.read (joinPath ["w"] "out/means"), .read (joinPath ["w"] "out/distinct")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    pasteOperands, valueOk, clusterOk]
+
+theorem cmdEvents_paste_attached_delimiter :
+    cmdEvents ["w"] "paste" ["-d,", "a", "b"] =
+      some [.read (joinPath ["w"] "a"), .read (joinPath ["w"] "b")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    pasteOperands, valueOk, clusterOk]
+
+theorem cmdEvents_paste_stdin_operand :
+    cmdEvents ["w"] "paste" ["-", "b"] = some [.read (joinPath ["w"] "b")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    pasteOperands, valueOk, clusterOk]
+
+theorem cmdEvents_paste_serial :
+    cmdEvents ["w"] "paste" ["-s", "a"] = some [.read (joinPath ["w"] "a")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    pasteOperands, valueOk, clusterOk]
+
+theorem cmdEvents_paste_missing_delimiter_value :
+    cmdEvents ["w"] "paste" ["-d"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, pasteOperands]
+
+theorem cmdEvents_paste_no_operands :
+    cmdEvents ["w"] "paste" ["-s"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, pasteOperands]
+
+theorem cmdEvents_paste_long_option :
+    cmdEvents ["w"] "paste" ["--delimiters=,", "a"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, pasteOperands, clusterOk]
+
+theorem cmdEvents_paste_bad_option :
+    cmdEvents ["w"] "paste" ["-x", "a"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, clusterOk]
 
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by

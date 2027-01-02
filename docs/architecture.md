@@ -212,6 +212,12 @@ checker. Each reads exactly its file operands; value-taking options
 is stdin, which names no file. Long options and unknown short options
 stay opaque. None has a native execution plan.
 
+`paste` also takes only literal arguments in the frontend and is gated
+by `toolOptionsOk` in the checker. It reads each file operand, with the
+`-d` separator value consumed and a bare `-` as stdin, which names no
+file; `-s` only changes the merge order. Long options and a missing
+`-d` value stay opaque. It has no native execution plan.
+
 Path and name inspection tools take only literal arguments in the
 frontend and are gated by `toolOptionsOk` in the checker. `basename`
 and `dirname` are pure string operations and report no reads;
