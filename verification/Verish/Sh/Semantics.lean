@@ -411,7 +411,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
+  | "umask" | "ulimit" | "alias" | "unalias" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -838,6 +839,111 @@ def suspendOk : List String → Bool
       | _ => isName a
   | _ => false
 
+/-- An octal `umask` mode: 1–4 octal digits, at most `7777`. Bash
+rejects a longer or wider value outright. -/
+def umaskOctal (mode : String) : Bool :=
+  !mode.isEmpty && mode.length ≤ 4 && mode.toList.all (fun c => c.isDigit && c ≤ '7') &&
+    mode.toList.foldl (fun acc c => acc * 8 + (c.toNat - '0'.toNat)) 0 ≤ 0o7777
+
+/-- Split a symbolic `umask` group at its first `+`, `-` or `=`
+operator into the class run before it and the permission run after. -/
+def umaskSplitGroup : List Char → Option (List Char × Char × List Char)
+  | [] => none
+  | c :: cs =>
+    if c == '+' || c == '-' || c == '=' then some ([], c, cs)
+    else match umaskSplitGroup cs with
+      | some (classes, op, perms) => some (c :: classes, op, perms)
+      | none => none
+
+/-- One `class` group of a symbolic `umask` mode: a run of `u`/`g`/`o`/`a`
+classes (possibly empty, meaning all classes, as in `-u+x`), one of
+`+`/`-`/`=`, and a run of permission letters `rwxXstugo` (possibly
+empty, as in `u=`). -/
+def umaskGroupOk (group : String) : Bool :=
+  match umaskSplitGroup group.toList with
+  | some (classes, _, perms) =>
+    classes.all (fun c => c == 'u' || c == 'g' || c == 'o' || c == 'a') &&
+      perms.all (fun c => c == 'r' || c == 'w' || c == 'x' || c == 'X' || c == 's' ||
+        c == 't' || c == 'u' || c == 'g' || c == 'o')
+  | none => false
+
+/-- A symbolic `umask` mode: comma-separated `umaskGroupOk` groups,
+with no empty group. -/
+def umaskSymbolic (mode : String) : Bool :=
+  !mode.isEmpty && (mode.splitOn ",").all umaskGroupOk
+
+/-- Arguments of `umask`: any order of `-S`/`-p`, one optional `--`,
+then at most one mode — an octal number or a symbolic mode. A mode
+starting with `-` is a symbolic mode only after `--`. `umask` only
+sets the creation mask, which no accepted command's file effect
+depends on, so it reports no events. -/
+def umaskOk : List String → Bool
+  | [] => true
+  | "-S" :: rest => umaskOk rest
+  | "-p" :: rest => umaskOk rest
+  | "--" :: rest =>
+    match rest with
+    | [] => true
+    | [m] => umaskOctal m || umaskSymbolic m
+    | _ => false
+  | [m] => !m.startsWith "-" && (umaskOctal m || umaskSymbolic m)
+  | _ => false
+
+/-- A `ulimit` limit word: a bare decimal number, or `hard`, `soft`
+or `unlimited`. -/
+def ulimitLimitOk (word : String) : Bool :=
+  isDigitsStr word || word == "hard" || word == "soft" || word == "unlimited"
+
+/-- Arguments of `ulimit`: one short cluster of `-H`/`-S` mode flags
+and at most one resource letter (`bcdefiklmnpqrstuvxPRT`), then at
+most one limit word. `-a` reports every limit, alone or with mode
+flags, with no limit word. `-h` is not a mode flag in Bash, so it
+stays refused, as do long options and a second cluster. `ulimit`
+only changes resource limits, so it reports no events. -/
+def ulimitOk : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if a == "-" || a.startsWith "--" then false
+    else match a.toList with
+    | '-' :: cs =>
+      let hasAll := cs.contains 'a'
+      let resources := cs.filter (fun c => "bcdefiklmnpqrstuvxPRT".contains c)
+      cs.all (fun c => c == 'H' || c == 'S' || c == 'a' || "bcdefiklmnpqrstuvxPRT".contains c) &&
+        resources.length ≤ 1 && !(hasAll && !resources.isEmpty) &&
+        (if hasAll then rest.isEmpty else rest.length ≤ 1 &&
+          (match rest with | [] => true | [l] => ulimitLimitOk l | _ => false))
+    | _ => false
+
+/-- An `alias` name: a nonempty word with no `=` and no leading
+flag, so a definition splits into name and value. -/
+def aliasNameOk (word : String) : Bool :=
+  !word.isEmpty && !word.startsWith "-" && !word.contains '='
+
+/-- A `name=value` definition: the name before the first `=`
+passes `aliasNameOk`. -/
+def aliasDefOk (a : String) : Bool :=
+  a.contains '=' && aliasNameOk ((a.splitOn "=").head? |>.getD "")
+
+/-- Arguments of `alias`: no arguments, `-p`, or `name=value`
+definitions. A bare name is a lookup and stays refused, as do
+`-s`, `-d`, `-r`, `-v` and other flags. `alias` only writes the
+alias table, which the checker does not track, so it reports no
+events. -/
+def aliasOk : List String → Bool
+  | [] => true
+  | "-p" :: rest => aliasOk rest
+  | "--" :: rest => rest.all aliasDefOk
+  | a :: rest => aliasDefOk a && rest.all aliasDefOk
+
+/-- Arguments of `unalias`: names, `-a`, or one optional leading
+`--` before names. `unalias` only drops alias-table entries, so
+it reports no events. -/
+def unaliasOk : List String → Bool
+  | [] => false
+  | "-a" :: rest => rest.all aliasNameOk
+  | "--" :: rest => !rest.isEmpty && rest.all aliasNameOk
+  | a :: rest => aliasNameOk a && (rest.isEmpty || unaliasOk rest)
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -852,6 +958,10 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "hash" => hashArgsOk args
   | "fg" | "bg" => jobArgsOk [] args
   | "suspend" => suspendOk args
+  | "umask" => umaskOk args
+  | "ulimit" => ulimitOk args
+  | "alias" => aliasOk args
+  | "unalias" => unaliasOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -965,7 +1075,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
+  | "umask" | "ulimit" | "alias" | "unalias" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

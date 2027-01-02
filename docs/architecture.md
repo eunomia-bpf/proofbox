@@ -32,6 +32,11 @@ is kept in full and a `cd` in it ends with it. `wait`, `jobs`
 and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
 and `wait -p` are refused. `fg` and `bg` take a job id only and
 `suspend` takes at most one signal; both report no effects.
+`umask`, `ulimit`, `alias` and `unalias` only change shell-local
+state (the creation mask, resource limits and the alias table), so
+they report no effects; the gates accept octal or symbolic mask
+modes, one short `ulimit` cluster with at most one limit, `alias`
+definitions and `unalias` names or `-a`, and refuse the rest.
 `command -v` / `command -V` / `builtin -v` only report how a name
 resolves, so they desugar to the inert `true` command (a leading
 `-p` changes only the search path). A leading whole-word

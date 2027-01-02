@@ -435,6 +435,30 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("shift", ["1", "2"]), ("shift", ["--"]), ("shift", [""])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `umask`, `ulimit`, `alias` and `unalias` only change shell-local
+-- state, so they have no file effect. Octal modes stop at `7777`
+-- and symbolic groups need a class run and an operator; `ulimit`
+-- takes one short cluster and one numeric or named limit; `alias`
+-- takes `-p` or definitions, and `unalias` names or `-a`.
+#guard [("umask", []), ("umask", ["-S"]), ("umask", ["-p", "-S"]), ("umask", ["022"]),
+    ("umask", ["7777"]), ("umask", ["--", "022"]),     ("umask", ["--", "-x"]),
+    ("umask", ["u=rwx,g=rx,o=rx"]), ("umask", ["u="]), ("umask", ["u+xst"]),
+    ("ulimit", ["-n", "4096"]), ("ulimit", ["-Hn"]), ("ulimit", ["-nH", "hard"]),
+    ("ulimit", ["-n", "soft"]), ("ulimit", ["-n", "unlimited"]), ("ulimit", ["-a"]),
+    ("ulimit", ["-Ha"]), ("alias", []), ("alias", ["-p"]), ("alias", ["ll=ls -l"]),
+    ("alias", ["--", "x=y"]), ("unalias", ["ll"]), ("unalias", ["-a"]),
+    ("unalias", ["--", "ll", "ls"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("umask", ["10000"]), ("umask", ["08"]), ("umask", ["-u+x"]), ("umask", ["-x"]),
+    ("umask", ["u=q"]), ("umask", ["z=rwx"]), ("umask", ["u=rwx,,g=rx"]),
+    ("umask", ["u=rwx,"]), ("umask", ["022", "022"]), ("umask", ["-S", "022", "-p"]),
+    ("ulimit", ["-h"]), ("ulimit", ["-n", "-1"]), ("ulimit", ["-n", "+1"]),
+    ("ulimit", ["-n", ""]), ("ulimit", ["-n", "1", "2"]), ("ulimit", ["-nn", "1"]),
+    ("ulimit", ["-an", "1"]), ("ulimit", ["--nofile"]), ("ulimit", ["-n", "--", "5"]),
+    ("ulimit", []), ("alias", ["ll"]), ("alias", ["-s"]), ("alias", ["-d", "ll"]),
+    ("alias", ["=x"]), ("unalias", []), ("unalias", ["--"]), ("unalias", ["-f"]),
+    ("unalias", ["-a", "-x"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 -- `type` and `hash` only report or forget command-table state, so
 -- they have no file effect, except for the forms that would list
 -- aliases or change later resolution.

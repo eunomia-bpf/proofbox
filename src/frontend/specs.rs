@@ -102,6 +102,206 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// An octal `umask` mode: 1–4 octal digits, all octal, and at most
+/// `7777` — Bash rejects a longer or wider value outright, and the
+/// mode is one number only.
+fn umask_octal(mode: &str) -> bool {
+    !mode.is_empty()
+        && mode.len() <= 4
+        && mode.bytes().all(|b| b.is_ascii_digit() && b < b'8')
+        && mode
+            .bytes()
+            .fold(0u32, |acc, b| acc * 8 + (b - b'0') as u32)
+            <= 0o7777
+}
+
+/// A symbolic `umask` mode: comma-separated `class` groups, each a
+/// run of `u`/`g`/`o`/`a` classes (possibly empty, meaning all
+/// classes, as in `-u+x`), one of `+`/`-`/`=`, and a run of
+/// permission letters `rwxXstugo`. Bash accepts an empty permission
+/// run (`u=`), but no empty group. The mode only sets the creation
+/// mask, which no accepted command's file effect depends on, so a
+/// well-formed mode reports no effects.
+fn umask_symbolic(mode: &str) -> bool {
+    !mode.is_empty()
+        && mode.split(',').all(|group| {
+            let (classes, rest) =
+                group.split_at(group.find(['+', '-', '=']).unwrap_or(group.len()));
+            classes
+                .bytes()
+                .all(|b| matches!(b, b'u' | b'g' | b'o' | b'a'))
+                && !rest.is_empty()
+                && matches!(rest.as_bytes()[0], b'+' | b'-' | b'=')
+                && rest[1..].bytes().all(|b| {
+                    matches!(
+                        b,
+                        b'r' | b'w' | b'x' | b'X' | b's' | b't' | b'u' | b'g' | b'o'
+                    )
+                })
+        })
+}
+
+/// Literal `umask` forms: any order of `-S`/`-p`, one optional
+/// `--`, then at most one mode — an octal number or a symbolic
+/// mode. A mode starting with `-` (a symbolic mode after `--`) is
+/// the only mode form that can follow `--`; anything else, a second
+/// mode, or a dynamic word stays opaque.
+fn umask_ok(args: &[Word]) -> Result<()> {
+    let mut rest = args;
+    let mut saw_dashdash = false;
+    while let Some(word) = rest.first() {
+        match word.literal()? {
+            "-S" | "-p" => rest = &rest[1..],
+            "--" => {
+                saw_dashdash = true;
+                rest = &rest[1..];
+                break;
+            }
+            _ => break,
+        }
+    }
+    ensure!(rest.len() <= 1, "unsupported umask arguments");
+    if let Some(word) = rest.first() {
+        let mode = word.literal()?;
+        // Without `--` a leading `-` names an unknown option, not a
+        // mode; after `--` a symbolic mode may start with `-`.
+        ensure!(
+            (saw_dashdash || !mode.starts_with('-')) && (umask_octal(mode) || umask_symbolic(mode)),
+            "unsupported umask arguments"
+        );
+    }
+    Ok(())
+}
+
+/// A `ulimit` limit word: a bare decimal number, or `hard`, `soft`
+/// or `unlimited`. A sign, empty word or other name stays opaque,
+/// as Bash rejects those outright.
+fn ulimit_limit(word: &str) -> bool {
+    !word.is_empty()
+        && (word.bytes().all(|b| b.is_ascii_digit())
+            || matches!(word, "hard" | "soft" | "unlimited"))
+}
+
+/// Literal `ulimit` forms: `-H`/`-S` mode flags and at most one
+/// resource letter in a single short cluster (`-n`, `-Hn`, `-nH`),
+/// then at most one limit word. `-a` reports every limit and may
+/// appear alone or with mode flags, with no limit word. `-h` is
+/// not a mode flag in Bash and stays refused, as do long options,
+/// a second cluster and a dynamic word.
+fn ulimit_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported ulimit arguments");
+    let mut rest = args;
+    let mut saw_cluster = false;
+    let mut saw_resource = false;
+    let mut saw_all = false;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        if !flag.starts_with('-') || flag.starts_with("--") || flag.len() < 2 {
+            break;
+        }
+        ensure!(!saw_cluster, "unsupported ulimit arguments");
+        saw_cluster = true;
+        for c in flag[1..].chars() {
+            match c {
+                'H' | 'S' => {}
+                'a' => {
+                    ensure!(!saw_resource && !saw_all, "unsupported ulimit arguments");
+                    saw_all = true;
+                }
+                c if "bcdefiklmnpqrstuvxPRT".contains(c) => {
+                    ensure!(!saw_resource && !saw_all, "unsupported ulimit arguments");
+                    saw_resource = true;
+                }
+                _ => bail!("unsupported ulimit arguments"),
+            }
+        }
+        rest = &rest[1..];
+    }
+    ensure!(saw_cluster, "unsupported ulimit arguments");
+    if saw_all {
+        ensure!(rest.is_empty(), "unsupported ulimit arguments");
+        return Ok(());
+    }
+    ensure!(rest.len() <= 1, "unsupported ulimit arguments");
+    if let Some(word) = rest.first() {
+        ensure!(
+            ulimit_limit(word.literal()?),
+            "unsupported ulimit arguments"
+        );
+    }
+    Ok(())
+}
+
+/// A literal `alias` name: a nonempty word with no `=` or space
+/// and no leading flag. Bash accepts names that are not
+/// identifiers (`1x`, `-`), but a word with a space would split
+/// into separate arguments, so only the single-word shape is
+/// modelled.
+fn alias_name(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('-')
+        && !word.contains('=')
+        && !word.chars().any(char::is_whitespace)
+}
+
+/// Literal `alias` forms: no arguments, `-p` (print), or
+/// `name=value` definitions. `alias` only writes the shell's
+/// alias table, which the checker does not track, so definitions
+/// report no effects. `-s`, `-d`, `-r`, `-v` and other flags stay
+/// refused, as does a bare name (a lookup), and a dynamic word.
+fn alias_ok(args: &[Word]) -> Result<()> {
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        match word.literal()? {
+            "-p" => rest = &rest[1..],
+            "--" => {
+                rest = &rest[1..];
+                break;
+            }
+            _ => break,
+        }
+    }
+    for word in rest {
+        let def = word.literal()?;
+        ensure!(
+            alias_name(def.split('=').next().unwrap_or("")) && def.contains('='),
+            "unsupported alias arguments"
+        );
+    }
+    Ok(())
+}
+
+/// Literal `unalias` forms: names, `-a` (all), or one optional
+/// leading `--` before names. `unalias` only drops entries from
+/// the alias table, which the checker does not track, so it
+/// reports no effects. `-f` and other flags stay refused, as do
+/// extra arguments after `-a` only when they name nothing, and a
+/// dynamic word.
+fn unalias_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported unalias arguments");
+    let mut rest = args;
+    let mut saw_all = false;
+    while let Some(word) = rest.first() {
+        match word.literal()? {
+            "-a" if !saw_all => {
+                saw_all = true;
+                rest = &rest[1..];
+            }
+            "--" => {
+                rest = &rest[1..];
+                break;
+            }
+            _ => break,
+        }
+    }
+    ensure!(saw_all || !rest.is_empty(), "unsupported unalias arguments");
+    for word in rest {
+        let name = word.literal()?;
+        ensure!(alias_name(name), "unsupported unalias arguments");
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -211,6 +411,29 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             for a in args {
                 a.literal()?;
             }
+            return Ok(None);
+        }
+        // `umask`, `ulimit`, `alias` and `unalias` only change
+        // shell-local state (the creation mask, resource limits and
+        // the alias table) that no accepted command's file effect
+        // depends on, so they report no effects. They are
+        // analysis-only and have no native lowering. The gates
+        // mirror the checker's `umaskOk`, `ulimitOk`, `aliasOk`
+        // and `unaliasOk`; a dynamic word stays opaque.
+        "umask" => {
+            umask_ok(args)?;
+            return Ok(None);
+        }
+        "ulimit" => {
+            ulimit_ok(args)?;
+            return Ok(None);
+        }
+        "alias" => {
+            alias_ok(args)?;
+            return Ok(None);
+        }
+        "unalias" => {
+            unalias_ok(args)?;
             return Ok(None);
         }
         "suspend" => {

@@ -2979,6 +2979,65 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
 }
 
 #[test]
+fn umask_ulimit_alias_unalias_are_inert_shell_state_builtins() -> Result<()> {
+    let f = Fixture::new()?;
+    // `umask`, `ulimit`, `alias` and `unalias` only change
+    // shell-local state, so they reach the checker as simple
+    // commands. A dynamic word stays opaque, as for the other
+    // analysis-only builtins.
+    for code in [
+        "umask",
+        "umask -S",
+        "umask -p -S",
+        "umask 022",
+        "umask 7777",
+        "umask -- 022",
+        "umask -- -x",
+        "umask u=rwx,g=rx,o=rx",
+        "umask u=",
+        "ulimit -n 4096",
+        "ulimit -Hn",
+        "ulimit -nH hard",
+        "ulimit -n unlimited",
+        "ulimit -a",
+        "ulimit -Ha",
+        "alias",
+        "alias -p",
+        "alias ll='ls -l'",
+        "alias -- x=y",
+        "unalias ll",
+        "unalias -a",
+        "unalias -- ll ls",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    for code in [
+        "umask $m",
+        "ulimit -n $n",
+        "alias ll=$x",
+        "unalias $n",
+        // The frontend refuses the forms whose shapes the checker
+        // also refuses; the checker additionally refuses
+        // `umask -S 022 -p` and `ulimit -n 1 2` at the gate.
+        "umask -x",
+        "umask -u+x",
+        "umask 10000",
+        "umask 08",
+        "ulimit -h",
+        "ulimit --nofile",
+        "ulimit -n -1",
+        "alias ll",
+        "alias -s",
+        "unalias -f",
+        "unalias --",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn trailing_redirects_on_compound_commands() -> Result<()> {
     let f = Fixture::new()?;
     // A trailing redirection list on a compound command desugars to
