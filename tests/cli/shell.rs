@@ -3090,6 +3090,80 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     assert_eq!(f.ast("sh", "shift 1 2")?["op"], "simple");
+    // Report-only shell-state queries open no file.
+    for code in [
+        "caller",
+        "caller 0",
+        "caller 12",
+        "help",
+        "help cd",
+        "help if",
+        "shopt",
+        "shopt -p",
+        "shopt -q histappend",
+        "enable",
+        "enable -p",
+        "bind",
+        "bind -l",
+        "bind -p",
+        "bind -q",
+        "bind -V",
+        "bind -v bell-style",
+        "fc -l",
+        "fc -l 10",
+        "fc -l 1 10",
+        "logout",
+        "logout 0",
+        "logout 3",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // Mutating forms, history-file forms, editor forms and dynamic
+    // words stay opaque.
+    for code in [
+        "caller -1",
+        "caller x",
+        "caller 1 2",
+        "caller $n",
+        "help -x",
+        "help cd pwd",
+        "help $n",
+        "shopt -s histappend",
+        "shopt -u histappend",
+        "shopt -o",
+        "shopt -q",
+        "shopt histappend",
+        "shopt -p x",
+        "shopt -q $n",
+        "enable cd",
+        "enable -n cd",
+        "enable -f x.sh",
+        "enable -p cd",
+        "bind -x",
+        "bind -s x",
+        "bind -w cd",
+        "bind -P prompt",
+        "bind -m emacs",
+        "bind -f bindings",
+        "bind -v",
+        "bind -v $n",
+        "bind -v a b",
+        "fc",
+        "fc 3",
+        "fc -e vi",
+        "fc -l x",
+        "fc -l 1 2 3",
+        "fc -r hist",
+        "fc -w hist",
+        "fc -l $n",
+        "logout x",
+        "logout -1",
+        "logout 0 1",
+        "logout $n",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     Ok(())
 }
 

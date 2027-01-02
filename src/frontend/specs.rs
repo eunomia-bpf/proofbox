@@ -228,6 +228,105 @@ fn curl_ok(args: &[Word]) -> Result<bool> {
     Ok(seen_url)
 }
 
+/// Literal report-only shell-state query arguments, mirroring the
+/// checker's `callerOk`, `helpOk`, `shoptOk`, `enableOk`, `bindOk`,
+/// `fcOk` and `logoutOk`. Each form only names a call frame, help
+/// text, a shell option, a builtin listing, a readline binding, an
+/// in-memory history entry or a login-shell exit status and opens
+/// no file. The mutating forms (setting options, enabling builtins,
+/// installing bindings, editing history, reading or writing the
+/// history file) stay opaque, as do dynamic words.
+fn nonflag(text: &str) -> bool {
+    !text.is_empty() && !text.starts_with('-')
+}
+
+fn decimal(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn caller_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [a] => {
+            ensure!(decimal(a.literal()?), "unsupported caller arguments");
+            Ok(())
+        }
+        _ => bail!("unsupported caller arguments"),
+    }
+}
+
+fn help_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [a] => {
+            ensure!(nonflag(a.literal()?), "unsupported help arguments");
+            Ok(())
+        }
+        _ => bail!("unsupported help arguments"),
+    }
+}
+
+fn shopt_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [flag] if flag.literal()? == "-p" => Ok(()),
+        [flag, name] if flag.literal()? == "-q" => {
+            ensure!(nonflag(name.literal()?), "unsupported shopt arguments");
+            Ok(())
+        }
+        _ => bail!("unsupported shopt arguments"),
+    }
+}
+
+fn enable_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [flag] if flag.literal()? == "-p" => Ok(()),
+        _ => bail!("unsupported enable arguments"),
+    }
+}
+
+fn bind_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [flag] if matches!(flag.literal()?, "-l" | "-p" | "-q" | "-V") => Ok(()),
+        [flag, name] if flag.literal()? == "-v" => {
+            ensure!(nonflag(name.literal()?), "unsupported bind arguments");
+            Ok(())
+        }
+        _ => bail!("unsupported bind arguments"),
+    }
+}
+
+fn fc_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [flag] if flag.literal()? == "-l" => Ok(()),
+        [flag, a] if flag.literal()? == "-l" => {
+            ensure!(decimal(a.literal()?), "unsupported fc arguments");
+            Ok(())
+        }
+        [flag, a, b] if flag.literal()? == "-l" => {
+            ensure!(
+                decimal(a.literal()?) && decimal(b.literal()?),
+                "unsupported fc arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported fc arguments"),
+    }
+}
+
+fn logout_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [a] => {
+            ensure!(decimal(a.literal()?), "unsupported logout arguments");
+            Ok(())
+        }
+        _ => bail!("unsupported logout arguments"),
+    }
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
@@ -319,6 +418,39 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "ulimit" => {
             ulimit_ok(args)?;
+            return Ok(None);
+        }
+        // Report-only shell-state queries: each names a call frame,
+        // help text, a shell option, a builtin listing, a readline
+        // binding, an in-memory history entry or a login-shell exit
+        // status, and opens no file. The mutating forms stay opaque.
+        // They are analysis-only and have no native lowering.
+        "caller" => {
+            caller_ok(args)?;
+            return Ok(None);
+        }
+        "help" => {
+            help_ok(args)?;
+            return Ok(None);
+        }
+        "shopt" => {
+            shopt_ok(args)?;
+            return Ok(None);
+        }
+        "enable" => {
+            enable_ok(args)?;
+            return Ok(None);
+        }
+        "bind" => {
+            bind_ok(args)?;
+            return Ok(None);
+        }
+        "fc" => {
+            fc_ok(args)?;
+            return Ok(None);
+        }
+        "logout" => {
+            logout_ok(args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and
