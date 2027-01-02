@@ -1738,9 +1738,17 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             }
             Ok(Value::CallPure { args })
         }
-        Expr::BinOp(b) if b.op == ast::Operator::Sub => Ok(Value::CallPure {
-            args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
-        }),
+        // A `set(...) - set(...)` difference keeps the line-set
+        // reduction, which reads each source through its own gate;
+        // any other subtraction decides both operands through the
+        // generic `call_pure` rule below.
+        Expr::BinOp(b)
+            if b.op == ast::Operator::Sub && is_set_call(&b.left) && is_set_call(&b.right) =>
+        {
+            Ok(Value::CallPure {
+                args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
+            })
+        }
         Expr::Call(call) => function(bindings, call),
         // A collection literal is data: every element is decided
         // through the generic `call_pure` rule, so a literal carrying a
@@ -1771,18 +1779,32 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 .collect::<Result<Vec<_>>>()?,
         }),
         Expr::FormattedValue(fv) if fv.format_spec.is_none() => Ok(value(bindings, &fv.value)?),
-        // Check the numerator before lowering erases the method name.
+        // A `count` floor division keeps its own gate: the divisor
+        // must be a positive integer literal, and the count call
+        // itself is lowered in its place.
         Expr::BinOp(b)
             if b.op == ast::Operator::FloorDiv
-                && let Expr::Call(call) = b.left.as_ref()
-                && let Expr::Attribute(attr) = call.func.as_ref()
-                && attr.attr.as_str() == "count"
+                && is_count_call(&b.left)
                 && positive_integer(&b.right) =>
         {
             Ok(Value::CallPure {
                 args: vec![value(bindings, &b.left)?, Value::LitOther],
             })
         }
+        // Any other binary operation except floor division decides
+        // both operands through the one generic `call_pure` rule,
+        // exactly as a comparison or an augmented assignment does:
+        // the checker needs each operand's effects, not the
+        // operation's result, and the `pure` gate at the
+        // `if`/`while`/`for` sites still rejects a guard or
+        // iterable carrying a read. `+` keeps its string-concatenation
+        // lowering and `/` the path join above. Floor division other
+        // than the `count` gate above stays opaque: only the count
+        // report decides a `//`, and its divisor must be a positive
+        // integer literal.
+        Expr::BinOp(b) if b.op != ast::Operator::FloorDiv => Ok(Value::CallPure {
+            args: vec![value(bindings, &b.left)?, value(bindings, &b.right)?],
+        }),
         Expr::Subscript(s) => {
             if let Expr::Slice(slice) = s.slice.as_ref() {
                 return reports::line_prefix(&s.value, slice);
@@ -1976,6 +1998,30 @@ fn collection_literal(bindings: &Bindings, elts: &[Expr]) -> Result<Value> {
             .map(|elt| value(bindings, elt))
             .collect::<Result<Vec<_>>>()?,
     })
+}
+
+/// A bare `set(source)` call: the only subtraction operands the
+/// line-set reduction accepts, so other subtractions fall through
+/// to the generic `call_pure` rule instead of being misread.
+/// A `.count(...)` attribute call: the numerator the floor-division
+/// gate above accepts, so other `//` operations fall through to the
+/// generic `call_pure` rule instead of being misread as counts.
+fn is_count_call(expr: &Expr) -> bool {
+    let Expr::Call(call) = expr else {
+        return false;
+    };
+    matches!(
+        call.func.as_ref(),
+        Expr::Attribute(attr) if attr.attr.as_str() == "count"
+    )
+}
+
+fn is_set_call(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Call(call)
+            if call.keywords.is_empty() && call.args.len() == 1 && name(&call.func).ok() == Some("set")
+    )
 }
 
 fn boxed(bindings: &Bindings, expr: &Expr) -> Result<Box<Value>> {

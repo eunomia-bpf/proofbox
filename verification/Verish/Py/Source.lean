@@ -140,6 +140,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match expr Γ n l, expr Γ n r with
       | some a, some b => some (.binop a b)
       | _, _ => none
+    -- Any other binary operation decides both operands through the
+    -- same generic `callPure` rule as a comparison: the checker
+    -- needs each operand's effects, not the operation's result, and
+    -- the `pureTest` gate at the `if`/`while`/`for` sites still
+    -- rejects a guard or iterable carrying a read.
+    | .node .BinOp [l, _, r] _ =>
+      match expr Γ n l, expr Γ n r with
+      | some a, some b => some (.callPure [a, b])
+      | _, _ => none
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     -- An assignment expression decides its value through the one
