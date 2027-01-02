@@ -36,7 +36,15 @@ modeled by the same nesting, and no arm is dropped), and subshells
 `( … )` and brace groups `{ …; }` (desugared to the inner sequence;
 a `cd` inside a group is refused by the same `cdOk` rule as a `cd`
 in a pipeline, loop or `if`, and a redirection on the group itself
-stays opaque).
+stays opaque). Function definitions (`name() { …; }`,
+`name() ( … )`, `name() pipeline`, `function name { …; }`, with
+or without a space before `()`) are inert: the definition lowers
+to `true`, and each call expands to its body with `$1`..`$9`
+substituted in place, so the expanded tree uses only the existing
+nodes and no new IR node is needed. A call before its definition,
+recursion, a duplicate definition, a missing argument, `$0`, an
+unbound positional parameter, a glob argument, and a call carrying
+a redirect or assignment prefix stay opaque.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 

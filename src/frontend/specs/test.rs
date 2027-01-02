@@ -4,6 +4,15 @@
 //! unknown primaries, non-numeric `-t` operands and `[` without a
 //! closing `]` stay opaque.  Neither form has a native lowering.
 
+use crate::frontend::sh_parse::Word;
+
+/// Whether a word can be an operand of a `test` expression: a
+/// literal or a variable.  A concatenation or glob is not a single
+/// operand, so it stays opaque.
+fn operand_word(w: &Word) -> bool {
+    matches!(w, Word::Lit(_) | Word::Var(_))
+}
+
 const FILE_PRIMS: &[&str] = &[
     "-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-O", "-G", "-N", "-b", "-c", "-p", "-S",
 ];
@@ -111,4 +120,27 @@ pub fn report(cmd: &str, args: &[&str]) -> bool {
     };
     let mut i = 0;
     expr(body, &mut i) && i == body.len()
+}
+
+/// Whether `cmd args` is a supported `test` or `[` expression with
+/// symbolic operands.  Each argument is either a literal word or a
+/// variable; the checker decides the variable's value.  A
+/// concatenation or glob argument is not a single operand, so it
+/// stays opaque.  Variables are masked as a non-numeric token, so
+/// `report`'s shape rules reject them in `-t` and integer positions
+/// exactly as a dynamic word would be, while string and file
+/// primaries still accept a distinct operand.
+pub fn report_words(cmd: &str, args: &[Word]) -> bool {
+    let mut text: Vec<&str> = Vec::with_capacity(args.len());
+    for w in args {
+        if !operand_word(w) {
+            return false;
+        }
+        text.push(match w {
+            Word::Lit(s) => s.as_str(),
+            Word::Var(_) => "\u{1}",
+            _ => unreachable!(),
+        });
+    }
+    report(cmd, &text)
 }
