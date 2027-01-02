@@ -378,7 +378,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" => []
+  | "wait" | "jobs" | "disown" | "shift" | "ulimit" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -750,6 +750,37 @@ def jobArgsOk (options : List String) (args : List String) : Bool :=
   args.all fun a => options.contains a || isDigitsStr a ||
     ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
 
+/-- A `ulimit` resource flag: `-` followed by one letter naming a
+limit the shell reports. A clustered form stays refused. -/
+def ulimitResourceOk (a : String) : Bool :=
+  match a.toList with
+  | '-' :: c :: [] => "abcdefilmnpqrstuvx".contains c
+  | _ => false
+
+/-- A `ulimit` limit value: a non-negative number, or the words
+`unlimited`, `hard` and `soft`. -/
+def ulimitValueOk (a : String) : Bool :=
+  isDigitsStr a || ["unlimited", "hard", "soft"].contains a
+
+/-- `ulimit` arguments: mode flags `-H`, `-S` and `-h` in any
+number, at most one resource flag and at most one limit value.
+A bare `ulimit` prints every limit. Unknown letters, other
+flags, a negative or non-numeric value and extra operands stay
+refused. -/
+def ulimitOk : List String → Bool
+  | [] => true
+  | "-H" :: rest => ulimitOk rest
+  | "-S" :: rest => ulimitOk rest
+  | "-h" :: rest => ulimitOk rest
+  | a :: rest =>
+    if ulimitResourceOk a then
+      match rest with
+      | [] => true
+      | [v] => ulimitValueOk v
+      | _ => false
+    else if ulimitValueOk a then rest.isEmpty
+    else false
+
 /-- Arguments of `shift`: at most one bare non-negative decimal
 count, or none. A signed or non-numeric word names a count the
 shell would reject, and any other word would be a second
@@ -768,6 +799,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
+  | "ulimit" => ulimitOk args
   | "shift" => shiftOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
@@ -882,7 +914,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "ulimit" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

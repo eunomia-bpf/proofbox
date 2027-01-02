@@ -30,7 +30,11 @@ mid-word, quoted or escaped `#` stays literal. A newline right after
 `subshell` node: the child runs in its own process, so its trace
 is kept in full and a `cd` in it ends with it. `wait`, `jobs`
 and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
-and `wait -p` are refused. A leading whole-word
+and `wait -p` are refused. `ulimit` is inert likewise: it only
+prints or sets process limits, so a known resource letter with
+optional `-H`/`-S`/`-h` flags and a numeric, `unlimited`, `hard`
+or `soft` value is accepted, and unknown resources, bad values
+and extra operands are refused. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single

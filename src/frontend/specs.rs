@@ -102,6 +102,49 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// `ulimit` forms the checker accepts (`ulimitOk`): mode flags
+/// `-H`/`-S`/`-h` in any number, at most one `-x` resource flag and
+/// at most one numeric, `unlimited`, `hard` or `soft` value. A bare
+/// `ulimit` prints every limit. Unknown letters, clustered forms,
+/// other flags, a negative or non-numeric value and extra operands
+/// stay opaque.
+fn ulimit_ok(args: &[Word]) -> Result<()> {
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        match word.literal()? {
+            "-H" | "-S" | "-h" => rest = &rest[1..],
+            flag if flag.len() == 2
+                && flag.starts_with('-')
+                && "abcdefilmnpqrstuvx".contains(flag.as_bytes()[1] as char) =>
+            {
+                rest = &rest[1..];
+                match rest {
+                    [] => return Ok(()),
+                    [value] => {
+                        let value = value.literal()?;
+                        ensure!(
+                            (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+                                || matches!(value, "unlimited" | "hard" | "soft"),
+                            "unsupported ulimit arguments"
+                        );
+                        return Ok(());
+                    }
+                    _ => bail!("unsupported ulimit arguments"),
+                }
+            }
+            value
+                if !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit())
+                    && rest.len() == 1 =>
+            {
+                return Ok(());
+            }
+            _ => bail!("unsupported ulimit arguments"),
+        }
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -197,6 +240,18 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             for a in args {
                 a.literal()?;
             }
+            return Ok(None);
+        }
+        // `ulimit` only prints or sets the calling process's
+        // resource limits: it opens no file and spawns nothing.
+        // Mode flags `-H`/`-S`/`-h` come first, then at most one
+        // known `-x` resource flag and at most one numeric,
+        // `unlimited`, `hard` or `soft` value. Unknown letters,
+        // clustered forms, other flags, a negative or non-numeric
+        // value, extra operands and dynamic words stay opaque.
+        // It is analysis-only and has no native lowering.
+        "ulimit" => {
+            ulimit_ok(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands

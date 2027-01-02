@@ -423,6 +423,17 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("jobs", ["-x", "cat", "a"]), ("wait", ["-p", "PATH", "1"]), ("wait", ["-np", "x"]),
     ("jobs", ["cat"]), ("disown", ["%cat"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
+-- `ulimit` prints or sets process limits only, so it reports no
+-- events; unknown resources, bad values and extra operands refuse.
+#guard ([("ulimit", []), ("ulimit", ["-n"]), ("ulimit", ["-n", "1024"]),
+    ("ulimit", ["-H", "-n", "unlimited"]), ("ulimit", ["-S", "-u", "soft"]),
+    ("ulimit", ["-h", "-f"]), ("ulimit", ["1024"])]).all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard ([("ulimit", ["-z", "1"]), ("ulimit", ["-n", "-1"]), ("ulimit", ["-n", "1x"]),
+    ("ulimit", ["-n", "1", "2"]), ("ulimit", ["-HS", "-n"]), ("ulimit", ["-n", "1", "-u"]),
+    ("ulimit", ["-n", "hard", "extra"])]).all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
 #guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all

@@ -2789,6 +2789,32 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
+    // `ulimit` only prints or sets process limits.
+    for code in [
+        "ulimit",
+        "ulimit -n",
+        "ulimit -n 1024",
+        "ulimit -H -n unlimited",
+        "ulimit -S -u soft",
+        "ulimit -h -f",
+        "ulimit 1024",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // An unknown resource, a bad value, a clustered form, extra
+    // operands or a dynamic word stay opaque.
+    for code in [
+        "ulimit -z 1",
+        "ulimit -n -1",
+        "ulimit -n 1x",
+        "ulimit -n 1 2",
+        "ulimit -HS n",
+        "ulimit -n $x",
+        "ulimit -n 1 u",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // A dynamic job id, a leading `&` and a missing redirect
     // target stay opaque, as does a dynamic `shift` count.
     // `shift 1 2` parses as a simple command; the checker's
