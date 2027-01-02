@@ -51,18 +51,66 @@ pub enum Statement {
 #[derive(Clone, Serialize)]
 #[serde(tag = "e", rename_all = "snake_case")]
 pub enum Value {
-    LitStr { v: String },
+    LitStr {
+        v: String,
+    },
     LitOther,
-    Var { name: String },
-    JoinPath { parts: Vec<Value> },
-    Binop { left: Box<Value>, right: Box<Value> },
-    Open { path: Box<Value>, mode: String },
-    PathRead { path: Box<Value> },
-    PathWrite { path: Box<Value>, val: Box<Value> },
-    PathDelete { path: Box<Value> },
-    EnvRead { key: Box<Value> },
-    Stdout { val: Box<Value> },
-    CallPure { args: Vec<Value> },
+    Var {
+        name: String,
+    },
+    JoinPath {
+        parts: Vec<Value>,
+    },
+    Binop {
+        left: Box<Value>,
+        right: Box<Value>,
+    },
+    /// An assignment expression: its value, with the target dropped.
+    /// Serialized as the same `call_pure` rule as every other
+    /// effectful expression, but kept as a distinct variant here so
+    /// the `pure` gate still rejects it in conditions and iterables.
+    #[serde(rename = "call_pure", serialize_with = "serialize_named_expr")]
+    NamedExpr {
+        value: Box<Value>,
+    },
+    Open {
+        path: Box<Value>,
+        mode: String,
+    },
+    PathRead {
+        path: Box<Value>,
+    },
+    PathWrite {
+        path: Box<Value>,
+        val: Box<Value>,
+    },
+    PathDelete {
+        path: Box<Value>,
+    },
+    EnvRead {
+        key: Box<Value>,
+    },
+    Stdout {
+        val: Box<Value>,
+    },
+    CallPure {
+        args: Vec<Value>,
+    },
+}
+
+/// Serialize a walrus as `call_pure` over its value, the one generic
+/// rule the checker decides, with no trace of the target. The `e`
+/// field is the `#[serde(tag = "e")]` tag, written by the function
+/// instead of the derive so the variant name does not leak in.
+fn serialize_named_expr<S>(value: &Value, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    use serde::ser::SerializeMap;
+    let mut state = serializer.serialize_map(None)?;
+    state.serialize_entry("e", "call_pure")?;
+    state.serialize_entry("args", &vec![value.clone()])?;
+    state.end()
 }
 
 impl Python {
@@ -1480,6 +1528,9 @@ fn pure(v: &Value) -> bool {
         Value::JoinPath { parts } => parts.iter().all(pure),
         Value::Binop { left, right } => pure(left) && pure(right),
         Value::CallPure { args } => args.iter().all(pure),
+        // An assignment expression rebinds its target, so it is never
+        // effect-free in a condition or iterable, pure value or not.
+        Value::NamedExpr { .. } => false,
         _ => false,
     }
 }
@@ -1559,6 +1610,17 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
         }),
         Expr::Call(call) => function(bindings, call),
+        // An assignment expression evaluates its value and rebinds its
+        // target, but the checker never sees the binding: only the
+        // value reaches it, through the one generic `call_pure` rule
+        // as every other effectful expression, so a read nested in the
+        // value is decided. The target is never bound here, so a
+        // later use resolves as before, never to the walrus value.
+        // The `pure` gate at the `if`/`while`/`for` and `match` sites
+        // still rejects one there, where a rebinding would be dropped.
+        Expr::NamedExpr(named) => Ok(Value::NamedExpr {
+            value: Box::new(value(bindings, &named.value)?),
+        }),
         // A collection literal is data: every element is decided
         // through the generic `call_pure` rule, so a literal carrying a
         // file read in an iterable still names that read. An empty

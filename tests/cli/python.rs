@@ -2375,3 +2375,53 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_assignment_expressions_decide_value_without_binding_target() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let pure = |args: Value| json!({"e":"call_pure","args":args});
+    // The value lowers through the one generic `call_pure` rule, so a
+    // read nested in it reaches the checker, nested in a print or an
+    // assignment alike.
+    let tree = f.ast("py", r#"print((x := open("data").read()))"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":{"e":"stdout","val":pure(json!([read("data")]))}}])
+    );
+    let tree = f.ast("py", r#"x = (y := open("data").read()); print(x)"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([
+            {"op":"assign","var":"x","expr":pure(json!([read("data")]))},
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"var","name":"x"}}}
+        ])
+    );
+    // The target is never bound: a later use resolves as before,
+    // never to the walrus value, and a pure walrus is a plain value.
+    let tree = f.ast("py", "x = (y := 1); print(y)")?;
+    assert_eq!(
+        tree["stmts"],
+        json!([
+            {"op":"assign","var":"x","expr":pure(json!([json!({"e":"lit_other"})]))},
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"var","name":"y"}}}
+        ])
+    );
+    // The embedded `python3 -c` path shares the same lowering.
+    assert_eq!(
+        f.ast("sh", "python3 -c 'print((x := open(\"data\").read()))'")?["embedded_py"],
+        f.ast("py", r#"print((x := open("data").read()))"#)?
+    );
+    // Refusals: a walrus in a condition, iterable or match subject
+    // rebinds a name the checker would drop, pure value or not.
+    for code in [
+        "if (x := 1):\n    print(\"y\")",
+        "while (x := 1):\n    print(\"y\")",
+        "for i in (x := [1]):\n    print(i)",
+        "match (x := 1):\n    case 1: print(\"y\")",
+        "if (x := open(\"data\").read()):\n    print(\"y\")",
+    ] {
+        assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

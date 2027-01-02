@@ -141,6 +141,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       | some a, some b => some (.binop a b)
       | _, _ => none
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
+    -- An assignment expression evaluates its value and rebinds its
+    -- target, but the checker never sees the binding: only the value
+    -- reaches it, through the one generic `callPure` rule as every
+    -- other effectful expression, so a read nested in the value is
+    -- decided. The target is never bound here, so a later use
+    -- resolves as before, never to the walrus value. The `pureTest`
+    -- gate still rejects one in an `if`/`while`/`for` condition or
+    -- iterable, where a rebinding would be dropped.
+    | .node .NamedExpr [_, v] _ => (expr Γ n v).map fun a => .callPure [a]
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
         key :: _) _ =>
