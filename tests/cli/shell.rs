@@ -2060,28 +2060,125 @@ fn constant_integer_arithmetic_folds_to_a_literal() -> Result<()> {
             assert_eq!(tree["args"][0], arg, "{code}");
         }
     }
-    // Variables, bases, assignments, `++`/`--`, shifts, comparisons,
-    // zero divisors, overflow, and unterminated expansions stay
-    // opaque: the fold must be exactly the value bash computes.
+    // Variables, assignments, `++`/`--`, zero divisors, invalid
+    // based literals, negative exponents and unterminated
+    // expansions stay opaque: the fold must be exactly the value
+    // bash computes.
     for code in [
         "echo $((x + 1))",
-        "echo $((2#101))",
         "echo $((x = 1))",
         "echo $((x++))",
-        "echo $((1 << 2))",
-        "echo $((1 < 2))",
         "echo $((1 / 0))",
         "echo $((1 % 0))",
-        "echo $((9223372036854775807 + 1))",
         "echo $((9223372036854775808))",
         // Octal in Bash, or an error.
-        "echo $((010))",
         "echo $((08))",
         "echo $((1 + 2)",
         "echo $((1 +))",
         "echo $(1 + 2)",
         "echo $((1 + 2)))",
         "echo $((1 + 2) )",
+        "echo $((2**-1))",
+        "echo $((0b102))",
+        "echo $((2#2))",
+        "echo $((1#1))",
+        "echo $((37#1))",
+        "echo $((0x))",
+        "echo $((1e3))",
+        "echo $((1?2))",
+        "echo $((1,))",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn constant_arithmetic_folds_every_operator_and_based_literal() -> Result<()> {
+    let f = Fixture::new()?;
+    // Every operator family folds with Bash precedence, wrapping
+    // overflow, and truncating division; `**` is right-associative
+    // and unary binds tighter than it.
+    for (code, arg) in [
+        ("echo $((1 << 3))", json!({"lit": "8"})),
+        ("echo $((8 >> 2))", json!({"lit": "2"})),
+        ("echo $((1 << 64))", json!({"lit": "1"})),
+        ("echo $((-8 >> 1))", json!({"lit": "-4"})),
+        ("echo $((1 & 3))", json!({"lit": "1"})),
+        ("echo $((1 | 2))", json!({"lit": "3"})),
+        ("echo $((5 ^ 3))", json!({"lit": "6"})),
+        ("echo $((1 == 1))", json!({"lit": "1"})),
+        ("echo $((1 != 1))", json!({"lit": "0"})),
+        ("echo $((1 < 2))", json!({"lit": "1"})),
+        ("echo $((2 <= 2))", json!({"lit": "1"})),
+        ("echo $((1 > 2))", json!({"lit": "0"})),
+        ("echo $((1 >= 2))", json!({"lit": "0"})),
+        ("echo $((1 && 0))", json!({"lit": "0"})),
+        ("echo $((2 && 3))", json!({"lit": "1"})),
+        ("echo $((0 || 7))", json!({"lit": "1"})),
+        ("echo $((1 | 2 & 3))", json!({"lit": "3"})),
+        ("echo $((5 & 3 == 1))", json!({"lit": "0"})),
+        ("echo $((1 ? 2 : 3))", json!({"lit": "2"})),
+        ("echo $((0 ? 2 : 3))", json!({"lit": "3"})),
+        ("echo $((1 ? 2, 3 : 4))", json!({"lit": "3"})),
+        ("echo $((1, 2))", json!({"lit": "2"})),
+        ("echo $((2 ** 3))", json!({"lit": "8"})),
+        ("echo $((2 ** 3 ** 2))", json!({"lit": "512"})),
+        ("echo $((-2 ** 2))", json!({"lit": "4"})),
+        ("echo $((1 + 2 * 3 ** 2))", json!({"lit": "19"})),
+        ("echo $((!0))", json!({"lit": "1"})),
+        ("echo $((!5))", json!({"lit": "0"})),
+        ("echo $((~5))", json!({"lit": "-6"})),
+        ("echo $((5--3))", json!({"lit": "8"})),
+        // Overflow wraps in the 64-bit signed word.
+        (
+            "echo $((9223372036854775807 + 1))",
+            json!({"lit": "-9223372036854775808"}),
+        ),
+        ("echo $((2 ** 63))", json!({"lit": "-9223372036854775808"})),
+        // Based literals: octal, hex, binary, and `base#digits`.
+        ("echo $((010))", json!({"lit": "8"})),
+        ("echo $((0x10))", json!({"lit": "16"})),
+        ("echo $((0b101))", json!({"lit": "5"})),
+        ("echo $((2#101))", json!({"lit": "5"})),
+        ("echo $((16#ff))", json!({"lit": "255"})),
+        ("echo $((36#z))", json!({"lit": "35"})),
+        ("echo $((10#010))", json!({"lit": "10"})),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"][0], arg, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn let_builtin_evaluates_literal_arithmetic_as_inert_true() -> Result<()> {
+    let f = Fixture::new()?;
+    // `let` evaluates each argument as arithmetic and only updates
+    // shell variables, so it lowers to the inert `true` command,
+    // exactly as `(( expr ))` does.
+    for code in ["let x=1+2", r#"let "x=1+2" "y=x*3""#, "let x++", "let 1+2"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+    }
+    // A redirect on `let` keeps its write.
+    let tree = f.ast("sh", "let x=1+2 > out")?;
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "out"}));
+    // Dynamic words, malformed expressions and a bare `let` stay
+    // opaque, as does a `let` that changes a loop variable or IFS.
+    for code in [
+        "let",
+        "let $x",
+        r#"let "x=$y""#,
+        "let 1+",
+        "for i in 1 2; do let i=1; done",
+        "let IFS=x",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "opaque", "{code}");

@@ -34,7 +34,14 @@ negated condition), C-style `for ((init; cond; incr)); do …; done`
 (lower to a `whileDo` with an inert `true` condition, empty clauses
 allowed), `(( expr ))` arithmetic commands (lower to the inert `true`
 command, keeping any redirects; quotes, expansions and command
-substitution inside stay opaque), and
+substitution inside stay opaque), the `let` builtin (each argument is
+a literal arithmetic expression validated the same way, lowering to
+the inert `true` command with its redirects kept; dynamic words stay
+opaque), and constant `$(( … ))` arithmetic expansions (folded to the
+decimal literal Bash computes, over the full C-like operator
+precedence, `**`, based literals including octal, `0x`, `0b` and
+`base#digits`, with wrapping overflow; variables, assignments,
+`++`/`--`, zero divisors and negative exponents stay opaque), and
 `case` (desugared to nested `ifElse` nodes whose conditions are
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
