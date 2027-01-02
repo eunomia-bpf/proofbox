@@ -17,6 +17,7 @@ import Verish.Sh.IfElse
 import Verish.Sh.WhileDo
 import Verish.Sh.Neg
 import Verish.Sh.RedirectAssign
+import Verish.Sh.CompoundRedirect
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
