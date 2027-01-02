@@ -484,6 +484,10 @@ effects or return OPAQUE. General attribute access, reflection, dynamic
 code and unknown calls make the whole script opaque. `if`, `for`, `while` and `match` lower to the checker's
 over-approximation: both branches of an `if` and one iteration of a loop (its `else` folded in) are decided,
 with no binding leaking out of a branch, so a branch that assigns is
+opaque. A `for` target binds nothing, so a use of it inside the body
+stays unresolved against the entry bindings; a tuple or list target
+unpacks into plain names under the same rule, while a starred or
+non-name element, a repeated name or a name already assigned stays
 opaque. A `try` lowers the same way: the body, every handler body, the
 `else` and the `finally` are decided against the entry bindings, in
 that order, so a part that assigns is opaque. A handler name binds

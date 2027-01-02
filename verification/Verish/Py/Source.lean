@@ -42,6 +42,26 @@ def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr"].contains x || x.startsWith "__"
 
+/-- The plain names a `for` target unpacks into, or `none` for a
+starred or non-name element and for an empty target. A tuple or list
+target recurses through its elements, in order. -/
+def forTargetNames : Ast → Option (List String)
+  | .node .Name (.ident x :: _) _ => some [text x]
+  | .node .Tuple [.seq elts, _] _ => elts.foldrM (fun e acc => (forTargetNames e).bind fun ns => some (ns ++ acc)) ([] : List String)
+  | .node .List [.seq elts, _] _ => elts.foldrM (fun e acc => (forTargetNames e).bind fun ns => some (ns ++ acc)) ([] : List String)
+  | _ => none
+
+/-- A `for` target is usable when every unpacked name is fresh and
+unreserved, no name repeats, and at least one name is unpacked: the
+body is decided against the outer scope, so an already-bound name
+would be read as the stale value. -/
+def forTargetsOk (Γ : Scope) (target : Ast) : Bool :=
+  match forTargetNames target with
+  | some names => !names.isEmpty && names.all (fun x =>
+      !reserved x && (Γ.lookup x).isNone)
+    && names.length == names.eraseDups.length
+  | none => false
+
 def bind (Γ : Scope) (x : String) (b : Bind) : Option Scope :=
   if reserved x then none else some ((x, b) :: Γ)
 
@@ -488,12 +508,15 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
-      | .node .For [.node .Name (.ident x :: _) _, iter, .seq body, .seq orelse, _] _ =>
-        -- The target binds nothing: the body is decided against the
-        -- outer scope, so a use of the target inside stays unbound. An
-        -- earlier binding of the same name would be used instead.
+      | .node .For [target, iter, .seq body, .seq orelse, _] _ =>
+        -- The target(s) bind nothing: the body is decided against the
+        -- outer scope, so a use of any target inside stays unbound. An
+        -- earlier binding of the same name would be used instead. A
+        -- tuple or list target unpacks into plain names, checked the
+        -- same way as a single name; a starred or non-name element,
+        -- a repeated name or an already-bound name stays opaque.
         -- As for `While`, the `else` keeps the enclosing `depth`.
-        if !pureTest n iter || reserved (text x) || (Γ.lookup (text x)).isSome then none else do
+        if !pureTest n iter || !forTargetsOk Γ target then none else do
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])

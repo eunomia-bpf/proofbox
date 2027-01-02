@@ -147,6 +147,22 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "for x in 'ab':\n    open(x)"
 #guard rejects "if open('a').read():\n    pass"
 #guard rejects "for x in open('a').read():\n    pass"
+-- A tuple or list target unpacks into plain names decided against
+-- the outer scope, exactly as a single name is.
+#guard accepts "for k, v in pairs:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "for [k, v] in pairs:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "for (k, (v, w)) in pairs:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "for k, v in pairs:\n    pass\nelse:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "for k, *rest in pairs:\n    pass"
+#guard rejects "for k, k in pairs:\n    pass"
+#guard rejects "for k, obj.attr in pairs:\n    pass"
+#guard rejects "for k, v in open('a').read():\n    pass"
+#guard rejects "for k, v in (pair := pairs):\n    pass"
+#guard rejects "for k, v in pairs:\n    open(k)"
 #guard rejects "if len(open('a').read()):\n    pass"
 #guard rejects "if 'a'.strip(open('b').read()):\n    pass"
 #guard rejects "if (open if 1 else open)('a'):\n    pass"
