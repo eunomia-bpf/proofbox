@@ -288,6 +288,13 @@ reads and printing. Use one unaliased import per statement from `ast`, `csv`,
 Assignments, loop variables and selector parameters cannot shadow these
 names or the builtins used by the grammar.
 
+A top-level `def` with only positional parameters and a single `return`
+with a value is inlined at each later call site, substituting the
+argument expressions for the parameters, so the emitted tree uses only
+the existing nodes. A call before its definition, recursion, a
+duplicate definition, wrong arity, keyword calls, defaults, varargs,
+decorators and multi-statement bodies stay opaque.
+
 The frontend records input dependencies with [`call_pure`](ir-schema.md#python).
 It does not open the files, import modules, compile patterns or infer
 runtime types. The checker must account for the imports and nested
