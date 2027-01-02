@@ -165,6 +165,19 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(chars.next() == Some('}'), "unsupported expansion");
         return Ok(Word::Length { name });
     }
+    if chars.next_if_eq(&'!').is_some() {
+        // `${!name}`: the value of the variable named by the value
+        // of `name`. A plain identifier only: the `${!prefix*}`
+        // and `${!prefix@}` name-listing forms and digit names
+        // have no single result the checker can decide.
+        let mut name = String::new();
+        while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+            name.push(c);
+        }
+        ensure!(identifier(&name), "unsupported expansion");
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Indirect { name });
+    }
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);

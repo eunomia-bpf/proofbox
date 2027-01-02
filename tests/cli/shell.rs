@@ -1569,6 +1569,51 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
 }
 
 #[test]
+fn indirect_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // `${!name}` keeps its shape in the IR for every name; the
+    // checker decides it from the two bindings it creates, like
+    // the default, trim, length, substring and case forms.
+    for (code, arg) in [
+        ("cat ${!k}", json!({"indirect": {"name": "k"}})),
+        (
+            "cat pre${!k}post",
+            json!({"concat": [
+                {"lit": "pre"},
+                {"indirect": {"name": "k"}},
+                {"lit": "post"},
+            ]}),
+        ),
+        (
+            "for k in f; do for f in data; do cat ${!k}; done; done",
+            json!({"indirect": {"name": "k"}}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["body"]["args"][0], arg, "{code}");
+        } else {
+            assert_eq!(tree["args"][0], arg, "{code}");
+        }
+    }
+    // The name-listing forms, a digit name, a missing brace and a
+    // compound index stay opaque: none has a single result the
+    // checker can decide.
+    for code in [
+        "cat ${!k*}",
+        "cat ${!k@}",
+        "cat ${!1}",
+        "cat ${!k",
+        "cat ${!}",
+        "cat ${!k:-data}",
+        "cat ${!k#pat}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
     // Literal patterns and lengths keep their shape in the IR for

@@ -69,8 +69,9 @@ a list of words or `opaque_word` for a reason. A `default` word carries a
 `name`, `use_default`, `colon` and `replacement` word; a `trim` word a
 `name`, `prefix`, `longest` and literal `pattern`; a `length` word a
 `name`; a `sub` word a `name`, integer `offset` and optional integer
-`length`; a `case` word a `name`, `upper` and `all`. The checker decides
-each expansion from the environment it binds. A redirect has a `kind`
+`length`; a `case` word a `name`, `upper` and `all`; an `indirect`
+word a `name` whose value names the target variable. The checker
+decides each expansion from the environment it binds. A redirect has a `kind`
 of `in`, `out`, `append`, `err_out`, `err_append` or `err_merge` and a
 `target` word. `2>` and `2>>` name a stderr file; `2>&1` is `err_merge`
 with target `1`. A command takes at most one stderr redirection.

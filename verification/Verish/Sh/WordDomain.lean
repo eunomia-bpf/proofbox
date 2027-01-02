@@ -80,6 +80,13 @@ def evalWord (env : List (String × String)) : Word → Option String
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (caseMap kv.2 upper all)
     | none => none
+  | .indirect name =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      match env.find? (fun pair => pair.1 == kv.2) with
+      | some target => some target.2
+      | none => none
+    | none => none
   | .opaqueWord _ => none
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
@@ -149,6 +156,16 @@ def evalWordAbstract (env : Env) : Word → WordVal
     (Env.get env name).map fun xs => xs.map fun s => substr s offset length
   | .case name upper all =>
     (Env.get env name).map fun xs => xs.map fun s => caseMap s upper all
+  | .indirect name =>
+    -- Each candidate value of `name` names a target variable; the
+    -- abstract value is the union of every target's candidates,
+    -- and top if any target is unknown.
+    match Env.get env name with
+    | none => none
+    | some targets =>
+      targets.foldl (fun acc target => match acc, Env.get env target with
+        | some xs, some ys => some (xs ++ ys)
+        | _, _ => none) (some [])
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -184,6 +201,96 @@ def concatAbstract (aenv : Env) : List Word → List String → WordVal
       match concatStep preL ys with
       | none => none
       | some zs => concatAbstract aenv ws zs
+
+/-- The indirect fold from top stays top. -/
+theorem indirect_fold_none (env : Env) (targets : List String) :
+    targets.foldl (fun acc target => match acc, Env.get env target with
+      | some xs, some ys => some (xs ++ ys)
+      | _, _ => none) none = none := by
+  induction targets with
+  | nil => rfl
+  | cons a rest ih => simp only [List.foldl_cons]; exact ih
+
+/-- The indirect fold preserves membership in the running list: a
+fold step appends, and an empty or top step cannot produce a
+result. -/
+theorem indirect_fold_mem_cons (env : Env) (targets : List String)
+    (hfold : targets.foldl (fun acc target => match acc, Env.get env target with
+        | some xs, some ys => some (xs ++ ys)
+        | _, _ => none) (some init) = some xs) (hmem : v ∈ init) : v ∈ xs := by
+  induction targets generalizing init xs with
+  | nil => simp at hfold; rw [← hfold]; exact hmem
+  | cons a rest ih =>
+    cases hga : Env.get env a with
+    | none =>
+      have hstep : List.foldl (fun acc target => match acc, Env.get env target with
+          | some xs, some ys => some (xs ++ ys)
+          | _, _ => none) (some init) (a :: rest)
+          = List.foldl (fun acc target => match acc, Env.get env target with
+              | some xs, some ys => some (xs ++ ys)
+              | _, _ => none) none rest := by
+        simp only [List.foldl_cons, hga]
+      rw [hstep, indirect_fold_none] at hfold
+      simp at hfold
+    | some as =>
+      have hstep : List.foldl (fun acc target => match acc, Env.get env target with
+          | some xs, some ys => some (xs ++ ys)
+          | _, _ => none) (some init) (a :: rest)
+          = List.foldl (fun acc target => match acc, Env.get env target with
+              | some xs, some ys => some (xs ++ ys)
+              | _, _ => none) (some (init ++ as)) rest := by
+        simp only [List.foldl_cons, hga]
+      rw [hstep] at hfold
+      exact ih hfold (List.mem_append_left _ hmem)
+
+/-- Membership in one summand of the indirect fold, with a general
+initial accumulator: the fold appends each target's candidates to
+the running list, so a value from the target named by a candidate
+stays in the result. -/
+theorem indirect_fold_mem_aux (env : Env) (targets : List String) (t : String)
+    (init : List String)
+    (ht : t ∈ targets) (ys : List String) (hys : Env.get env t = some ys)
+    (hmem : v ∈ ys)
+    (hfold : targets.foldl (fun acc target => match acc, Env.get env target with
+        | some xs, some ys => some (xs ++ ys)
+        | _, _ => none) (some init) = some xs) : v ∈ xs := by
+  induction targets generalizing init xs with
+  | nil => simp at ht
+  | cons a rest ih =>
+    cases hga : Env.get env a with
+    | none =>
+      have hstep : List.foldl (fun acc target => match acc, Env.get env target with
+          | some xs, some ys => some (xs ++ ys)
+          | _, _ => none) (some init) (a :: rest)
+          = List.foldl (fun acc target => match acc, Env.get env target with
+              | some xs, some ys => some (xs ++ ys)
+              | _, _ => none) none rest := by
+        simp only [List.foldl_cons, hga]
+      rw [hstep, indirect_fold_none] at hfold
+      simp at hfold
+    | some as =>
+      have hstep : List.foldl (fun acc target => match acc, Env.get env target with
+          | some xs, some ys => some (xs ++ ys)
+          | _, _ => none) (some init) (a :: rest)
+          = List.foldl (fun acc target => match acc, Env.get env target with
+              | some xs, some ys => some (xs ++ ys)
+              | _, _ => none) (some (init ++ as)) rest := by
+        simp only [List.foldl_cons, hga]
+      rw [hstep] at hfold
+      simp only [List.mem_cons] at ht
+      rcases ht with rfl | hr
+      · have hys2 : as = ys := Option.some.inj (hga.symm.trans hys)
+        subst hys2
+        exact indirect_fold_mem_cons env rest hfold (List.mem_append_right _ hmem)
+      · exact ih (init ++ as) hr hfold
+
+theorem indirect_fold_mem (env : Env) (targets : List String) (t : String)
+    (ht : t ∈ targets) (ys : List String) (hys : Env.get env t = some ys)
+    (hmem : v ∈ ys)
+    (hfold : targets.foldl (fun acc target => match acc, Env.get env target with
+        | some xs, some ys => some (xs ++ ys)
+        | _, _ => none) (some []) = some xs) : v ∈ xs :=
+  indirect_fold_mem_aux env targets t [] ht ys hys hmem hfold
 
 theorem foldlReal_none (env : List (String × String)) (ws : List Word) :
     ws.foldl (fun acc w => match acc, evalWord env w with
@@ -462,6 +569,34 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         cases ha
         simp only [List.mem_map]
         exact ⟨kv.2, hmem, by simpa using hc⟩
+    | indirect name =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        -- The concrete value comes from the variable `kv.2` names,
+        -- so the abstract fold must have collected that target's
+        -- candidates, which contain the value by EnvSound.
+        cases hgt : env.find? (fun pair => pair.1 == kv.2) with
+        | none => simp [evalWord, hf, hgt] at hc
+        | some target =>
+          have hp2 : target.1 = kv.2 := by
+            have := List.find?_some hgt
+            simpa using this
+          have htarget : (kv.2, target.2) = target := Prod.ext hp2.symm rfl
+          have htargetSound := hs kv.2 target.2 (by rw [hgt]; rw [← htarget])
+          obtain ⟨ys', hys', hmem2⟩ := htargetSound
+          simp only [evalWord, hf, hgt] at hc
+          simp only [evalWordAbstract, hxs'] at ha
+          rw [Option.some.injEq] at hc
+          rw [← hc]
+          exact indirect_fold_mem aenv xs' kv.2 hmem ys' hys' hmem2 ha
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc
