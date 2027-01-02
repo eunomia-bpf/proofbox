@@ -1387,6 +1387,63 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
     Ok(id)
 }
 
+fn print_columns(
+    bindings: &Bindings,
+    columns: &[Expr],
+    keywords: &[ast::Keyword],
+) -> Result<Vec<Value>> {
+    // Every column decides through the one generic `call_pure` rule,
+    // so a read in any column reaches the checker. The separator and
+    // terminator only choose how the columns join on stdout, and
+    // flushing only changes when they arrive, so a literal string
+    // separator or terminator and a literal boolean flush carry no
+    // effect of their own; both strings are appended to the columns,
+    // as a separator already is, and the flush flag decides nothing.
+    // A computed separator, terminator or flush, a `file` target, an
+    // unknown keyword or a duplicate keyword stays unmodeled.
+    let mut lowered = columns
+        .iter()
+        .map(|column| value(bindings, column))
+        .collect::<Result<Vec<_>>>()?;
+    let mut seen_sep = false;
+    let mut seen_end = false;
+    let mut seen_flush = false;
+    for kw in keywords {
+        match kw.arg.as_deref() {
+            Some("sep") if !seen_sep => {
+                seen_sep = true;
+                let separator = value(bindings, &kw.value)?;
+                ensure!(
+                    matches!(separator, Value::LitStr { .. }),
+                    "expected a literal print separator"
+                );
+                lowered.push(separator);
+            }
+            Some("end") if !seen_end => {
+                seen_end = true;
+                let terminator = value(bindings, &kw.value)?;
+                ensure!(
+                    matches!(terminator, Value::LitStr { .. }),
+                    "expected a literal print terminator"
+                );
+                lowered.push(terminator);
+            }
+            Some("flush") if !seen_flush => {
+                seen_flush = true;
+                ensure!(
+                    matches!(
+                        &kw.value,
+                        Expr::Constant(c) if matches!(c.value, Constant::Bool(_))
+                    ),
+                    "expected a literal print flush flag"
+                );
+            }
+            _ => bail!("unsupported print keyword"),
+        }
+    }
+    Ok(lowered)
+}
+
 /// Lower a `with` block: decide each context expression, bind its
 /// target for the body, decide the body, then close every target.
 /// Context expressions are lowered in order against the bindings
@@ -2339,12 +2396,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 val: Box::new(Value::CallPure { args: vec![] }),
             })
         }
-        ("print", [v], []) => Ok(Value::Stdout {
-            val: boxed(bindings, v)?,
-        }),
-        ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
-            labelled_print(bindings, args, keywords)
-        }
+        ("print", _, _) => labelled_print(bindings, args, keywords),
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(bindings, path)?,
             mode: "r".into(),
@@ -2489,25 +2541,17 @@ fn labelled_print(
     columns: &[Expr],
     keywords: &[ast::Keyword],
 ) -> Result<Value> {
-    // Only joining the columns is pure. Each value can carry its own reads.
-    let mut args = columns
-        .iter()
-        .map(|c| value(bindings, c))
-        .collect::<Result<Vec<_>>>()?;
-    match keywords {
-        [] => (),
-        [kw] if kw.arg.as_deref() == Some("sep") => {
-            let separator = value(bindings, &kw.value)?;
-            ensure!(
-                matches!(separator, Value::LitStr { .. }),
-                "expected a literal print separator"
-            );
-            args.push(separator);
-        }
-        _ => bail!("unsupported print keyword"),
+    // A lone column with no keyword keeps its bare value, as before;
+    // every other form joins its columns through `call_pure`.
+    if columns.len() == 1 && keywords.is_empty() {
+        return Ok(Value::Stdout {
+            val: boxed(bindings, &columns[0])?,
+        });
     }
     Ok(Value::Stdout {
-        val: Box::new(Value::CallPure { args }),
+        val: Box::new(Value::CallPure {
+            args: print_columns(bindings, columns, keywords)?,
+        }),
     })
 }
 

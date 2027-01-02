@@ -23,6 +23,30 @@ private def rejects (src : String) : Bool := (translate src).isNone
 
 #guard accepts "print(open('a.txt').read())"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
+-- A `print` decides every column through the one generic
+-- `callPure` rule, whatever the first column is: a read in any
+-- column reaches the checker. A literal string `sep=` or `end=`
+-- value only joins the columns and a literal boolean `flush=`
+-- flag only times them, so all three decide; a computed
+-- separator, terminator or flush, a `file=` target, an unknown
+-- keyword or a duplicate keyword stays refused.
+#guard accepts "print(open('a').read(), open('b').read())"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print()" []
+#guard accepts "x = print(1, 2)" []
+#guard accepts "print(open('a').read(), sep='-', end='!', flush=True)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print('a', end='')" []
+#guard accepts "print(open('a').read(), flush=False)" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(open('a').read(), sep=label)"
+#guard rejects "print(open('a').read(), sep=None)"
+#guard rejects "print(open('a').read(), end=1)"
+#guard rejects "print(open('a').read(), end=label)"
+#guard rejects "print(open('a').read(), flush=1)"
+#guard rejects "print(open('a').read(), flush=label)"
+#guard rejects "print(open('a').read(), file=stream)"
+#guard rejects "print(open('a').read(), unknown=1)"
+#guard rejects "print(open('a').read(), sep='-', sep=',')"
 #guard accepts "from pathlib import Path\np = Path('d') / 'f'\ns = p.read_text()\nPath('o').write_text(s)"
   ["read w/d/f", "write w/o", "flow w/d/f w/o"]
 #guard accepts "with open('in') as f:\n    d = f.read()\nwith open('out', 'w') as g:\n    g.write(d.strip())"

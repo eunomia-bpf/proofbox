@@ -637,23 +637,26 @@ print(sys.version_info)
 Other `sys` attributes, including `sys.stdin`, remain opaque. The frontend
 does not consult an installed interpreter to produce these reports.
 
-A report can print a literal string label followed by one or more
-supported expressions. The only optional keyword is a literal string
-`sep`. For example, these reports count lines and print two fields
-from a table.
+A print can carry any number of supported columns, including none,
+and each column decides through the same generic rule as every
+other value, so a read in any column reaches the checker. The only
+optional keywords are `sep` and `end`, each a literal string that
+is appended to the columns, and `flush`, a literal boolean that
+decides nothing. For example, these reports count lines and print
+two fields from a table.
 
 ```python
 import json
 
 print("lines", len(open("data").read().splitlines()))
 row = json.load(open("timings.json"))
-print("launch", row["native"], row["strace"], sep=",")
+print("launch", row["native"], row["strace"], sep=",", end="!\n", flush=True)
 ```
 
 The frontend keeps every column in a single [stdout expression](ir-schema.md#pure-transformations-and-dependencies).
-A computed label, argument unpacking, a variable separator or a `file`
-keyword makes a multi-value print opaque. Even a report containing
-only literal columns has no native lowering.
+A computed separator, terminator or flush flag, a `file` keyword,
+an unknown keyword or a duplicate keyword makes the print opaque.
+Even a report containing only literal columns has no native lowering.
 
 ### Python function names
 

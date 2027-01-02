@@ -1316,17 +1316,76 @@ fn labelled_print_retains_each_column_before_the_separator() -> Result<()> {
 }
 
 #[test]
+fn print_decides_every_column_and_literal_join_keywords() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":path}});
+    // Any first column decides: a multi-value print is not a
+    // labelled report only when the first column is a string
+    // literal, and a read in any column reaches the checker.
+    let tree = f.ast("py", r#"print(open("a").read(), open("b").read())"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            file("a"), file("b")
+        ]}})
+    );
+    let tree = f.ast("py", r#"print()"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[]}})
+    );
+    let tree = f.ast("py", r#"x = print(1, 2)"#)?;
+    assert_eq!(tree["stmts"][0]["op"], "assign");
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_other"}, {"e":"lit_other"}
+        ]}})
+    );
+    // `sep`, `end` and `flush` only join or time the columns: a
+    // literal string separator or terminator is appended to the
+    // columns, and a literal boolean flush decides nothing.
+    let tree = f.ast(
+        "py",
+        r#"print(open("a").read(), sep="-", end="!", flush=True)"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            file("a"), {"e":"lit_str","v":"-"}, {"e":"lit_str","v":"!"}
+        ]}})
+    );
+    let tree = f.ast("py", r#"print("a", end="")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"lit_str","v":"a"}, {"e":"lit_str","v":""}
+        ]}})
+    );
+    let shell = f.ast(
+        "sh",
+        "python3 -c 'print(open(\"a\").read(), sep=\"-\")' >> out/table",
+    )?;
+    assert_eq!(
+        shell["embedded_py"]["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            file("a"), {"e":"lit_str","v":"-"}
+        ]}})
+    );
+    Ok(())
+}
+
+#[test]
 fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()> {
     let f = Fixture::new()?;
     for arguments in [
-        "label, n",
-        "1, 2",
-        // A starred column unpacks like any other column, so it
-        // decides through the generic rule instead of refusing.
         r#""rows", n, unknown()"#,
         r#""rows", n, sep=label"#,
         r#""rows", n, sep=None"#,
-        r#""rows", n, sep=",", end="""#,
+        r#""rows", n, end=label"#,
+        r#""rows", n, end=1"#,
+        r#""rows", n, flush=1"#,
+        r#""rows", n, flush=label"#,
         r#""rows", n, file=stream"#,
         r#""rows", n, **options"#,
     ] {

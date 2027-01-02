@@ -591,17 +591,61 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         else none
     | _ => none
 
+/-- A literal string value, or `none` for any other shape. Only a
+literal decides here: a bound name or a concatenation is a value
+the frontend cannot re-check as a literal at the print site, so it
+stays refused, as in the Rust frontend's `print_columns`. -/
+def litStr : Ast → Option String
+  | .node .Constant (.const (.str s) :: _) _ => some (text s)
+  | _ => none
+
+/-- Whether `e` is a literal boolean constant: `True` or `False`. -/
+def constBool : Ast → Bool
+  | .node .Constant (.const .true_ :: _) _ => true
+  | .node .Constant (.const .false_ :: _) _ => true
+  | _ => false
+
+/-- The printed columns of a `print` call: every positional argument
+decides through the one generic `callPure` rule, so a read in any
+column reaches the checker. The separator and terminator only choose
+how the columns join on stdout, and flushing only changes when they
+arrive, so a literal string `sep=` or `end=` value is appended to
+the columns, as in the Rust frontend, and a literal boolean
+`flush=` flag decides nothing. A computed separator, terminator or
+flush flag, a `file=` target, an unknown keyword, or a duplicate
+keyword stays refused. -/
+def printArgs (Γ : Scope) (n : Nat) (seenSep seenEnd seenFlush : Bool) :
+    List Ast → List Ast → Option (List PyExpr)
+  | args, [] => (args.mapM (expr Γ n)).map fun a => a
+  | args, .node .keyword_ [.ident k, v] _ :: rest =>
+    if text k == "sep" && !seenSep then
+      (litStr v).bind fun s => printArgs Γ n true seenEnd seenFlush (args ++ [Ast.node .Constant [.const (.str (s.toList.map Char.toNat))] none]) rest
+    else if text k == "end" && !seenEnd then
+      (litStr v).bind fun s => printArgs Γ n seenSep true seenFlush (args ++ [Ast.node .Constant [.const (.str (s.toList.map Char.toNat))] none]) rest
+    else if text k == "flush" && !seenFlush then
+      if constBool v then printArgs Γ n seenSep seenEnd true args rest else none
+    else none
+  | _, _ => none
+
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   match e with
-  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
+  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
     if text f == "print" then
-      (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)
-    else if text f == "open" then
-      (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
-    else expr Γ n e
-  | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
-    match text meth, args with
+      -- A lone column with no keyword keeps its bare value, as
+      -- before; every other form joins its columns through
+      -- `callPure`, as in the Rust frontend.
+      if args.length == 1 && kws.isEmpty then
+        (args.head?.bind (expr Γ n)).map .stdout
+      else (printArgs Γ n false false false args kws).map fun a => .stdout (.callPure a)
+    else if kws.isEmpty then
+      if text f == "open" then
+        (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
+      else expr Γ n e
+    else none
+  | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq kws] _ =>
+    if !kws.isEmpty then none
+    else match text meth, args with
     | "readline", [] => target Γ n false recv
     | "write", [d] =>
       match recv with
