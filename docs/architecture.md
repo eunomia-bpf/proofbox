@@ -89,6 +89,13 @@ These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.
 
+The `:` null builtin evaluates its literal words and exits 0, and `set`
+toggles only the shell options `e`, `u`, `f`, `x` (clusters under `-`
+or `+`) and `-o`/`+o pipefail`. Both report no effects and have no
+native execution plan. `set` forms that read or assign state — a bare
+`set`, `-a`, `--`, positional parameters, or another `-o` name — stay
+opaque.
+
 The frontend passes the arguments of `cat`, `wc`, `grep`, `head`, `tail`,
 `cut`, `sort`, `uniq` and `ls` to the checker without inspecting them. The
 checker accepts a fixed set of short options for each, in `toolOptionsOk`.

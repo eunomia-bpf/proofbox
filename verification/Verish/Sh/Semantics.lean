@@ -299,7 +299,7 @@ def testFiles (cmd : String) (args : List String) : List String :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -587,9 +587,31 @@ def sedScriptsOf (args : List String) : List String :=
 
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
-Recursive `grep`, and `rg`, search the working directory without an operand. -/
+Recursive `grep`, and `rg`, search the working directory without an operand.
+
+The `set` forms the specification describes are clusters of `e`, `u`,
+`f` or `x` under `-` or `+`, and `-o`/`+o` with the `pipefail` name.
+No other `set` form has a described effect: positional parameters,
+`--`, and other `-o` names stay refused. -/
+def setRestOk : List String → Bool
+  | [] => true
+  | "-o" :: name :: rest =>
+    name == "pipefail" && setRestOk rest
+  | "+o" :: name :: rest =>
+    name == "pipefail" && setRestOk rest
+  | a :: rest =>
+    match a.toList with
+    | '-' :: cs => clusterOk "eufx" "" cs && setRestOk rest
+    | '+' :: cs => clusterOk "eufx" "" cs && setRestOk rest
+    | _ => false
+
+/-- A `set` invocation: at least one option word, all in `setRestOk`. -/
+def setOk (args : List String) : Bool := !args.isEmpty && setRestOk args
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
+  | ":" => true
+  | "set" => setOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -701,6 +723,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
+  | ":" | "set" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1191,6 +1214,31 @@ theorem cmdEvents_basename_no_operand :
 theorem cmdEvents_realpath_bad_option :
     cmdEvents ["w"] "realpath" ["--relative-to=other", "a"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk, filesOf, valueOk, clusterOk]
+
+-- `:` and `set` report no effects; `set` accepts only the option
+-- forms above, so `-a`, `--`, positional parameters and other `-o`
+-- names stay refused.
+theorem cmdEvents_colon_no_events :
+    cmdEvents ["w"] ":" ["data", "other"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+theorem cmdEvents_set_no_events :
+    cmdEvents ["w"] "set" ["-e", "-u", "-o", "pipefail", "+x", "-f"] = some [] := by
+  have h : setOk ["-e", "-u", "-o", "pipefail", "+x", "-f"] = true := by
+    simp [setOk, setRestOk, clusterOk]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h]
+
+theorem cmdEvents_set_bad_option :
+    cmdEvents ["w"] "set" ["-a"] = none := by
+  simp [cmdEvents, toolOptionsOk, setOk, setRestOk, clusterOk]
+
+theorem cmdEvents_set_bad_name :
+    cmdEvents ["w"] "set" ["-o", "errexit"] = none := by
+  simp [cmdEvents, toolOptionsOk, setOk, setRestOk]
+
+theorem cmdEvents_set_positional :
+    cmdEvents ["w"] "set" ["--", "arg"] = none := by
+  simp [cmdEvents, toolOptionsOk, setOk, setRestOk, clusterOk]
 
 theorem cmdEvents_stat_bad_format :
     cmdEvents ["w"] "stat" ["-c"] = none := by
