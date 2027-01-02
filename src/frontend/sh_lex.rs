@@ -117,7 +117,9 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             {
                 bail!("unsupported shell metacharacter")
             }
-            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
+            // `#` is literal inside a word; at a word boundary the
+            // `lex` loop discards it as a comment instead.
+            (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^#".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
             _ => lit.push(c),
@@ -206,6 +208,18 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
         if c == ' ' || c == '\t' {
             chars.next();
+            continue;
+        }
+        // A `#` at a word boundary starts a comment that runs to the
+        // end of the line. The newline itself stays for the operator
+        // handling below, so a comment acts as a line break.
+        if c == '#' {
+            while let Some(&d) = chars.peek() {
+                if d == '\n' {
+                    break;
+                }
+                chars.next();
+            }
             continue;
         }
         if let Some(op) = stderr_operator(&mut chars)? {

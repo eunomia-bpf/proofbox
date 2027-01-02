@@ -1515,6 +1515,49 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
 }
 
 #[test]
+fn comments_end_the_line_and_mid_word_hash_stays_literal() -> Result<()> {
+    let f = Fixture::new()?;
+    // A comment at a word boundary discards the rest of the line, so
+    // the AST is exactly the uncommented program's.
+    for (commented, plain) in [
+        ("echo hi # comment", "echo hi"),
+        ("# only a comment", ""),
+        ("echo a\n# full line\necho b", "echo a\necho b"),
+        ("echo a; # after separator\necho b", "echo a; echo b"),
+        ("echo a | grep a # piped\necho b", "echo a | grep a\necho b"),
+        (
+            "if cat a; then # then\necho yes; fi",
+            "if cat a; then echo yes; fi",
+        ),
+        ("echo hi # comment with 'unfinished quote and $x", "echo hi"),
+        ("echo hi #", "echo hi"),
+    ] {
+        let tree = f.ast("sh", commented)?;
+        let plain_tree = f.ast("sh", plain)?;
+        assert_eq!(tree, plain_tree, "{commented}");
+    }
+    // `#` inside a word, quotes, or an escaped position is literal.
+    let tree = f.ast("sh", "echo a#b")?;
+    assert_eq!(tree["args"][0], json!({"lit": "a#b"}));
+    let tree = f.ast("sh", "echo '#x' \"#y\" \\#z")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "#x"}, {"lit": "#y"}, {"lit": "#z"}])
+    );
+    // `#` inside a `${...}` replacement stays structural text.
+    let tree = f.ast("sh", "echo ${name:-a#b}")?;
+    assert_eq!(
+        tree["args"][0]["default"]["replacement"],
+        json!({"lit": "a#b"})
+    );
+    // An unterminated trailing comment still ends at the line break,
+    // and a comment after a redirection operator is discarded too.
+    let tree = f.ast("sh", "cat data > out/log # write it")?;
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "out/log"}));
+    Ok(())
+}
+
+#[test]
 fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     // `time`, `command` and `builtin` only change how the wrapped
