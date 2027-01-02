@@ -2018,13 +2018,10 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             if let Expr::Slice(slice) = s.slice.as_ref() {
                 return reports::line_prefix(&s.value, slice);
             }
-            let Expr::Constant(index) = s.slice.as_ref() else {
-                bail!("expected literal Python index")
-            };
-            ensure!(
-                matches!(index.value, Constant::Str(_) | Constant::Int(_)),
-                "unsupported Python index"
-            );
+            // Indexing only selects a value: the container and the
+            // key decide through the generic `call_pure` rule, as for
+            // a comparison, so a read in either reaches the checker.
+            // A slice keeps its own gate above.
             Ok(Value::CallPure {
                 args: vec![value(bindings, &s.value)?, value(bindings, &s.slice)?],
             })

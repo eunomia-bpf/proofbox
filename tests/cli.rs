@@ -763,12 +763,7 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
         "body.splitlines(True)",
         "body.splitlines(keepends=True)",
         "unknown().split()",
-        "items[key]",
-        "items[True]",
-        "items[-1]",
         "items[:2]",
-        "items[0, 1]",
-        "unknown()[0]",
         "json.load(stream)",
         "json.load(open('data', 'w'))",
         "json.load(open('data', 'a'))",
@@ -782,9 +777,16 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
         assert_eq!(stmts[0]["line"], 2);
         assert!(stmts.get(1).is_none());
     }
+    // A non-slice subscript decides through the generic `call_pure`
+    // rule, so a named key, a boolean, a negative index or a tuple
+    // key reach the checker instead of going opaque.
+    for expr in ["items[key]", "items[True]", "items[-1]", "items[0, 1]"] {
+        let tree = f.ast("py", &format!("import json\nprint({expr})"))?;
+        assert_ne!(tree["stmts"][0]["op"], "opaque", "{expr}");
+    }
     assert_eq!(
-        f.ast("sh", "python3 -c 'print(items[key])'")?["op"],
-        "opaque"
+        f.ast("sh", "python3 -c 'print(items[key])'")?["embedded_py"]["stmts"][0]["expr"]["e"],
+        "stdout"
     );
     Ok(())
 }
