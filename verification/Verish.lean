@@ -19,6 +19,7 @@ import Verish.Sh.Select
 import Verish.Sh.Neg
 import Verish.Sh.RedirectAssign
 import Verish.Sh.CompoundRedirect
+import Verish.Sh.BashLeanSyntax
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
@@ -166,7 +167,13 @@ def auditedTheorems : List Name :=
   , `Verish.OS.native_secret_stdout
   , `Verish.Py.analyzePy_opaque_rejected
   , `Verish.Sh.cmdSound_traceCovered
-  , `Verish.Sh.resolveWord_sound ]
+  , `Verish.Sh.resolveWord_sound
+  , `Verish.Sh.BashLean.pipeline_stage_count
+  , `Verish.Sh.BashLean.andOr_pipeline_count
+  , `Verish.Sh.BashLean.simpleRedirections_append
+  , `Verish.Sh.BashLean.hereDocsIn_append
+  , `Verish.Sh.BashLean.span_read?_size
+  , `Verish.Sh.BashLean.script_fragments_lossless ]
 
 #eval show MetaM Unit from do
   let env ← getEnv
