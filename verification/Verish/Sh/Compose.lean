@@ -284,6 +284,13 @@ private def classified : Policy := { allowed with secretReads := allowed.reads }
 #guard !checkPolicy (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"]
     [⟨.append, .lit "out"⟩] [] none)) classified
 
+-- A leading redirection lowers to the same simple command as the
+-- trailing form, so the inert `true` of a bare redirection records
+-- its write (and, for input, its read) with no command events.
+#guard (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.outRedir, .lit "out"⟩] [] none)).writes.mem ["work", "out"]
+#guard (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.inRedir, .lit "data"⟩] [] none)).reads.mem ["work", "data"]
+#guard checkPolicy (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.outRedir, .lit "out"⟩] [] none)) allowed
+
 -- Prefix assignments do not change the command's effects; an
 -- unresolvable assignment makes the command opaque.
 #guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] []
