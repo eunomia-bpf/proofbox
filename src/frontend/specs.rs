@@ -401,6 +401,51 @@ fn logout_ok(args: &[Word]) -> Result<()> {
     }
 }
 
+/// Literal report-only `alias` arguments, mirroring the checker's
+/// `aliasOk`: no argument, `-p`, or one nonempty nonflag name with
+/// no `=`. A `name=value` word defines an alias, so it and any
+/// other flag or extra operand stay opaque, as do dynamic words.
+fn alias_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [flag] if flag.literal()? == "-p" => Ok(()),
+        [a] => {
+            let text = a.literal()?;
+            ensure!(
+                nonflag(text) && !text.contains('='),
+                "unsupported alias arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported alias arguments"),
+    }
+}
+
+/// Literal report-only `history` arguments, mirroring the checker's
+/// `historyOk`: no argument, one decimal count, or `-p` with one or
+/// more nonempty nonflag words. Clearing, deleting, appending to
+/// the list, and reading or writing the history file stay opaque,
+/// as do dynamic words.
+fn history_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [a] => {
+            ensure!(decimal(a.literal()?), "unsupported history arguments");
+            Ok(())
+        }
+        [flag, first, rest @ ..] if flag.literal()? == "-p" => {
+            ensure!(
+                rest.iter()
+                    .chain(std::iter::once(first))
+                    .all(|a| a.literal().is_ok_and(nonflag)),
+                "unsupported history arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported history arguments"),
+    }
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
@@ -539,6 +584,20 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "logout" => {
             logout_ok(args)?;
+            return Ok(None);
+        }
+        // `alias` (no argument, `-p` or one name) and `history`
+        // (no argument, one count or `-p` words) only report the
+        // alias table and the in-memory history list; neither
+        // opens a file. The defining, clearing, deleting and
+        // history-file forms stay opaque. They are analysis-only
+        // and have no native lowering.
+        "alias" => {
+            alias_ok(args)?;
+            return Ok(None);
+        }
+        "history" => {
+            history_ok(args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and

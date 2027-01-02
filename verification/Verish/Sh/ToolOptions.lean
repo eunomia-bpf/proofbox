@@ -476,6 +476,21 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("fc", ["-r", "hist"]), ("fc", ["-w", "hist"]),
     ("logout", ["x"]), ("logout", ["-1"]), ("logout", ["0", "1"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+-- `alias` with no argument, `-p` or one name only reports the
+-- alias table; `history` with no argument, one count or `-p` with
+-- words only reports the in-memory list. Defining, clearing,
+-- deleting, appending or reading or writing the history file
+-- stay refused.
+#guard [("alias", []), ("alias", ["-p"]), ("alias", ["ll"]),
+    ("history", []), ("history", ["5"]), ("history", ["-p", "echo", "hi"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("alias", ["ll=ls -l"]), ("alias", ["ll", "la"]), ("alias", ["-x"]),
+    ("alias", [""]),
+    ("history", ["-c"]), ("history", ["-d", "1"]), ("history", ["-a"]),
+    ("history", ["-n"]), ("history", ["-r", "hist"]), ("history", ["-w", "hist"]),
+    ("history", ["-s", "echo hi"]), ("history", ["x"]), ("history", ["-p"]),
+    ("history", ["-p", "-x"]), ("history", ["1", "2"]), ("history", [""] )].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
 -- `umask` prints or sets the file creation mask only, so it reports no
 -- events; symbolic modes, non-octal words and extra operands refuse.

@@ -3135,6 +3135,13 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "logout",
         "logout 0",
         "logout 3",
+        "alias",
+        "alias -p",
+        "alias ll",
+        "history",
+        "history 5",
+        "history -p echo hi",
+        "history -p 'echo $HOME'",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
@@ -3213,6 +3220,23 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "logout -1",
         "logout 0 1",
         "logout $n",
+        "alias ll=ls -l",
+        "alias ll la",
+        "alias -x",
+        "alias $n",
+        "alias ''",
+        "history -c",
+        "history -d 1",
+        "history -a",
+        "history -n",
+        "history -r hist",
+        "history -w hist",
+        "history -s 'echo hi'",
+        "history x",
+        "history -p",
+        "history -p -x",
+        "history 1 2",
+        "history $n",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

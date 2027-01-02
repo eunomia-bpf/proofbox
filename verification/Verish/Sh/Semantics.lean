@@ -415,7 +415,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "mapfile" | "readarray" | "export" | "declare" | "local" | "readonly" | "typeset"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
-  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap" => []
+  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
+  | "alias" | "history" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -919,6 +920,35 @@ def logoutOk : List String → Bool
   | [a] => isDigitsStr a
   | _ => false
 
+/-- An `alias` report: no argument, `-p` (list every alias), or
+one name without `=` (print that one alias). A `name=value` word
+defines an alias, and any other flag-like word or extra operand
+stays refused. -/
+def aliasOk : List String → Bool
+  | [] => true
+  | ["-p"] => true
+  | [a] => !a.isEmpty && !a.startsWith "-" && !a.contains '='
+  | _ => false
+
+/-- Words after `history -p`: every word must be nonempty and
+not flag-like, or it would name a different option instead. -/
+def historyArgsOk : List String → Bool
+  | [] => true
+  | a :: rest => !a.isEmpty && !a.startsWith "-" && historyArgsOk rest
+
+/-- A `history` report: no argument, one decimal count (list the
+last that many entries), or `-p` with one or more words (expand
+them and print the result without storing it). `-c` and `-d`
+clear or delete entries, and `-a`/`-n`/`-r`/`-w` read or write
+the history file, so all stay refused, as does `-s`, which
+appends to the list, and any other flag-like word or extra
+operand. -/
+def historyOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a
+  | "-p" :: a :: rest => !a.isEmpty && !a.startsWith "-" && historyArgsOk rest
+  | _ => false
+
 /-- A `ulimit` resource flag: `-` followed by one letter naming a
 limit the shell reports. A clustered form stays refused. -/
 def ulimitResourceOk (a : String) : Bool :=
@@ -1048,6 +1078,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "bind" => bindOk args
   | "fc" => fcOk args
   | "logout" => logoutOk args
+  | "alias" => aliasOk args
+  | "history" => historyOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -1168,7 +1200,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "export" | "declare" | "local" | "readonly" | "typeset"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
-  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap" => true
+  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
+  | "alias" | "history" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2007,6 +2040,65 @@ theorem cmdEvents_trap_install :
 theorem cmdEvents_trap_delete :
     cmdEvents ["w"] "trap" ["", "INT"] = none := by
   simp [cmdEvents, toolOptionsOk, trapOk]
+theorem cmdEvents_alias_no_args :
+    cmdEvents ["w"] "alias" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, aliasOk]
+
+theorem cmdEvents_alias_print :
+    cmdEvents ["w"] "alias" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, aliasOk]
+
+theorem cmdEvents_alias_name :
+    cmdEvents ["w"] "alias" ["ll"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, aliasOk]
+
+theorem cmdEvents_alias_define :
+    cmdEvents ["w"] "alias" ["ll=ls -l"] = none := by
+  simp [cmdEvents, toolOptionsOk, aliasOk]
+
+theorem cmdEvents_alias_two_names :
+    cmdEvents ["w"] "alias" ["ll", "la"] = none := by
+  simp [cmdEvents, toolOptionsOk, aliasOk]
+
+theorem cmdEvents_alias_unknown_flag :
+    cmdEvents ["w"] "alias" ["-x"] = none := by
+  simp [cmdEvents, toolOptionsOk, aliasOk]
+
+theorem cmdEvents_history_no_args :
+    cmdEvents ["w"] "history" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk]
+
+theorem cmdEvents_history_count :
+    cmdEvents ["w"] "history" ["5"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk, isDigitsStr]
+
+theorem cmdEvents_history_print :
+    cmdEvents ["w"] "history" ["-p", "echo", "hi"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, historyOk, historyArgsOk]
+
+theorem cmdEvents_history_clear :
+    cmdEvents ["w"] "history" ["-c"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk, isDigitsStr]
+
+theorem cmdEvents_history_delete :
+    cmdEvents ["w"] "history" ["-d", "1"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk]
+
+theorem cmdEvents_history_file :
+    cmdEvents ["w"] "history" ["-w", "hist"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk]
+
+theorem cmdEvents_history_append :
+    cmdEvents ["w"] "history" ["-s", "echo hi"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk]
+
+theorem cmdEvents_history_bad_count :
+    cmdEvents ["w"] "history" ["x"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk, isDigitsStr]
+
+theorem cmdEvents_history_print_no_arg :
+    cmdEvents ["w"] "history" ["-p"] = none := by
+  simp [cmdEvents, toolOptionsOk, historyOk, isDigitsStr]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
