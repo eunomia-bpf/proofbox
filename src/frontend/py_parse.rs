@@ -1190,6 +1190,9 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "chr",
         "float",
         "hex",
+        "hash",
+        "callable",
+        "id",
         "int",
         "isinstance",
         "len",
@@ -2157,7 +2160,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // stay opaque below.
         (
             "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
-            | "ord" | "hex" | "oct" | "bin" | "type",
+            | "ord" | "hex" | "oct" | "bin" | "type" | "hash" | "callable" | "id",
             [v],
             [],
         ) => Ok(Value::CallPure {

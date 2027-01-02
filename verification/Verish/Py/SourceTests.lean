@@ -369,6 +369,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(rows[1:3])"
 #guard rejects "print(rows[:])"
 #guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hash(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(callable(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(id(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(hash(open('a').read(), 2))"
+#guard rejects "print(callable(open('a').read(), 1))"
+#guard rejects "print(id(open('a').read(), value=1))"
+#guard rejects "hash = 1"
+#guard rejects "callable = 1"
+#guard rejects "id = 1"
 #guard rejects "print(int(open('a').read(), base=2))"
 #guard rejects "print(int(open('a').read(), 2))"
 #guard rejects "print(float(open('a').read(), 2))"
