@@ -436,6 +436,22 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("jobs", ["cat"]), ("disown", ["%cat"]), ("fg", ["-n"]), ("bg", ["%cat"]),
     ("suspend", ["TERM", "INT"]), ("suspend", ["-"]), ("suspend", ["--"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+-- `shopt`, `enable` and `trap` report-only forms only print shell
+-- state, so they report no events; setting an option, enabling a
+-- builtin or installing a trap stays refused.
+#guard [("shopt", ["-q", "nullglob"]), ("shopt", ["-p"]), ("shopt", ["-o"]),
+    ("shopt", ["-o", "histexpand"]), ("enable", ["-p"]), ("enable", ["-a"]),
+    ("trap", ["-p"]), ("trap", ["-p", "TERM"]), ("trap", ["-p", "15"]),
+    ("trap", ["-l"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("shopt", []), ("shopt", ["nullglob"]), ("shopt", ["-s", "nullglob"]),
+    ("shopt", ["-u", "nullglob"]), ("shopt", ["-q"]), ("shopt", ["-q", "1x"]),
+    ("shopt", ["-p", "nullglob"]), ("enable", []), ("enable", ["cat"]),
+    ("enable", ["-n", "cat"]), ("enable", ["-a", "cat"]),
+    ("trap", []), ("trap", ["echo hi", "TERM"]), ("trap", ["", "TERM"]),
+    ("trap", ["-p", "1x"]), ("trap", ["-l", "TERM"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
 

@@ -160,6 +160,91 @@ fn ulimit_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Report-only `shopt` forms the checker accepts (`shoptOk`): `shopt
+/// -q name`, `shopt -p` and `shopt -o` (optionally naming one option).
+/// Setting or unsetting an option (`-s`/`-u`, or a bare option name)
+/// changes shell state and stays opaque, as do dynamic words.
+fn shopt_ok(args: &[Word]) -> Result<()> {
+    match args.split_first() {
+        Some((flag, rest)) => match flag.literal()? {
+            "-q" => {
+                let Some(name) = rest.first() else {
+                    bail!("unsupported shopt arguments")
+                };
+                ensure!(
+                    rest.len() == 1
+                        && super::sh_lex::identifier(name.literal()?)
+                        && !name.literal()?.starts_with('-'),
+                    "unsupported shopt arguments"
+                );
+                Ok(())
+            }
+            "-o" => {
+                ensure!(rest.len() <= 1, "unsupported shopt arguments");
+                if let Some(name) = rest.first() {
+                    ensure!(
+                        super::sh_lex::identifier(name.literal()?),
+                        "unsupported shopt arguments"
+                    );
+                }
+                Ok(())
+            }
+            "-p" => {
+                ensure!(rest.is_empty(), "unsupported shopt arguments");
+                Ok(())
+            }
+            _ => bail!("unsupported shopt arguments"),
+        },
+        None => bail!("unsupported shopt arguments"),
+    }
+}
+
+/// Report-only `enable` forms the checker accepts (`enableOk`): `enable
+/// -p` and `enable -a` list builtin state. Enabling, disabling or
+/// loading a builtin names state that changes resolution and stays
+/// opaque, as do dynamic words.
+fn enable_ok(args: &[Word]) -> Result<()> {
+    let Some((flag, rest)) = args.split_first() else {
+        bail!("unsupported enable arguments")
+    };
+    ensure!(
+        rest.is_empty() && matches!(flag.literal()?, "-p" | "-a"),
+        "unsupported enable arguments"
+    );
+    Ok(())
+}
+
+/// Report-only `trap` forms the checker accepts (`trapOk`): `trap -p`
+/// (optionally naming one signal) and `trap -l` report trap state.
+/// Installing a handler, including an empty-string delete, would run
+/// arbitrary commands on later signals and stays opaque, as do
+/// dynamic words.
+fn trap_ok(args: &[Word]) -> Result<()> {
+    let Some((flag, rest)) = args.split_first() else {
+        bail!("unsupported trap arguments")
+    };
+    match flag.literal()? {
+        "-l" => {
+            ensure!(rest.is_empty(), "unsupported trap arguments");
+            Ok(())
+        }
+        "-p" => match rest {
+            [] => Ok(()),
+            [spec] => {
+                let spec = spec.literal()?;
+                ensure!(
+                    super::sh_lex::identifier(spec)
+                        || (!spec.is_empty() && spec.bytes().all(|b| b.is_ascii_digit())),
+                    "unsupported trap arguments"
+                );
+                Ok(())
+            }
+            _ => bail!("unsupported trap arguments"),
+        },
+        _ => bail!("unsupported trap arguments"),
+    }
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -275,6 +360,23 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "ulimit" => {
             ulimit_ok(args)?;
+            return Ok(None);
+        }
+        // Report-only `shopt`, `enable` and `trap` forms only print
+        // shell state: they open no file. Setting an option,
+        // enabling or disabling a builtin and installing a handler
+        // stay opaque. All are analysis-only and have no native
+        // lowering.
+        "shopt" => {
+            shopt_ok(args)?;
+            return Ok(None);
+        }
+        "enable" => {
+            enable_ok(args)?;
+            return Ok(None);
+        }
+        "trap" => {
+            trap_ok(args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and

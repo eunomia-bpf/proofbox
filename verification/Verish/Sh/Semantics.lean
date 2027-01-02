@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "shopt" | "enable" | "trap" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -799,6 +799,36 @@ def umaskOk (args : List String) : Bool :=
   | [a] => !a.isEmpty && a.toList.all fun c => "01234567".toList.contains c
   | _ => false
 
+/-- Report-only `shopt` arguments: `shopt -q name` queries one option,
+`shopt -p` prints the options and `shopt -o` prints the shell
+options, optionally naming one. Setting or unsetting an option
+(`-s`/`-u`, or a bare option name) changes shell state and stays
+refused. -/
+def shoptOk : List String → Bool
+  | ["-q", name] => isName name
+  | ["-o"] => true
+  | ["-o", name] => isName name
+  | ["-p"] => true
+  | _ => false
+
+/-- Report-only `enable` arguments: `enable -p` and `enable -a` list
+builtin state. Enabling, disabling or loading a builtin changes
+resolution and stays refused. -/
+def enableOk : List String → Bool
+  | ["-p"] => true
+  | ["-a"] => true
+  | _ => false
+
+/-- Report-only `trap` arguments: `trap -p` lists the traps, optionally
+for one named or numbered signal, and `trap -l` lists the signal
+names. Installing a handler, including an empty-string delete, would
+run arbitrary commands on later signals and stays refused. -/
+def trapOk : List String → Bool
+  | ["-l"] => true
+  | ["-p"] => true
+  | ["-p", spec] => isName spec || isDigitsStr spec
+  | _ => false
+
 /-- Arguments of `wait`, `jobs`, `disown`, `fg` and `bg`: job or process ids
 and the given options. `jobs -x` runs a command and `wait -p` sets a
 variable. `fg` and `bg` take a job id only, so any flag stays refused. -/
@@ -896,6 +926,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "suspend" => suspendOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
+  | "shopt" => shoptOk args
+  | "enable" => enableOk args
+  | "trap" => trapOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -1013,7 +1046,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "shopt" | "enable" | "trap" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1697,6 +1730,41 @@ theorem cmdEvents_ulimit_resource :
 theorem cmdEvents_ulimit_unknown_resource :
     cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
   simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
+
+theorem cmdEvents_shopt_query :
+    cmdEvents ["w"] "shopt" ["-q", "nullglob"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk, isName]
+
+theorem cmdEvents_shopt_print :
+    cmdEvents ["w"] "shopt" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]
+
+theorem cmdEvents_shopt_set :
+    cmdEvents ["w"] "shopt" ["-s", "nullglob"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_shopt_bare_name :
+    cmdEvents ["w"] "shopt" ["nullglob"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_enable_list :
+    cmdEvents ["w"] "enable" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, enableOk]
+
+theorem cmdEvents_enable_name :
+    cmdEvents ["w"] "enable" ["cat"] = none := by
+  simp [cmdEvents, toolOptionsOk, enableOk]
+
+theorem cmdEvents_trap_list :
+    cmdEvents ["w"] "trap" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk]
+
+-- `trap -p TERM` is covered by the ToolOptions guard below; the
+-- theorem here pins the bare list form only.
+
+theorem cmdEvents_trap_install :
+    cmdEvents ["w"] "trap" ["echo hi", "TERM"] = none := by
+  simp [cmdEvents, toolOptionsOk, trapOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
