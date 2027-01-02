@@ -242,6 +242,15 @@ const SCALAR_METHODS: &[&str] = &[
     "startswith",
     "endswith",
     "hexdigest",
+    "union",
+    "intersection",
+    "difference",
+    "symmetric_difference",
+    "issubset",
+    "issuperset",
+    "isdisjoint",
+    "copy",
+    "hex",
 ];
 
 /// Which variables can hold the same object. In `m = l; m += [x]`, the
@@ -3179,6 +3188,15 @@ fn method(
         "translate" => Some((1, 1)),
         "center" | "zfill" => Some((1, 1)),
         "ljust" | "rjust" => Some((1, 2)),
+        // Set algebra and `copy` build a new set, dict or list, and
+        // `hex` renders a bytes value as text: each returns a fresh
+        // value, so the receiver and every operand decide through
+        // the same generic `call_pure` rule. Class methods on a
+        // type name (`dict.fromkeys`, `bytes.fromhex`) stay opaque.
+        "union" | "intersection" | "difference" | "symmetric_difference" => Some((1, usize::MAX)),
+        "issubset" | "issuperset" | "isdisjoint" => Some((1, 1)),
+        "copy" => Some((0, 0)),
+        "hex" => Some((0, 2)),
         "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
         | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii" => {
             Some((0, 0))

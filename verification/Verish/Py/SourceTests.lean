@@ -310,6 +310,26 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(body.count(sub='x'))"
 #guard rejects "if body.count(open('b').read()):\n    print(1)"
 #guard rejects "import os\nprint(os.path.count('x'))"
+-- Set algebra and `copy` decide the receiver and every operand
+-- through the one generic `callPure` rule, as `count` already did.
+-- A class constructor on a type name, a missing operand, a keyword
+-- or an attribute receiver stays refused.
+#guard accepts "print(set(open('a').read().splitlines()).union({1}))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(set().intersection(open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(set(open('a').read().splitlines()).issubset(open('b').read().splitlines()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(open('a', 'rb').read().hex())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().copy())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(set().union())"
+#guard rejects "print(set().union({1}, other={2}))"
+#guard rejects "print(dict.fromkeys('ab'))"
+#guard rejects "print(bytes.fromhex('aa'))"
+#guard rejects "import os\nprint(os.path.union('a'))"
+#guard rejects "if set().union(open('a').read().splitlines()):\n    pass"
 #guard accepts "print(open('a').read().isdigit())"
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "if 'a'.isdigit():\n    pass" []
