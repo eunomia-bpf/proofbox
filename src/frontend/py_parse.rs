@@ -1160,8 +1160,11 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "abs",
         "all",
         "any",
+        "bin",
         "bool",
+        "chr",
         "float",
+        "hex",
         "int",
         "isinstance",
         "len",
@@ -1169,12 +1172,17 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "map",
         "max",
         "min",
+        "oct",
         "open",
+        "ord",
         "print",
+        "repr",
+        "round",
         "set",
         "sorted",
         "str",
         "sum",
+        "type",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2071,16 +2079,18 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
-        // Value conversions carry no effect of their own: only the
-        // operand's effects reach the checker, exactly as `len` and
-        // `str` above. `abs` takes one argument and `float`/`bool`
-        // parse or test a single value here; a second argument names
-        // a base or default that is not modeled, so those forms
+        // Single-argument, value-only builtins carry no effect of
+        // their own: only the operand's effects reach the checker,
+        // through the one generic `call_pure` rule. A second
+        // argument names a base, digit count or default that is not
+        // modeled, and keywords stay unmodeled too, so those forms
         // stay opaque below.
-        ("abs" | "float" | "bool", [v], []) => Ok(Value::CallPure {
+        (
+            "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
+            | "ord" | "hex" | "oct" | "bin" | "type",
+            [v],
+            [],
+        ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // `range` bounds are values only: lowering each through the

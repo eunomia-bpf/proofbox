@@ -2855,3 +2855,64 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // Every single-argument, value-only builtin carries no effect of
+    // its own: only the operand's read reaches the checker, through
+    // the one generic `call_pure` rule. `int` and `repr` were
+    // already decided in the Lean frontend; the rest join the same
+    // gate here. The shell-embedded form lowers identically.
+    for op in [
+        "int", "repr", "round", "chr", "ord", "hex", "oct", "bin", "type", "len", "str",
+    ] {
+        let code = format!(r#"print({op}(open("data").read()))"#);
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(vec![file("data")])}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A second argument names a base, digit count or default that is
+    // not modeled, keywords stay opaque, and rebinding a gated name
+    // stays opaque.
+    for code in [
+        r#"print(int(open("data"), 2))"#,
+        r#"print(int(open("data"), base=2))"#,
+        r#"print(round(open("data"), 2))"#,
+        r#"print(type(open("data"), int))"#,
+        r#"int = 1"#,
+        r#"repr = 1"#,
+        r#"round = 1"#,
+        r#"chr = 1"#,
+        r#"ord = 1"#,
+        r#"hex = 1"#,
+        r#"oct = 1"#,
+        r#"bin = 1"#,
+        r#"type = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard through a conversion still refuses, as the
+    // pure gate drops no effect behind a `call_pure`.
+    for code in [
+        "if round(open('a').read()):\n    print(1)",
+        "if type(open('a').read()):\n    print(1)",
+        "for x in chr(open('a').read()):\n    print(x)",
+        "for x in hex(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
