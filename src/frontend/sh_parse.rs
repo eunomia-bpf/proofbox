@@ -1773,6 +1773,9 @@ fn contains_positional(w: &Word) -> bool {
         Word::All | Word::Star => true,
         Word::Concat(parts) => parts.iter().any(contains_positional),
         Word::Default { replacement, .. } => contains_positional(replacement),
+        // A substring or case conversion takes a variable name, never
+        // a parameter, so it holds no positional parameter.
+        Word::Sub { .. } | Word::Case { .. } => false,
         _ => false,
     }
 }

@@ -2375,3 +2375,119 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_bool_ternary_and_unary_decide_every_operand() -> Result<()> {
+    let f = Fixture::new()?;
+    let open = |v: &str| {
+        let mut path = serde_json::Map::new();
+        path.insert("e".to_string(), json!("lit_str"));
+        path.insert("v".to_string(), json!(v));
+        let mut node = serde_json::Map::new();
+        node.insert("e".to_string(), json!("open"));
+        node.insert("mode".to_string(), json!("r"));
+        node.insert("path".to_string(), Value::Object(path));
+        Value::Object(node)
+    };
+    let pure = |args: Vec<Value>| {
+        let mut node = serde_json::Map::new();
+        node.insert("e".to_string(), json!("call_pure"));
+        node.insert("args".to_string(), Value::Array(args));
+        Value::Object(node)
+    };
+    // `and`/`or` and a conditional expression decide every operand,
+    // whichever branch the runtime would take. A `.read()` on a
+    // direct open lowers to the open itself.
+    for (source, args) in [
+        (
+            r#"print(open("a") or open("b"))"#,
+            vec![open("a"), open("b")],
+        ),
+        (
+            r#"print(open("a") and open("b"))"#,
+            vec![open("a"), open("b")],
+        ),
+        (
+            r#"print(open("a") if flag else open("b"))"#,
+            vec![open("a"), open("b"), json!({"e":"var","name":"flag"})],
+        ),
+        (
+            r#"print(open("a") or open("b") or open("c"))"#,
+            vec![open("a"), open("b"), open("c")],
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        let mut expected = serde_json::Map::new();
+        expected.insert("e".to_string(), json!("stdout"));
+        expected.insert("val".to_string(), pure(args));
+        assert_eq!(
+            serde_json::to_string(&tree["stmts"][0]["expr"])?,
+            serde_json::to_string(&Value::Object(expected))?,
+            "{source}"
+        );
+        // The shell-embedded form lowers identically, with the
+        // embedded source quoted for the shell.
+        let shell = source.replace('\'', "\\'");
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{shell}'"))?["embedded_py"],
+            "{source}"
+        );
+    }
+    // Unary operators carry exactly their operand's effects.
+    for source in [r#"print(not open("data"))"#, r#"print(-open("data"))"#] {
+        let tree = f.ast("py", source)?;
+        let mut expected = serde_json::Map::new();
+        expected.insert("e".to_string(), json!("stdout"));
+        expected.insert("val".to_string(), pure(vec![open("data")]));
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            Value::Object(expected),
+            "{source}"
+        );
+    }
+    // A nested choice keeps the read under every layer.
+    let tree = f.ast("py", r#"print((open("a") or flag) and open("b"))"#)?;
+    let mut expected = serde_json::Map::new();
+    expected.insert("e".to_string(), json!("stdout"));
+    expected.insert(
+        "val".to_string(),
+        pure(vec![
+            pure(vec![open("a"), json!({"e":"var","name":"flag"})]),
+            open("b"),
+        ]),
+    );
+    assert_eq!(
+        serde_json::to_string(&tree["stmts"][0]["expr"])?,
+        serde_json::to_string(&Value::Object(expected))?
+    );
+    // An effectful operand under a choice that is still undecided
+    // (a write) is decided too, and a dynamic operand stays opaque.
+    let tree = f.ast("py", r#"print(open("out", "w") or "x")"#)?;
+    let mut expected = serde_json::Map::new();
+    expected.insert("e".to_string(), json!("stdout"));
+    expected.insert(
+        "val".to_string(),
+        pure(vec![
+            {
+                let mut path = serde_json::Map::new();
+                path.insert("e".to_string(), json!("lit_str"));
+                path.insert("v".to_string(), json!("out"));
+                let mut node = serde_json::Map::new();
+                node.insert("e".to_string(), json!("open"));
+                node.insert("mode".to_string(), json!("w"));
+                node.insert("path".to_string(), Value::Object(path));
+                Value::Object(node)
+            },
+            json!({"e":"lit_str","v":"x"}),
+        ]),
+    );
+    assert_eq!(
+        serde_json::to_string(&tree["stmts"][0]["expr"])?,
+        serde_json::to_string(&Value::Object(expected))?
+    );
+    // A choice over an unsupported operand stays opaque.
+    let tree = f.ast("py", r#"print(open("a") or eval("x"))"#)?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    Ok(())
+}
