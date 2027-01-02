@@ -1135,14 +1135,38 @@ fn is_type(expr: &Expr) -> bool {
     }
 }
 
-fn name(expr: &Expr) -> Result<&str> {
+pub(super) fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr {
         return identifier(n.id.as_str(), n.ctx == ast::ExprContext::Store);
     }
     bail!("expected simple Python name")
 }
 
-fn identifier(id: &str, binding: bool) -> Result<&str> {
+pub(super) fn is_fixed_call_name(id: &str) -> bool {
+    matches!(
+        id,
+        "Counter"
+            | "Path"
+            | "all"
+            | "any"
+            | "bool"
+            | "float"
+            | "int"
+            | "len"
+            | "list"
+            | "map"
+            | "max"
+            | "min"
+            | "open"
+            | "print"
+            | "set"
+            | "sorted"
+            | "str"
+            | "sum"
+    ) || MODULES.contains(&id)
+}
+
+pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
     ensure!(
         id.is_ascii()
             && !id.contains("__")
@@ -1673,7 +1697,7 @@ fn pure(v: &Value) -> bool {
 /// Walruses inside a generator target or a function body do not
 /// rebind here, but a generator body and a lambda are opaque anyway,
 /// so a plain syntactic scan is sound.
-fn has_walrus(expr: &Expr) -> bool {
+pub(super) fn has_walrus(expr: &Expr) -> bool {
     fn comp<'a>(
         mut generators: impl Iterator<Item = &'a ast::Comprehension>,
         parts: &[&Expr],
@@ -1843,7 +1867,7 @@ fn raise_exception(bindings: &Bindings, exc: &Expr) -> Result<Value> {
     }
 }
 
-fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
+pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     match expr {
         Expr::Constant(c) => match &c.value {
             Constant::Str(v) => Ok(Value::LitStr { v: v.clone() }),
@@ -2091,6 +2115,9 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             [v],
             [],
         ) => Ok(Value::CallPure {
+            args: vec![value(bindings, v)?],
+        }),
+        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // `range` bounds are values only: lowering each through the

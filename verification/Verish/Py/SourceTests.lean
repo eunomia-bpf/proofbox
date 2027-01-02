@@ -63,7 +63,18 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "from pathlib import Path\nprint(Path('src').glob('*.rs'))" ["read w/src", "flow w/src __stdout__"]
 #guard accepts "from pathlib import Path\nprint(Path('tests').rglob('*.rs'))" ["read w/tests", "flow w/tests __stdout__"]
 #guard accepts "from pathlib import Path\np = Path('a') / 'b'\nprint(p.iterdir())" ["read w/a/b", "flow w/a/b __stdout__"]
-#guard rejects "from pathlib import Path\nprint(sorted(Path('tests').rglob('*.rs')))"
+#guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: len(s)))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: s.upper()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(max(open('a.txt').read().splitlines(), key=lambda s: s))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard rejects "print(sorted(rows, key=lambda r: other))"
+#guard rejects "print(sorted(rows, key=lambda int: int))"
+#guard rejects "print(sorted(rows, key=lambda r=other: len(r)))"
+#guard rejects "print(sorted(rows, key=lambda r: (x := r)))"
+#guard accepts "print(sorted(rows, key=lambda r: open('x').read()))" ["read w/x", "flow w/x __stdout__"]
+#guard accepts "from pathlib import Path\nprint(sorted(Path('tests').rglob('*.rs'), key=lambda p: p))" ["read w/tests", "flow w/tests __stdout__"]
 #guard rejects "import os\nprint(os.listdir(path))"
 #guard rejects "import os\nprint(os.listdir(''))"
 #guard rejects "import os\nprint(os.listdir('d/../x'))"
