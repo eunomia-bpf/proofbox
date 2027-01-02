@@ -155,6 +155,37 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "assert open('a')" ["read w/a"]
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
+-- A `match` decides every case body, nested as the `else` arm of the
+-- preceding case, exactly as the Rust frontend does; an unmatched
+-- subject contributes nothing. Guards, captures and effectful subjects
+-- or pattern values stay rejected.
+#guard accepts "match kind:\n    case 'a':\n        print(open('a').read())\n    case 'b':\n        print(open('b').read())\n    case _:\n        print(open('c').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__", "read w/c", "flow w/c __stdout__"]
+#guard accepts "match kind:\n    case 1:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match kind:\n    case 'a' | 'b':\n        print(open('a').read())\n    case _:\n        print(open('c').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/c", "flow w/c __stdout__"]
+#guard accepts "match value:\n    case [1, _]:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case Point(x=1, y=2):\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case {'k': 1}:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case None:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case [1, *_]:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "match value:\n    case [1] as name:\n        print(open('a').read())"
+#guard rejects "match open('a').read():\n    case 'x':\n        print('y')"
+#guard rejects "match kind:\n    case open('a').read():\n        print('y')"
+#guard rejects "match kind:\n    case 'a' if flag:\n        print('y')"
+#guard rejects "match kind:\n    case name:\n        print('y')"
+#guard rejects "match kind:\n    case [x, _]:\n        print('y')"
+#guard rejects "match kind:\n    case {'k': v}:\n        print('y')"
+#guard rejects "match kind:\n    case {'k': 1, **rest}:\n        print('y')"
+#guard rejects "match kind:\n    case Point(x=1, y=name):\n        print('y')"
+#guard rejects "match kind:\n    case [*xs]:\n        print('y')"
+-- A case body that assigns lowers, but the checker's `isAssign` gate
+-- rejects the run, so the assignment must not leak, as for an `if`.
+#guard (runSource ["w"] "match kind:\n    case 'a':\n        p = 'secret'") == none
+-- A case body inside a loop still steers the one decided iteration.
+#guard accepts "while True:\n    match kind:\n        case 'a':\n            print(open('a').read())\n            break" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "match kind:\n    case 'a':\n        break"
+
 -- A `with` block is not required to be last; its handle closes after it.
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]

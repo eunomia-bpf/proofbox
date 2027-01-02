@@ -452,10 +452,14 @@ code and unknown calls make the whole script opaque. `if`, `for` and
 `while` lower to the checker's over-approximation: both branches of an
 `if` and one iteration of a loop (its `else` folded in) are decided,
 with no binding leaking out of a branch, so a branch that assigns is
-opaque. `pass`, `break` and `continue` lower to an inert expression:
-they carry no effect, and a `break` or `continue` inside a loop body
-only steers the one iteration the checker decides. A `break` or
-`continue` outside a loop body, including in a loop `else`, is opaque.
+opaque. A `match` lowers the same way, in both frontends: every case
+body is decided, nested as the `else` arm of the preceding case, with
+an effect-free subject and effect-free, binding-free patterns and no
+guards, so a case that assigns, binds a name or consults an effect in
+its pattern is opaque. `pass`, `break` and `continue` lower to an inert
+expression: they carry no effect, and a `break` or `continue` inside a
+loop body only steers the one iteration the checker decides. A `break`
+or `continue` outside a loop body, including in a loop `else`, is opaque.
 A condition or iterable carrying an effect is opaque, as the
 checker would drop it. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.

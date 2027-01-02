@@ -324,6 +324,56 @@ def pureType : Ast → Bool
   | .seq (a :: rest) => pureType a && pureType (.seq rest)
   | _ => false
 
+/-- Whether a `match` pattern can match without binding a name and
+without consulting an effectful value. Value, singleton and nested
+structural patterns qualify; any capture, star binding or mapping rest
+is refused. This is the Rust frontend's `pure_pattern` rule, checked
+syntactically with `pureTest`, so a pattern that opens a file, reads
+the environment or calls anything but a pure builtin stays rejected. -/
+def purePattern : Nat → Scope → Ast → Bool
+  | n + 1, _, .node .MatchValue [v] _ => pureTest n v
+  | _, _, .node .MatchSingleton [_] _ => true
+  | n + 1, Γ, .node .MatchSequence [.seq ps] _ =>
+    (ps.mapM (fun p => if purePattern n Γ p then some () else none)).isSome
+  | n + 1, Γ, .node .MatchMapping [.seq keys, .seq ps, .null] _ =>
+    (keys.mapM (fun k => if pureTest n k then some () else none)).isSome &&
+      (ps.mapM (fun p => if purePattern n Γ p then some () else none)).isSome
+  | _, _, .node .MatchMapping _ _ => false
+  | n + 1, Γ, .node .MatchClass [cls, .seq ps, .seq _, .seq kps] _ =>
+    pureTest n cls &&
+      (ps.mapM (fun p => if purePattern n Γ p then some () else none)).isSome &&
+      (kps.mapM (fun p => if purePattern n Γ p then some () else none)).isSome
+  | _, _, .node .MatchStar [.null] _ => true
+  | _, _, .node .MatchStar _ _ => false
+  | _, _, .node .MatchAs [.null, .null] _ => true
+  | n + 1, Γ, .node .MatchAs [p, .null] _ => purePattern n Γ p
+  | _, _, .node .MatchAs _ _ => false
+  | n + 1, Γ, .node .MatchOr [.seq ps] _ =>
+    (ps.mapM (fun p => if purePattern n Γ p then some () else none)).isSome
+  | _, _, _ => false
+
+mutual
+
+/-- Lower a `match` to nested `ifStmt` nodes deciding every case body:
+each case is the `then` arm of an `ifStmt` whose `else` is the next
+case, and no case matches contributes nothing. This is the Rust
+frontend's `match_cases` over-approximation, so the checker's
+`isAssign` gate also refuses a case body that assigns, exactly as for
+an `if` branch. A case with a guard, or a pattern that binds a name
+or consults an effectful value, is refused: a guard can observe a
+capture, and a capture would change what a later statement refers
+to. The fuel mirrors `stmts`. -/
+def matchCases : Nat → Scope → List Ast → Nat → Option PyStmt
+  | _, _, [], _ => none
+  | n + 1, Γ, (.node .match_case_ [pat, .null, .seq body] _) :: rest, depth =>
+    if !purePattern n Γ pat then none else do
+      let (_, bodyOut) ← stmts n Γ body depth
+      let elseOut : List PyStmt ← match rest with
+        | [] => pure []
+        | _ => (matchCases n Γ rest depth).map fun s => [s]
+      pure (.ifStmt bodyOut elseOut)
+  | _, _, _, _ => none
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -399,6 +449,15 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
+      | .node .Match [subject, .seq cases] _ =>
+        -- A `match` lowers to the same over-approximation as an `if`:
+        -- every case body is decided, nested as the `else` arm of the
+        -- preceding case, and an unmatched subject contributes nothing.
+        -- The subject must be effect-free, or a read nested in it would
+        -- be dropped; `matchCases` refuses guards and binding or
+        -- effectful patterns.
+        if !pureTest n subject then none else
+          (matchCases n Γ cases depth).map fun s => (Γ, [s])
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
@@ -409,6 +468,7 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | _ => none
     let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
+end
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/
