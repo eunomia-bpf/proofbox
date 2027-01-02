@@ -1387,7 +1387,7 @@ fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
     let f = Fixture::new()?;
     // A `for` item is a literal the checker binds, so the `-`
     // forms take the variable and the `+` forms take the
-    // replacement, whatever the item.
+    // replacement. The `:` forms need non-empty items.
     for (code, arg) in [
         (
             "for f in data; do cat ${f:-other}; done",
@@ -1413,6 +1413,7 @@ fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
             "for f in data; do cat ${f:-pre${f:+/x}}; done",
             json!({"var": "f"}),
         ),
+        ("for f in ''; do cat ${f-other}; done", json!({"var": "f"})),
         (
             "for f in data; do for g in sub; do cat ${f:+${g}}; done; done",
             json!({"var": "g"}),
@@ -1433,6 +1434,11 @@ fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
     for code in [
         "cat ${f:-data}",
         "for f in data; do cat ${g:-data}; done",
+        "for f in ''; do cat ${f:-data}; done",
+        "for f in ''; do cat ${f:+data}; done",
+        "for f in data ''; do cat ${f:-data}; done",
+        "for f in data; do for f in ''; do cat ${f:-data}; done; done",
+        "for g in ''; do for f in $g; do cat ${f:-data}; done; done",
         "for f in data; do cat ${f#*.}; done",
         "for f in data; do cat ${f%.*}; done",
         "for f in data; do cat ${#f}; done",

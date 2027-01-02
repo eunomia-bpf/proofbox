@@ -118,8 +118,9 @@ struct Parser {
     /// checker binds a loop variable for each item, so a
     /// `${name-op}` word for one of these names is decided by the
     /// checker. Any other name may hold a caller value, and the
-    /// expansion stays opaque.
-    loops: Vec<String>,
+    /// expansion stays opaque. The flag is true when every item is a
+    /// non-empty literal, so the variable cannot be empty.
+    loops: Vec<(String, bool)>,
 }
 
 impl Parser {
@@ -144,22 +145,23 @@ impl Parser {
     }
 
     /// Desugar `${name:-word}` and its siblings when `name` is a
-    /// loop variable, which the checker always binds to a literal
-    /// item, so the value is never empty: the `-` forms take the
-    /// variable and the `+` forms take the replacement. Every
-    /// other name may be set by the caller, so the expansion is
-    /// opaque. The replacement is itself resolved, so nested
+    /// loop variable. It is always set, so the `-` forms take the
+    /// variable and the `+` forms take the replacement. The `:`
+    /// forms also test for an empty value, so they need a loop
+    /// whose items are all non-empty literals. Every other name may
+    /// be set by the caller, so the expansion is opaque. The replacement is itself resolved, so nested
     /// expansions of loop variables keep their structure.
     fn resolve(&mut self, word: Word) -> Result<Word> {
         match word {
             Word::Default {
                 name,
                 use_default,
+                colon,
                 replacement,
-                ..
             } => {
+                let innermost = self.loops.iter().rev().find(|(n, _)| n == &name);
                 ensure!(
-                    self.loops.iter().any(|n| n == &name),
+                    innermost.is_some_and(|(_, filled)| *filled || !colon),
                     "unsupported expansion"
                 );
                 if use_default {
@@ -294,7 +296,10 @@ impl Parser {
             }
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
-            self.loops.push(var.clone());
+            let filled = items
+                .iter()
+                .all(|w| matches!(w, Word::Lit(s) if !s.is_empty()));
+            self.loops.push((var.clone(), filled));
             let body = Box::new(self.sequence(&["done"])?);
             self.loops.pop();
             ensure!(self.keyword("done"), "expected done");
