@@ -531,6 +531,15 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         let longest = chars.next_if_eq(&'%').is_some();
         return trim(chars, name, false, longest);
     }
+    if let Some('/') = chars.peek() {
+        // A pattern substitution: `${name/pat/repl}` or
+        // `${name//pat/repl}`, with the replacement omitted
+        // (deleting matches) when no second `/` follows. The
+        // `/` anchors and back-references stay opaque.
+        chars.next();
+        let all = chars.next_if_eq(&'/').is_some();
+        return subst(chars, name, all);
+    }
     if let Some('^' | ',') = chars.peek() {
         // A case conversion: `${name^^}`, `${name^}`, `${name,,}`
         // or `${name,}`. The doubled form converts every
@@ -558,7 +567,7 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         _ => bail!("unsupported expansion"),
     };
     // The whole word has the mark if this expansion is not in quotes.
-    let replacement = word_inner(chars, true, &mut false)?;
+    let replacement = word_inner(chars, true, &mut false, false)?;
     ensure!(chars.next() == Some('}'), "unsupported expansion");
     Ok(Word::Default {
         name,
@@ -578,7 +587,7 @@ fn trim(
     prefix: bool,
     longest: bool,
 ) -> Result<Word> {
-    let pattern = word_inner(chars, true, &mut false)?;
+    let pattern = word_inner(chars, true, &mut false, false)?;
     ensure!(chars.next() == Some('}'), "unsupported expansion");
     match pattern {
         Word::Lit(text) if !text.is_empty() => Ok(Word::Trim {
@@ -587,6 +596,33 @@ fn trim(
             longest,
             pattern: text,
         }),
+        _ => bail!("unsupported expansion"),
+    }
+}
+
+/// Parse a `${name/pat/repl}` or `${name//pat/repl}` pattern
+/// substitution. The pattern is a literal word only, read up to
+/// the next unquoted `/` or `}`; a glob, an expansion, an empty
+/// pattern or an anchor stays opaque. The replacement is a
+/// general word, read to the closing `}`, and may be omitted, in
+/// which case the matches are deleted.
+fn subst(chars: &mut Peekable<Chars<'_>>, name: String, all: bool) -> Result<Word> {
+    let pattern = word_inner(chars, true, &mut false, true)?;
+    match pattern {
+        Word::Lit(text) if !text.is_empty() => {
+            let replacement = if chars.next_if_eq(&'/').is_some() {
+                word_inner(chars, true, &mut false, false)?
+            } else {
+                Word::Lit(String::new())
+            };
+            ensure!(chars.next() == Some('}'), "unsupported expansion");
+            Ok(Word::Subst {
+                name,
+                all,
+                pattern: text,
+                replacement: Box::new(replacement),
+            })
+        }
         _ => bail!("unsupported expansion"),
     }
 }
@@ -740,7 +776,7 @@ fn collect_heredoc(
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     let mut expands = false;
-    let word = word_inner(chars, false, &mut expands)?;
+    let word = word_inner(chars, false, &mut expands, false)?;
     Ok(match word {
         // Constant arithmetic is a number already.
         Word::Glob(_) | Word::Lit(_) => word,
@@ -766,6 +802,7 @@ fn word_inner(
     chars: &mut Peekable<Chars<'_>>,
     in_default: bool,
     expands: &mut bool,
+    stop_slash: bool,
 ) -> Result<Word> {
     let mut lit = String::new();
     let mut parts = Vec::new();
@@ -774,6 +811,9 @@ fn word_inner(
     let mut plain = true;
     let mut saw_glob = false;
     while let Some(&c) = chars.peek() {
+        if stop_slash && quote.is_none() && c == '/' {
+            break;
+        }
         if quote.is_none() && " \t\n;|&<>".contains(c) {
             break;
         }

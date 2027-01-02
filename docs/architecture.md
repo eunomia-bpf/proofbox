@@ -107,7 +107,14 @@ variable that the program sets to anything but an unsigned integer. A `${!name}`
 is one generic word form: the checker follows the binding of `name`
 to the variable it names, so both bindings must be known; an unbound
 index or target, a digit name, and the `${!prefix*}` / `${!prefix@}`
-name-listing forms stay opaque.
+name-listing forms stay opaque. A `${name/pat/repl}` pattern
+substitution is one generic word form too: a literal pattern
+replaces the first occurrence, `${name//pat/repl}` every
+non-overlapping occurrence, and the replacement is any word the
+checker decides from the environment it binds; a glob pattern, an
+expansion in the pattern, an empty pattern or a `/` anchor stays
+opaque. A `${name/pat}` form with no replacement deletes the
+matches, as the empty replacement word.
 
 Redirections may precede the command word (`> out/log cat data`) and
 interleave with assignment prefixes (`FOO=bar > out/log cat data`);
