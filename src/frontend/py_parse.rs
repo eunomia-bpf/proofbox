@@ -146,11 +146,11 @@ pub fn parse(source: &str) -> Python {
     let mut stmts = Vec::new();
     let mut bindings: Bindings = Vec::new();
     let mut defs: Vec<(String, Vec<String>, Expr)> = Vec::new();
-    for (i, stmt) in suite.iter().enumerate() {
+    for stmt in suite.iter() {
         match register_def(&defs, stmt) {
             Ok(Some(def)) => defs.push(def),
             Ok(None) => match expand_stmt(stmt, &defs, 0)
-                .and_then(|expanded| statement(&mut bindings, &expanded, i + 1 == suite.len()))
+                .and_then(|expanded| statement(&mut bindings, &expanded))
             {
                 Ok(s) => stmts.push(s),
                 Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
@@ -811,9 +811,17 @@ fn substitute(expr: &Expr, params: &[String], args: &[Expr]) -> Expr {
 /// resolved; `Data` records that the name has some other value.
 #[derive(Clone)]
 pub(super) enum Binding {
-    File { path: Value, mode: String },
-    Path { value: Value },
+    File {
+        path: Value,
+        mode: String,
+    },
+    Path {
+        value: Value,
+    },
     Data,
+    /// A `with` target after its block: the handle is closed, so any
+    /// later use of the name stays opaque.
+    Closed,
 }
 
 /// Most-recent-first statement bindings consulted when lowering a
@@ -847,7 +855,7 @@ impl Binding {
         }
         match self {
             Self::File { path, .. } | Self::Path { value: path } => mentions(path, var),
-            Self::Data => false,
+            Self::Data | Self::Closed => false,
         }
     }
 }
@@ -958,7 +966,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     Ok(id)
 }
 
-fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Statement> {
+fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
     match stmt {
         // `if` and the loops lower to the checker's over-approximation:
         // both branches of an `if`, and one iteration of a loop, are
@@ -1012,11 +1020,20 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
                 body: branch(bindings, &body)?,
             })
         }
-        // A with target remains bound after the block. Elide that binding
-        // only when there are no later statements that could observe it.
-        Stmt::With(block) if last => Ok(Statement::Expr {
-            expr: reports::file_context(bindings, block)?,
-        }),
+        // The block's own effect is lowered against the bindings before
+        // the handle exists. Shadow the target as closed afterwards, so
+        // a later statement cannot resolve it as a still-open file; a
+        // method call or bare use on the closed handle stays opaque.
+        Stmt::With(block) => {
+            let (expr, handle) = reports::file_context(bindings, block)?;
+            for (_, binding) in bindings.iter_mut() {
+                if binding.depends_on(&handle) {
+                    *binding = Binding::Data;
+                }
+            }
+            bindings.insert(0, (handle, Binding::Closed));
+            Ok(Statement::Expr { expr })
+        }
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
@@ -1145,7 +1162,7 @@ fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
 fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
     let mut local = bindings.clone();
     let mut out = Vec::new();
-    for (i, stmt) in stmts.iter().enumerate() {
+    for stmt in stmts.iter() {
         // The checker drops bindings across branches and iterations, so
         // an assignment inside a branch would not be seen by a later
         // statement; reject it here rather than emit a branch the
@@ -1154,7 +1171,7 @@ fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
             !matches!(stmt, Stmt::Assign(_)),
             "assignment inside control flow"
         );
-        out.push(statement(&mut local, stmt, i + 1 == stmts.len())?);
+        out.push(statement(&mut local, stmt)?);
     }
     Ok(out)
 }
@@ -1183,9 +1200,16 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             Constant::Int(_) | Constant::Bool(_) | Constant::None => Ok(Value::LitOther),
             _ => bail!("unsupported Python literal"),
         },
-        Expr::Name(_) => Ok(Value::Var {
-            name: name(expr)?.to_owned(),
-        }),
+        Expr::Name(_) => {
+            let id = name(expr)?;
+            ensure!(
+                !matches!(lookup(bindings, id), Some(Binding::Closed)),
+                "use of a closed file handle"
+            );
+            Ok(Value::Var {
+                name: id.to_owned(),
+            })
+        }
         Expr::ListComp(list) => generators::projection(list),
         Expr::SetComp(set) => {
             let source = generators::prefix_source(&set.elt, &set.generators)?;

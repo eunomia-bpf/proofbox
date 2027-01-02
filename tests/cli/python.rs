@@ -1452,6 +1452,50 @@ fn final_file_context_preserves_handle_effects() -> Result<()> {
 }
 
 #[test]
+fn file_context_not_last_keeps_handle_closed() -> Result<()> {
+    let f = Fixture::new()?;
+    let path = json!({"e":"lit_str","v":"data"});
+    // A with block followed by more statements keeps its effect, and
+    // the statements after it lower normally.
+    let read = f.ast(
+        "py",
+        r#"with open("data") as f: print(f.readline())
+print("done")"#,
+    )?;
+    assert_eq!(
+        read,
+        json!({"stmts":[
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"open","path":path.clone(),"mode":"r"}}},
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"lit_str","v":"done"}}}
+        ]})
+    );
+    let write = f.ast(
+        "py",
+        r#"with open("data","w") as f: f.write("x")
+print("done")"#,
+    )?;
+    assert_eq!(
+        write["stmts"][0],
+        json!({"op":"expr","expr":{"e":"path_write","path":path,"val":{"e":"lit_str","v":"x"}}})
+    );
+    assert_eq!(write["stmts"][1]["op"], "expr");
+    // A method call or a bare use of the closed handle stays opaque.
+    for code in [
+        r#"with open("data") as f: print(f.readline())
+print(f.read())"#,
+        r#"with open("data") as f: print(f.readline())
+print(f)"#,
+        r#"with open("data") as f: print(f.readline())
+f.write("x")"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert!(tree["stmts"].get(1).is_none(), "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
     let f = Fixture::new()?;
     for context in [
@@ -1462,8 +1506,6 @@ fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
         r#"open("data") as print: print(print.readline())"#,
         r#"open("data") as f, open("other") as g: print(f.read())"#,
         r#"open("data") as f: print(f.readline()); print("done")"#,
-        r#"open("data") as f: print(f.readline())
-print(f)"#,
         r#"open("data") as f: print(g.readline())"#,
         r#"open("data") as f: print(f.read())"#,
         r#"open("data") as f: print(f.readline(1))"#,
