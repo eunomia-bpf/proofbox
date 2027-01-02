@@ -60,6 +60,53 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         let longest = chars.next_if_eq(&'%').is_some();
         return trim(chars, name, false, longest);
     }
+    if let Some('^') = chars.peek() {
+        // A case modification: `${name^^}` uppercases every
+        // character, `${name^}` only the first.
+        chars.next();
+        let doubled = chars.next_if_eq(&'^').is_some();
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::CaseMod {
+            name,
+            upper: true,
+            first_only: !doubled,
+        });
+    }
+    if let Some(',') = chars.peek() {
+        // `${name,,}` lowercases every character, `${name,}` only
+        // the first.
+        chars.next();
+        let doubled = chars.next_if_eq(&',').is_some();
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::CaseMod {
+            name,
+            upper: false,
+            first_only: !doubled,
+        });
+    }
+    if let Some(':') = chars.peek() {
+        // A numeric substring: `${name:offset}` or
+        // `${name:offset:length}`. Only literal decimal bounds are
+        // accepted; anything else falls through to the default or
+        // alternate forms below.
+        let mut look = chars.clone();
+        look.next();
+        if look.peek().is_some_and(|c| c.is_ascii_digit()) {
+            chars.next();
+            let offset = digits(chars)?;
+            let length = if chars.next_if_eq(&':').is_some() {
+                Some(digits(chars)?)
+            } else {
+                None
+            };
+            ensure!(chars.next() == Some('}'), "unsupported expansion");
+            return Ok(Word::Substr {
+                name,
+                offset,
+                length,
+            });
+        }
+    }
     // Parameter expansion with a default or alternate word:
     // `${name:-word}`, `${name-word}`, `${name:+word}` and
     // `${name+word}`. The replacement word is parsed with the same
@@ -78,6 +125,20 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         colon,
         replacement: Box::new(replacement),
     })
+}
+
+/// Read a non-empty run of decimal digits as a bound.
+fn digits(chars: &mut Peekable<Chars<'_>>) -> Result<usize> {
+    let mut value = 0usize;
+    let mut any = false;
+    while let Some(c) = chars.next_if(|c| c.is_ascii_digit()) {
+        any = true;
+        value = value
+            .saturating_mul(10)
+            .saturating_add(c as usize - '0' as usize);
+    }
+    ensure!(any, "unsupported expansion");
+    Ok(value)
 }
 
 /// Parse the pattern of a `${name#pat}` or `${name%pat}` trim up

@@ -19,6 +19,23 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
+/-- Map one character through ASCII case conversion. -/
+def toUpperChar (c : Char) : Char :=
+  if 'a' ≤ c && c ≤ 'z' then Char.ofNat (c.toNat - 32) else c
+/-- Map one character through ASCII case conversion. -/
+def toLowerChar (c : Char) : Char :=
+  if 'A' ≤ c && c ≤ 'Z' then Char.ofNat (c.toNat + 32) else c
+/-- Change only the first character of `s`, leaving the rest. -/
+def firstCaseUpper (s : String) : String :=
+  match s.toList with
+  | [] => s
+  | c :: cs => String.ofList (toUpperChar c :: cs)
+/-- Change only the first character of `s`, leaving the rest. -/
+def firstCaseLower (s : String) : String :=
+  match s.toList with
+  | [] => s
+  | c :: cs => String.ofList (toLowerChar c :: cs)
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -49,6 +66,21 @@ def evalWord (env : List (String × String)) : Word → Option String
   | .length name =>
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (Nat.repr kv.2.length)
+    | none => none
+  | .caseMod name upper firstOnly =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      some (if upper then
+        if firstOnly then firstCaseUpper kv.2 else kv.2.map toUpperChar
+      else
+        if firstOnly then firstCaseLower kv.2 else kv.2.map toLowerChar)
+    | none => none
+  | .substr name offset len =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      some (match len with
+        | none => (kv.2.drop offset).toString
+        | some n => ((kv.2.drop offset).take n).toString)
     | none => none
   | .opaqueWord _ => none
 
@@ -115,6 +147,17 @@ def evalWordAbstract (env : Env) : Word → WordVal
         else some s
   | .length name =>
     (Env.get env name).map fun xs => xs.map fun s => Nat.repr s.length
+  | .caseMod name upper firstOnly =>
+    (Env.get env name).map fun xs => xs.map fun s =>
+      if upper then
+        if firstOnly then firstCaseUpper s else s.map toUpperChar
+      else
+        if firstOnly then firstCaseLower s else s.map toLowerChar
+  | .substr name offset len =>
+    (Env.get env name).map fun xs => xs.map fun s =>
+      match len with
+      | none => (s.drop offset).toString
+      | some n => ((s.drop offset).take n).toString
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -381,6 +424,38 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         refine List.mem_filterMap.mpr ⟨kv.2, hmem, ?_⟩
         exact hc
     | length name =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        cases ha
+        simp only [List.mem_map]
+        exact ⟨kv.2, hmem, by simpa using hc⟩
+    | caseMod name upper firstOnly =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        cases ha
+        simp only [List.mem_map]
+        exact ⟨kv.2, hmem, by simpa using hc⟩
+    | substr name offset len =>
       intro xs ha s hc
       cases hf : env.find? (fun kv => kv.1 == name) with
       | none => simp [evalWord, hf] at hc

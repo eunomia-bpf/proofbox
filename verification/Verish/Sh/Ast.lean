@@ -21,6 +21,13 @@ inductive Word : Type where
   | trim : String → Bool → Bool → String → Word
   /-- `${#name}`: the length of the value. -/
   | length : String → Word
+  /-- `${name^^}`, `${name,,}`, `${name^}` or `${name,}`. `upper` is
+  true for `^`; `firstOnly` is the single form, which changes only
+  the first character. -/
+  | caseMod : String → Bool → Bool → Word
+  /-- `${name:offset}` or `${name:offset:length}` with literal
+  decimal bounds. -/
+  | substr : String → Nat → Option Nat → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 

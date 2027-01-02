@@ -1440,6 +1440,70 @@ fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
     Ok(())
 }
 
+fn case_mod_word(name: &str, upper: bool, first_only: bool) -> Value {
+    json!({"case_mod": {"name": name, "upper": upper, "first_only": first_only}})
+}
+
+fn substr_word(name: &str, offset: usize, length: Option<usize>) -> Value {
+    let mut m = json!({"name": name, "offset": offset});
+    if let Some(len) = length {
+        m["length"] = json!(len);
+    }
+    json!({"substr": m})
+}
+
+#[test]
+fn case_mods_and_numeric_substrings_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Case modifications and literal numeric substrings keep their
+    // shape in the IR; the checker decides them from the bound
+    // value, as with the trims and lengths above.
+    for (code, arg) in [
+        ("cat ${f^^}", case_mod_word("f", true, false)),
+        ("cat ${f^}", case_mod_word("f", true, true)),
+        ("cat ${f,,}", case_mod_word("f", false, false)),
+        ("cat ${f,}", case_mod_word("f", false, true)),
+        ("cat ${f:1}", substr_word("f", 1, None)),
+        ("cat ${f:2:3}", substr_word("f", 2, Some(3))),
+        ("cat ${f:0}", substr_word("f", 0, None)),
+        (
+            "cat pre${f^^}post",
+            json!({"concat": [
+                {"lit": "pre"},
+                case_mod_word("f", true, false),
+                {"lit": "post"},
+            ]}),
+        ),
+        (
+            "for f in data; do cat ${f:1:2}; done",
+            substr_word("f", 1, Some(2)),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+        } else {
+            assert_eq!(tree["args"][0], arg, "{code}");
+        }
+    }
+    // A pattern, a negative or non-numeric bound, an expansion
+    // bound, and unterminated forms stay opaque.
+    for code in [
+        "cat ${f^^x}",
+        "cat ${f,,x}",
+        "cat ${f^^${g}}",
+        "cat ${#}",
+        "cat ${f:}",
+        "cat ${f:1:}",
+        "cat ${f:$n}",
+        "cat ${f:1:2",
+        "cat ${f^",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
 #[test]
 fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;

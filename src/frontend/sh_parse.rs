@@ -40,6 +40,24 @@ pub enum Word {
     Length {
         name: String,
     },
+    /// A `${name^^}`, `${name,,}`, `${name^}` or `${name,}` case
+    /// modification. `upper` is true for `^`, `first_only` for the
+    /// single form, which changes only the first character.
+    #[serde(rename = "case_mod")]
+    CaseMod {
+        name: String,
+        upper: bool,
+        first_only: bool,
+    },
+    /// A `${name:offset}` or `${name:offset:length}` substring with
+    /// literal decimal bounds. A negative or non-numeric bound is a
+    /// different expansion and stays unsupported.
+    Substr {
+        name: String,
+        offset: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        length: Option<usize>,
+    },
 }
 
 impl Word {

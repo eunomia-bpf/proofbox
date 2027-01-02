@@ -98,7 +98,19 @@ partial def parseWord : Json → Option Sh.Word
             | none =>
               match J.field? j "length" with
               | some l => (J.str? l "name").map Sh.Word.length
-              | none => none
+              | none =>
+                match J.field? j "case_mod" with
+                | some cm =>
+                  (J.str? cm "name").map fun name =>
+                    Sh.Word.caseMod name (J.bool? cm "upper" false)
+                      (J.bool? cm "first_only" false)
+                | none =>
+                  match J.field? j "substr" with
+                  | some sb =>
+                    (J.str? sb "name").map fun name =>
+                      Sh.Word.substr name (J.nat? sb "offset" 0)
+                        ((J.field? sb "length").bind fun v => v.getNat?.toOption)
+                  | none => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind
