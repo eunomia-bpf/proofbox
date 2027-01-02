@@ -438,6 +438,10 @@ opaque. `pass`, `break` and `continue` lower to an inert expression:
 they carry no effect, and a `break` or `continue` inside a loop body
 only steers the one iteration the checker decides. A `break` or
 `continue` outside a loop body, including in a loop `else`, is opaque.
+A `raise` lowers its exception and cause expressions, in order, through
+the generic `call_pure` rule, so a read nested in either reaches the
+checker; the raising itself opens no file, and a bare re-raise has
+nothing to evaluate.
 A condition or iterable carrying an effect is opaque, as the
 checker would drop it. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.

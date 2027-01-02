@@ -336,6 +336,56 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
         json!([{"op":"loop","body":[{"op":"if","then_body":[inert.clone()],"else_body":[]},
             json!({"op":"expr","expr":print_read("a")})]}])
     );
+    // `raise` decides the exception and cause expressions in order,
+    // through the generic `call_pure` rule, so a read nested in
+    // either reaches the checker. A bare re-raise evaluates
+    // nothing.
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let tree = f.ast("py", "raise ValueError(open('a').read())")?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[read("a")]}
+        ]}}])
+    );
+    let tree = f.ast(
+        "py",
+        "raise ValueError(open('a').read()) from open('b').read()",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"expr","expr":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[read("a")]}, read("b")
+        ]}}])
+    );
+    assert_eq!(
+        f.ast("py", "raise")?["stmts"],
+        json!([{"op":"expr","expr":{"e":"call_pure","args":[]}}])
+    );
+    assert_eq!(
+        f.ast("py", "raise ValueError('boom')")?["stmts"],
+        json!([{"op":"expr","expr":{"e":"call_pure","args":[
+            {"e":"call_pure","args":[{"e":"lit_str","v":"boom"}]}
+        ]}}])
+    );
+    // A `raise` in a branch keeps the branch's other effects in order.
+    let tree = f.ast(
+        "py",
+        "if flag:\n    print(open('a').read())\n    raise ValueError(open('b').read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"if","then_body":[
+            {"op":"expr","expr":{"e":"stdout","val":read("a")}},
+            {"op":"expr","expr":{"e":"call_pure","args":[
+                {"e":"call_pure","args":[read("b")]}
+            ]}}
+        ],"else_body":[]}])
+    );
+    // An unsupported exception form stays opaque.
+    for source in ["raise open('a').read().upper()", "raise foo.bar()"] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
     // A `break`/`continue` outside a loop body, including in a loop
     // `else`, is a syntax error and stays opaque.
     for source in [

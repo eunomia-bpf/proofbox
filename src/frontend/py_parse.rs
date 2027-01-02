@@ -240,7 +240,8 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         | Stmt::ImportFrom(_)
         | Stmt::Pass(_)
         | Stmt::Break(_)
-        | Stmt::Continue(_) => {}
+        | Stmt::Continue(_)
+        | Stmt::Raise(_) => {}
         _ => ensure!(
             defs.is_empty(),
             "unsupported Python statement after a function definition"
@@ -1164,6 +1165,25 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         Stmt::Pass(_) => Ok(Statement::Expr {
             expr: Value::LitOther,
         }),
+        // `raise` raises the exception, but its exception and cause
+        // expressions are evaluated first, in order, so lowering
+        // them through the generic `call_pure` rule decides every
+        // read they carry; the raising itself opens no file. A
+        // bare `raise` (re-raise, no exception expression) has
+        // nothing to evaluate. A cause binds nothing, so a
+        // `from` clause only adds its own evaluation.
+        Stmt::Raise(s) => {
+            let mut args = Vec::new();
+            if let Some(exc) = s.exc.as_deref() {
+                args.push(raise_value(bindings, exc)?);
+            }
+            if let Some(cause) = s.cause.as_deref() {
+                args.push(raise_value(bindings, cause)?);
+            }
+            Ok(Statement::Expr {
+                expr: Value::CallPure { args },
+            })
+        }
         Stmt::Break(_) | Stmt::Continue(_) if in_loop => Ok(Statement::Expr {
             expr: Value::LitOther,
         }),
@@ -1280,6 +1300,28 @@ fn pure(v: &Value) -> bool {
         Value::CallPure { args } => args.iter().all(pure),
         _ => false,
     }
+}
+
+/// Lower an exception or cause expression for `raise`. A call to a
+/// bare name is an exception constructor: its arguments are
+/// evaluated first, so they lower through the generic `call_pure`
+/// rule whatever the constructor's name, and the call itself
+/// carries no effect. Any other expression lowers as usual.
+fn raise_value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
+    if let Expr::Call(call) = expr
+        && call.keywords.is_empty()
+        && matches!(call.func.as_ref(), Expr::Name(_))
+    {
+        name(&call.func)?;
+        return Ok(Value::CallPure {
+            args: call
+                .args
+                .iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
+        });
+    }
+    value(bindings, expr)
 }
 
 fn positive_integer(expr: &Expr) -> bool {
