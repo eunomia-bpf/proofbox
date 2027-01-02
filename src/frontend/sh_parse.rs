@@ -26,6 +26,10 @@ pub enum Word {
         colon: bool,
         replacement: Box<Word>,
     },
+    /// A `${#name}` expansion: the decimal length of the variable's
+    /// value. The checker decides it from the bound value; an
+    /// unbound name stays opaque there.
+    Length(String),
 }
 
 impl Word {

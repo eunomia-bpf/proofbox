@@ -19,6 +19,10 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
+/-- Decimal rendering of a length: digits from least significant, so `0`
+renders as `"0"`. -/
+def decString (n : Nat) : String := String.ofList (Nat.toDigits 10 n)
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -38,8 +42,21 @@ def evalWord (env : List (String × String)) : Word → Option String
         if useDefault then evalWord env repl else some ""
       else if useDefault then some kv.2 else evalWord env repl
     | none => none
+  | .length v =>
+    match env.find? (fun kv => kv.1 == v) with
+    | some kv => some (decString kv.2.length)
+    | none => none
   | .opaqueWord _ => none
 
+theorem evalWord_length (env : List (String × String)) (name val : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.length name) = some (decString val.length) ∧
+    (∀ env', env'.find? (fun kv => kv.1 == name) = none →
+      evalWord env' (.length name) = none) := by
+  constructor
+  · simp only [evalWord, hf]
+  · intro env' hf'
+    simp only [evalWord, hf']
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
     (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
     evalWord env (.default name true false (.lit "repl")) = some val ∧
@@ -94,6 +111,10 @@ def evalWordAbstract (env : Env) : Word → WordVal
     | some xs, some ys => some (if useDefault then xs ++ ys else ys ++ [""])
     | none, _ => none
     | _, none => none
+  | .length v =>
+    match Env.get env v with
+    | some xs => some (xs.map fun s => decString s.length)
+    | none => none
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -343,6 +364,26 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
                 rw [← ha]
                 have hc' : evalWord env repl = some s := by simp_all
                 exact List.mem_append_left _ (ih repl hsize ys hrep s hc')
+    | length v =>
+      intro xs ha s hc
+      simp only [evalWord] at hc
+      cases hf : env.find? (fun kv => kv.1 == v) with
+      | none => simp [hf] at hc
+      | some kv =>
+        rw [hf] at hc
+        have hp : kv.1 = v := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (v, kv.2) = kv := Prod.ext hp.symm rfl
+        have h := hs v kv.2 (by rw [hf]; rw [← hkv])
+        rcases h with ⟨xs', hxs', hmem⟩
+        have habs : evalWordAbstract aenv (.length v) = some xs := ha
+        unfold evalWordAbstract at habs
+        rw [hxs'] at habs
+        rw [Option.some.injEq] at habs
+        subst habs
+        refine List.mem_map.mpr ⟨kv.2, hmem, ?_⟩
+        exact Option.some.inj hc
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc

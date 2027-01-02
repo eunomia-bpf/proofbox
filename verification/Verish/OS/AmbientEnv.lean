@@ -82,6 +82,11 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
             simpa using he
           · simp only [huse] at he ⊢
             exact ih repl s hsz he
+    | length x =>
+      simp only [evalWord] at he ⊢
+      cases hf : e.find? (fun p => p.1 == x) with
+      | none => simp [hf] at he
+      | some kv => rw [h x kv hf]; simpa [hf] using he
     | concat ws =>
       have go : ∀ (ws' : List Word) (pre : String), (∀ w ∈ ws', w ∈ ws) →
           concatConcrete e ws' pre = some s → concatConcrete e' ws' pre = some s := by

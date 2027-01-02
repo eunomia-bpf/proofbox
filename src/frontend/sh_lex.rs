@@ -29,6 +29,20 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(identifier(&name), "unsupported expansion");
         return Ok(Word::Var(name));
     }
+    // `${#name}` is the decimal length of the variable's value. It is
+    // only the `#` form with a plain name: `${#}` (positional count)
+    // and `${#name[@]}` (array length) stay opaque.
+    if chars.next_if_eq(&'#').is_some() {
+        let mut len_name = String::new();
+        while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+            len_name.push(c);
+        }
+        ensure!(
+            identifier(&len_name) && chars.next() == Some('}'),
+            "unsupported expansion"
+        );
+        return Ok(Word::Length(len_name));
+    }
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);

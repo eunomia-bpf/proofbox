@@ -1459,7 +1459,6 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     for code in [
         "for f in data; do cat ${f#*.}; done",
         "for f in data; do cat ${f%.*}; done",
-        "for f in data; do cat ${#f}; done",
         "for f in data; do cat ${f:=data}; done",
         "for f in data; do cat ${f:?missing}; done",
         "for f in data; do cat ${f:-$(echo x)}; done",
@@ -1543,6 +1542,45 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     assert_eq!(tree["op"], "neg");
     let tree = f.ast("sh", "time command cat data")?;
     assert_eq!(tree["op"], "simple");
+    Ok(())
+}
+
+#[test]
+fn length_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "echo ${#name}")?;
+    assert_eq!(tree["args"], json!([{"length": "name"}]));
+    // A length expansion composes with literal text in one word.
+    let tree = f.ast("sh", "echo n=${#name}x")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"concat": [
+            {"lit": "n="},
+            {"length": "name"},
+            {"lit": "x"}]}])
+    );
+    // A length expansion inside a loop body is decided by the checker
+    // from the literal item bound for each iteration.
+    let tree = f.ast("sh", "for f in aa bbb; do echo ${#f}; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["args"], json!([{"length": "f"}]));
+    // Positional counts, array lengths, malformed names and non-`#`
+    // forms stay opaque in the frontend.
+    for code in [
+        "echo ${#}",
+        "echo ${#name[@]}",
+        "echo ${#1}",
+        "echo ${#name",
+        "echo ${#}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn bare_wrappers_stay_opaque() -> Result<()> {
+    let f = Fixture::new()?;
     // Bare wrappers, a `-p` PATH override, an unknown `time` flag,
     // a wrapper after a pipe, and `exec` stay opaque.
     for code in [

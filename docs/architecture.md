@@ -38,6 +38,8 @@ modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
 redirection on a group stays opaque.
+`${#name}` lengths a variable's value in decimal. The checker
+decides it from the bound value, so an unbound name stays opaque.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
