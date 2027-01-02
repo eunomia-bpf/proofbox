@@ -189,9 +189,11 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // shell's own job table: they spawn nothing and open no
         // file. `jobs -x` runs a command and `wait -p` sets a
         // variable, so the checker accepts only job ids and the
-        // other options. A dynamic word stays opaque, as for the
+        // other options. `shift` only discards positional
+        // parameters the checker does not track, so a count is
+        // all it needs. A dynamic word stays opaque, as for the
         // other analysis-only builtins.
-        "wait" | "jobs" | "disown" => {
+        "wait" | "jobs" | "disown" | "shift" => {
             for a in args {
                 a.literal()?;
             }
