@@ -398,7 +398,11 @@ code and unknown calls make the whole script opaque. `if`, `for` and
 `while` lower to the checker's over-approximation: both branches of an
 `if` and one iteration of a loop (its `else` folded in) are decided,
 with no binding leaking out of a branch, so a branch that assigns is
-opaque. A condition or iterable carrying an effect is opaque, as the
+opaque. `pass`, `break` and `continue` lower to an inert expression:
+they carry no effect, and a `break` or `continue` inside a loop body
+only steers the one iteration the checker decides. A `break` or
+`continue` outside a loop body, including in a loop `else`, is opaque.
+A condition or iterable carrying an effect is opaque, as the
 checker would drop it. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.
 

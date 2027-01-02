@@ -315,6 +315,39 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
     ] {
         assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
     }
+    // `pass` is inert at top level and in a branch; `break` and
+    // `continue` steer only the one decided loop iteration, so the
+    // surrounding reads stay decided in order.
+    let inert = json!({"op":"expr","expr":{"e":"lit_other"}});
+    assert_eq!(f.ast("py", "pass")?["stmts"], json!([inert.clone()]));
+    assert_eq!(
+        f.ast("py", "for x in 'ab':\n    pass")?["stmts"],
+        json!([{"op":"loop","body":[inert.clone()]}])
+    );
+    assert_eq!(
+        f.ast("py", "while flag:\n    print(open('a').read())\n    break")?["stmts"],
+        json!([{"op":"loop","body":[json!({"op":"expr","expr":print_read("a")}), inert.clone()]}])
+    );
+    assert_eq!(
+        f.ast(
+            "py",
+            "for x in 'ab':\n    if flag:\n        continue\n    print(open('a').read())"
+        )?["stmts"],
+        json!([{"op":"loop","body":[{"op":"if","then_body":[inert.clone()],"else_body":[]},
+            json!({"op":"expr","expr":print_read("a")})]}])
+    );
+    // A `break`/`continue` outside a loop body, including in a loop
+    // `else`, is a syntax error and stays opaque.
+    for source in [
+        "break",
+        "continue",
+        "if flag:\n    break",
+        "while flag:\n    pass\nelse:\n    break",
+        "for x in 'ab':\n    pass\nelse:\n    continue",
+        "match kind:\n    case 'a':\n        break",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
     // A loop must not change a name that an earlier statement assigned.
     for source in [
         "p = 'a'\nfor p in 'b':\n    print(open(p).read())",
