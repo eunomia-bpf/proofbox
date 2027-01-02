@@ -80,11 +80,6 @@ with target `1`. A command takes at most one stderr redirection.
 | `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
 | `opaque` | `reason` text |
 
-For a bare `python3 FILE` / `python FILE` script, the shell node retains
-the single literal argument and carries no `embedded_py` tree: the
-checker records one read of the script path and models nothing of its
-contents.
-
 For `python3 -m json.tool FILE`, the shell node retains the three literal
 arguments and any redirects. Its `embedded_py` tree contains an import of
 `json.tool` with empty `names`, followed by an expression statement for
