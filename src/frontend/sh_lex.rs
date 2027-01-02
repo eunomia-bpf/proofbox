@@ -549,6 +549,25 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(chars.next() == Some('}'), "unsupported expansion");
         return Ok(Word::Case { name, upper, all });
     }
+    if chars.peek() == Some(&'@') {
+        // The `@` case conversions: `${name@U}` converts every
+        // character to upper case and `${name@L}` to lower case.
+        // Any other `@` operator (quoting, prompt expansion, key
+        // binding, attribute listing) is a different expansion
+        // and stays unsupported.
+        chars.next();
+        let upper = match chars.next() {
+            Some('U') => true,
+            Some('L') => false,
+            _ => return Err(anyhow::anyhow!("unsupported expansion")),
+        };
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Case {
+            name,
+            upper,
+            all: true,
+        });
+    }
     if matches!(chars.peek(), Some(':')) && is_substring(chars) {
         // A substring: `${name:offset}` or `${name:offset:length}`,
         // with integer-literal bounds only. A `:` followed by
