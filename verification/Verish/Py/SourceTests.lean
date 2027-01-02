@@ -139,6 +139,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
+-- Several openings and body statements decide in order, threading
+-- bindings through the body.
+#guard accepts "with open('a') as f, open('b', 'w') as g:\n    d = f.read()\n    g.write(d)"
+  ["read w/a", "write w/b", "read w/a", "write w/b", "flow w/a w/b"]
+#guard accepts "with open('a') as f:\n    print(f.read())" ["read w/a", "read w/a", "flow w/a __stdout__"]
+-- A non-`open` target binds nothing for file purposes: a method on
+-- the target stays rejected.
+#guard rejects "with print('x') as p:\n    p.read()"
+-- A `with` inside a loop body keeps its handle closed after the block.
+#guard rejects "while True:\n    with open('a') as f:\n        pass\n    f.read()"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

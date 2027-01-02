@@ -311,6 +311,7 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
 
+mutual
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -353,16 +354,39 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
-      | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
-          .seq body, _] _ => do
-        let (p, m) ← openCall Γ n ctx
-        let inner ← bind Γ (text f) (.file p m)
-        let (after, out) ← stmts n inner body depth
-        let after ← bind after (text f) .closed
-        pure (after, .expr (.open (.litStr p) m) :: out)
+      | .node .With [.seq items, .seq body, _] _ =>
+        withItems Γ n items body depth []
       | _ => none
     let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
+
+/-- Lower one `with` item, then the rest: each context expression is
+decided as a bare statement, in order, and an `open` target keeps a
+file binding for the body, mirroring the Rust frontend.  Every
+target is closed after the block. -/
+def withItems : Scope → Nat → List Ast → List Ast → Nat → List String →
+    Option (Scope × List PyStmt)
+  | Γ, n, [], body, depth, targets => do
+    let (after, out) ← stmts n Γ body depth
+    let after ← targets.foldlM (fun Γ f => bind Γ f .closed) after
+    pure (after, out)
+  | Γ, n, item :: rest, body, depth, targets => do
+    match item with
+    | .node .withitem_ [ctx, target] _ => do
+      let e ← effect Γ n ctx
+      let (Γ, out, targets) ← match target with
+        | .node .Name (.ident f :: _) _ =>
+          if (Γ.lookup (text f)).isSome then none else
+          match openCall Γ n ctx with
+          | some (p, m) => (bind Γ (text f) (.file p m)).map fun Γ => (Γ, [.expr e], targets ++ [text f])
+          | none => (bind Γ (text f) .data).map fun Γ => (Γ, [.expr e], targets ++ [text f])
+        | .null => some (Γ, [.expr e], targets)
+        | _ => none
+      let (Γ, tail) ← withItems Γ n rest body depth targets
+      pure (Γ, out ++ tail)
+    | _ => none
+end
+
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/

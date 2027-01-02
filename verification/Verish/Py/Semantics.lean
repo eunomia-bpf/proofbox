@@ -159,9 +159,18 @@ def evalExpr (cwd : NormPath) (env : PEnv) : PyExpr → Option (PVal × List OsE
 def setVar (env : PEnv) (x : String) (v : PVal) : PEnv :=
   (x, v) :: env.filter (fun kv => kv.1 != x)
 
-/-- Whether a statement binds a name. -/
+/-- Whether a list of statements binds a name, looking through `seq`
+bodies. -/
+def stmtListAssign : List PyStmt → Bool
+  | [] => false
+  | .assign _ _ :: rest => true || stmtListAssign rest
+  | .seq body :: rest => stmtListAssign body || stmtListAssign rest
+  | _ :: rest => stmtListAssign rest
+
+/-- Whether a statement binds a name, looking through `seq` bodies. -/
 def PyStmt.isAssign : PyStmt → Bool
   | .assign _ _ => true
+  | .seq body => stmtListAssign body
   | _ => false
 
 /-- Execute a statement list.  Bindings are not joined across branches or loop
@@ -199,6 +208,13 @@ def execStmts (cwd : NormPath) (env : PEnv) :
       | _, _ => none
     | .loop body =>
       if body.any PyStmt.isAssign then none else
+      match execStmts cwd env body with
+      | none => none
+      | some (env', eb) =>
+        match execStmts cwd env' rest with
+        | none => none
+        | some (env'', es) => some (env'', eb ++ es)
+    | .seq body =>
       match execStmts cwd env body with
       | none => none
       | some (env', eb) =>

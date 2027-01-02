@@ -809,11 +809,11 @@ fn python_reports_have_no_native_lowering() -> Result<()> {
         r#"import csv; rows = csv.DictReader(open("data")); print(min(rows, key=lambda r: float(r["native"])))"#,
         r#"print(sum("x" in r["source"] for r in rows))"#,
         r#"print(open("data").readline())"#,
-        r#"with open("data") as f: print(f.readline())"#,
-        r#"with open("out/data","a") as f: f.write("done")"#,
+        r#"with open("data") as f: f.write("x")"#,
+        r#"with open("data","w") as f: print(f.read())"#,
         r#"import json
 rows = json.load(open("data"))
-with open("out/data","w") as f: json.dump(rows,f,indent=2)"#,
+with open("out/data","w") as f: json.dump(rows,f,indent=n)"#,
         r#"print(open("data").read().count("~~~") // 2)"#,
         r#"import ast; tree = ast.parse(open("data").read()); print([n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)])"#,
         r#"import statistics; print(statistics.median(samples[settings["warmups"]:]))"#,
@@ -834,16 +834,36 @@ with open("out/data","w") as f: json.dump(rows,f,indent=2)"#,
     ] {
         let shell = format!("python3 -c '{source}' > out/log");
         let py = f.ast("py", source)?;
-        let expected = if py["stmts"][0]["expr"]["e"] == "stdout" {
-            "Error: expected a literal print argument"
-        } else {
-            "Error: unsupported native Python statement"
+        let embedded = f.ast("sh", &shell)?;
+        // An opaque Python body makes the shell tree opaque too, with
+        // the reason prefixed by the embedding.
+        if embedded["op"] != "opaque" {
+            assert_eq!(embedded["embedded_py"], py);
+        }
+        let expected = |kind: &str| -> String {
+            if py["stmts"][0]["op"] == "opaque" {
+                // The shell tree carries the embedding prefix; the
+                // Python run reports its own reason.
+                let reason = if kind == "sh" && embedded["op"] == "opaque" {
+                    embedded["reason"].as_str().unwrap_or_default()
+                } else {
+                    py["stmts"][0]["reason"].as_str().unwrap_or_default()
+                };
+                format!("Error: run rejected: {reason}")
+            } else if py["stmts"][0]["expr"]["e"] == "stdout" {
+                "Error: expected a literal print argument".to_owned()
+            } else {
+                "Error: unsupported native Python statement".to_owned()
+            }
         };
-        assert_eq!(f.ast("sh", &shell)?["embedded_py"], py);
         for (kind, code) in [("py", source), ("sh", shell.as_str())] {
             let out = f.cli().args(["run", "--lang", kind, "-c", code]).output()?;
             assert_eq!(out.status.code(), Some(1));
-            assert_eq!(String::from_utf8(out.stderr)?.trim(), expected, "{code}");
+            assert_eq!(
+                String::from_utf8(out.stderr)?.trim(),
+                expected(kind),
+                "{code}"
+            );
             assert!(out.stdout.is_empty());
             assert!(!f.0.path().join("out/data").exists());
             assert!(!f.0.path().join("out/log").exists());

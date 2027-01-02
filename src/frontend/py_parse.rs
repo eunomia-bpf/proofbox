@@ -39,6 +39,11 @@ pub enum Statement {
     Loop {
         body: Vec<Statement>,
     },
+    /// Statements decided in order, threading bindings between them:
+    /// the openings and body of a `with` block.
+    Seq {
+        body: Vec<Statement>,
+    },
     Opaque {
         line: usize,
         reason: String,
@@ -1052,6 +1057,27 @@ fn is_type(expr: &Expr) -> bool {
     }
 }
 
+/// Bind a `with` target from its context expression. Only a direct
+/// `open(...)` binds a file handle, mirroring `record`; every other
+/// context expression leaves the target unbound for file purposes,
+/// so a later method call on it stays opaque.
+fn bind_with_target(bindings: &mut Bindings, handle: &str, rhs: &Expr, lowered: &Value) {
+    let bound = if let Expr::Call(call) = rhs
+        && call.keywords.is_empty()
+        && name(&call.func).ok() == Some("open")
+        && let Value::Open { path, mode } = lowered
+    {
+        Some(Binding::File {
+            path: (**path).clone(),
+            mode: mode.clone(),
+        })
+    } else {
+        None
+    };
+    bindings.retain(|(name, _)| name != handle);
+    bindings.insert(0, (handle.to_owned(), bound.unwrap_or(Binding::Data)));
+}
+
 fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr {
         return identifier(n.id.as_str(), n.ctx == ast::ExprContext::Store);
@@ -1153,19 +1179,48 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             body.extend(branch(bindings, &s.orelse, false)?);
             Ok(Statement::Loop { body })
         }
-        // The block's own effect is lowered against the bindings before
-        // the handle exists. Shadow the target as closed afterwards, so
-        // a later statement cannot resolve it as a still-open file; a
-        // method call or bare use on the closed handle stays opaque.
+        // A `with` decides each context expression as a bare statement,
+        // in order, then its body sequentially, threading bindings
+        // through the emitted `seq`. A target bound by an `open` keeps a file binding
+        // for the body; any other target stays unbound for file
+        // purposes. After the block every target is shadowed as
+        // closed, so a later statement cannot resolve it as a
+        // still-open file; a method call or bare use on a closed
+        // handle stays opaque.
         Stmt::With(block) => {
-            let (expr, handle) = reports::file_context(bindings, block)?;
-            for (_, binding) in bindings.iter_mut() {
-                if binding.depends_on(&handle) {
-                    *binding = Binding::Data;
+            ensure!(!block.items.is_empty(), "empty with statement");
+            let mut local = bindings.clone();
+            let mut out = Vec::new();
+            let mut handles: Vec<String> = Vec::new();
+            for item in &block.items {
+                let expr = value(&local, &item.context_expr)?;
+                out.push(Statement::Expr { expr: expr.clone() });
+                if let Some(target) = &item.optional_vars {
+                    let handle = name(target)?.to_owned();
+                    ensure!(
+                        !local.iter().any(|(n, _)| n == &handle),
+                        "with target already assigned"
+                    );
+                    bind_with_target(&mut local, &handle, &item.context_expr, &expr);
+                    handles.push(handle);
                 }
             }
-            bindings.insert(0, (handle, Binding::Closed));
-            Ok(Statement::Expr { expr })
+            // The body runs sequentially inside the `seq`, so its
+            // bindings thread through like top-level statements; only
+            // a nested branch keeps its own copy.
+            for stmt in &block.body {
+                out.push(statement(&mut local, stmt, in_loop)?);
+            }
+            *bindings = local;
+            for handle in &handles {
+                for (_, binding) in bindings.iter_mut() {
+                    if binding.depends_on(handle) {
+                        *binding = Binding::Data;
+                    }
+                }
+                bindings.insert(0, (handle.clone(), Binding::Closed));
+            }
+            Ok(Statement::Seq { body: out })
         }
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
@@ -1728,6 +1783,7 @@ fn bound_method(
     method: &str,
     args: &[Expr],
     keywords: &[ast::Keyword],
+    receiver: &str,
 ) -> Result<Value> {
     ensure!(keywords.is_empty(), "unsupported Python keyword");
     match (binding, method, args) {
@@ -1737,9 +1793,16 @@ fn bound_method(
             })
         }
         (Binding::File { path, mode }, "write", [v]) if mode == "w" || mode == "a" => {
+            let val = boxed(bindings, v)?;
+            // The handle itself is not a payload: `f.write(f)` writes
+            // the file object, not text, so it stays opaque.
+            ensure!(
+                !matches!(&*val, Value::Var { name } if name == receiver),
+                "write of the handle itself"
+            );
             Ok(Value::PathWrite {
                 path: Box::new(path.clone()),
-                val: boxed(bindings, v)?,
+                val,
             })
         }
         (Binding::File { .. }, "read" | "readline" | "write", _) => {
@@ -1832,6 +1895,21 @@ fn method(
         ("dumps", [input], _) if name(&attr.value)? == "json" => {
             return reports::json_format(input, keywords);
         }
+        ("dump", [data, dest], _) if name(&attr.value)? == "json" => {
+            let dest_name = name(dest).ok();
+            let Some(Binding::File { path, mode }) = dest_name.and_then(|n| lookup(bindings, n))
+            else {
+                bail!("expected a bound file handle");
+            };
+            ensure!(
+                matches!(mode.as_str(), "w" | "a"),
+                "expected a writable file handle"
+            );
+            return Ok(Value::PathWrite {
+                path: Box::new(path.clone()),
+                val: Box::new(reports::json_format_excluding(data, keywords, dest_name)?),
+            });
+        }
         ("getsize" | "exists" | "isfile" | "isdir" | "lexists" | "islink", [path], [])
             if let Expr::Attribute(module) = attr.value.as_ref()
                 && module.attr.as_str() == "path"
@@ -1853,7 +1931,7 @@ fn method(
     if let Expr::Name(recv) = attr.value.as_ref()
         && let Some(binding) = lookup(bindings, &recv.id)
     {
-        return bound_method(bindings, binding, method, args, keywords);
+        return bound_method(bindings, binding, method, args, keywords, &recv.id);
     }
     if method == "keys" && args.is_empty() {
         let mapping = value(bindings, &attr.value)?;

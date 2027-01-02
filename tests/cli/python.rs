@@ -1504,31 +1504,44 @@ fn counter_reports_reject_other_bindings_inputs_and_arguments() -> Result<()> {
 }
 
 #[test]
-fn final_file_context_preserves_handle_effects() -> Result<()> {
+fn with_block_decides_openings_and_body_in_order() -> Result<()> {
     let f = Fixture::new()?;
     let path = json!({"e":"lit_str","v":"data"});
-    let read = json!({"e":"stdout","val":{"e":"open","path":path,"mode":"r"}});
-    let write = |val: Value| json!({"e":"path_write","path":path,"val":val});
+    let open = |mode: &str| json!({"e":"open","path":path.clone(),"mode":mode});
+    let read = json!({"e":"path_read","path":path.clone()});
+    let write = |val: Value| json!({"e":"path_write","path":path.clone(),"val":val});
     let rows = json!({"e":"var","name":"rows"});
-    for (context, expected) in [
-        (r#"open("data") as f: print(f.readline())"#, read.clone()),
-        (r#"open("data","r") as src: print(src.readline())"#, read),
+    for (context, opening, body) in [
+        (
+            r#"open("data") as f: print(f.readline())"#,
+            open("r"),
+            json!({"op":"expr","expr":{"e":"stdout","val":read.clone()}}),
+        ),
+        (
+            r#"open("data","r") as src: print(src.readline())"#,
+            open("r"),
+            json!({"op":"expr","expr":{"e":"stdout","val":read.clone()}}),
+        ),
         (
             r#"open("data","a") as log: log.write("done\n")"#,
-            write(json!({"e":"lit_str","v":"done\n"})),
+            open("a"),
+            json!({"op":"expr","expr":write(json!({"e":"lit_str","v":"done\n"}))}),
         ),
         (
             r#"open("data","w") as out: out.write(rows)"#,
-            write(rows.clone()),
+            open("w"),
+            json!({"op":"expr","expr":write(rows.clone())}),
         ),
         (
             r#"open("data","w") as out: json.dump(rows,out)"#,
-            write(json!({"e":"call_pure","args":[rows]})),
+            open("w"),
+            json!({"op":"expr","expr":write(json!({"e":"call_pure","args":[rows.clone()]}))}),
         ),
         (
             r#"open("data","w") as out:
     json.dump(rows,out,indent=2)"#,
-            write(json!({"e":"call_pure","args":[rows,{"e":"lit_other"}]})),
+            open("w"),
+            json!({"op":"expr","expr":write(json!({"e":"call_pure","args":[rows.clone(),{"e":"lit_other"}]}))}),
         ),
     ] {
         let code = format!("import json\nrows = open(\"input\").read()\nwith {context}");
@@ -1538,7 +1551,10 @@ fn final_file_context_preserves_handle_effects() -> Result<()> {
             json!({"stmts":[
                 {"op":"import","module":"json","names":[]},
                 {"op":"assign","var":"rows","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"input"}}},
-                {"op":"expr","expr":expected}
+                {"op":"seq","body":[
+                    {"op":"expr","expr":opening},
+                    body
+                ]}
             ]}),
             "{context}"
         );
@@ -1547,11 +1563,27 @@ fn final_file_context_preserves_handle_effects() -> Result<()> {
             tree
         );
     }
+    // Several openings and body statements keep every effect, in order.
+    let multi = f.ast(
+        "py",
+        r#"with open("a") as f, open("b","w") as g:
+    d = f.read()
+    g.write(d)"#,
+    )?;
+    assert_eq!(
+        multi["stmts"][0],
+        json!({"op":"seq","body":[
+            {"op":"expr","expr":{"e":"open","path":{"e":"lit_str","v":"a"},"mode":"r"}},
+            {"op":"expr","expr":{"e":"open","path":{"e":"lit_str","v":"b"},"mode":"w"}},
+            {"op":"assign","var":"d","expr":{"e":"path_read","path":{"e":"lit_str","v":"a"}}},
+            {"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"b"},"val":{"e":"var","name":"d"}}}
+        ]})
+    );
     Ok(())
 }
 
 #[test]
-fn file_context_not_last_keeps_handle_closed() -> Result<()> {
+fn with_block_not_last_keeps_handle_closed() -> Result<()> {
     let f = Fixture::new()?;
     let path = json!({"e":"lit_str","v":"data"});
     // A with block followed by more statements keeps its effect, and
@@ -1564,7 +1596,10 @@ print("done")"#,
     assert_eq!(
         read,
         json!({"stmts":[
-            {"op":"expr","expr":{"e":"stdout","val":{"e":"open","path":path.clone(),"mode":"r"}}},
+            {"op":"seq","body":[
+                {"op":"expr","expr":{"e":"open","path":path.clone(),"mode":"r"}},
+                {"op":"expr","expr":{"e":"stdout","val":{"e":"path_read","path":path.clone()}}}
+            ]},
             {"op":"expr","expr":{"e":"stdout","val":{"e":"lit_str","v":"done"}}}
         ]})
     );
@@ -1575,7 +1610,10 @@ print("done")"#,
     )?;
     assert_eq!(
         write["stmts"][0],
-        json!({"op":"expr","expr":{"e":"path_write","path":path,"val":{"e":"lit_str","v":"x"}}})
+        json!({"op":"seq","body":[
+            {"op":"expr","expr":{"e":"open","path":path.clone(),"mode":"w"}},
+            {"op":"expr","expr":{"e":"path_write","path":path,"val":{"e":"lit_str","v":"x"}}}
+        ]})
     );
     assert_eq!(write["stmts"][1]["op"], "expr");
     // A method call or a bare use of the closed handle stays opaque.
@@ -1595,18 +1633,12 @@ f.write("x")"#,
 }
 
 #[test]
-fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
+fn with_block_rejects_unrepresented_bindings_and_operations() -> Result<()> {
     let f = Fixture::new()?;
     for context in [
-        r#"open(path) as f: print(f.readline())"#,
         r#"open("data", **options) as f: print(f.readline())"#,
-        r#"open("data").read() as f: print(f.readline())"#,
-        r#"open("data"): print(f.read())"#,
         r#"open("data") as print: print(print.readline())"#,
-        r#"open("data") as f, open("other") as g: print(f.read())"#,
-        r#"open("data") as f: print(f.readline()); print("done")"#,
         r#"open("data") as f: print(g.readline())"#,
-        r#"open("data") as f: print(f.read())"#,
         r#"open("data") as f: print(f.readline(1))"#,
         r#"open("data") as f: print(f.readline(),file=other)"#,
         r#"open("data","w") as f: print(f.readline())"#,
@@ -1614,7 +1646,6 @@ fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
         r#"open("data","wb") as f: f.write(text)"#,
         r#"open("data","w") as f: f.write(f)"#,
         r#"open("data","a") as f: g.write(text)"#,
-        r#"open("data","a") as f: f.write(open("other").read())"#,
         r#"open("data","w") as f: json.dump(f,f)"#,
         r#"open("data","w") as f: json.dump(rows,g)"#,
         r#"open("data","w") as f: other.dump(rows,f)"#,
