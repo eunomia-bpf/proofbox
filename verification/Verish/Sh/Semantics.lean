@@ -792,6 +792,47 @@ def jobArgsOk (options : List String) (args : List String) : Bool :=
   args.all fun a => options.contains a || isDigitsStr a ||
     ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
 
+/-- Arguments of `suspend`: at most one signal name, a sign-prefixed
+number, or a bare number. It only stops the current shell, so it
+reports no events of its own. -/
+def suspendOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a || match a.toList with
+      | '-' :: rest | '+' :: rest => isDigitsStr (String.ofList rest)
+      | _ => isName a
+  | _ => false
+
+/-- A `ulimit` resource flag: `-` followed by one letter naming a
+limit the shell reports. A clustered form stays refused. -/
+def ulimitResourceOk (a : String) : Bool :=
+  match a.toList with
+  | '-' :: c :: [] => "abcdefilmnpqrstuvx".contains c
+  | _ => false
+
+/-- A `ulimit` limit value: a non-negative number, or the words
+`unlimited`, `hard` and `soft`. -/
+def ulimitValueOk (a : String) : Bool :=
+  isDigitsStr a || ["unlimited", "hard", "soft"].contains a
+
+/-- `ulimit` arguments: mode flags `-H`, `-S` and `-h` in any
+number, at most one resource flag and at most one limit value.
+A bare `ulimit` prints every limit. Unknown letters, other
+flags, a negative or non-numeric value and extra operands stay
+refused. -/
+def ulimitOk : List String → Bool
+  | [] => true
+  | "-H" :: rest => ulimitOk rest
+  | "-S" :: rest => ulimitOk rest
+  | "-h" :: rest => ulimitOk rest
+  | a :: rest =>
+    if ulimitResourceOk a then
+      match rest with
+      | [] => true
+      | [v] => ulimitValueOk v
+      | _ => false
+    else if ulimitValueOk a then rest.isEmpty
+    else false
+
 /-- Arguments of `shift`: at most one bare non-negative decimal
 count, or none. A signed or non-numeric word names a count the
 shell would reject, and any other word would be a second
@@ -828,16 +869,6 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
-/-- Arguments of `suspend`: at most one signal name, a sign-prefixed
-number, or a bare number. It only stops the current shell, so it
-reports no events of its own. -/
-def suspendOk : List String → Bool
-  | [] => true
-  | [a] => isDigitsStr a || match a.toList with
-      | '-' :: rest | '+' :: rest => isDigitsStr (String.ofList rest)
-      | _ => isName a
-  | _ => false
-
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -847,11 +878,13 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
+  | "fg" | "bg" => jobArgsOk [] args
+  | "suspend" => suspendOk args
+  | "umask" => umaskOk args
+  | "ulimit" => ulimitOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
-  | "fg" | "bg" => jobArgsOk [] args
-  | "suspend" => suspendOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -1624,6 +1657,31 @@ theorem cmdEvents_read_bad_name :
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_umask_octal :
+    cmdEvents ["w"] "umask" ["022"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk]
+
+theorem cmdEvents_umask_no_args :
+    cmdEvents ["w"] "umask" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk]
+
+theorem cmdEvents_umask_symbolic :
+    cmdEvents ["w"] "umask" ["u=rwx,go=rx"] = none := by
+  simp [cmdEvents, toolOptionsOk, umaskOk]
+
+theorem cmdEvents_umask_two_args :
+    cmdEvents ["w"] "umask" ["022", "077"] = none := by
+  simp [cmdEvents, toolOptionsOk, umaskOk]
+
+theorem cmdEvents_ulimit_resource :
+    cmdEvents ["w"] "ulimit" ["-n", "1024"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, ulimitOk,
+    ulimitResourceOk, ulimitValueOk, isDigitsStr]
+
+theorem cmdEvents_ulimit_unknown_resource :
+    cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
+  simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by

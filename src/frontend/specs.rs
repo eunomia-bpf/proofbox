@@ -102,6 +102,64 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `umask` arguments: none (print the mask) or one nonempty
+/// octal word. A symbolic mode names the same shell state but is a
+/// different spelling, and any second argument is refused.
+fn umask_ok(args: &[Word]) -> Result<()> {
+    ensure!(args.len() <= 1, "unsupported umask arguments");
+    if let Some(word) = args.first() {
+        let value = word.literal()?;
+        ensure!(
+            !value.is_empty() && value.bytes().all(|c| (b'0'..=b'7').contains(&c)),
+            "unsupported umask arguments"
+        );
+    }
+    Ok(())
+}
+
+/// `ulimit` forms the checker accepts (`ulimitOk`): mode flags
+/// `-H`/`-S`/`-h` in any number, at most one `-x` resource flag and
+/// at most one numeric, `unlimited`, `hard` or `soft` value. A bare
+/// `ulimit` prints every limit. Unknown letters, clustered forms,
+/// other flags, a negative or non-numeric value and extra operands
+/// stay opaque.
+fn ulimit_ok(args: &[Word]) -> Result<()> {
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        match word.literal()? {
+            "-H" | "-S" | "-h" => rest = &rest[1..],
+            flag if flag.len() == 2
+                && flag.starts_with('-')
+                && "abcdefilmnpqrstuvx".contains(flag.as_bytes()[1] as char) =>
+            {
+                rest = &rest[1..];
+                match rest {
+                    [] => return Ok(()),
+                    [value] => {
+                        let value = value.literal()?;
+                        ensure!(
+                            (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+                                || matches!(value, "unlimited" | "hard" | "soft"),
+                            "unsupported ulimit arguments"
+                        );
+                        return Ok(());
+                    }
+                    _ => bail!("unsupported ulimit arguments"),
+                }
+            }
+            value
+                if !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit())
+                    && rest.len() == 1 =>
+            {
+                return Ok(());
+            }
+            _ => bail!("unsupported ulimit arguments"),
+        }
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -200,6 +258,25 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
+        "suspend" => {
+            ensure!(
+                args.len() <= 1 && args.iter().all(|a| a.literal().is_ok()),
+                "unsupported suspend arguments"
+            );
+            return Ok(None);
+        }
+        // `umask` only prints or sets the file creation mask, and
+        // `ulimit` only prints or sets process limits: neither
+        // opens a file. Both are analysis-only and have no
+        // native lowering.
+        "umask" => {
+            umask_ok(args)?;
+            return Ok(None);
+        }
+        "ulimit" => {
+            ulimit_ok(args)?;
+            return Ok(None);
+        }
         // `type` only reports where a name would be found, and
         // `hash` only prints or forgets the command table: neither
         // opens a file. `type` without a name lists aliases, and
@@ -211,13 +288,6 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             for a in args {
                 a.literal()?;
             }
-            return Ok(None);
-        }
-        "suspend" => {
-            ensure!(
-                args.len() <= 1 && args.iter().all(|a| a.literal().is_ok()),
-                "unsupported suspend arguments"
-            );
             return Ok(None);
         }
         // The checker threads the directory into later commands
