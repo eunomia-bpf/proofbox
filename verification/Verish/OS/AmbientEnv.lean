@@ -215,6 +215,39 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
       | none => simp [hc, hb] at he
       | some b =>
         rw [ihc h hc]; simp only; rw [ihb h hb]; simpa [hc, hb] using he
+  | redirect inner redirs ih =>
+    intro e e' cwd res h he
+    have word {w : Word} {s : String} (hw : evalWord e w = some s) : evalWord e' w = some s :=
+      evalWord_extends h _ w s (Nat.lt_succ_self _) hw
+    have hred : ∀ (xs : List Redir) (ys : List (RedirKind × String)),
+        evalRedirs e xs = some ys → evalRedirs e' xs = some ys := by
+      intro xs
+      induction xs with
+      | nil => intro ys hy; exact hy
+      | cons r xs ihx =>
+        intro ys hy
+        rw [evalRedirs_cons] at hy ⊢
+        cases hv : evalWord e r.target with
+        | none => simp [hv] at hy
+        | some v =>
+          rw [word hv]
+          simp only [hv] at hy ⊢
+          cases hxs : evalRedirs e xs with
+          | none => simp [hxs] at hy
+          | some ys =>
+            have htail : evalRedirs e' xs = some ys := ihx _ hxs
+            rw [htail]
+            simpa [hxs] using hy
+    simp only [evalShCwd] at he ⊢
+    cases hr : evalRedirs e redirs with
+    | none => simp [hr] at he
+    | some rs =>
+      rw [hred redirs rs hr]
+      cases hb : evalShCwd e cwd inner with
+      | none => simp [hb, hr] at he
+      | some a =>
+        rw [ih h hb]
+        simpa [hr, hb] using he
   | forIn v items body ih =>
     intro e e' cwd res h he
     simp only [evalShCwd] at he ⊢

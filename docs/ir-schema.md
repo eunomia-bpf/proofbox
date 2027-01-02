@@ -83,6 +83,7 @@ with target `1`. A command takes at most one stderr redirection.
 | `subshell` | `child` shell tree, whose `cd` does not affect later commands |
 | `for_in` | `var` name, `items` words, `body` shell tree |
 | `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
+| `redirect` | `child` shell tree and `redirects` list, set up once before the child runs |
 | `opaque` | `reason` text |
 
 For `python3 -m json.tool FILE`, the shell node retains the three literal

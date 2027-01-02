@@ -243,6 +243,10 @@ partial def parseShAst (j : Json) : Option Sh.ShAst :=
     match J.field? j "cond" >>= parseShAst, J.field? j "body" >>= parseShAst with
     | some c, some b => some (.whileDo c b)
     | _, _ => none
+  | some "redirect" =>
+    match J.field? j "child" >>= parseShAst, list j "redirects" parseRedir with
+    | some c, some rs => some (.redirect c rs)
+    | _, _ => none
   | some "opaque" => some (.opaque "opaque")
   | _ => none
 where

@@ -36,7 +36,7 @@ theorem evalSh_redirectedPython (src : String)
   have hc : cmdEvents cwd "python3" ["-c", src] = some [] := by rfl
   have he : simpleEvents cwd "python3" ["-c", src] [(k, path)] =
       some [.write (joinPath cwd path)] := by
-    rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn]
+    rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn, redirEvents, redirOutTargets]
   simp [redirectedPython, evalSh, cdOk, evalShCwd, evalWord, embeddedEvents, hp, ht, he]
 
 /-- Both the original stdout dependency and its file destination occur

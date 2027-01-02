@@ -766,41 +766,76 @@ def devNull : NormPath := ["dev", "null"]
 def isNullTarget (r : RedirKind × String) : Bool :=
   (r.1 == .outRedir || r.1 == .append || r.1 == .errOut || r.1 == .errAppend)
     && r.2 == "/dev/null"
+/-- Evaluate the targets of a redirection list, in order. -/
+def evalRedirs (env : List (String × String)) (redirs : List Redir) :
+    Option (List (RedirKind × String)) :=
+  redirs.mapM (fun r => match evalWord env r.target with
+    | some t => some (r.kind, t) | none => none)
+
+/-- The first redirection is evaluated before the rest. -/
+theorem evalRedirs_cons (env : List (String × String)) (r : Redir)
+    (xs : List Redir) :
+    evalRedirs env (r :: xs) =
+      (match evalWord env r.target with
+        | some t => (evalRedirs env xs).map fun ys => (r.kind, t) :: ys
+        | none => none) := by
+  unfold evalRedirs
+  rw [List.mapM_cons]
+  cases hv : evalWord env r.target with
+  | none => simp [hv]
+  | some v =>
+    simp only [hv]
+    cases hxs : List.mapM (fun r => match evalWord env r.target with
+      | some t => some (r.kind, t) | none => none) xs with
+    | none => simp [hxs]
+    | some ys => simp [hxs]
+
+/-- Redirect events shared by simple commands and compound-command
+redirects: an input redirection reads its file, an output, append or
+stderr redirection writes its file (`/dev/null` discards), a herestring
+names inline data, and `2>&1` joins stderr into stdout. -/
+def redirEvents (cwd : NormPath) (redirs : List (RedirKind × String)) : List OsEvent :=
+  redirs.flatMap fun r =>
+    match r.1 with
+    | .inRedir => [.read (joinPath cwd r.2)]
+    | .herestring => []
+    | .outRedir =>
+      if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+    | .append =>
+      if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+    | .errOut =>
+      if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+    | .errAppend =>
+      if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+    | .errMerge => []
+
+/-- Output destinations of a redirection list, for retargeting flows
+from reads to the files the command actually writes. -/
+def redirOutTargets (redirs : List (RedirKind × String)) (cwd : NormPath) :
+    List NormPath :=
+  let outs := redirs.filterMap fun r => match r.1 with
+    | .outRedir => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .append => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .inRedir => none
+    | .herestring => none
+    | .errMerge => some stdoutPath
+  let stdout :=
+    if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
+    then [] else [stdoutPath]
+  stdout ++ outs
+
 def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
     (redirs : List (RedirKind × String)) : Option (List OsEvent) :=
   match cmdEvents cwd cmd args with
   | none => none
   | some cevs =>
-    let base :=
-      (redirs.flatMap fun r =>
-        match r.1 with
-        | .inRedir => [.read (joinPath cwd r.2)]
-        | .herestring => []
-        | .outRedir =>
-          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-        | .append =>
-          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-        | .errOut =>
-          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-        | .errAppend =>
-          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-        | .errMerge => []) ++ cevs
+    let base := redirEvents cwd redirs ++ cevs
     let reads := (base.filterMap fun ev => match ev with
       | .read p => some p
       | _ => none)
-    let outTargets : List NormPath :=
-      let outs := redirs.filterMap fun r => match r.1 with
-        | .outRedir => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-        | .append => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-        | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-        | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
-        | .inRedir => none
-        | .herestring => none
-        | .errMerge => some stdoutPath
-      let stdout :=
-        if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
-        then [] else [stdoutPath]
-      stdout ++ outs
+    let outTargets := redirOutTargets redirs cwd
     let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
     some (base ++ flows)
 
@@ -814,7 +849,7 @@ theorem simpleEvents_herestring {cwd : NormPath} {cmd : String}
       some (cevs ++ (cevs.filterMap fun ev => match ev with
         | .read p => some p | _ => none).flatMap fun src =>
           [.flow src stdoutPath]) := by
-  simp [simpleEvents, hc]
+      simp [simpleEvents, hc, redirEvents, redirOutTargets]
 
 /-- Retarget embedded-Python stdout flows to the command's output redirections. -/
 def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
@@ -928,6 +963,25 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
       | some (ct, tt), some (ce, te) =>
         if ct == ce then some (ct, tc ++ tt ++ te) else none
       | _, _ => none
+  | .redirect inner redirs =>
+    -- The redirects are set up once, in the caller's directory, and
+    -- the body then runs in that same directory. The redirect events
+    -- are joined in front of the body's trace, so an input read
+    -- flows into every file the body writes and every read of the
+    -- body flows into every output file, as for a simple command.
+    match evalRedirs env redirs with
+    | none => none
+    | some rs =>
+      match evalShCwd env cwd inner with
+      | none => none
+      | some (c', t) =>
+        if c' == cwd then
+          let re := redirEvents cwd rs
+          let bodyReads := t.filterMap fun ev => match ev with
+            | .read p => some p | _ => none
+          some (c', re ++ t ++ crossFlows re t ++
+            bodyReads.flatMap fun src => (redirOutTargets rs cwd).map fun dst => OsEvent.flow src dst)
+        else none
   | .whileDo c body =>
     -- The condition runs first. The body is modelled once: a loop that
     -- never iterates contributes only the condition trace, and a loop
@@ -956,6 +1010,7 @@ def usesCd : ShAst → Bool
   | .forIn _ _ body => usesCd body
   | .ifElse c t e => usesCd c || usesCd t || usesCd e
   | .whileDo c body => usesCd c || usesCd body
+  | .redirect inner _ => usesCd inner
 
 /-- Is the working directory of every command known? A failed `cd` leaves the
 directory unchanged, so only commands joined by `&&` may follow one. Pipeline
@@ -978,6 +1033,7 @@ def cdOk : ShAst → Bool
   | .forIn _ _ body => !usesCd body
   | .ifElse c t e => !usesCd c && !usesCd t && !usesCd e
   | .whileDo c body => !usesCd c && !usesCd body
+  | .redirect inner _ => cdOk inner
 
 /-- Concrete word evaluation over a string environment, resolving redirects.
 A program whose working directory is not known has no evaluation. -/

@@ -63,6 +63,9 @@ inductive ShAst : Type where
   | ifElse : ShAst → ShAst → ShAst → ShAst
   | whileDo : ShAst → ShAst → ShAst
   | subshell : ShAst → ShAst
+  /-- A redirection list after a compound command. The redirects are
+  set up once, in the caller's directory, before the body runs. -/
+  | redirect : ShAst → List Redir → ShAst
   | opaque : String → ShAst
   deriving Repr, Inhabited
 

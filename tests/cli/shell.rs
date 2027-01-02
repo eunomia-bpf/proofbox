@@ -40,6 +40,79 @@ fn while_and_until_preserve_condition_and_body() -> Result<()> {
 }
 
 #[test]
+fn compound_command_redirects_wrap_the_compound() -> Result<()> {
+    let f = Fixture::new()?;
+    // A trailing redirect on a compound command is one generic node,
+    // however the compound is spelled.
+    let tree = f.ast(
+        "sh",
+        "while grep -q needle data; do echo hi; done < file.txt",
+    )?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "while_do");
+    assert_eq!(tree["redirects"][0]["kind"], "in");
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "file.txt"}));
+    let tree = f.ast(
+        "sh",
+        "for x in a b; do echo \"$x\"; done > out/list 2> out/err",
+    )?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "for_in");
+    assert_eq!(
+        tree["redirects"],
+        json!([
+            {"kind": "out", "target": {"lit": "out/list"}},
+            {"kind": "err_out", "target": {"lit": "out/err"}}
+        ])
+    );
+    let tree = f.ast("sh", "if grep -q needle data; then cat data; fi > out/log")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "if_else");
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    let tree = f.ast("sh", "case $x in a) echo yes;; esac >> out/log")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "if_else");
+    assert_eq!(tree["redirects"][0]["kind"], "append");
+    let tree = f.ast("sh", "{ echo hi; } > out/log")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "simple");
+    let tree = f.ast("sh", "(echo hi) > out/log")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "subshell");
+    let tree = f.ast("sh", "until false; do echo hi; done 2>&1")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "while_do");
+    assert_eq!(tree["redirects"][0]["kind"], "err_merge");
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "1"}));
+    let tree = f.ast("sh", "for ((i=0;i<3;i++)); do cat data; done < file.txt")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "while_do");
+    // No redirects: the compound passes through unchanged.
+    let tree = f.ast("sh", "while grep -q needle data; do cat data; done")?;
+    assert_eq!(tree["op"], "while_do");
+    let tree = f.ast("sh", "{ echo hi; }")?;
+    assert_eq!(tree["op"], "simple");
+    // A redirect on a compound in a pipeline keeps its own node.
+    let tree = f.ast(
+        "sh",
+        "while grep -q needle data; do echo hi; done < file.txt | sort",
+    )?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["op"], "redirect");
+    // Missing targets, duplicate stderr redirects and stray tokens
+    // after the list stay opaque.
+    for code in [
+        "while grep -q needle data; do cat data; done >",
+        "while grep -q needle data; do cat data; done 2> out/err 2> out/err2",
+        "while grep -q needle data; do cat data; done > out/log extra",
+        "{ echo hi; } >",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn arithmetic_commands_and_c_style_for_loops_lower_to_inert_forms() -> Result<()> {
     let f = Fixture::new()?;
     // A standalone `(( expr ))` updates only shell variables, so it
@@ -1874,7 +1947,14 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
     // The checker sees where a `cd` in a subshell ends.
     let tree = f.ast("sh", "(cd sub) && cat data")?;
     assert_eq!(tree["left"]["op"], "subshell");
-    // Unbalanced, empty, or redirected groups stay opaque.
+    // A redirect on a group wraps it in a `redirect` node.
+    let tree = f.ast("sh", "(cat data) > out")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "subshell");
+    let tree = f.ast("sh", "{ cat data; } > out")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "simple");
+    // Unbalanced or empty groups stay opaque.
     for code in [
         "()",
         "(cat data",
@@ -1882,8 +1962,6 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
         "{ cat data",
         "{ cat data; ",
         "{}",
-        "(cat data) > out",
-        "{ cat data; } > out",
         "cat data; )",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");

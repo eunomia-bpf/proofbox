@@ -177,7 +177,7 @@ theorem simpleEvents_write_mem {cmd : String} {args : List String} {cevs : List 
       .write (joinPath cwd path) ∈ τ := by
   have hnd : (path == "/dev/null") = false := by simp [hn]
   rcases hk with rfl | rfl | rfl | rfl <;>
-    rw [simpleEvents, hc] <;>
+    simp only [simpleEvents, hc, redirEvents, redirOutTargets] <;>
     simp only [List.flatMap_cons, List.flatMap_nil] <;>
     rw [hnd] <;>
     refine ⟨_, rfl, List.mem_append_left _ ?_⟩ <;>
@@ -195,7 +195,7 @@ theorem simpleEvents_flow_mem {cmd : String} {args : List String} {cevs : List O
       .flow (joinPath cwd src) (joinPath cwd path) ∈ τ := by
   have hnd : (path == "/dev/null") = false := by simp [hn]
   rcases hk with rfl | rfl | rfl | rfl <;>
-    rw [simpleEvents, hc] <;>
+    simp only [simpleEvents, hc, redirEvents, redirOutTargets] <;>
     simp only [List.flatMap_cons, List.flatMap_nil] <;>
     rw [hnd]
   all_goals

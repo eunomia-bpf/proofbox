@@ -27,7 +27,7 @@ theorem simpleEvents_errOut {cwd : NormPath} {cmd : String} {args : List String}
       some ((.write (joinPath cwd path) :: cevs) ++
         (readsOf cevs).flatMap fun src =>
           [.flow src stdoutPath, .flow src (joinPath cwd path)]) := by
-  simp [simpleEvents, hc, hn, readsOf]
+  simp [simpleEvents, hc, hn, readsOf, redirEvents, redirOutTargets]
   rfl
 
 /-- `2>>FILE` has the same effect model as `2>FILE`: the checker
@@ -39,7 +39,7 @@ theorem simpleEvents_errAppend {cwd : NormPath} {cmd : String} {args : List Stri
       some ((.write (joinPath cwd path) :: cevs) ++
         (readsOf cevs).flatMap fun src =>
           [.flow src stdoutPath, .flow src (joinPath cwd path)]) := by
-  simp [simpleEvents, hc, hn, readsOf]
+  simp [simpleEvents, hc, hn, readsOf, redirEvents, redirOutTargets]
   rfl
 
 /-- `2>&1` adds no file event; every read flows to stdout twice,
@@ -50,7 +50,7 @@ theorem simpleEvents_errMerge {cwd : NormPath} {cmd : String} {args : List Strin
     simpleEvents cwd cmd args [(.errMerge, "1")] =
       some (cevs ++ (readsOf cevs).flatMap fun src =>
         [.flow src stdoutPath, .flow src stdoutPath]) := by
-  simp [simpleEvents, hc, readsOf]
+  simp [simpleEvents, hc, readsOf, redirEvents, redirOutTargets]
   rfl
 
 /-- Truncate and append redirections are indistinguishable in the
@@ -60,7 +60,7 @@ theorem simpleEvents_outRedir_eq_append {cwd : NormPath} {cmd : String}
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
     simpleEvents cwd cmd args [(.outRedir, path)] =
       simpleEvents cwd cmd args [(.append, path)] := by
-  simp [simpleEvents, hc, hn]
+  simp [simpleEvents, hc, hn, redirEvents, redirOutTargets]
 
 theorem mapM_evalWord_lit (e : List (String × String)) (xs : List String) :
     List.mapM (evalWord e) (xs.map Word.lit) = some xs := by
