@@ -1186,6 +1186,25 @@ theorem cmdEvents_file_bad_option :
     cmdEvents ["w"] "file" ["-m", "magic", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk, filesOf, valueOk, clusterOk]
 
+-- An assignment-only statement desugars to `true` carrying the
+-- assignments in `env_assigns`. The checker evaluates each
+-- assignment word, so a dynamic value stays opaque, and a literal
+-- assignment reports no file effects, like `true` itself. The
+-- native executor refuses a nonempty `env_assigns`, so the
+-- desugar is analysis-only.
+theorem evalShCwd_assign_only :
+    evalShCwd [] ["w"] (.simple (.lit "true") [] [] [("X", .lit "1")] none)
+      = some (["w"], []) := by
+  unfold evalShCwd
+  simp [evalWord, embeddedEvents, simpleEvents, cmdEvents, cmdEventsList,
+    toolOptionsOk, cmdSpecOk]
+
+theorem evalShCwd_assign_only_dynamic :
+    evalShCwd [] ["w"] (.simple (.lit "true") [] [] [("X", .var "Y")] none)
+      = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,

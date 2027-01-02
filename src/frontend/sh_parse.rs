@@ -466,10 +466,66 @@ impl Parser {
 
         let mut env_assigns = Vec::new();
         let mut cmd = self.word()?;
+        // A word of the form `NAME=value` in command position is an
+        // assignment, not a command name. While the next token is a
+        // word, keep collecting assignments; a bare word ends the
+        // run and becomes the command. When no word follows, the
+        // statement is assignment-only, so it desugars to the inert
+        // `true` command: assignments name no file, and the
+        // `env_assigns` list already carries them to the checker.
         while let Some((name, val)) = cmd.literal()?.split_once('=') {
             ensure!(identifier(name), "invalid assignment");
             env_assigns.push((name.to_owned(), Word::Lit(val.to_owned())));
+            if !matches!(self.tokens.peek(), Some(Token::Word(_))) {
+                cmd = Word::Lit("true".to_owned());
+                break;
+            }
             cmd = self.word()?;
+        }
+        // `export`, `readonly`, `declare`/`typeset` and `local` with
+        // only attribute flags, bare names and `NAME=value` words
+        // name no file either. Desugar them to `true` with the
+        // assignments collected, as for an assignment-only statement.
+        // Any other word, such as a flag outside the safe set, a
+        // nameref or a reference flag (`-n`/`-P`, which redirect
+        // later lookups), stays opaque. A bare `export` / `readonly`
+        // names no variable either and becomes the same inert
+        // `true`, so it needs no special case.
+        if let Ok(name) = cmd.literal() {
+            let safe_flags: &[&str] = match name {
+                "export" => &["-p", "-n"],
+                "readonly" => &["-p", "-a", "-i", "-l", "-u"],
+                "declare" | "typeset" => &["-p", "-a", "-A", "-i", "-l", "-r", "-u"],
+                "local" => &["-p", "-a", "-A", "-i", "-l", "-r", "-u"],
+                _ => &[],
+            };
+            if name == "export" || !safe_flags.is_empty() {
+                let mut rest = Vec::new();
+                while let Some(Token::Word(next)) = self.tokens.peek().cloned() {
+                    if safe_flags.contains(&next.literal().unwrap_or_default())
+                        || matches!(next.literal(), Ok(s) if s.split_once('=').is_some_and(
+                            |(n, _)| identifier(n)
+                        ))
+                        || matches!(next.literal(), Ok(s) if identifier(s))
+                    {
+                        rest.push(self.word()?);
+                    } else {
+                        break;
+                    }
+                }
+                ensure!(
+                    !matches!(self.tokens.peek(), Some(Token::Word(_))),
+                    "unsupported declaration"
+                );
+                for word in rest {
+                    if let Ok(s) = word.literal()
+                        && let Some((n, v)) = s.split_once('=')
+                    {
+                        env_assigns.push((n.to_owned(), Word::Lit(v.to_owned())));
+                    }
+                }
+                cmd = Word::Lit("true".to_owned());
+            }
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();

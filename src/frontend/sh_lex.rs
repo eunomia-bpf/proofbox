@@ -3,7 +3,7 @@ use anyhow::{Result, bail, ensure};
 use std::iter::Peekable;
 use std::str::Chars;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum Token {
     Word(Word),
     Op(&'static str),
