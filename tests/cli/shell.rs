@@ -2666,6 +2666,11 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "for REPLY in a; do select x in b; do cat $REPLY; done; done",
         // A regex match stores its text in `BASH_REMATCH`.
         "for BASH_REMATCH in a; do [[ b =~ b ]]; cat $BASH_REMATCH; done",
+        // `read` stores its input in a variable.
+        "for x in a; do read x <<< data; cat $x; done",
+        "for x in a; do read -r y x <<< data; cat $x; done",
+        "f() { read $1 <<< data; }; for x in a; do f x; cat $x; done",
+        "read IFS <<< x; f() { cat $1; }; f axb",
         "((IFS=1)); cat data",
         "unset IFS; cat data",
         "greet() { echo \"$@\"x; }; greet a b",
@@ -2687,6 +2692,8 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "greet() if true; then true; fi | cat data",
         // `command` and `builtin` skip functions.
         "cat() { true; }; command cat data",
+        "cat() { true; }; exec cat data",
+        "exec() { cat data; }; exec true",
         "greet() { true; }; command greet",
         "builtin() { cat data; }; builtin true",
         // `case` lowers to `test`, which Bash does not call.
