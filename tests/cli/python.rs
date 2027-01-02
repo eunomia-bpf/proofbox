@@ -2855,3 +2855,110 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_value_conversions_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `chr`, `ord`, `hex`, `oct` and `bin` take one argument; `round`
+    // takes one or two; `pow` and `divmod` take two or three. Only
+    // the operands' effects reach the checker, as for `len` and
+    // `str`. The shell-embedded form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(chr(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(ord(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(hex(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(oct(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(bin(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(round(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(round(open("data").read(), 2))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(pow(open("data").read(), 2))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(pow(open("data").read(), 2, 7))"#,
+            pure(vec![
+                file("data"),
+                json!({"e": "lit_other"}),
+                json!({"e": "lit_other"}),
+            ]),
+        ),
+        (
+            r#"print(divmod(open("data").read(), 2))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(divmod(open("data").read(), 2, 7))"#,
+            pure(vec![
+                file("data"),
+                json!({"e": "lit_other"}),
+                json!({"e": "lit_other"}),
+            ]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Wrong arities, keyword forms, and rebinding a conversion name
+    // stay opaque.
+    for code in [
+        r#"print(chr())"#,
+        r#"print(chr(open("data").read(), 1))"#,
+        r#"print(round())"#,
+        r#"print(round(open("data").read(), 1, 2))"#,
+        r#"print(pow(open("data").read()))"#,
+        r#"print(pow(open("data").read(), 1, 2, 3))"#,
+        r#"print(divmod(open("data").read()))"#,
+        r#"print(round(open("data").read(), ndigits=2))"#,
+        r#"print(pow(open("data").read(), mod=7))"#,
+        r#"chr = 1"#,
+        r#"pow = 1"#,
+        r#"divmod = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard or iterable through a conversion still
+    // refuses, as the pure gate drops no effect behind a `call_pure`.
+    for code in [
+        "if chr(open('a').read()):\n    print(1)",
+        "if pow(open('a').read(), 2):\n    print(1)",
+        "for x in round(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

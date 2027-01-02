@@ -308,6 +308,34 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
+-- Value conversions `chr`, `ord`, `hex`, `oct`, `bin`, `round`,
+-- `pow` and `divmod` decide every argument through the same generic
+-- `callPure` rule, in the arities Python gives them; a wrong arity,
+-- a keyword form, a guard read, or a rebinding stays rejected.
+#guard accepts "print(chr(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(ord(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hex(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(oct(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2, 7))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(divmod(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(divmod(open('a').read(), 2, 7))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(chr())"
+#guard rejects "print(chr(open('a').read(), 1))"
+#guard rejects "print(round())"
+#guard rejects "print(round(open('a').read(), 1, 2))"
+#guard rejects "print(pow(open('a').read()))"
+#guard rejects "print(pow(open('a').read(), 1, 2, 3))"
+#guard rejects "print(divmod(open('a').read()))"
+#guard rejects "print(round(open('a').read(), ndigits=2))"
+#guard rejects "print(pow(open('a').read(), mod=7))"
+#guard rejects "if chr(open('a').read()):\n    print(1)"
+#guard rejects "chr = 1"
+#guard rejects "pow = 1"
+#guard rejects "divmod = 1"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

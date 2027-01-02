@@ -40,7 +40,23 @@ def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
-  ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool"].contains x || x.startsWith "__"
+  ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "chr", "ord",
+    "hex", "oct", "bin", "round", "pow", "divmod"].contains x || x.startsWith "__"
+
+/-- Arity of a value-conversion builtin: the one-argument forms, plus
+`round` with an optional digit count and `pow`/`divmod` with an
+optional modulus. Any other arity is not a conversion here. -/
+def convArityOk (f : String) (n : Nat) : Bool :=
+  match f with
+  | "abs" | "float" | "bool" | "chr" | "ord" | "hex" | "oct" | "bin" => n == 1
+  | "round" => n == 1 || n == 2
+  | "pow" | "divmod" => n == 2 || n == 3
+  | _ => false
+
+/-- Number of elements of a `.seq` node, or `0` for any other shape. -/
+def seqLen : Ast → Nat
+  | .seq xs => xs.length
+  | _ => 0
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -215,8 +231,10 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
-      else if args.length == 1 && ["len", "str", "int", "repr", "abs", "float", "bool"].contains (text f) then
+      else if args.length == 1 && ["len", "str", "int", "repr"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      else if convArityOk (text f) args.length then
+        (args.mapM (expr Γ n)).map .callPure
       else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
@@ -371,7 +389,8 @@ stay. An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
-    ["len", "str", "int", "repr", "abs", "float", "bool"].contains (text f) &&
+    (["len", "str", "int", "repr"].contains (text f) && seqLen args == 1 ||
+      convArityOk (text f) (seqLen args)) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
