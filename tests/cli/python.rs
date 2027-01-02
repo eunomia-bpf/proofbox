@@ -2609,3 +2609,84 @@ fn python_binary_operations_decide_both_operands() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_bool_ternary_and_unary_decide_every_operand() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `and`/`or` and a conditional expression decide every operand,
+    // whichever branch the runtime would take.
+    for (args, code) in [
+        (
+            vec![file("a"), file("b")],
+            r#"print(open("a") or open("b"))"#,
+        ),
+        (
+            vec![file("a"), file("b")],
+            r#"print(open("a") and open("b"))"#,
+        ),
+        (
+            vec![file("a"), file("b"), json!({"e": "var", "name": "flag"})],
+            r#"print(open("a") if flag else open("b"))"#,
+        ),
+        (
+            vec![file("a"), file("b"), file("c")],
+            r#"print(open("a") or open("b") or open("c"))"#,
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(args)}),
+            "{code}"
+        );
+        // The shell-embedded form lowers identically.
+        let shell = code.replace('\'', "\\'");
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{shell}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Unary operators carry exactly their operand's effects.
+    for code in [r#"print(not open("data"))"#, r#"print(-open("data"))"#] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(vec![file("data")])}),
+            "{code}"
+        );
+    }
+    // A nested choice keeps the read under every layer.
+    let tree = f.ast("py", r#"print((open("a") or flag) and open("b"))"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            pure(vec![file("a"), json!({"e": "var", "name": "flag"})]),
+            file("b"),
+        ])}),
+    );
+    // A write nested in a choice is decided too, and a dynamic
+    // operand stays opaque.
+    let tree = f.ast("py", r#"print(open("out", "w") or "x")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            json!({"e": "open", "mode": "w", "path": {"e": "lit_str", "v": "out"}}),
+            json!({"e": "lit_str", "v": "x"}),
+        ])}),
+    );
+    let tree = f.ast("py", r#"print(open("a") or eval("x"))"#)?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    // A read in a guard or iterable still refuses, as the `pure` gate
+    // drops no effect behind a `call_pure`.
+    for code in [
+        "if open('a') or flag:\n    print(1)",
+        "for x in open('a') if flag else []:\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

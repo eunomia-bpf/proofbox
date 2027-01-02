@@ -1815,6 +1815,35 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
             })
         }
+        // `and`/`or` evaluate only until the deciding operand, so
+        // lowering every operand to one `call_pure` decides a
+        // superset: each operand's effects and taint are kept, and
+        // the checker's `call_pure` rule unions them all.
+        Expr::BoolOp(bool_op) => Ok(Value::CallPure {
+            args: bool_op
+                .values
+                .iter()
+                .map(|v| value(bindings, v))
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        // A conditional expression takes one branch, but which one
+        // the test picks is not decided here; deciding both branches
+        // (and the test) as a `call_pure` keeps every effect either
+        // branch could perform.
+        Expr::IfExp(if_exp) => Ok(Value::CallPure {
+            args: vec![
+                value(bindings, &if_exp.body)?,
+                value(bindings, &if_exp.orelse)?,
+                value(bindings, &if_exp.test)?,
+            ],
+        }),
+        // `not`, unary `+`/`-` and `~` change only the value, not the
+        // effects or taint of their operand, so the operand alone,
+        // wrapped as a `call_pure`, carries exactly what the checker
+        // must decide.
+        Expr::UnaryOp(unary) => Ok(Value::CallPure {
+            args: vec![value(bindings, &unary.operand)?],
+        }),
         Expr::Call(call) => function(bindings, call),
         // A collection literal is data: every element is decided
         // through the generic `call_pure` rule, so a literal carrying a
