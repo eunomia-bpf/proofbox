@@ -16,6 +16,7 @@ imports are assumed to reach the standard library, as under `python3 -I`.
 namespace Verish.Py.Source
 
 open PyLean.PyGrammar
+open PyLean.PyGrammar.Peg (seqOf)
 
 /-- What a module-level name is known to hold. -/
 inductive Bind where
@@ -255,6 +256,34 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       -- effects or taint of their operand.
       (expr Γ n v).map fun a => .callPure [a]
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
+    -- A collection literal is data: every element decides through the
+    -- generic `callPure` rule, as a `JoinedStr` decides its parts, so
+    -- a read in any element reaches the checker. An empty literal
+    -- decides nothing.
+    | .node .List [.seq elts, _] _ => (elts.mapM (expr Γ n)).map .callPure
+    | .node .Tuple [.seq elts, _] _ => (elts.mapM (expr Γ n)).map .callPure
+    | .node .Set [.seq elts] _ => (elts.mapM (expr Γ n)).map .callPure
+    | .node .Dict [keys, .seq values] _ =>
+      -- Every evaluated key and value decides through the generic
+      -- `callPure` rule, as for a list or tuple literal: a `**`
+      -- unpacking contributes its `.null` key and its value, so the
+      -- value alone decides. Keys and values pair in order, and a
+      -- key count that differs from the value count (only a
+      -- malformed tree) stays refused.
+      if (seqOf keys).length != values.length then none
+      else ((List.zip (seqOf keys) values).mapM fun (k, v) =>
+        match k with
+        | Ast.null => (expr Γ n v).map fun e => [e]
+        | _ => match expr Γ n k, expr Γ n v with
+          | some a, some b => some [a, b]
+          | _, _ => none).map fun (parts : List (List PyExpr)) => .callPure parts.flatten
+    -- A starred element unpacks a value into its enclosing list,
+    -- tuple, set or call: the unpacking carries no effect of its
+    -- own, so only the unpacked value decides, through the one
+    -- generic `callPure` rule, as a plain element does. The
+    -- `pureTest` gate at the `if`/`while`/`for` sites still rejects
+    -- a guard or iterable carrying a read through a starred value.
+    | .node .Starred [v, _] _ => (expr Γ n v).map fun e => .callPure [e]
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     -- An assignment expression decides its value through the one
     -- generic `callPure` rule, as `assert` and an augmented assignment

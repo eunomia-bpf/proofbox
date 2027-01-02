@@ -361,6 +361,23 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "type = 1"
 #guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "for x in chr(open('a').read()):\n    print(x)"
+-- Collection literals and starred unpacking decide every element
+-- through the generic `callPure` rule in the Lean frontend, as the
+-- Rust frontend does: a read in an element, key or starred value
+-- reaches the checker, and a read in a guard or iterable still
+-- stays rejected. A `**` unpacking decides its value alone.
+#guard accepts "print([open('a').read(), 'x'])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print((open('a').read(), 1))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({open('a').read()})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({'k': open('a').read()})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({open('a').read(): 1})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({**extra, 'k': open('a').read()})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([*open('a').read()])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print((*rows, 1))" []
+#guard accepts "print([*rows, open('a').read()])" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "if [open('a').read()]:\n    print(1)"
+#guard rejects "if (*open('a').read(),):\n    print(1)"
+#guard rejects "for x in [*open('a').read()]:\n    print(x)"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

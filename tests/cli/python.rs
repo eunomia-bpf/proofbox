@@ -1158,7 +1158,8 @@ fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()
     for arguments in [
         "label, n",
         "1, 2",
-        r#""rows", *items"#,
+        // A starred column unpacks like any other column, so it
+        // decides through the generic rule instead of refusing.
         r#""rows", n, unknown()"#,
         r#""rows", n, sep=label"#,
         r#""rows", n, sep=None"#,
@@ -1504,6 +1505,97 @@ fn file_comparisons_keep_both_operands_in_order() -> Result<()> {
 }
 
 #[test]
+fn python_collection_literals_and_starred_unpacking_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // A collection literal is data: every element, key and value
+    // decides through the one generic `call_pure` rule, so a read in
+    // any of them reaches the checker. A starred element decides only
+    // the unpacked value, and a `**` unpacking only its value. The
+    // shell-embedded form lowers identically.
+    for (args, code) in [
+        (
+            vec![file("a"), json!({"e": "lit_str", "v": "x"})],
+            r#"print([open("a").read(), "x"])"#,
+        ),
+        (
+            vec![file("a"), json!({"e": "lit_other"})],
+            r#"print((open("a").read(), 1))"#,
+        ),
+        (vec![file("a")], r#"print({open("a").read()})"#),
+        (
+            vec![json!({"e": "lit_str", "v": "k"}), file("a")],
+            r#"print({"k": open("a").read()})"#,
+        ),
+        (
+            vec![file("a"), json!({"e": "lit_other"})],
+            r#"print({open("a").read(): 1})"#,
+        ),
+        (
+            vec![
+                json!({"e": "lit_str", "v": "k"}),
+                json!({"e": "var", "name": "extra"}),
+                file("a"),
+            ],
+            r#"print({**extra, "k": open("a").read()})"#,
+        ),
+        (vec![pure(vec![file("a")])], r#"print([*open("a").read()])"#),
+        (
+            vec![
+                pure(vec![json!({"e": "var", "name": "rows"})]),
+                json!({"e": "lit_other"}),
+            ],
+            r#"print((*rows, 1))"#,
+        ),
+        (
+            vec![pure(vec![json!({"e": "var", "name": "rows"})]), file("a")],
+            r#"print([*rows, open("a").read()])"#,
+        ),
+        (
+            vec![pure(vec![json!({"e": "var", "name": "rows"})])],
+            r#"print([*rows])"#,
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(args)}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A report dictionary keeps its exact text-read shape.
+    let tree = f.ast(
+        "py",
+        r#"from pathlib import Path
+print({"part": Path("a").read_text()})"#,
+    )?;
+    let read = json!({"e": "path_read", "path": {"e": "lit_str", "v": "a"}});
+    assert_eq!(
+        tree["stmts"][1]["expr"],
+        json!({"e": "stdout", "val": pure(vec![json!({"e": "lit_str", "v": "part"}), read])})
+    );
+    // A read in a guard or iterable through a literal or a starred
+    // value still refuses, as the `pure` gate drops no effect behind
+    // a `call_pure`.
+    for code in [
+        "if [open('a').read()]:\n    print(1)",
+        "if (*open('a').read(),):\n    print(1)",
+        "for x in [*open('a').read()]:\n    print(x)",
+        "for x in {'k': open('a').read()}:\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn dictionary_reports_retain_reads_even_for_repeated_keys() -> Result<()> {
     let f = Fixture::new()?;
     let code = r#"import json
@@ -1562,11 +1654,10 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"set(open("a")) - set(open("b").read())"#,
         r#"set(rows) - set(rows, key=k)"#,
         r#"set(rows) - other"#,
-        r#"{key: Path("a").read_text()}"#,
-        r#"{"a": Path("a").read_text(), **extra}"#,
-        r#"{"a": Path("a").read_text(), "b": other()}"#,
-        r#"{"a": Path("a").read_bytes().strip()}"#,
-        r#"{"a": Path("a").read_text().strip(chars)}"#,
+        // Dictionary literals decide their keys and values through
+        // the generic `call_pure` rule now, including a `**`
+        // unpacking and non-text values; see
+        // `python_collection_literals_and_starred_unpacking_decide_through_call_pure`.
         r#"{other.split("/")[0] for x in files}"#,
         r#"{x.split(sep)[0] for x in files}"#,
         r#"{x.split("")[0] for x in files}"#,

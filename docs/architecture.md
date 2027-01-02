@@ -539,6 +539,18 @@ frontends: they carry no effect of their own, so only the operand's effects
 reach the checker. A second argument (a base, digit count or default) and
 keyword forms stay opaque, and rebinding a gated name is refused.
 
+Collection literals decide through the one generic `call_pure` rule in
+both frontends: a list, tuple or set lowers over every element, and a
+dictionary over every evaluated key and value in order, a `**`
+unpacking contributing only its value. A starred element decides only
+the unpacked value. The literal and the unpacking carry no effect of
+their own, so a read in any element, key, value or starred value
+reaches the checker, and a read in a guard or iterable through one
+stays opaque. A dictionary whose every field is a literal string key
+with a `Path(...).read_text()` value (optionally `.strip()`-ed) keeps
+the report-dict gate instead, so its reads keep the exact text-read
+shape; any other dictionary shape uses the generic rule.
+
 An annotated assignment with a value lowers like an ordinary assignment;
 Python runs the annotation too, so it may contain only names, constants,
 attributes, subscripts, lists, tuples and `|`. A bare annotation
