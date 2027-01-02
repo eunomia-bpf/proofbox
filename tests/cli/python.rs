@@ -2855,3 +2855,82 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn python_pure_string_methods_decide_receiver_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // Pure string methods carry no effect of their own: the receiver
+    // and every argument reach the checker through the generic
+    // `call_pure` rule, exactly as for `strip` and `lower`. The
+    // shell-embedded form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(open("data").read().lstrip())"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(open("data").read().casefold())"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(open("data").read().isdigit())"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(open("data").read().replace("x", "y"))"#,
+            pure(vec![file("data"), lit("x"), lit("y")]),
+        ),
+        (
+            r#"print(open("data").read().startswith("x"))"#,
+            pure(vec![file("data"), lit("x")]),
+        ),
+        (
+            r#"print(open("data").read().removeprefix("x"))"#,
+            pure(vec![file("data"), lit("x")]),
+        ),
+        (
+            r#"print(open("data").read().zfill(5))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(open("data").read().partition("x"))"#,
+            pure(vec![file("data"), lit("x")]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A read in an argument reaches the checker, like the receiver.
+    let tree = f.ast(
+        "py",
+        r#"print(open("data").read().removesuffix(open("other").read()))"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![file("data"), file("other")])})
+    );
+    // A read in a guard through a pure string method still refuses,
+    // and keyword, excess-argument and unlisted methods stay opaque.
+    for code in [
+        "if open('a').read().isdigit():\n    print(1)",
+        "for x in open('a').read().splitlines():\n    print(x)",
+        r#"print(open("data").read().replace("x", "y", 1))"#,
+        r#"print(open("data").read().lstrip(chars="x"))"#,
+        r#"print(open("data").read().encode())"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

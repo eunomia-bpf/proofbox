@@ -275,7 +275,24 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => none
       | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
-      | _, _ => none
+      -- String methods that only transform the receiver and their
+      -- arguments decide every input through the one generic
+      -- `callPure` rule, as `strip` and `lower` do above. The
+      -- `pureTest` gate at the control-flow sites still rejects a
+      -- guard or iterable carrying a read, and a keyword stays
+      -- rejected by the empty keyword list in the caller.
+      | meth, args =>
+        if ["lstrip", "rstrip", "casefold", "capitalize", "title", "swapcase",
+            "isdigit", "isalpha", "isalnum", "isspace", "isdecimal", "isnumeric",
+            "islower", "isupper", "istitle", "isidentifier", "isprintable",
+            "isascii", "removeprefix", "removesuffix", "startswith", "endswith",
+            "partition", "rpartition", "replace", "zfill", "center", "ljust",
+            "rjust", "expandtabs"].contains meth && args.length <= 2 then
+          match (expr Γ n recv).bind fun v =>
+              args.foldlM (fun acc a => (expr Γ n a).map (acc ++ [·])) [v] with
+          | some vs => some (.callPure vs)
+          | none => none
+        else none
     | _ => none
 
 /-- Lower an expression evaluated for its effect. -/
@@ -373,9 +390,15 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
     ["len", "str", "int", "repr", "abs", "float", "bool"].contains (text f) &&
       pureTest n args && pureTest n kws
-  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
-      pureTest n recv && pureTest n args && pureTest n kws
+  | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq kws] _ =>
+    (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
+      (["lstrip", "rstrip", "casefold", "capitalize", "title", "swapcase",
+        "isdigit", "isalpha", "isalnum", "isspace", "isdecimal", "isnumeric",
+        "islower", "isupper", "istitle", "isidentifier", "isprintable",
+        "isascii", "removeprefix", "removesuffix", "startswith", "endswith",
+        "partition", "rpartition", "replace", "zfill", "center", "ljust",
+        "rjust", "expandtabs"].contains (text meth) && args.length <= 2)) &&
+      pureTest n recv && pureTest n (.seq args) && pureTest n (.seq kws)
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
   | n + 1, .seq xs => xs.all (pureTest n)

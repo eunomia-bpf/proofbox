@@ -308,6 +308,25 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
+-- Pure string methods decide the receiver and each argument through
+-- the generic `callPure` rule, as `strip` and `lower` do; a read in
+-- either reaches the checker, a read in a guard still refuses, and
+-- keywords or excess arguments stay rejected.
+#guard accepts "print(open('a').read().lstrip())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().casefold())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().isdigit())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().replace('x', 'y'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().startswith('x'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().removeprefix('x'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "if open('a').read().isdigit():\n    print(1)"
+#guard rejects "print(open('a').read().replace('x', 'y', 1))"
+#guard rejects "print(open('a').read().lstrip(chars='x'))"
+#guard accepts "print(open('a').read().removesuffix(open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "print(open('a').read().encode())"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

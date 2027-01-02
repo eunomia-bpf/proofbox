@@ -2448,6 +2448,57 @@ fn method(
             args: vec![text, needle],
         });
     }
+    // String methods that only transform the receiver and their
+    // arguments decide every input through the generic `call_pure`
+    // rule, as `strip` and `lower` do: the checker needs the inputs'
+    // effects, not the transformation's result. The `pure` gate at
+    // the control-flow sites still rejects a guard or iterable
+    // carrying a read, and a keyword stays opaque below. `strip` and
+    // `count` keep their narrower gates above, and `split` keeps its
+    // separator rule below. Zero-argument, one-argument and
+    // two-argument shapes cover the pure predicates, conversions and
+    // replacements; other shapes stay opaque.
+    if matches!(
+        method,
+        "lstrip"
+            | "rstrip"
+            | "casefold"
+            | "capitalize"
+            | "title"
+            | "swapcase"
+            | "isdigit"
+            | "isalpha"
+            | "isalnum"
+            | "isspace"
+            | "isdecimal"
+            | "isnumeric"
+            | "islower"
+            | "isupper"
+            | "istitle"
+            | "isidentifier"
+            | "isprintable"
+            | "isascii"
+            | "removeprefix"
+            | "removesuffix"
+            | "startswith"
+            | "endswith"
+            | "partition"
+            | "rpartition"
+            | "replace"
+            | "zfill"
+            | "center"
+            | "ljust"
+            | "rjust"
+            | "expandtabs"
+    ) && keywords.is_empty()
+        && args.len() <= 2
+    {
+        let mut inputs = vec![value(bindings, &attr.value)?];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        return Ok(Value::CallPure { args: inputs });
+    }
     if matches!(method, "split" | "splitlines") {
         let mut inputs = vec![value(bindings, &attr.value)?];
         match (method, args) {
