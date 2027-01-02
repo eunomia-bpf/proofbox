@@ -415,7 +415,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "mapfile" | "readarray"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"   | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
-  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => []
+  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -849,24 +849,40 @@ def helpOk : List String → Bool
   | _ => false
 
 /-- A `shopt` query: no argument, `-p` (print every option in a
-re-sourceable form) or `-q name` (report only whether one
-option is set). `-s` and `-u` set options, `-o` names a
-different option namespace, and any extra operand or flag-like
-name stays refused. -/
+re-sourceable form), `-o` (list the `set`-style option names)
+or `-o name` (report only whether one is set), or `-q name`
+(report only whether one option is set). `-s` and `-u` set
+options, and any extra operand or flag-like name stays refused. -/
 def shoptOk : List String → Bool
   | [] => true
   | ["-p"] => true
+  | ["-o"] => true
+  | ["-o", a] => !a.isEmpty && !a.startsWith "-"
   | ["-q", a] => !a.isEmpty && !a.startsWith "-"
   | _ => false
 
-/-- An `enable` report: no argument, or `-p` (list every
-builtin). The forms that enable, disable or delete a builtin
-(`enable NAME`, `-n`, `-a`, `-d`, `-f`) change which names
-resolve, and a `-f` form reads a file, so all stay refused, as
-do extra operands. -/
+/-- An `enable` report: no argument, `-p` (list every builtin
+with its state) or `-a` (list every loadable builtin name).
+The forms that enable, disable or delete a builtin (`enable
+NAME`, `-n`, `-d`, `-f`) change which names resolve, and a
+`-f` form reads a file, so all stay refused, as do extra
+operands. -/
 def enableOk : List String → Bool
   | [] => true
   | ["-p"] => true
+  | ["-a"] => true
+  | _ => false
+
+/-- A `trap` report: `-p` (list every trap, or the one for a
+single signal name or number) or `-l` (list the signal names
+and numbers). Installing a handler, deleting one with an
+empty-string action, or any other flag installs a command
+that runs on a later signal, so all stay refused, as do extra
+operands and flag-like signal names. -/
+def trapOk : List String → Bool
+  | ["-p"] => true
+  | ["-p", a] => !a.isEmpty && !a.startsWith "-"
+  | ["-l"] => true
   | _ => false
 
 /-- A `bind` report: no argument (print the current bindings),
@@ -1002,6 +1018,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "help" => helpOk args
   | "shopt" => shoptOk args
   | "enable" => enableOk args
+  | "trap" => trapOk args
   | "bind" => bindOk args
   | "fc" => fcOk args
   | "logout" => logoutOk args
@@ -1124,7 +1141,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
-  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => true
+  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1876,6 +1893,41 @@ theorem cmdEvents_dirs_plus_index :
 theorem cmdEvents_dirs_unknown_flag :
     cmdEvents ["w"] "dirs" ["-x"] = none := by
   simp [cmdEvents, toolOptionsOk, dirsOk]
+theorem cmdEvents_shopt_o :
+    cmdEvents ["w"] "shopt" ["-o"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]
+
+theorem cmdEvents_shopt_o_name :
+    cmdEvents ["w"] "shopt" ["-o", "errexit"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]
+
+theorem cmdEvents_shopt_set :
+    cmdEvents ["w"] "shopt" ["-s", "histappend"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_enable_a :
+    cmdEvents ["w"] "enable" ["-a"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, enableOk]
+
+theorem cmdEvents_trap_p :
+    cmdEvents ["w"] "trap" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk]
+
+theorem cmdEvents_trap_p_signal :
+    cmdEvents ["w"] "trap" ["-p", "INT"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk]
+
+theorem cmdEvents_trap_l :
+    cmdEvents ["w"] "trap" ["-l"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk]
+
+theorem cmdEvents_trap_install :
+    cmdEvents ["w"] "trap" ["echo hi", "INT"] = none := by
+  simp [cmdEvents, toolOptionsOk, trapOk]
+
+theorem cmdEvents_trap_delete :
+    cmdEvents ["w"] "trap" ["", "INT"] = none := by
+  simp [cmdEvents, toolOptionsOk, trapOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
