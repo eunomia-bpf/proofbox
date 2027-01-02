@@ -2921,6 +2921,95 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
 }
 
 #[test]
+fn python_subscripts_decide_container_and_index() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // A subscript carries no effect of its own: the container and the
+    // index both decide through the one generic `call_pure` rule, so
+    // a read in either reaches the checker. The index is not required
+    // to be a literal. The shell-embedded form lowers identically.
+    for (args, code) in [
+        (
+            vec![file("a"), json!({"e": "lit_other"})],
+            r#"print(open("a").read()[0])"#,
+        ),
+        (
+            vec![json!({"e": "var", "name": "rows"}), file("a")],
+            r#"print(rows[open("a").read()])"#,
+        ),
+        (
+            vec![file("a"), file("b")],
+            r#"print(open("a").read()[open("b").read()])"#,
+        ),
+        (
+            vec![
+                json!({"e": "var", "name": "rows"}),
+                json!({"e": "var", "name": "i"}),
+            ],
+            r#"print(rows[i])"#,
+        ),
+        (
+            vec![file("a"), json!({"e": "var", "name": "i"})],
+            r#"print(open("a").read()[i])"#,
+        ),
+        (
+            vec![
+                json!({"e": "var", "name": "rows"}),
+                json!({"e": "lit_str", "v": "key"}),
+            ],
+            r#"print(rows["key"])"#,
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(args)}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // `os.environ[key]` reads the environment entry, exactly as
+    // `os.getenv(key)` does; a dynamic key reaches the checker
+    // undetermined and a non-literal key is not a determined entry.
+    let tree = f.ast(
+        "py",
+        r#"import os
+print(os.environ["TOKEN"])"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1]["expr"],
+        json!({"e": "stdout", "val": {"e": "env_read", "key": {"e": "lit_str", "v": "TOKEN"}}})
+    );
+    let tree = f.ast(
+        "py",
+        r#"import os
+print(os.environ[key])"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1]["expr"],
+        json!({"e": "stdout", "val": {"e": "env_read", "key": {"e": "var", "name": "key"}}})
+    );
+    // A read in a guard or iterable through a subscript still
+    // refuses, as the `pure` gate drops no effect behind a
+    // `call_pure`.
+    for code in [
+        "if open('a').read()[0]:\n    print(1)",
+        "if rows[open('a').read()]:\n    print(1)",
+        "for x in open('a').read()[0]:\n    print(x)",
+        "for x in rows[open('a').read()]:\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     let f = Fixture::new()?;
     let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
