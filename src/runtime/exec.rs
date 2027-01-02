@@ -108,6 +108,10 @@ impl<'a> Pipeline<'a> {
         for redir in redirects {
             let path = redir.target.literal()?;
             match redir.kind {
+                // A herestring has no file to open: its word is inline
+                // stdin data. Native execution does not feed it, so a
+                // herestring keeps the plan checker-only, like `2>&1`.
+                "herestring" => bail!("unsupported redirection"),
                 "in" => self.input(path)?,
                 "out" | "append" if self.output.is_none() => {
                     self.output = Some((path, redir.kind == "append"))

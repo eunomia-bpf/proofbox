@@ -726,7 +726,6 @@ def devNull : NormPath := ["dev", "null"]
 def isNullTarget (r : RedirKind × String) : Bool :=
   (r.1 == .outRedir || r.1 == .append || r.1 == .errOut || r.1 == .errAppend)
     && r.2 == "/dev/null"
-
 def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
     (redirs : List (RedirKind × String)) : Option (List OsEvent) :=
   match cmdEvents cwd cmd args with
@@ -736,6 +735,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
       (redirs.flatMap fun r =>
         match r.1 with
         | .inRedir => [.read (joinPath cwd r.2)]
+        | .herestring => []
         | .outRedir =>
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
         | .append =>
@@ -755,6 +755,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .inRedir => none
+        | .herestring => none
         | .errMerge => some stdoutPath
       let stdout :=
         if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
@@ -762,6 +763,18 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
       stdout ++ outs
     let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
     some (base ++ flows)
+
+/-- A herestring names no file: the word is inline data on stdin, so it
+adds no read and no flow source. The result is the command's own events
+plus its own reads flowing to stdout, exactly as with no redirection. -/
+theorem simpleEvents_herestring {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {word : String}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.herestring, word)] =
+      some (cevs ++ (cevs.filterMap fun ev => match ev with
+        | .read p => some p | _ => none).flatMap fun src =>
+          [.flow src stdoutPath]) := by
+  simp [simpleEvents, hc]
 
 /-- Retarget embedded-Python stdout flows to the command's output redirections. -/
 def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
@@ -772,6 +785,7 @@ def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .inRedir => none
+    | .herestring => none
     | .errMerge => some stdoutPath
   let flows := evs.filterMap fun ev => match ev with
     | .flow src dst =>
