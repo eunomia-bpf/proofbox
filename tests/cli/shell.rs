@@ -1973,3 +1973,74 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn function_bodies_keep_named_expansions_through_call_expansion() -> Result<()> {
+    let f = Fixture::new()?;
+    // A trim, length, substring or case conversion names a variable,
+    // never a positional parameter, so it survives call expansion
+    // unchanged and the checker decides it from the environment it
+    // binds, exactly as outside a function.
+    let tree = f.ast(
+        "sh",
+        "greet() { for f in data; do cat ${f#data}; done; }; greet x",
+    )?;
+    assert_eq!(tree["right"]["op"], "for_in");
+    assert_eq!(
+        tree["right"]["body"]["args"][0],
+        trim_word("f", true, false, "data")
+    );
+    for (code, arg) in [
+        (
+            "greet() { cat ${f:1:2}; }; greet x",
+            sub_word("f", 1, Some(2)),
+        ),
+        (
+            "greet() { cat ${f^^}; }; greet x",
+            case_word("f", true, true),
+        ),
+        (
+            "greet() { cat ${f,,}; }; greet x",
+            case_word("f", false, true),
+        ),
+        (
+            "greet() { cat ${g:-${f:1}}; }; greet x",
+            json!({"default": {
+                "name": "g",
+                "use_default": true,
+                "colon": true,
+                "replacement": sub_word("f", 1, None),
+            }}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["right"]["args"][0], arg, "{code}");
+    }
+    // A named expansion next to a substituted `$1` keeps both forms.
+    let tree = f.ast("sh", "greet() { cat ${f#data} $1; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([trim_word("f", true, false, "data"), {"lit": "x"}])
+    );
+    // A call argument that reads a loop variable through a named
+    // expansion still refuses: the argument expands before the loop
+    // binds the variable.
+    for code in [
+        "greet() { for f in a; do cat $1; done; }; for f in data; do greet ${f#data}; done",
+        "greet() { for f in a; do cat $1; done; }; for f in data; do greet ${f:1}; done",
+        "greet() { for f in a; do cat $1; done; }; for f in data; do greet ${f^^}; done",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // The refusals for the expansions themselves hold inside a body:
+    // glob patterns, expansions in the pattern, and a missing
+    // positional argument.
+    for code in [
+        "greet() { cat ${f#*.}; }; greet x",
+        "greet() { cat ${f#${g}}; }; greet x",
+        "greet() { cat ${f#data} $2; }; greet x",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
