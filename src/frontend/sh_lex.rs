@@ -25,7 +25,122 @@ fn flush(lit: &mut String, parts: &mut Vec<Word>) {
     }
 }
 
+/// Fold a constant integer arithmetic expansion `$(( … ))` to a
+/// decimal literal. Only decimal integer literals, parentheses,
+/// unary `+`/`-`, and `+ - * / %` fold, with the usual precedence.
+/// Division and modulo truncate toward zero, as in bash. A variable,
+/// base, assignment, `++`/`--`, shift, comparison, a zero divisor
+/// or an overflow is opaque: the fold must be exactly the value
+/// bash computes, never a guess.
+///
+/// Skip whitespace between arithmetic tokens. Bash allows spaces,
+/// tabs and newlines anywhere inside `$(( … ))`.
+fn skip_ws(chars: &mut Peekable<Chars<'_>>) {
+    while chars
+        .next_if(|c| *c == ' ' || *c == '\t' || *c == '\n')
+        .is_some()
+    {}
+}
+
+fn arithmetic(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    let value = parse_add(chars)?;
+    // The closing `))` is the terminator; a lone `)` stays a
+    // closing parenthesis error for the caller, which reports
+    // `unsupported expansion` on the leftover character.
+    skip_ws(chars);
+    ensure!(chars.next_if_eq(&')').is_some(), "unsupported expansion");
+    // The two closing parentheses must touch, as in bash: a space
+    // between them is not part of the expansion.
+    ensure!(chars.next_if_eq(&')').is_some(), "unsupported expansion");
+    Ok(Word::Lit(value.to_string()))
+}
+
+fn parse_add(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
+    let mut value = parse_mul(chars)?;
+    loop {
+        skip_ws(chars);
+        match chars.next_if(|c| *c == '+' || *c == '-') {
+            Some('+') => {
+                value = value
+                    .checked_add(parse_mul(chars)?)
+                    .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?
+            }
+            Some('-') => {
+                value = value
+                    .checked_sub(parse_mul(chars)?)
+                    .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?
+            }
+            _ => break,
+        }
+    }
+    Ok(value)
+}
+
+fn parse_mul(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
+    let mut value = parse_unary(chars)?;
+    loop {
+        skip_ws(chars);
+        match chars.next_if(|c| *c == '*' || *c == '/' || *c == '%') {
+            Some('*') => {
+                value = value
+                    .checked_mul(parse_unary(chars)?)
+                    .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?
+            }
+            Some('/') => {
+                let divisor = parse_unary(chars)?;
+                ensure!(divisor != 0, "unsupported expansion");
+                value = value
+                    .checked_div(divisor)
+                    .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+            }
+            Some('%') => {
+                let divisor = parse_unary(chars)?;
+                ensure!(divisor != 0, "unsupported expansion");
+                value = value
+                    .checked_rem(divisor)
+                    .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+            }
+            _ => break,
+        }
+    }
+    Ok(value)
+}
+
+fn parse_unary(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
+    skip_ws(chars);
+    match chars.next() {
+        Some('+') => parse_unary(chars),
+        Some('-') => parse_unary(chars).and_then(|value| {
+            value
+                .checked_neg()
+                .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))
+        }),
+        Some('(') => {
+            let value = parse_add(chars)?;
+            skip_ws(chars);
+            ensure!(chars.next_if_eq(&')').is_some(), "unsupported expansion");
+            Ok(value)
+        }
+        Some(c) if c.is_ascii_digit() => {
+            let mut digits = String::from(c);
+            while let Some(d) = chars.next_if(|c| c.is_ascii_digit()) {
+                digits.push(d);
+            }
+            digits
+                .parse::<i64>()
+                .map_err(|_| anyhow::anyhow!("unsupported expansion"))
+        }
+        _ => bail!("unsupported expansion"),
+    }
+}
+
 fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    if chars.next_if_eq(&'(').is_some() {
+        // `$((` opens an arithmetic expansion, not a command
+        // substitution: `$(` followed by anything else is opaque.
+        ensure!(chars.next_if_eq(&'(').is_some(), "unsupported expansion");
+        return arithmetic(chars);
+    }
     if chars.next_if_eq(&'{').is_none() {
         let mut name = String::new();
         while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
