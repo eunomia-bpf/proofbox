@@ -1387,6 +1387,67 @@ fn default_word(name: &str, use_default: bool, colon: bool, replacement: Value) 
 }
 
 #[test]
+fn assignment_only_and_declarations_desugar_to_inert_true() -> Result<()> {
+    let f = Fixture::new()?;
+    // An assignment-only statement names no file: it becomes `true`
+    // carrying the assignment in `env_assigns`, which the checker
+    // evaluates, so a dynamic value stays opaque there.
+    for (code, assigns) in [
+        ("X=1", json!([["X", {"lit": "1"}]])),
+        ("X=$HOME", json!([["X", {"var": "HOME"}]])),
+        ("A=1 B=2", json!([["A", {"lit": "1"}], ["B", {"lit": "2"}]])),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+        assert_eq!(tree["env_assigns"], assigns, "{code}");
+    }
+    // Declaration builtins with only attribute flags, bare names and
+    // assignments desugar the same way.
+    for (code, assigns) in [
+        ("export X=1", json!([["X", {"lit": "1"}]])),
+        ("export -x X=1", json!([["X", {"lit": "1"}]])),
+        ("export X Y=2", json!([["Y", {"lit": "2"}]])),
+        ("readonly -r X=1", json!([["X", {"lit": "1"}]])),
+        ("declare -i X=3", json!([["X", {"lit": "3"}]])),
+        ("local -r X=$HOME", json!([["X", {"var": "HOME"}]])),
+        ("typeset -a X", json!([])),
+        ("declare -- X=1", json!([["X", {"lit": "1"}]])),
+        ("declare -u X=1", json!([["X", {"lit": "1"}]])),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["env_assigns"], assigns, "{code}");
+    }
+    // Prefix assignments before a command keep the command.
+    let tree = f.ast("sh", "X=1 cat data")?;
+    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["env_assigns"], json!([["X", {"lit": "1"}]]));
+    // Namerefs, case folding on export, printing, function names,
+    // non-literal integers, flags after an assignment, bare
+    // declarations and redirected declarations stay opaque.
+    for code in [
+        "export",
+        "declare",
+        "declare -n ref=X",
+        "declare -P ref=X",
+        "export -p",
+        "export -l X=1",
+        "declare -F fn",
+        "declare -i X=$HOME",
+        "declare -i X=abc",
+        "declare X=1 -r",
+        "export X=1 > out",
+        "export $HOME=1",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
     // The expansion keeps its shape in the IR for every name; the

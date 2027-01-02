@@ -37,6 +37,44 @@ impl Word {
     }
 }
 
+/// Split a leading `name=value` word into its name and value. The `=`
+/// must sit in the first literal part, so `X=1` and `X=$HOME` split
+/// while a word whose first part is an expansion does not. A word
+/// without such an `=` is not an assignment.
+fn split_assignment(word: &Word) -> Option<(String, Word)> {
+    fn join(parts: Vec<Word>) -> Word {
+        let mut parts = parts.into_iter();
+        match (parts.next(), parts.next()) {
+            (None, None) => Word::Lit(String::new()),
+            (Some(first), None) => first,
+            (Some(first), Some(second)) => Word::Concat(
+                std::iter::once(first)
+                    .chain(std::iter::once(second))
+                    .chain(parts)
+                    .collect(),
+            ),
+            (None, Some(_)) => unreachable!(),
+        }
+    }
+    match word {
+        Word::Lit(text) => text
+            .split_once('=')
+            .map(|(name, val)| (name.to_owned(), Word::Lit(val.to_owned()))),
+        Word::Concat(parts) => {
+            let (first, rest) = parts.split_first()?;
+            let Word::Lit(text) = first else { return None };
+            let (name, head) = text.split_once('=')?;
+            let mut value: Vec<Word> = Vec::new();
+            if !head.is_empty() {
+                value.push(Word::Lit(head.to_owned()));
+            }
+            value.extend(rest.iter().cloned());
+            Some((name.to_owned(), join(value)))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Serialize)]
 pub struct Redir {
     pub kind: &'static str,
@@ -445,10 +483,34 @@ impl Parser {
 
         let mut env_assigns = Vec::new();
         let mut cmd = self.word()?;
-        while let Some((name, val)) = cmd.literal()?.split_once('=') {
-            ensure!(identifier(name), "invalid assignment");
-            env_assigns.push((name.to_owned(), Word::Lit(val.to_owned())));
+        // A word of the form `NAME=value` in command position is an
+        // assignment, not a command name. Keep collecting while the
+        // next token is a word: the last bare word is the command.
+        // When no word follows, the statement is assignment-only, so
+        // it becomes the inert `true` carrying the assignments in
+        // `env_assigns`, which the checker evaluates (a dynamic
+        // value stays opaque there). A following redirection still
+        // applies to that `true`, as in bash.
+        while let Some((name, val)) = split_assignment(&cmd) {
+            ensure!(identifier(&name), "invalid assignment");
+            env_assigns.push((name, val));
+            if !matches!(self.tokens.peek(), Some(Token::Word(_))) {
+                cmd = Word::Lit("true".to_owned());
+                break;
+            }
             cmd = self.word()?;
+        }
+        // Declaration builtins with only attribute flags, bare names
+        // and `NAME=value` words name no file either. Desugar them
+        // to `true` with the assignments collected, as for an
+        // assignment-only statement.
+        if let Ok(name) = cmd.literal() {
+            if matches!(
+                name,
+                "export" | "readonly" | "declare" | "typeset" | "local"
+            ) {
+                return self.declaration(env_assigns, name);
+            }
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
@@ -492,6 +554,89 @@ impl Parser {
             redirects,
             env_assigns,
             embedded_py,
+        })
+    }
+
+    /// Desugar a declaration builtin (`export`, `readonly`, `declare`,
+    /// `typeset`, `local`) whose arguments are only flag bundles, bare
+    /// names and `NAME=value` words to the inert `true`, carrying every
+    /// assignment in `env_assigns`. The flags kept change only how the
+    /// binding is recorded, never what it names. Namerefs (`-n` on
+    /// `declare`/`local`, `-P`), case folding on `export`, printing
+    /// (`-p`), function names (`-F`, `-f`) and array literals stay
+    /// opaque, as do bare-name-free invocations that would print, such
+    /// as a bare `export`. A redirection stays opaque: it would name
+    /// a file. `prefix` holds any leading `NAME=value` words.
+    fn declaration(&mut self, prefix: Vec<(String, Word)>, name: &str) -> Result<Sh> {
+        let mut args: Vec<Word> = Vec::new();
+        while matches!(self.tokens.peek(), Some(Token::Word(_))) {
+            args.push(self.word()?);
+        }
+        // Only a redirection would name a file; a pipe, sequence or
+        // logical operator belongs to the enclosing context.
+        ensure!(
+            !matches!(self.tokens.peek(), Some(Token::Op(op))
+                if matches!(*op, "<" | ">" | ">>" | "2>" | "2>>" | "2>&1" | "&>" | "&>>")),
+            "redirected declaration"
+        );
+        ensure!(!args.is_empty(), "declaration without arguments");
+        let safe_flags: &[u8] = if name == "export" {
+            b"nxgt"
+        } else {
+            b"aAiruxgt"
+        };
+        let mut integer = false;
+        let mut seen_assignment = false;
+        let mut assigns: Vec<(String, Word)> = prefix;
+        for arg in &args {
+            if !seen_assignment {
+                if let Ok(flag) = arg.literal() {
+                    if flag == "--" {
+                        continue;
+                    }
+                    if flag.len() > 1 && flag.starts_with('-') {
+                        ensure!(
+                            flag.bytes().skip(1).all(|c| safe_flags.contains(&c)),
+                            "unsupported declaration flag"
+                        );
+                        if flag.contains('i') {
+                            integer = true;
+                        }
+                        continue;
+                    }
+                }
+            } else if arg
+                .literal()
+                .is_ok_and(|flag| flag.len() > 1 && flag.starts_with('-'))
+            {
+                bail!("unsupported declaration flag");
+            }
+            let Some((var, val)) = split_assignment(arg) else {
+                // A bare name binds nothing; a dynamic word names
+                // nothing the checker can evaluate.
+                ensure!(arg.literal().is_ok(), "unsupported declaration argument");
+                continue;
+            };
+            ensure!(identifier(&var), "invalid assignment");
+            if integer {
+                let Word::Lit(text) = &val else {
+                    bail!("non-literal integer declaration");
+                };
+                let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+                ensure!(
+                    !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()),
+                    "non-integer declaration value"
+                );
+            }
+            seen_assignment = true;
+            assigns.push((var, val.clone()));
+        }
+        Ok(Sh::Simple {
+            cmd: Word::Lit("true".to_owned()),
+            args: Vec::new(),
+            redirects: Vec::new(),
+            env_assigns: assigns,
+            embedded_py: None,
         })
     }
 }
