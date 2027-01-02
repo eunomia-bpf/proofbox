@@ -2165,3 +2165,68 @@ print(sorted(Path("tests").rglob("*.rs")))"#;
     }
     Ok(())
 }
+
+#[test]
+fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |args: Value| json!({"e":"call_pure","args":args});
+    // assert decides the test, and the message too. A direct
+    // `open(...).read()` lowers to the open itself.
+    let tree = f.ast("py", r#"assert open("data").read()"#)?;
+    assert_eq!(tree["stmts"][0]["expr"], pure(json!([file.clone()])));
+    let tree = f.ast("py", r#"assert True, open("data").read()"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        pure(json!([json!({"e":"lit_other"}), file.clone()]))
+    );
+    // An annotated assignment with a value is an ordinary assignment;
+    // a bare annotation binds nothing.
+    let tree = f.ast("py", r#"x: str = open("data")"#)?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op":"assign","var":"x","expr":file.clone()})
+    );
+    assert_eq!(f.ast("py", "x: str")?["stmts"][0]["op"], "opaque");
+    // An augmented assignment decides the old value and the RHS through
+    // the one generic rule, for every operator.
+    for op in [
+        "+=", "-=", "*=", "//=", "%=", "**=", "|=", "&=", "^=", "<<=", ">>=",
+    ] {
+        let tree = f.ast("py", &format!("n {op} open(\"data\")"))?;
+        assert_eq!(
+            tree["stmts"][0],
+            json!({"op":"assign","var":"n","expr":pure(json!([
+                {"e":"var","name":"n"}, file.clone()
+            ]))}),
+            "{op}"
+        );
+    }
+    // del drops the binding: a later use of the name no longer resolves
+    // to the stale file handle, so the whole program goes opaque.
+    let tree = f.ast("py", r#"f = open("data"); del f; print(f.read())"#)?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1));
+    let tree = f.ast("py", r#"f = open("data"); del f"#)?;
+    assert_eq!(tree["stmts"][1]["op"], "expr");
+    // Refusals: tuple targets, bare annotations, non-name targets,
+    // assignments inside control flow, and container deletes.
+    for code in [
+        "x, y: str = open(\"data\")",
+        "x: str",
+        "if True:\n    x: str = open(\"data\")",
+        "if True:\n    n += 1",
+        "if True:\n    del f",
+        "d = {}; del d['k']",
+        "del x, y",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert!(
+            tree["stmts"]
+                .as_array()
+                .is_some_and(|stmts| stmts.iter().any(|s| s["op"] == "opaque")),
+            "{code}"
+        );
+    }
+    Ok(())
+}
