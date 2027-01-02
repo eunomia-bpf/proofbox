@@ -411,6 +411,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
+  | "mapfile" | "readarray"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
@@ -775,6 +776,20 @@ def readOk : List String → Bool
     if a.startsWith "-" then false
     else isName a && (rest.isEmpty || readOk rest)
 
+/-- `mapfile`/`readarray` option shape: the valueless flags `-r` and
+`-t` and exactly one literal array name. Every other flag takes a
+value that changes what is read (`-d`, `-n`, `-O`, `-s`, `-u`) or
+names a callback (`-C`, `-c`) that can run commands, so those
+forms stay refused. The builtin consumes stdin and binds one
+array, which the checker does not track, so it reports no events
+of its own. -/
+def mapfileOk : List String → Bool
+  | [] => false
+  | "-r" :: rest => mapfileOk rest
+  | "-t" :: rest => mapfileOk rest
+  | [a] => isName a
+  | _ => false
+
 /-- An `unset` invocation: at least one argument, each a literal variable
 name, with `-v` (the default variable form) allowed anywhere. `-f`
 (functions) and `-n` (namerefs) name state the checker does not model,
@@ -844,6 +859,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "mapfile" | "readarray" => mapfileOk args
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
@@ -965,7 +981,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
+  | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1620,6 +1636,42 @@ theorem cmdEvents_read_unknown_flag :
 theorem cmdEvents_read_bad_name :
     cmdEvents ["w"] "read" ["1x"] = none := by
   simp [cmdEvents, toolOptionsOk, readOk, isName]
+
+theorem cmdEvents_mapfile_no_events :
+    cmdEvents ["w"] "mapfile" ["-t", "lines"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, mapfileOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_mapfile_readarray_no_events :
+    cmdEvents ["w"] "readarray" ["-r", "-t", "arr"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, mapfileOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_mapfile_callback_flag :
+    cmdEvents ["w"] "mapfile" ["-C", "callback", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_count_flag :
+    cmdEvents ["w"] "mapfile" ["-n", "2", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_delimiter_flag :
+    cmdEvents ["w"] "mapfile" ["-d", ",", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_skip_flag :
+    cmdEvents ["w"] "mapfile" ["-s", "1", "lines"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_two_names :
+    cmdEvents ["w"] "mapfile" ["a", "b"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
+
+theorem cmdEvents_mapfile_bad_name :
+    cmdEvents ["w"] "mapfile" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk, isName]
+
+theorem cmdEvents_mapfile_no_args :
+    cmdEvents ["w"] "mapfile" [] = none := by
+  simp [cmdEvents, toolOptionsOk, mapfileOk]
 
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
