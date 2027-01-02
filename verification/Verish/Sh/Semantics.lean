@@ -347,14 +347,8 @@ def sedNCluster (a : String) : Bool :=
   | '-' :: cs => !cs.isEmpty && cs.all (fun c => c == 'n')
   | _ => false
 
-/-- Whether a `sed` call carries the bare in-place flag: `-i` alone, or
-an `i` cluster of `n`s after it. -/
-def sedInPlace (args : List String) : Bool :=
-  args.any fun a =>
-    a == "-i" ||
-      match a.toList with
-      | '-' :: 'i' :: cs => !cs.isEmpty && cs.all (fun c => c == 'n')
-      | _ => false
+/-- Whether a `sed` call has the bare in-place flag `-i`. -/
+def sedInPlace (args : List String) : Bool := args.contains "-i"
 
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
@@ -636,18 +630,14 @@ def sedScriptOk (script : String) : Bool :=
   | some rest => command rest
 
 /-- A `sed` argument list whose flags only name effects the model
-describes: a bare `-i` or an `-i` cluster of `n`s, `-n` clusters,
-`-e` scripts and plain operands. An `i` after `e` is `sed`'s
-`-escript` form, and `-i.bak` or `-iSUFFIX` name a backup file, so
-those stay refused. -/
+describes: a bare `-i`, `-n` clusters, `-e` scripts and plain
+operands. An `i` after `e` is `sed`'s `-escript` form, and the text
+after `-i` is the suffix of a backup file, also in `-in`, so those
+stay refused. -/
 def sedInPlaceOk : List String → Bool
   | [] => true
   | a :: rest =>
     if a == "-i" then sedInPlaceOk rest
-    else if a.startsWith "-i" && a.length > 2 && !a.startsWith "--" then
-      match a.toList with
-      | '-' :: 'i' :: cs => cs.all (fun c => c == 'n') && sedInPlaceOk rest
-      | _ => false
     else if a == "-e" then
       match rest with
       | [] => false
@@ -1241,13 +1231,11 @@ theorem cmdEvents_sed_in_place :
     sedScriptOk, sedAddress, sedSegment, toolOptionsOk, optionsOk,
     cmdSpecOk, operandsSkipping]
 
-theorem cmdEvents_sed_in_place_cluster :
-    cmdEvents ["w"] "sed" ["-in", "1,2p", "data"] =
-      some [OsEvent.read (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "data")] := by
+-- `-in` writes the backup `datan`.
+theorem cmdEvents_sed_in_place_cluster_refused :
+    cmdEvents ["w"] "sed" ["-in", "1,2p", "data"] = none := by
   have hlen : "-in".length = 3 := rfl
-  simp [cmdEvents, cmdEventsList, sedFiles, sedInPlace, sedInPlaceOk,
-    sedScriptsOf, sedScriptOk, sedAddress, toolOptionsOk, optionsOk,
-    clusterOk, cmdSpecOk, operandsSkipping, hlen]
+  simp [cmdEvents, toolOptionsOk, sedInPlaceOk, sedNCluster, hlen]
 
 theorem cmdEvents_sed_in_place_multi_e :
     cmdEvents ["w"] "sed" ["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data"] =
