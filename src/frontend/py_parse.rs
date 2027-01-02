@@ -2281,20 +2281,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        // Single-argument, value-only builtins carry no effect of
-        // their own: only the operand's effects reach the checker,
-        // through the one generic `call_pure` rule. A second
-        // argument names a base, digit count or default that is not
-        // modeled, and keywords stay unmodeled too, so those forms
-        // stay opaque below.
-        (
-            "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
-            | "ord" | "hex" | "oct" | "bin" | "type" | "hash" | "callable" | "id",
-            [v],
-            [],
-        ) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
         // `format(value, spec)` renders a value with a format spec:
         // both inputs decide through the generic `call_pure` rule,
         // as for an f-string's parts. One argument (the bare
@@ -2329,8 +2315,8 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // rules, so those keep their own lowering.
         (
             "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
-            | "ord" | "hex" | "oct" | "bin" | "type" | "tuple" | "frozenset" | "bytes"
-            | "bytearray" | "dict" | "complex",
+            | "ord" | "hex" | "oct" | "bin" | "type" | "hash" | "callable" | "id" | "tuple"
+            | "frozenset" | "bytes" | "bytearray" | "dict" | "complex",
             [v],
             [],
         ) => Ok(Value::CallPure {
