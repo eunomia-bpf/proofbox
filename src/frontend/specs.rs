@@ -10,10 +10,55 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
+/// Literal `set` option words only: clusters of `e`, `u`, `f` or `x`
+/// under `-` or `+`, and `-o`/`+o` with the `pipefail` name. Anything
+/// else (`-a`, `--`, bare words, `-o` with another name) is opaque.
+fn set_options(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported set arguments");
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        let letters = match flag.strip_prefix('-').or_else(|| flag.strip_prefix('+')) {
+            Some(letters) => letters,
+            None => bail!("unsupported set arguments"),
+        };
+        if letters == "o" {
+            let Some(name) = rest.get(1).and_then(|w| w.literal().ok()) else {
+                bail!("unsupported set arguments");
+            };
+            ensure!(name == "pipefail", "unsupported set arguments");
+            rest = &rest[2..];
+        } else {
+            ensure!(
+                !letters.is_empty() && letters.chars().all(|c| "eufx".contains(c)),
+                "unsupported set arguments"
+            );
+            rest = &rest[1..];
+        }
+    }
+    Ok(())
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
+            return Ok(None);
+        }
+        // `:` is the null builtin: it evaluates its words and exits 0,
+        // with no other effect. `set` only enables or disables the
+        // shell options the checker gates on (`-e`/`+e`, `-u`/`+u`,
+        // `-f`/`+f`, `-x`/`+x`, `-o pipefail`/`+o pipefail`): no
+        // parameter assignments, `-`, `+` or bare `set` alone read
+        // state. Both are analysis-only: `run` has no native plan.
+        ":" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
+        "set" => {
+            set_options(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands

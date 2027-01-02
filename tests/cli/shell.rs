@@ -1515,6 +1515,64 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
 }
 
 #[test]
+fn set_options_and_colon_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "set -e",
+        "set -e -u -o pipefail",
+        "set -eu -x",
+        "set +e +u -f",
+        "set -o pipefail",
+        "set +o pipefail",
+        "set -e +o pipefail -u",
+        ":",
+        ": data other",
+        "set -e; : data; echo done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        // `:` keeps a `simple` node, like `true`; `set` is its own.
+        assert_ne!(tree["op"], "opaque", "{code}");
+        if code.starts_with("set -e;") {
+            assert_eq!(tree["op"], "seq", "{code}");
+        }
+    }
+    let tree = f.ast("sh", "set -e -u")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "set"}));
+    assert_eq!(tree["args"], json!([{"lit": "-e"}, {"lit": "-u"}]));
+    let tree = f.ast("sh", ": data")?;
+    assert_eq!(tree["cmd"], json!({"lit": ":"}));
+    // `set` forms that read or assign state, and dynamic words, stay opaque.
+    for code in [
+        "set -a",
+        "set -o errexit",
+        "set +o noglob",
+        "set -- arg",
+        "set arg",
+        "set -",
+        "set",
+        "set -e $flag",
+        "set -o",
+        "set -e -z",
+        ": $name",
+        ": *.txt",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Neither form has a native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [": data", "set -e", "set -e; echo done"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     // `time`, `command` and `builtin` only change how the wrapped
