@@ -1459,12 +1459,46 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     for code in [
         "for f in data; do cat ${f#*.}; done",
         "for f in data; do cat ${f%.*}; done",
-        "for f in data; do cat ${#f}; done",
         "for f in data; do cat ${f:=data}; done",
         "for f in data; do cat ${f:?missing}; done",
         "for f in data; do cat ${f:-$(echo x)}; done",
         "for f in data; do cat ${f:-data; done",
         "for f in data; do cat ${f:?}; done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn length_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // `${#name}` keeps its shape in the IR for every name; the
+    // checker decides it from the value it binds, so a loop
+    // variable and a caller value take the same rule.
+    for (code, name) in [("cat ${#f}", "f"), ("cat ${#HOME}", "HOME")] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["args"][0], json!({"length": name}), "{code}");
+    }
+    // Nested in a concatenation, and in a loop body.
+    let tree = f.ast("sh", "cat n${#f}x")?;
+    assert_eq!(
+        tree["args"][0],
+        json!({"concat": [{"lit": "n"}, {"length": "f"}, {"lit": "x"}]})
+    );
+    let tree = f.ast("sh", "for f in aa bbb; do cat ${#f}; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["args"][0], json!({"length": "f"}));
+    // Positional and array counts, subscripts, and unterminated
+    // expansions are not variable lengths and stay opaque.
+    for code in [
+        "cat ${#}",
+        "cat ${#f[@]}",
+        "cat ${#f[0]}",
+        "cat ${#f",
+        "cat ${#1}",
+        "cat ${#f:-x}",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "opaque", "{code}");

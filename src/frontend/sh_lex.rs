@@ -29,6 +29,18 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(identifier(&name), "unsupported expansion");
         return Ok(Word::Var(name));
     }
+    // `${#name}` is the length expansion. `${#}`, `${#name[@]}` and
+    // `${#name[offset]}` count positional or array elements, which
+    // the checker does not bind, so they stay unsupported.
+    if chars.next_if_eq(&'#').is_some() {
+        let mut name = String::new();
+        while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+            name.push(c);
+        }
+        ensure!(identifier(&name), "unsupported expansion");
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Length(name));
+    }
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);

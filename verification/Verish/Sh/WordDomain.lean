@@ -38,7 +38,22 @@ def evalWord (env : List (String × String)) : Word → Option String
         if useDefault then evalWord env repl else some ""
       else if useDefault then some kv.2 else evalWord env repl
     | none => none
+  | .length name =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => some (toString kv.2.length)
+    | none => none
   | .opaqueWord _ => none
+
+/-- The length of a bound value is its character count in decimal;
+an unbound name has no value, so the expansion fails closed. -/
+theorem evalWord_length_bound (env : List (String × String)) (name val : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.length name) = some (toString val.length) := by
+  simp only [evalWord, hf]
+theorem evalWord_length_unset (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.length name) = none := by
+  simp only [evalWord, hf]
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
     (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
@@ -94,6 +109,10 @@ def evalWordAbstract (env : Env) : Word → WordVal
     | some xs, some ys => some (if useDefault then xs ++ ys else ys ++ [""])
     | none, _ => none
     | _, none => none
+  | .length name =>
+    match Env.get env name with
+    | some xs => some (xs.map fun s => toString s.length)
+    | none => none
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -343,6 +362,26 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
                 rw [← ha]
                 have hc' : evalWord env repl = some s := by simp_all
                 exact List.mem_append_left _ (ih repl hsize ys hrep s hc')
+    | length name =>
+      intro xs ha s hc
+      simp only [evalWordAbstract] at ha
+      simp only [evalWord] at hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [hf] at hc
+      | some kv =>
+        rw [hf] at hc
+        simp at hc
+        subst hc
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have h := hs name kv.2 (by rw [hf]; rw [← hkv])
+        rcases h with ⟨xs', hxs', hmem⟩
+        rw [hxs'] at ha
+        simp only [Option.some.injEq] at ha
+        subst ha
+        exact List.mem_map_of_mem (f := fun (s : String) => toString s.length) hmem
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc
