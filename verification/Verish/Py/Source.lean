@@ -324,6 +324,44 @@ def pureType : Ast → Bool
   | .seq (a :: rest) => pureType a && pureType (.seq rest)
   | _ => false
 
+/-- Is a `match` pattern free of effects and captures? Value and
+singleton patterns, and nested structural patterns, qualify when
+every consulted value is effect-free. A capture, a wildcard binding,
+a mapping rest or a guard is refused: a capture would change what a
+later statement refers to, which the branch handling cannot
+represent. -/
+def purePattern : Nat → Ast → Bool
+  | _, .node .MatchSingleton _ _ => true
+  | n + 1, .node .MatchValue [v] _ => pureTest n v
+  | n + 1, .node .MatchSequence [.seq ps] _ => ps.all (purePattern n)
+  | n + 1, .node .MatchMapping [.seq keys, .seq ps, .null] _ =>
+      keys.all (pureTest n) && ps.all (purePattern n)
+  | n + 1, .node .MatchClass [cls, .seq ps, .seq _, .seq kps] _ =>
+      pureTest n cls && ps.all (purePattern n) && kps.all (purePattern n)
+  | _, .node .MatchStar [.null] _ => true
+  | _, .node .MatchAs [.null, .null] _ => true
+  | n + 1, .node .MatchAs [p, .null] _ => purePattern n p
+  | n + 1, .node .MatchOr [.seq ps] _ => ps.all (purePattern n)
+  | _, _ => false
+
+mutual
+/-- Lower the cases of a `match` to nested `if` statements deciding
+each case body in turn, the same over-approximation as an `if`:
+the body of every case is decided, nested as the `else` arm of the
+preceding case. A guarded case, or a pattern that binds a name, is
+refused. -/
+def matchCases : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
+  | _, Γ, [], _ => some (Γ, [])
+  | 0, _, _, _ => none
+  | n + 1, Γ, c :: rest, depth =>
+    match c with
+    | .node .match_case_ [pat, .null, .seq body] _ =>
+      if !purePattern n pat then none else do
+      let (_, bodyOut) ← stmts n Γ body depth
+      let (_, elseOut) ← matchCases n Γ rest depth
+      pure (Γ, [.ifStmt bodyOut elseOut])
+    | _ => none
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -399,6 +437,8 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
+      | .node .Match [subj, .seq cases] _ =>
+        if !pureTest n subj then none else matchCases n Γ cases depth
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
@@ -409,6 +449,7 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | _ => none
     let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
+end
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/
