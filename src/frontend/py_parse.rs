@@ -1220,6 +1220,16 @@ fn is_type(expr: &Expr) -> bool {
     }
 }
 
+/// Lower a type argument of `isinstance`: a name, attribute chain,
+/// subscript, union or tuple of types carries no effect, so it
+/// lowers to a constant. A reserved name such as `str` is a type
+/// here, not a value load, so it does not go through `value`'s
+/// name gate, as in the Lean frontend's `typeArg`.
+fn type_value(expr: &Expr) -> Result<Value> {
+    ensure!(is_type(expr), "unsupported isinstance class argument");
+    Ok(Value::LitOther)
+}
+
 pub(super) fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr {
         return identifier(n.id.as_str(), n.ctx == ast::ExprContext::Store);
@@ -1234,11 +1244,11 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
 /// so a count outside it and keyword forms stay opaque.
 fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
-        "pow" | "divmod" => (2, 3),
-        "round" | "int" | "float" | "str" => (1, 2),
+        "pow" | "divmod" | "isinstance" => (2, 3),
+        "round" | "int" | "float" | "str" | "sum" | "next" => (1, 2),
         "min" | "max" | "zip" => (1, usize::MAX),
         "enumerate" => (1, 2),
-        "reversed" => (1, 1),
+        "reversed" | "any" | "all" | "iter" => (1, 1),
         "tuple" => (0, 1),
         _ => return None,
     })
@@ -1263,11 +1273,14 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "float"
             | "frozenset"
             | "int"
+            | "isinstance"
+            | "iter"
             | "len"
             | "list"
             | "map"
             | "max"
             | "min"
+            | "next"
             | "open"
             | "print"
             | "set"
@@ -1302,6 +1315,8 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "all",
         "any",
         "bin",
+        "iter",
+        "next",
         "bool",
         "chr",
         "float",
@@ -1329,6 +1344,8 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "sum",
         "tuple",
         "type",
+        "iter",
+        "next",
         "pow",
         "divmod",
         "zip",
@@ -2315,19 +2332,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ("format", [v, spec], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?, value(bindings, spec)?],
         }),
-        // Multi-argument, value-only builtins carry no effect of
-        // their own: every argument decides through the one generic
-        // `call_pure` rule, exactly as the single-argument forms
-        // above do, so a read in any argument reaches the checker.
-        // The arity table is the only per-name fact; an argument
-        // count outside it, a keyword, or a name the earlier arms
-        // claim with a narrower shape stays opaque below.
-        (name, args, []) if value_only_arity_ok(name, args.len()) => Ok(Value::CallPure {
-            args: args
-                .iter()
-                .map(|arg| value(bindings, arg))
-                .collect::<Result<Vec<_>>>()?,
-        }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
@@ -2342,6 +2346,30 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         }
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
+        }
+        // Multi-argument, value-only builtins carry no effect of
+        // their own: every argument decides through the one generic
+        // `call_pure` rule, exactly as the single-argument forms
+        // do, so a read in any argument reaches the checker.
+        // `isinstance` tests only the first argument against a type
+        // argument, so every argument after it must stay a type
+        // shape: a read smuggled in a class argument would otherwise
+        // lower as a plain variable and hide behind the gate. The
+        // arity table is the only other per-name fact; an argument
+        // count outside it, a keyword, or a name the earlier arms
+        // claim with a narrower shape stays opaque below. After
+        // the generator reduction, so `sum`/`all`/`any`/`set` over
+        // a generator keep their line-reduction gate.
+        (name, args, []) if value_only_arity_ok(name, args.len()) => {
+            let mut lowered = Vec::with_capacity(args.len());
+            for (index, arg) in args.iter().enumerate() {
+                lowered.push(if name == "isinstance" && index > 0 {
+                    type_value(arg)?
+                } else {
+                    value(bindings, arg)?
+                });
+            }
+            Ok(Value::CallPure { args: lowered })
         }
         // Single-argument, value-only builtins carry no effect of
         // their own: only the operand's effects reach the checker,

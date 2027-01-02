@@ -46,7 +46,6 @@ OPAQUE = {
         "x, y = 1, 2",
         "x = y = 3",
         "print(1.5)",
-        "print(sum([1, 2]))",
         "for item in range(start=2): print(item)",
         "p = 'data'\nfor p in 'd': print(open(p).read())",
     ],

@@ -467,6 +467,43 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "enumerate = 1"
 #guard rejects "reversed = 1"
 #guard rejects "tuple = 1"
+-- `isinstance`, `sum` with a start, `next` with a default and the
+-- single-argument `any`/`all`/`iter` over plain inputs decide every
+-- argument through the one generic `callPure` rule, exactly as the
+-- multi-argument forms do: a read in any argument reaches the
+-- checker. A non-type class argument, a count outside the arity, a
+-- keyword, a read in a guard or iterable, and a rebinding stay
+-- refused.
+#guard accepts "print(isinstance(open('a').read(), str))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), (int, str)))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), int | str))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(sum(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(next(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(next(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(any(open('a').read().splitlines()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(all(open('a').read().splitlines()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(iter(open('a').read().splitlines()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "if isinstance(1, str):\n    print(1)" []
+#guard accepts "if next(x, 0):\n    print(1)" []
+#guard rejects "print(isinstance(open('a').read(), open('b').read()))"
+#guard rejects "print(isinstance(open('a').read(), str, len()))"
+#guard rejects "print(isinstance(open('a').read()))"
+#guard rejects "print(sum(open('a').read(), 0, 1))"
+#guard rejects "print(next(open('a').read(), 0, 1))"
+#guard rejects "print(any(open('a').read(), open('b').read()))"
+#guard rejects "print(all())"
+#guard rejects "print(iter())"
+#guard rejects "print(any(open('a').read(), start=0))"
+#guard rejects "if isinstance(open('a').read(), str):\n    print(1)"
+#guard rejects "if sum(open('a').read(), 0):\n    print(1)"
+#guard rejects "for x in iter(open('a').read()):\n    print(x)"
+#guard rejects "for x in next(open('a').read()):\n    print(x)"
+#guard rejects "isinstance = 1"
+#guard rejects "sum = 1"
+#guard rejects "any = 1"
+#guard rejects "all = 1"
+#guard rejects "iter = 1"
+#guard rejects "next = 1"
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
