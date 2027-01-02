@@ -1621,7 +1621,6 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
         "echo hi 3>>&1",
         "echo hi >&2",
         "echo hi >&both",
-        "echo hi &",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
@@ -2653,6 +2652,53 @@ fn process_substitution_desugars_to_sequenced_programs() -> Result<()> {
     // plan even though the checker decides it.
     let out = f.cli().args(["run", "-c", "diff <(cat a) b"]).output()?;
     assert!(!out.status.success());
+    Ok(())
+}
+
+#[test]
+fn background_jobs_desugar_to_subshells() -> Result<()> {
+    let f = Fixture::new()?;
+    // A trailing `&` backgrounds only the segment since the last
+    // separator, desugared to the existing subshell node, so the
+    // checker keeps the child's trace and its `cd` ends with it.
+    let tree = f.ast("sh", "cat data &")?;
+    assert_eq!(tree["op"], "subshell");
+    assert_eq!(tree["child"]["cmd"], json!({"lit": "cat"}));
+    let tree = f.ast("sh", "cat data & echo done")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "subshell");
+    assert_eq!(tree["left"]["child"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "echo"}));
+    // Every job is kept, and a `;` before the `&` leaves the
+    // earlier segment in the parent shell.
+    let tree = f.ast("sh", "cat a & cat b &")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "subshell");
+    assert_eq!(tree["right"]["op"], "subshell");
+    let tree = f.ast("sh", "echo a; cat data & echo b")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["right"]["op"], "subshell");
+    assert_eq!(tree["left"]["left"]["cmd"], json!({"lit": "echo"}));
+    // A compound and a pipeline background as a whole.
+    let tree = f.ast("sh", "(cat data) &")?;
+    assert_eq!(tree["child"]["op"], "subshell");
+    let tree = f.ast("sh", "cat data | grep needle &")?;
+    assert_eq!(tree["op"], "subshell");
+    assert_eq!(tree["child"]["op"], "pipe");
+    // The both-streams redirect is not a background separator.
+    let tree = f.ast("sh", "cat data &> out")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    // `wait`, `jobs` and `disown` only touch the job table.
+    for code in ["wait", "wait 1", "jobs", "jobs -l", "disown -h %1"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // A dynamic job id, a leading `&` and a missing redirect
+    // target stay opaque.
+    for code in ["wait $x", "& echo hi", "cat data &>", "cat data & &"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     Ok(())
 }
 

@@ -954,7 +954,8 @@ fn word_inner(
 /// and `&>>FILE` are the both-streams forms of `1>` and `1>>` and
 /// keep the plain output kinds. An empty dup target, a non-digit
 /// dup target, or a dup that does not end on a delimiter stays
-/// opaque, as does a bare `&`.
+/// opaque. A bare `&` is the background separator, handled by
+/// the parser.
 fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
     // Both-streams forms: `&>` / `&>>` are `1>` / `1>>` in one
     // operator, so they keep the plain output kinds.
@@ -1384,6 +1385,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             }
             '\n' => ";",
             '&' if chars.next_if_eq(&'&').is_some() => "&&",
+            '&' => "&",
             '|' if chars.next_if_eq(&'|').is_some() => "||",
             '|' => "|",
             '>' if chars.next_if_eq(&'>').is_some() => ">>",
