@@ -398,6 +398,9 @@ code and unknown calls make the whole script opaque. `if`, `for` and
 `while` lower to the checker's over-approximation: both branches of an
 `if` and one iteration of a loop (its `else` folded in) are decided,
 with no binding leaking out of a branch, so a branch that assigns is
+opaque. An `assert` decides its test and, when present, its message
+with the same over-approximation, so an effect in either part reaches
+the checker; a test or message that does not lower makes the script
 opaque. A condition or iterable carrying an effect is opaque, as the
 checker would drop it. Each source is limited to 64 KiB. The parsers also bound tokens
 and nesting.

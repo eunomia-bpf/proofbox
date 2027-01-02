@@ -323,6 +323,20 @@ def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
+      -- The test is always evaluated and the message only when it
+      -- fails, so both parts are decided like an `if` branch: the
+      -- lowered expression evaluates every part, over-approximating
+      -- the message effect on the passing path. An unlowerable part
+      -- rejects the program rather than dropping its effect.
+      | .node .Assert [test, msg] _ =>
+        match expr Γ n test with
+        | some t =>
+          match msg with
+          | .null => some (Γ, [.expr t])
+          | _ => match expr Γ n msg with
+            | some m => some (Γ, [.expr (.callPure [t, m])])
+            | none => none
+        | none => none
       | .node .If [test, .seq tb, .seq eb] _ =>
         if !pureTest n test then none else do
         let (_, tbOut) ← stmts n Γ tb

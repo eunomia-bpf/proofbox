@@ -35,6 +35,12 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    pass\nopen('/etc/shadow')" ["read w/a", "read etc/shadow"]
 #guard rejects "with open('a') as f:\n    pass\neval('1')"
 
+-- `assert` decides its test and message; an unlowerable part rejects.
+#guard accepts "assert open('a.txt').read()" ["read w/a.txt"]
+#guard accepts "assert True, open('b.txt').read()" ["read w/b.txt"]
+#guard rejects "assert eval('1')"
+#guard rejects "assert True, eval('1')"
+
 -- Code execution, reflection and unknown modules.
 #guard rejects "eval('1')"
 #guard rejects "exec(open('a').read())"

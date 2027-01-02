@@ -142,6 +142,41 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
 }
 
 #[test]
+fn python_assert_decides_test_and_message() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |path: &str| {
+        json!({
+            "e": "open",
+            "mode": "r",
+            "path": {"e": "lit_str", "v": path}
+        })
+    };
+    let tree = f.ast("py", r#"assert open("a.txt").read()"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op": "expr", "expr": read("a.txt")}])
+    );
+    let tree = f.ast("py", r#"assert True, open("b.txt").read()"#)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{
+            "op": "expr",
+            "expr": {"e": "call_pure", "args": [{"e": "lit_other"}, read("b.txt")]}
+        }])
+    );
+    // Both frontends agree on the embedded form.
+    assert_eq!(
+        f.ast("sh", r#"python3 -c 'assert open("a.txt").read()'"#)?["embedded_py"],
+        f.ast("py", r#"assert open("a.txt").read()"#)?
+    );
+    // An unlowerable test or message stays opaque.
+    for source in ["assert eval('1')", "assert True, eval('1')"] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_manifest_queries_preserve_the_source_and_mode() -> Result<()> {
     let f = Fixture::new()?;
     let code =

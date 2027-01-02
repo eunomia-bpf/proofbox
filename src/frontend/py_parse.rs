@@ -233,6 +233,7 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
             nested.push(&s.body);
         }
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
+        Stmt::Assert(_) => {}
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
         Stmt::Expr(_) | Stmt::Import(_) | Stmt::ImportFrom(_) => {}
@@ -289,6 +290,14 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
             body: expand_stmts(&s.body, defs, depth)?,
             orelse: expand_stmts(&s.orelse, defs, depth)?,
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::Assert(s) => Ok(Stmt::Assert(ast::StmtAssert {
+            range: s.range,
+            test: Box::new(expand_expr(&s.test, defs, depth, &[])?),
+            msg: match s.msg.as_deref() {
+                Some(msg) => Some(Box::new(expand_expr(msg, defs, depth, &[])?)),
+                None => None,
+            },
         })),
         Stmt::With(s) => Ok(Stmt::With(ast::StmtWith {
             range: s.range,
@@ -1059,6 +1068,22 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
             Ok(Statement::If {
                 then_body: branch(bindings, &s.body)?,
                 else_body: branch(bindings, &s.orelse)?,
+            })
+        }
+        // The test is always evaluated, and the message only when it
+        // fails, so both parts are decided like an `if` branch: the
+        // lowered expression evaluates every part, over-approximating
+        // the message effect on the passing path. An unlowerable test
+        // or message stays opaque rather than dropping its effect.
+        Stmt::Assert(s) => {
+            let test = value(bindings, &s.test)?;
+            Ok(Statement::Expr {
+                expr: match &s.msg {
+                    Some(msg) => Value::CallPure {
+                        args: vec![test, value(bindings, msg)?],
+                    },
+                    None => test,
+                },
             })
         }
         // A `match` lowers to the same over-approximation as an `if`:
