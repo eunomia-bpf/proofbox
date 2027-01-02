@@ -1991,8 +1991,8 @@ impl Parser {
                             .any(|(name, _)| self.loop_names.contains(name)),
                     "assignment to a loop variable or IFS"
                 );
-                // `read` stores its input in these variables.
-                if cmd.literal()? == "read" {
+                // `read` and `mapfile` store their input in these variables.
+                if ["read", "mapfile", "readarray"].contains(&cmd.literal()?) {
                     for arg in &args {
                         let name = arg.literal()?;
                         ensure!(
