@@ -399,6 +399,78 @@ fn without_targets(stmt: &Value) -> Value {
     }
 }
 
+/// `+=` changes a list in place, so each name of the list gets the new value.
+#[test]
+fn python_update_in_place_reaches_each_name_of_the_object() -> Result<()> {
+    let f = Fixture::new()?;
+    let update = |name: &str, from: &str| {
+        json!({"op":"assign","var":name,"expr":{"e":"call_pure","args":[
+            {"e":"var","name":name},{"e":"var","name":from}]}})
+    };
+    for (code, name, from) in [
+        ("l = [1]\nm = l\nm += x\nprint(l)", "l", "m"),
+        ("l = [1]\np = [l]\nl += x\nprint(p)", "p", "l"),
+        ("l = [1]\np = {'a': l}\nl += x\nprint(p)", "p", "l"),
+        ("l = [[1]]\nm = l[0]\nm += x\nprint(l)", "l", "m"),
+        ("l = [1]\nm = l if flag else 2\nm += x\nprint(l)", "l", "m"),
+        ("l = [1]\nm = max(l, [0])\nm += x\nprint(l)", "l", "m"),
+        (
+            "def f(a): return a\nl = [1]\nm = f(l)\nm += x\nprint(l)",
+            "l",
+            "m",
+        ),
+        (
+            "l = [[1]]\nfor y in l:\n    pass\ny += x\nprint(l)",
+            "l",
+            "y",
+        ),
+        ("l = [1]\nm = l\nn = m\nn += x\nprint(l)", "l", "n"),
+        ("l = {1: 1}\nm = l.keys()\nl |= x\nprint(m)", "m", "l"),
+        (
+            "l = [1]\nd = {'a': l}\nm = d.get('a')\nm += x\nprint(l)",
+            "l",
+            "m",
+        ),
+        ("l = [1]\nd = {'a': l}\nm = d\nm |= x\nprint(d)", "d", "m"),
+        ("l = {1}\nm = 'a'\nm = l\nm |= x\nprint(l)", "l", "m"),
+    ] {
+        let stmts = f.ast("py", code)?["stmts"].clone();
+        let found = stmts
+            .as_array()
+            .is_some_and(|stmts| stmts.contains(&update(name, from)));
+        assert!(found, "{code}: {stmts}");
+    }
+    // These make a new object, or add only a constant.
+    for (code, count) in [
+        ("x = open('b').read()\nl = 'a'\nm = l\nm += x\nprint(l)", 5),
+        (
+            "x = open('b').read()\nl = 1\nm = l + 2\nm += x\nprint(l)",
+            5,
+        ),
+        (
+            "x = open('b').read()\nl = [1]\nn = len(l)\nl += x\nprint(n)",
+            5,
+        ),
+        (
+            "x = open('b').read()\nl = [1]\nm = l\nm += [2]\nprint(l)",
+            5,
+        ),
+        (
+            "x = open('b').read()\nl = open('a').read()\nm = l\nm += x\nprint(l)",
+            5,
+        ),
+        ("l = x.split()\nm = 'a'\nm += str(l)\nprint(l)", 4),
+    ] {
+        let stmts = f.ast("py", code)?["stmts"].clone();
+        assert_eq!(
+            stmts.as_array().map(Vec::len),
+            Some(count),
+            "{code}: {stmts}"
+        );
+    }
+    Ok(())
+}
+
 /// A loop variable holds a part of the iterable, or its old value.
 #[test]
 fn python_loop_variable_holds_the_iterable() -> Result<()> {

@@ -38,6 +38,20 @@ private def rejects (src : String) : Bool := (translate src).isNone
 -- `input` prints its prompt.
 #guard accepts "x = open('a').read()\ny = input(x)" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\ny = input('name:')" ["read w/a"]
+-- `+=` changes a list in place, so each name of the list gets the new value.
+#guard accepts "x = open('a').read()\nl = [1]\nm = l\nm += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\np = [l]\nl += [x]\nprint(p)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [[1]]\nfor y in l:\n    pass\ny += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nk = zip(l)\nl += [x]\nprint(k)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {'a': l}\nm = d.get('a')\nm += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+-- It makes a new string or number.
+#guard accepts "x = open('a').read()\nl = 'a'\nm = l\nm += x\nprint(l)" ["read w/a"]
+#guard accepts "x = open('a').read()\nl = [1]\nn = len(l)\nl += [x]\nprint(n)" ["read w/a"]
 -- A loop variable holds a part of the iterable, or its old value.
 #guard accepts "x = open('a').read()\nfor y in x:\n    print(y)" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nfor y, z in [x]:\n    print(z)" ["read w/a", "flow w/a __stdout__"]

@@ -944,6 +944,114 @@ def targetsUnused (n : Nat) (e : Ast) : Bool :=
   let (all, targets) := names n e
   targets.all fun x => all.count x == 1
 
+/-! ### Variables that share an object
+
+In `m = l; m += [x]`, the update also changes `l`, because `+=` changes a list
+in place. -/
+
+/-- Builtins that return a number, a string or another value that Python cannot
+change in place. -/
+def scalarCalls : List String :=
+  ["abs", "all", "any", "ascii", "bin", "bool", "chr", "complex", "float", "format",
+    "hash", "hex", "id", "int", "isinstance", "len", "oct", "ord", "repr", "round", "str"]
+
+/-- Methods that return a number or a string. -/
+def scalarMethods : List String :=
+  ["read", "readline", "read_text", "read_bytes", "strip", "lstrip", "rstrip",
+    "removeprefix", "removesuffix", "lower", "upper", "title", "capitalize",
+    "casefold", "swapcase", "expandtabs", "replace", "join", "format", "translate",
+    "encode", "decode", "zfill", "center", "ljust", "rjust", "count", "find", "rfind",
+    "index", "rindex", "startswith", "endswith", "hexdigest"]
+
+/-- Does an expression give a value that cannot change in place? `xs` has the
+variables that hold only such values. -/
+def isScalar (xs : List String) : Nat → Ast → Bool
+  | n + 1, e =>
+    match e with
+    | .node .Constant _ _ | .node .JoinedStr _ _ | .node .Compare _ _
+    | .node .UnaryOp _ _ => true
+    | .node .Name (.ident x :: _) _ => xs.contains (text x)
+    | .node .BinOp [l, _, r] _ => isScalar xs n l && isScalar xs n r
+    | .node .IfExp [_, t, e] _ => isScalar xs n t && isScalar xs n e
+    | .node .BoolOp [_, .seq vs] _ => vs.all (isScalar xs n)
+    | .node .Call (.node .Name (.ident f :: _) _ :: _) _ => scalarCalls.contains (text f)
+    | .node .Call (.node .Attribute (_ :: .ident m :: _) _ :: _) _ =>
+      scalarMethods.contains (text m)
+    | _ => false
+  | 0, _ => false
+
+/-- The names whose object can be a part of the value of an expression. -/
+def sharedParts (xs : List String) : Nat → Ast → List String
+  | n + 1, e =>
+    if isScalar xs (n + 1) e then [] else
+    match e with
+    | .node .Name (.ident x :: _) _ => [text x]
+    -- `d.keys()` changes with `d`.
+    | .node .Call (.node .Name _ _ :: args) _ => args.flatMap (sharedParts xs n)
+    | .node .Subscript (v :: _) _ => sharedParts xs n v
+    | .node .IfExp [_, t, e] _ => sharedParts xs n t ++ sharedParts xs n e
+    | .node _ ys _ | .seq ys => ys.flatMap (sharedParts xs n)
+    | _ => []
+  | 0, _ => []
+
+/-- Each target with its value, and whether the target gets exactly this value
+(and not, for example, one item of it). -/
+def assignments : Nat → Ast → List (String × Ast × Bool)
+  | n + 1, e =>
+    match e with
+    | .node .Assign [.seq targets, v, _] _ =>
+      targets.flatMap fun t => match t with
+        | .node .Name (.ident x :: _) _ => [(text x, v, true)]
+        | _ => ((forTargetNames t).getD []).map (·, v, false)
+    | .node .AnnAssign [.node .Name (.ident x :: _) _, _, v, _] _
+    | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ => [(text x, v, true)]
+    | .node .For (target :: iter :: rest) _ =>
+      ((forTargetNames target).getD []).map (·, iter, false) ++ rest.flatMap (assignments n)
+    | .node .withitem_ [ctx, .node .Name (.ident x :: _) _] _ => [(text x, ctx, false)]
+    | .node _ ys _ | .seq ys => ys.flatMap (assignments n)
+    | _ => []
+  | 0, _ => []
+
+/-- Remove each variable that has a value that is not a scalar. -/
+def scalarNames (n : Nat) (assigned : List (String × Ast × Bool)) :
+    Nat → List String → List String
+  | 0, _ => []
+  | k + 1, xs =>
+    match assigned.find? fun (x, v, plain) => xs.contains x && !(plain && isScalar xs n v) with
+    | some (x, _, _) => scalarNames n assigned k (xs.filter (· != x))
+    | none => xs
+
+/-- The names that `edges` connects to the names in `found`. -/
+def connected (edges : List (String × String)) : Nat → List String → List String
+  | 0, found => found
+  | k + 1, found =>
+    match edges.find? fun (a, b) => found.contains a != found.contains b with
+    | some (a, b) => connected edges k ((if found.contains a then b else a) :: found)
+    | none => found
+
+/-- Does a value read no variable and no file? -/
+def isConstant : Nat → PyExpr → Bool
+  | _, .litStr _ | _, .litOther => true
+  | n + 1, .callPure xs => xs.all (isConstant n)
+  | _, _ => false
+
+/-- After an update of a variable from its old value, give its value also to each
+variable that can share its object. An update inside a branch or a loop is
+refused, so only the top level has one. -/
+def updateShared (n : Nat) (body : List Ast) (out : List PyStmt) : List PyStmt :=
+  let assigned := assignments n (.seq body)
+  let targets := (assigned.map (·.1)).eraseDups
+  let scalars := scalarNames n assigned (targets.length + 1) targets
+  let edges := assigned.flatMap fun (x, v, _) => (sharedParts scalars n v).map (x, ·)
+  out.flatMap fun s =>
+    match s with
+    | .assign x (.callPure [.var y, rhs]) =>
+      if x == y && !isConstant n rhs && !scalars.contains x then
+        let others := (connected edges (2 * edges.length + 1) [x]).filter (· != x)
+        s :: others.map fun o => .assign o (.callPure [.var o, .var x])
+      else [s]
+    | _ => [s]
+
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/
 def translate (src : String) : Option PyAst :=
@@ -953,7 +1061,7 @@ def translate (src : String) : Option PyAst :=
   | .ok (.node .Module (.seq body :: _) _) =>
     if !targetsUnused (cps.length + 16) (.seq body) then none else
     if !nestedTargetsLocal (cps.length + 16) (.seq body) then none else
-    (stmts (cps.length + 16) [] body 0).map fun r => ⟨r.2⟩
+    (stmts (cps.length + 16) [] body 0).map fun r => ⟨updateShared (cps.length + 16) body r.2⟩
   | _ => none
 
 /-- Events of a source program; `none` when it is outside the accepted subset. -/
