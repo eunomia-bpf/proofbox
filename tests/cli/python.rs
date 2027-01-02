@@ -2251,3 +2251,46 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn try_decides_every_part_against_entry_bindings() -> Result<()> {
+    let f = Fixture::new()?;
+    let open = |path: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":path}});
+    let read = |path: &str| json!({"op":"expr","expr":{"e":"stdout","val":open(path)}});
+    // Body, handler, else and finally are all decided, in that order,
+    // through the one loop over-approximation.
+    let tree = f.ast(
+        "py",
+        "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[read("a"), read("b"), read("c"), read("d")]}])
+    );
+    // A finally-only try decides the finally body.
+    let tree = f.ast(
+        "py",
+        "try:\n    pass\nfinally:\n    print(open(\"a\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[{"op":"expr","expr":{"e":"lit_other"}}, read("a")]}])
+    );
+    // Refusals: a binding handler name, an effectful handler type, an
+    // assignment in any part, except*, and a bare try with no handler
+    // or finally.
+    for code in [
+        "try:\n    pass\nexcept Exception as e:\n    pass",
+        "try:\n    pass\nexcept open(\"a\"):\n    pass",
+        "try:\n    p = 'x'\nexcept ValueError:\n    pass",
+        "try:\n    pass\nexcept ValueError:\n    p = 'x'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nelse:\n    p = 'x'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nfinally:\n    p = 'x'",
+        "try:\n    pass\nexcept* ValueError:\n    pass",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1), "{code}");
+    }
+    Ok(())
+}

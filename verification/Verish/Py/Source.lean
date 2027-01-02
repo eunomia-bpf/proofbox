@@ -335,6 +335,24 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, tbOut) ← stmts n Γ tb depth
         let (_, ebOut) ← stmts n Γ eb depth
         pure (Γ, [.ifStmt tbOut ebOut])
+      -- A `try` lowers to the checker's over-approximation: the body,
+      -- every handler body, the `else` body and the `finally` body
+      -- are decided against the entry bindings, like the arms of an
+      -- `if`. No binding is threaded between parts, so an assignment
+      -- in a part stays local to it and the checker rejects the run.
+      -- A handler type is evaluated when the statement runs, so one
+      -- carrying an effect is rejected, and a handler name binds
+      -- nothing. `except*` stays opaque.
+      | .node .Try [.seq body, .seq handlers, .seq orelse, .seq finalbody] _ =>
+        if handlers.isEmpty && finalbody.isEmpty then none else do
+        let (_, bodyOut) ← stmts n Γ body depth
+        let all ← handlers.foldlM (fun all h => match h with
+          | .node .ExceptHandler [ty, .null, .seq hbody] _ =>
+            if pureTest n ty then (stmts n Γ hbody depth).map fun r => all ++ r.2 else none
+          | _ => none) bodyOut
+        let (_, orelseOut) ← stmts n Γ orelse depth
+        let (_, finalOut) ← stmts n Γ finalbody depth
+        pure (Γ, [.loop (all ++ orelseOut ++ finalOut)])
       | .node .While [test, .seq body, .seq orelse] _ =>
         if !pureTest n test then none else do
         -- The `else` runs after the loop, so `break`/`continue` in it

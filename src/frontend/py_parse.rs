@@ -238,6 +238,16 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
+        Stmt::Try(s) => {
+            nested.extend([&s.body[..], &s.orelse, &s.finalbody]);
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                if let Some(name) = &handler.name {
+                    names.push(name.as_str().to_owned());
+                }
+                nested.push(&handler.body);
+            }
+        }
         Stmt::Expr(_)
         | Stmt::Import(_)
         | Stmt::ImportFrom(_)
@@ -1157,6 +1167,34 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // the handle exists. Shadow the target as closed afterwards, so
         // a later statement cannot resolve it as a still-open file; a
         // method call or bare use on the closed handle stays opaque.
+        // A `try` lowers to the checker's over-approximation: the body,
+        // every handler body, the `else` body and the `finally` body
+        // are all decided against the entry bindings, like the arms of
+        // an `if`. Handler types are evaluated when the statement runs,
+        // so one carrying an effect is rejected, and a handler name
+        // binds nothing: the parts share no binding. A part that
+        // assigns is rejected by `branch`, matching the `if` gate.
+        Stmt::Try(s) => {
+            ensure!(
+                !s.handlers.is_empty() || !s.finalbody.is_empty(),
+                "bare try"
+            );
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                ensure!(handler.name.is_none(), "binding handler name");
+                if let Some(t) = &handler.type_ {
+                    ensure!(pure(&value(bindings, t)?), "effectful handler type");
+                }
+            }
+            let mut body = branch(bindings, &s.body, in_loop)?;
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                body.extend(branch(bindings, &handler.body, in_loop)?);
+            }
+            body.extend(branch(bindings, &s.orelse, in_loop)?);
+            body.extend(branch(bindings, &s.finalbody, in_loop)?);
+            Ok(Statement::Loop { body })
+        }
         Stmt::With(block) => {
             let (expr, handle) = reports::file_context(bindings, block)?;
             for (_, binding) in bindings.iter_mut() {

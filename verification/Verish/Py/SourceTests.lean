@@ -107,6 +107,19 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "break"
 #guard rejects "if True:\n    continue"
 #guard accepts "for x in 'ab':\n    if True:\n        break" []
+-- A `try` decides the body, every handler body, the `else` and the
+-- `finally` against the entry bindings, so a read in any part is kept.
+#guard accepts "try:\n    print(open('a').read())\nexcept ValueError:\n    print(open('b').read())\nelse:\n    print(open('c').read())\nfinally:\n    print(open('d').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__", "read w/d", "flow w/d __stdout__"]
+#guard accepts "try:\n    pass\nfinally:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+-- An assignment in a part lowers, but the checker drops bindings
+-- across parts, so the run is rejected: it must not leak.
+#guard (runSource ["w"] "try:\n    p = 'x'\nexcept ValueError:\n    pass") == none
+#guard rejects "try:\n    pass\nexcept Exception as e:\n    pass"
+#guard rejects "try:\n    pass\nexcept open('a'):\n    pass"
+#guard rejects "try:\n    pass\nexcept* ValueError:\n    pass"
 -- A loop `else` runs after the loop, so a `break`/`continue` directly
 -- in it is stray, as in the Rust frontend; a nested loop inside an
 -- `else` still steers itself, and an effectful `else` is decided.
