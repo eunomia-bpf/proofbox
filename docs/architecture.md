@@ -54,7 +54,11 @@ negated condition), C-style `for ((init; cond; incr)); do …; done`
 (lower to a `whileDo` with an inert `true` condition, empty clauses
 allowed), `(( expr ))` arithmetic commands (lower to the inert `true`
 command, keeping any redirects; quotes, expansions and command
-substitution inside stay opaque), `break` and `continue` inside a
+substitution inside stay opaque), `exit` and `return` (lower to the
+inert `true` command, keeping any redirects, with an optional single
+decimal status; a second word, a non-decimal or dynamic status stays
+opaque, and commands around the form are still evaluated, so no
+effect Bash would skip is dropped), `break` and `continue` inside a
 loop body (lower to the inert `true` command, keeping any redirects,
 with an optional positive decimal level; outside a loop, or with a
 zero, negative, non-decimal or dynamic level, stay opaque), the `let` builtin (each argument is

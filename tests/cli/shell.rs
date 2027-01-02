@@ -237,6 +237,54 @@ fn break_and_continue_lower_to_inert_true_inside_loops() -> Result<()> {
 }
 
 #[test]
+fn exit_and_return_lower_to_inert_true() -> Result<()> {
+    let f = Fixture::new()?;
+    // `exit` and `return` only set the exit status and name no
+    // file, so bare and single-decimal-status forms lower to the
+    // inert `true` command, wherever they appear.
+    for code in ["exit", "return", "exit 1", "return 0", "exit 255"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+    }
+    // Effects around an `exit` are preserved on both sides: the
+    // sequence still evaluates the command Bash would skip.
+    let tree = f.ast("sh", "cat a; exit 1; cat b")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["left"]["right"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    // An `exit` in a loop body keeps the body around it.
+    let tree = f.ast("sh", "for f in a b; do cat $f; exit; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["op"], "seq");
+    assert_eq!(tree["body"]["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["body"]["right"]["cmd"], json!({"lit": "true"}));
+    // A redirect on the form keeps its write.
+    let tree = f.ast("sh", "exit 1 > out/log")?;
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "out/log"}));
+    // A lookalike name is an ordinary command, not the builtin.
+    assert_eq!(f.ast("sh", "exitx")?["op"], "opaque");
+    // A second status, a non-decimal, negative or dynamic status,
+    // or an assignment before the word stays opaque.
+    for code in [
+        "exit 1 2",
+        "exit -1",
+        "exit 1x",
+        "exit $n",
+        "exit ''",
+        "FOO=bar exit",
+        "return 1 2",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn select_desugars_to_for_in_with_an_empty_binding() -> Result<()> {
     let f = Fixture::new()?;
     // `select` is a `for` over the listed words, plus one run with
