@@ -35,7 +35,7 @@ theorem witness_echo (env : List (String × String)) :
   unfold Sh.evalSh Sh.evalShCwd
   simp [echoProgram, Sh.cdOk, Sh.evalWord, Sh.embeddedEvents, Sh.simpleEvents, Sh.cmdEvents,
     Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.procSubstOk, Sh.isProcSubstWord,
-    Sh.procSubstSentinel, Sh.dropProcSubst]
+    Sh.procSubstSentinel]
 
 theorem witness_commit (env : List (String × String)) :
     Sh.evalSh env ["repo"] commitProgram =
@@ -45,7 +45,7 @@ theorem witness_commit (env : List (String × String)) :
   simp [commitProgram, Sh.cdOk, Sh.evalWord, Sh.embeddedEvents, Sh.simpleEvents, Sh.cmdEvents,
     Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.operandsSkipping,
     Sh.stdoutPath, Sh.procSubstOk, Sh.isProcSubstWord, Sh.procSubstSentinel,
-    Sh.dropProcSubst]
+]
 
 theorem witness_py : Py.runPy ["repo"] emptyPy = some [] := by
   simp [emptyPy, Py.runPy, Py.execStmts]
