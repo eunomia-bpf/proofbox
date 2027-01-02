@@ -2283,29 +2283,43 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             args: vec![value(bindings, &b.left)?, value(bindings, &b.right)?],
         }),
         Expr::Subscript(s) => {
-            if let Expr::Slice(slice) = s.slice.as_ref() {
-                return reports::line_prefix(&s.value, slice);
-            }
             // `os.environ[key]` reads one environment entry, exactly
             // as `os.getenv(key)` does: the checker needs the
             // constant name, and a key it cannot determine stays
-            // opaque. Every other subscript only selects a value:
-            // the container and the key decide through the generic
-            // `call_pure` rule, as for a comparison, so a read in
-            // either reaches the checker.
+            // opaque. A slice names no single entry, so it stays
+            // opaque too. Every other subscript only selects a
+            // value: the container and the key decide through the
+            // generic `call_pure` rule, as for a comparison, so a
+            // read in either reaches the checker. A slice decides
+            // the same way, with each present bound in order after
+            // the container; an absent bound contributes nothing.
+            // `splitlines()[:N]` lowers to the same `call_pure` as
+            // any other slice, so it needs no special gate.
             if let Expr::Attribute(attr) = s.value.as_ref()
                 && attr.attr.as_str() == "environ"
                 && let Expr::Name(module) = attr.value.as_ref()
                 && module.id.as_str() == "os"
-                && let Some(key) = const_str(&s.slice)
             {
+                if let Expr::Slice(_) = s.slice.as_ref() {
+                    bail!("environment slice")
+                }
+                let Some(key) = const_str(&s.slice) else {
+                    bail!("dynamic environment key")
+                };
                 return Ok(Value::EnvRead {
                     key: Box::new(Value::LitStr { v: key }),
                 });
             }
-            Ok(Value::CallPure {
-                args: vec![value(bindings, &s.value)?, value(bindings, &s.slice)?],
-            })
+            let mut args = vec![value(bindings, &s.value)?];
+            match s.slice.as_ref() {
+                Expr::Slice(slice) => {
+                    for bound in [&slice.lower, &slice.upper, &slice.step].into_iter().flatten() {
+                        args.push(value(bindings, bound)?);
+                    }
+                }
+                key => args.push(value(bindings, key)?),
+            }
+            Ok(Value::CallPure { args })
         }
         _ => bail!("unsupported Python expression"),
     }

@@ -411,10 +411,11 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 -- A subscript only selects a value: the container and the key
 -- decide through the generic `callPure` rule, so a read in either
--- reaches the checker. Slices stay refused. `os.environ` with a
--- constant key reads one environment entry, exactly as
--- `os.getenv` does; a key the frontend cannot determine stays
--- refused.
+-- reaches the checker. A slice decides the same way, with each
+-- present bound in order after the container; an absent bound
+-- contributes nothing. `os.environ` with a constant key reads one
+-- environment entry, exactly as `os.getenv` does; a key the
+-- frontend cannot determine, and a slice, stay refused.
 #guard accepts "import os\nprint(os.environ['TOKEN'])" ["flow __env__/TOKEN __stdout__"]
 #guard accepts "import os\nprint(os.environ['TO' + 'KEN'])" ["flow __env__/TOKEN __stdout__"]
 #guard rejects "import os\nprint(os.environ[k])"
@@ -425,8 +426,13 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(rows['targets'])" []
 #guard accepts "if rows['targets']:\n    print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "if rows[open('a').read()]:\n    pass"
-#guard rejects "print(rows[1:3])"
-#guard rejects "print(rows[:])"
+#guard accepts "print(rows[1:3])" []
+#guard accepts "print(rows[:])" []
+#guard accepts "print(open('a').read()[1:3])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(rows[open('a').read():open('b').read():open('c').read()])" ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
+#guard accepts "print(open('a').read().splitlines()[:5])" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "import os\nprint(os.environ['A':'B'])"
+#guard rejects "if rows[open('a').read():3]:\n    pass"
 #guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(hash(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(callable(open('a').read()))" ["read w/a", "flow w/a __stdout__"]

@@ -325,6 +325,8 @@ carry an effect when it is evaluated. -/
 def pureType : Ast → Bool
   | .node .Name _ _ | .node .Constant _ _ => true
   | .node .Attribute [v, _] _ => pureType v
+  | .node .Subscript [v, .node .Slice [lo, hi, st] _, _] _ =>
+      pureType v && pureType lo && pureType hi && pureType st
   | .node .Subscript [v, s, _] _ => pureType v && pureType s
   | .node .BinOp [l, .node .BitOr _ _, r] _ => pureType l && pureType r
   | .node .Tuple [.seq [], _] _ | .node .List [.seq [], _] _ => true
@@ -351,6 +353,12 @@ def typeArg : Ast → Option PyExpr
   | .seq (x :: xs) => (typeArg x).bind fun _ => typeArg (.seq xs)
   | _ => none
   termination_by a => sizeOf a
+
+/-- Lower one slice bound through `lower`, or no contribution for an
+absent (`.null`) bound. -/
+def boundList {α : Type} (lower : Ast → Option α) : Ast → Option (List α)
+  | .null => some []
+  | b => lower b |>.map fun v => [v]
 
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
@@ -445,18 +453,29 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- Indexing only selects a value: the container and the key
     -- decide through the generic `callPure` rule, as for a
     -- comparison, so a read in either reaches the checker. A
-    -- slice is a `.node .Slice` in the key, which `expr` does not
-    -- lower, so slices stay refused. `os.environ` keeps its
-    -- environment-read gate.
+    -- slice decides the same way: the container, then each
+    -- present bound in order, with an absent bound contributing
+    -- nothing. `os.environ` keeps its constant-key gate, and a
+    -- slice names no single entry, so it stays refused there.
     | .node .Subscript [recv, key, _] _ =>
       match recv with
       | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ =>
         match Γ.lookup (text m), text a with
-        | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
+        | some .osMod, "environ" =>
+          match key with
+          | .node .Slice _ _ => none
+          | _ => (constStr Γ n key).map fun k => .envRead (.litStr k)
         | _, _ => (expr Γ n recv).bind fun v => (expr Γ n key).map fun k => .callPure [v, k]
-      | _ => match expr Γ n recv, expr Γ n key with
-        | some v, some k => some (.callPure [v, k])
-        | _, _ => none
+      | _ =>
+        match expr Γ n recv with
+        | some v =>
+          match key with
+          | .node .Slice [lo, hi, st] _ =>
+            (boundList (expr Γ n) lo).bind fun a =>
+            (boundList (expr Γ n) hi).bind fun b =>
+            (boundList (expr Γ n) st).map fun c => .callPure (v :: a ++ b ++ c)
+          | _ => (expr Γ n key).map fun k => .callPure [v, k]
+        | _ => none
     | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
