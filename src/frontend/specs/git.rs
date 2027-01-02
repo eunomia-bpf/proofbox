@@ -453,14 +453,14 @@ fn branch(args: &[&str]) -> bool {
     listing_flags(args, false)
 }
 
-// `git remote` lists remotes; `-v` adds URLs; `show` and `get-url`
-// report one named remote. The mutating forms (`add`, `remove`,
-// `rename`, `set-url`, `prune`, `update`) fall through to opaque.
+// `git remote` lists remotes; `-v` adds URLs; `get-url` and `show -n`
+// report one named remote. `show` without `-n` connects to the remote,
+// so it is refused. The mutating forms (`add`, `remove`, `rename`,
+// `set-url`, `prune`, `update`) fall through to opaque.
 fn remote(args: &[&str]) -> bool {
     match args {
         [] | ["-v"] | ["--verbose"] => true,
-        ["show", remote] | ["get-url", remote] if name(remote) => true,
-        ["show", remote, rev] if name(remote) && head_revision(rev) => true,
+        ["show", "-n", remote] | ["get-url", remote] if name(remote) => true,
         _ => false,
     }
 }
