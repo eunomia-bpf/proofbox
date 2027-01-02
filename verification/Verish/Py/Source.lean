@@ -96,7 +96,8 @@ generic `callPure` rule over every argument, exactly as the
 single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
-  | "pow" | "divmod" | "isinstance" => some (2, 3)
+  | "pow" | "divmod" | "isinstance" | "issubclass" => some (2, 3)
+  | "hasattr" => some (2, 2)
   | "ascii" => some (1, 1)
   | "round" | "int" | "float" | "str" | "sum" | "next" => some (1, 2)
   | "min" | "max" | "zip" => some (1, 1000000)
@@ -131,7 +132,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
+    "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
@@ -327,7 +328,7 @@ def pureType : Ast → Bool
   | _ => false
   termination_by a => sizeOf a
 
-/-- Lower a type argument of `isinstance`: a name, attribute chain,
+/-- Lower a type argument of `isinstance` or `issubclass`: a name, attribute chain,
 subscript, union or tuple of types carries no effect, so it lowers
 to a constant. A reserved name such as `str` is a type here, not a
 value load, so it does not go through `expr`'s reserved-name gate. -/
@@ -469,15 +470,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- their own: every argument decides through the one generic
         -- `callPure` rule, exactly as the single-argument forms
         -- above do, so a read in any argument reaches the checker.
-        -- `isinstance` tests only the first argument against a type
-        -- argument, so every argument after it must stay a type
-        -- shape, as in the Rust frontend: a read smuggled in a
-        -- class argument would otherwise lower as a plain variable
-        -- and hide behind the gate. The arity table is the only
-        -- other per-name fact; a count outside it, a keyword, or a
-        -- name an earlier arm claims with a narrower shape stays
-        -- refused.
-        if text f == "isinstance" then
+        -- `isinstance` and `issubclass` test only their first
+        -- arguments against type arguments, so every argument after
+        -- the first must stay a type shape, as in the Rust frontend:
+        -- a read smuggled in a class argument would otherwise lower
+        -- as a plain variable and hide behind the gate. The arity
+        -- table is the only other per-name fact; a count outside it,
+        -- a keyword, or a name an earlier arm claims with a narrower
+        -- shape stays refused.
+        if text f == "isinstance" || text f == "issubclass" then
           match args with
           | first :: rest =>
               (expr Γ n first).bind fun a => (rest.mapM typeArg).map fun cs => .callPure (a :: cs)
@@ -685,7 +686,7 @@ def pureTest : Nat → Ast → Bool
       "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
       text f == "format" && assemblySeqLen args == 2 ||
       valueOnlyAritySeq (text f) args &&
-        (text f != "isinstance" || seqTailAll pureType args)) &&
+        (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||

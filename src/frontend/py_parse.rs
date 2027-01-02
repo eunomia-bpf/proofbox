@@ -1220,7 +1220,7 @@ fn is_type(expr: &Expr) -> bool {
     }
 }
 
-/// Lower a type argument of `isinstance`: a name, attribute chain,
+/// Lower a type argument of `isinstance` or `issubclass`: a name, attribute chain,
 /// subscript, union or tuple of types carries no effect, so it
 /// lowers to a constant. A reserved name such as `str` is a type
 /// here, not a value load, so it does not go through `value`'s
@@ -1244,7 +1244,8 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
 /// so a count outside it and keyword forms stay opaque.
 fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
-        "pow" | "divmod" | "isinstance" => (2, 3),
+        "pow" | "divmod" | "isinstance" | "issubclass" => (2, 3),
+        "hasattr" => (2, 2),
         "ascii" => (1, 1),
         "round" | "int" | "float" | "str" | "sum" | "next" => (1, 2),
         "min" | "max" | "zip" => (1, usize::MAX),
@@ -1363,6 +1364,8 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "zip",
         "enumerate",
         "reversed",
+        "hasattr",
+        "issubclass",
         "slice",
         "memoryview",
         "dir",
@@ -2399,10 +2402,11 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // their own: every argument decides through the one generic
         // `call_pure` rule, exactly as the single-argument forms
         // do, so a read in any argument reaches the checker.
-        // `isinstance` tests only the first argument against a type
-        // argument, so every argument after it must stay a type
-        // shape: a read smuggled in a class argument would otherwise
-        // lower as a plain variable and hide behind the gate. The
+        // `isinstance` and `issubclass` test only their first
+        // arguments against type arguments, so every argument after
+        // the first must stay a type shape: a read smuggled in a
+        // class argument would otherwise lower as a plain variable
+        // and hide behind the gate. The
         // arity table is the only other per-name fact; an argument
         // count outside it, a keyword, or a name the earlier arms
         // claim with a narrower shape stays opaque below. After
@@ -2411,11 +2415,13 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         (name, args, []) if value_only_arity_ok(name, args.len()) => {
             let mut lowered = Vec::with_capacity(args.len());
             for (index, arg) in args.iter().enumerate() {
-                lowered.push(if name == "isinstance" && index > 0 {
-                    type_value(arg)?
-                } else {
-                    value(bindings, arg)?
-                });
+                lowered.push(
+                    if matches!(name, "isinstance" | "issubclass") && index > 0 {
+                        type_value(arg)?
+                    } else {
+                        value(bindings, arg)?
+                    },
+                );
             }
             Ok(Value::CallPure { args: lowered })
         }
