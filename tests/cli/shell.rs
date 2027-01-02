@@ -3022,12 +3022,15 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         assert_eq!(tree["op"], "simple", "{code}");
     }
     // A function call has its arguments in place before `shift` runs, and
-    // the parser replaces `break` and `continue`.
+    // the parser replaces `break`, `continue`, `exit` and `return`.
     for code in [
         "g() { shift; cat $1; }; g a b",
         "g() { if true; then shift; fi; cat $1; }; g a b",
         "break() { cat a; }; for x in 1; do break; done",
         "continue() { cat a; }",
+        "exit() { cat a; }; exit",
+        "return() { cat a; }; return",
+        "function exit { cat a; }",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
