@@ -1537,3 +1537,51 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn assignments_and_declarations_desugar_to_inert_true() -> Result<()> {
+    let f = Fixture::new()?;
+    // An assignment-only statement carries its assignments on an
+    // inert `true`; a prefix assignment still prefixes the command.
+    let tree = f.ast("sh", "X=1")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["env_assigns"], json!([["X", {"lit": "1"}]]));
+    let tree = f.ast("sh", "A=1 B=two")?;
+    assert_eq!(
+        tree["env_assigns"],
+        json!([["A", {"lit": "1"}], ["B", {"lit": "two"}]])
+    );
+    let tree = f.ast("sh", "X=1 cat data")?;
+    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["env_assigns"], json!([["X", {"lit": "1"}]]));
+    // `export` / `readonly` / `declare` / `local` with attribute
+    // flags, bare names and assignments desugar the same way.
+    for code in [
+        "export",
+        "export -p",
+        "export -n X",
+        "export FOO=bar BAZ",
+        "readonly -a x=1",
+        "declare -r x=1",
+        "declare -i -r n=3",
+        "local x=1",
+        "typeset -i n=3",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+    }
+    // Namerefs, reference flags and other words stay opaque.
+    for code in [
+        "export -x X",
+        "declare -n ref=x",
+        "declare -P ref=x",
+        "export -p X extra=1 -x",
+        "local -n ref=x",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
