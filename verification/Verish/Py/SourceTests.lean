@@ -323,10 +323,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "print(int(open('a').read(), base=2))"
-#guard rejects "print(int(open('a').read(), 2))"
-#guard rejects "print(float(open('a').read(), 2))"
+#guard rejects "print(float(open('a').read(), 2, 3))"
 #guard rejects "print(bool(open('a').read(), True))"
-#guard rejects "print(round(open('a').read(), 2))"
+#guard rejects "print(round(open('a').read(), 2, 3))"
 #guard rejects "print(type(open('a').read(), int))"
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
@@ -342,6 +341,52 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "type = 1"
 #guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "for x in chr(open('a').read()):\n    print(x)"
+-- Multi-argument value-only builtins decide every operand through
+-- the same generic `callPure` rule; forms outside Python's arity,
+-- keywords and rebinding stay rejected, and a read behind one in a
+-- guard still refuses.
+#guard accepts "print(pow(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2, 3))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(divmod(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(int(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(float(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(format(open('a').read(), 'd'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), int))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(min(open('a').read(), open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(zip(open('a').read(), open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(tuple(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dict(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytes(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytearray(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(complex(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(frozenset(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(enumerate(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(reversed(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hash(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(callable(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(all(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(any(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(pow(open('a').read(), 2, 3, 4))"
+#guard rejects "print(divmod(open('a').read(), 2, 3))"
+#guard rejects "print(isinstance(open('a').read(), int, str, bytes))"
+#guard rejects "print(bytes(open('a').read(), 'utf-8'))"
+#guard rejects "print(complex(1, 2))"
+#guard rejects "print(set(open('a').read(), open('b').read()))"
+#guard rejects "print(all(open('a').read(), open('b').read()))"
+#guard rejects "print(sum(open('a').read(), 0))"
+#guard rejects "print(pow(open('a').read(), 2, mod=3))"
+#guard rejects "print(tuple(open('a').read(), x=1))"
+#guard rejects "print(unknown(open('a').read()))"
+#guard rejects "pow = 1"
+#guard rejects "tuple = 1"
+#guard rejects "zip = 1"
+#guard rejects "isinstance = 1"
+#guard rejects "if pow(open('a').read(), 2):\n    print(1)"
+#guard rejects "for x in zip(open('a').read(), []):\n    print(x)"
+#guard rejects "if divmod(open('a').read(), 2):\n    print(1)"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

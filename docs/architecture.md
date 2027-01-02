@@ -532,8 +532,14 @@ Single-argument, value-only builtins (`len`, `str`, `int`, `repr`, `sorted`,
 `abs`, `float`, `bool`, `round`, `chr`, `ord`, `hex`, `oct`, `bin`, `type`)
 lower through the one generic `call_pure` rule over their operand in both
 frontends: they carry no effect of their own, so only the operand's effects
-reach the checker. A second argument (a base, digit count or default) and
-keyword forms stay opaque, and rebinding a gated name is refused.
+reach the checker. The multi-argument forms of the same value-only builtins
+take the same gate over every operand: `pow` with two or three arguments,
+`divmod` with two, `round`/`int`/`float`/`format` with two, `isinstance`
+with two or three, and `min`/`max`/`zip` with two or more. One-argument `tuple`, `dict`,
+`bytes`, `bytearray`, `complex`, `frozenset`, `set`, `enumerate`,
+`reversed`, `hash`, `callable`, `any` and `all` join the
+one-argument gate. Forms outside those arities, and keyword forms, stay
+opaque, and rebinding a gated name is refused.
 
 An annotated assignment with a value lowers like an ordinary assignment;
 Python runs the annotation too, so it may contain only names, constants,

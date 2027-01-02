@@ -119,7 +119,6 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         "print(sorted(rows, key=lambda r, *, x=other: len(r)))",
         "print(sorted(rows, key=lambda r: (lambda q: q)(r)))",
         "print(sorted(rows, key=lambda r: (x := r)))",
-        "print(sorted(rows, key=lambda r: int(r['n'], 16)))",
         "print(sorted(rows, key=len, reverse=True))",
     ] {
         let tree = f.ast("py", code)?;
@@ -1349,7 +1348,6 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         "set = rows",
-        "set(rows)",
         "sorted(set())",
         "sorted(set(rows, other))",
         "sorted(set(rows, key=other))",
@@ -1561,7 +1559,6 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"set(open("a")) - set(open("b","w"))"#,
         r#"set(open("a")) - set(open("b").read())"#,
         r#"set(rows) - set(rows, key=k)"#,
-        r#"set(rows) - other"#,
         r#"{key: Path("a").read_text()}"#,
         r#"{"a": Path("a").read_text(), **extra}"#,
         r#"{"a": Path("a").read_text(), "b": other()}"#,
@@ -2896,11 +2893,10 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
-    // A second argument names a base or default that is not modeled,
-    // and rebinding a conversion name stays opaque.
+    // A second argument for `bool` and rebinding a conversion name
+    // stay opaque; `int` and `float` with two arguments now decide
+    // through the multi-argument gate.
     for code in [
-        r#"print(int(open("data"), 2))"#,
-        r#"print(float(open("data"), 2))"#,
         r#"print(bool(open("data"), True))"#,
         r#"abs = 1"#,
         r#"float = 1"#,
@@ -2948,13 +2944,11 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
-    // A second argument names a base, digit count or default that is
-    // not modeled, keywords stay opaque, and rebinding a gated name
-    // stays opaque.
+    // A second argument for `type`, keywords, and rebinding a gated
+    // name stay opaque; `int` and `round` with two arguments now
+    // decide through the multi-argument gate.
     for code in [
-        r#"print(int(open("data"), 2))"#,
         r#"print(int(open("data"), base=2))"#,
-        r#"print(round(open("data"), 2))"#,
         r#"print(type(open("data"), int))"#,
         r#"int = 1"#,
         r#"repr = 1"#,
@@ -2976,6 +2970,122 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         "if type(open('a').read()):\n    print(1)",
         "for x in chr(open('a').read()):\n    print(x)",
         "for x in hex(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_multi_argument_value_builtins_decide_every_operand() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let other = json!({"e": "lit_other"});
+    // Multi-argument value-only builtins carry no effect beyond their
+    // operands, so every operand reaches the checker through the one
+    // generic `call_pure` rule. The shell-embedded form lowers the
+    // same way.
+    for (code, expected) in [
+        (
+            r#"print(pow(open("data"), 2))"#,
+            pure(vec![file("data"), other.clone()]),
+        ),
+        (
+            r#"print(pow(open("data"), 2, 3))"#,
+            pure(vec![file("data"), other.clone(), other.clone()]),
+        ),
+        (
+            r#"print(divmod(open("data"), 2))"#,
+            pure(vec![file("data"), other.clone()]),
+        ),
+        (
+            r#"print(round(open("data"), 2))"#,
+            pure(vec![file("data"), other.clone()]),
+        ),
+        (
+            r#"print(int(open("data"), 2))"#,
+            pure(vec![file("data"), other.clone()]),
+        ),
+        (
+            r#"print(float(open("data"), 2))"#,
+            pure(vec![file("data"), other.clone()]),
+        ),
+        (
+            r#"print(format(open("data"), "d"))"#,
+            pure(vec![file("data"), json!({"e": "lit_str", "v": "d"})]),
+        ),
+        (
+            r#"print(isinstance(open("data"), int))"#,
+            pure(vec![file("data"), json!({"e": "var", "name": "int"})]),
+        ),
+        (
+            r#"print(min(open("data"), open("b")))"#,
+            pure(vec![file("data"), file("b")]),
+        ),
+        (
+            r#"print(zip(open("data"), open("b")))"#,
+            pure(vec![file("data"), file("b")]),
+        ),
+        (r#"print(tuple(open("data")))"#, pure(vec![file("data")])),
+        (r#"print(dict(open("data")))"#, pure(vec![file("data")])),
+        (r#"print(bytes(open("data")))"#, pure(vec![file("data")])),
+        (
+            r#"print(bytearray(open("data")))"#,
+            pure(vec![file("data")]),
+        ),
+        (r#"print(complex(open("data")))"#, pure(vec![file("data")])),
+        (
+            r#"print(frozenset(open("data")))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(enumerate(open("data")))"#,
+            pure(vec![file("data")]),
+        ),
+        (r#"print(reversed(open("data")))"#, pure(vec![file("data")])),
+        (r#"print(hash(open("data")))"#, pure(vec![file("data")])),
+        (r#"print(callable(open("data")))"#, pure(vec![file("data")])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Arity beyond Python's, keywords, and rebinding stay opaque.
+    for code in [
+        r#"print(pow(open("data"), 2, 3, 4))"#,
+        r#"print(divmod(open("data"), 2, 3))"#,
+        r#"print(isinstance(open("data"), int, str, bytes))"#,
+        r#"print(bytes(open("data"), "utf-8"))"#,
+        r#"print(complex(1, 2))"#,
+        r#"print(set(open("data"), open("b")))"#,
+        r#"print(all(open("data"), open("b")))"#,
+        r#"print(sum(open("data"), 0))"#,
+        r#"print(pow(open("data"), 2, mod=3))"#,
+        r#"print(tuple(open("data"), x=1))"#,
+        r#"print(unknown(open("data")))"#,
+        r#"pow = 1"#,
+        r#"tuple = 1"#,
+        r#"zip = 1"#,
+        r#"isinstance = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read behind a multi-argument builtin in a guard still refuses.
+    for code in [
+        "if pow(open('a').read(), 2):\n    print(1)",
+        "for x in zip(open('a').read(), []):\n    print(x)",
+        "if divmod(open('a').read(), 2):\n    print(1)",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");

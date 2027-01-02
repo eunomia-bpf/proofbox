@@ -1196,17 +1196,31 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "map",
         "max",
         "min",
+        "bytearray",
+        "bytes",
+        "callable",
+        "complex",
+        "dict",
+        "divmod",
+        "enumerate",
+        "format",
+        "frozenset",
+        "hash",
         "oct",
         "open",
         "ord",
+        "pow",
         "print",
         "repr",
+        "reversed",
         "round",
         "set",
         "sorted",
         "str",
         "sum",
+        "tuple",
         "type",
+        "zip",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2103,22 +2117,58 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        // Single-argument, value-only builtins carry no effect of
-        // their own: only the operand's effects reach the checker,
-        // through the one generic `call_pure` rule. A second
-        // argument names a base, digit count or default that is not
-        // modeled, and keywords stay unmodeled too, so those forms
-        // stay opaque below.
+        // Reduction gates first: a generator argument of `sum`, `all`,
+        // `any` or `set` lowers through its own gate, ahead of the
+        // generic value-only gate below. The `sorted` set gate above
+        // likewise precedes it.
+        (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
+            generators::reduction(op, generator)
+        }
+        // Value-only builtins carry no effect of their own: only the
+        // operands' effects reach the checker, through the one generic
+        // `call_pure` rule over every operand. The one-argument forms
+        // below include the constructors `tuple`, `dict`, `bytes`,
+        // `bytearray`, `complex`, `frozenset`, `set` and the repackers
+        // `enumerate` and `reversed`, exactly as `len`, `str` and
+        // `abs` already do. Keywords stay unmodeled, so those forms
+        // stay opaque; `sorted`, `min`, `max` and `sum` with a `key=`
+        // or `start=` keyword keep their own gates, and a generator
+        // argument keeps the reduction gates.
         (
             "len" | "str" | "int" | "repr" | "sorted" | "abs" | "float" | "bool" | "round" | "chr"
-            | "ord" | "hex" | "oct" | "bin" | "type",
+            | "ord" | "hex" | "oct" | "bin" | "type" | "tuple" | "dict" | "bytes" | "bytearray"
+            | "complex" | "frozenset" | "set" | "enumerate" | "reversed" | "hash" | "callable"
+            | "any" | "all",
             [v],
             [],
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
+        // The multi-argument forms of the same value-only builtins
+        // decide every operand through the one generic `call_pure`
+        // rule, at the arity Python gives each form: two or three for
+        // `pow`, exactly two for `divmod`, two for `round`, `int`,
+        // `float` and `format`, and two or three for `isinstance`
+        // (a value and one or two class arguments). A second
+        // `bytes` encoding, a `complex` pair or a `dict` mapping
+        // source is not modeled, so those stay opaque below.
+        ("pow", args @ [_, _, ..], []) if args.len() <= 3 => Ok(Value::CallPure {
+            args: args
+                .iter()
+                .map(|a| value(bindings, a))
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        ("divmod", [a, b], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, a)?, value(bindings, b)?],
+        }),
+        ("round" | "int" | "float" | "format", [a, b], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, a)?, value(bindings, b)?],
+        }),
+        ("isinstance", args @ [_, _, ..], []) if args.len() <= 3 => Ok(Value::CallPure {
+            args: args
+                .iter()
+                .map(|a| value(bindings, a))
+                .collect::<Result<Vec<_>>>()?,
         }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
@@ -2132,9 +2182,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                     .collect::<Result<Vec<_>>>()?,
             })
         }
-        (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
-            generators::reduction(op, generator)
-        }
         ("map", [callback, input], []) => reductions::mapped(callback, input),
         ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
             Ok(Value::CallPure {
@@ -2145,6 +2192,18 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
             reductions::keyed(op, input, &kw.value)
         }
+        // `min`/`max` over several values and `zip` over several
+        // iterables decide every operand through the one generic
+        // `call_pure` rule. The single-operand `min`/`max` and
+        // `sum`/`any`/`all`/`set` forms above keep their transform,
+        // reduction and one-argument gates; a second operand of
+        // `sum`, `any`, `all` or `set` is not a Python form.
+        ("min" | "max" | "zip", args @ [_, _, ..], []) => Ok(Value::CallPure {
+            args: args
+                .iter()
+                .map(|a| value(bindings, a))
+                .collect::<Result<Vec<_>>>()?,
+        }),
         _ => bail!("unsupported Python call"),
     }
 }

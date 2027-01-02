@@ -41,7 +41,10 @@ def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type"].contains x || x.startsWith "__"
+    "ord", "hex", "oct", "bin", "type", "tuple", "dict", "bytes", "bytearray", "complex",
+    "frozenset", "set", "enumerate", "reversed", "hash", "callable", "pow", "divmod",
+    "format", "isinstance", "zip", "min", "max", "sum", "any", "all"].contains x ||
+    x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -248,10 +251,30 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
       else if args.length == 1 && ["len", "str", "int", "repr", "abs", "float", "bool", "round",
-          "chr", "ord", "hex", "oct", "bin", "type"].contains (text f) then
+          "chr", "ord", "hex", "oct", "bin", "type", "tuple", "dict", "bytes", "bytearray",
+          "complex", "frozenset", "set", "enumerate", "reversed", "hash", "callable",
+          "min", "max", "sorted", "any", "all"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
-      else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
-        (expr Γ n args.head!).map fun a => .callPure [a]
+      else if (text f == "pow" && (args.length == 2 || args.length == 3)) ||
+          (text f == "divmod" && args.length == 2) ||
+          (["round", "int", "float", "format"].contains (text f) && args.length == 2) ||
+          (["min", "max", "zip"].contains (text f) && args.length >= 2) then
+        (args.mapM (expr Γ n)).map .callPure
+      else if text f == "isinstance" && (args.length == 2 || args.length == 3) then
+        -- A class argument is a bare name the checker never needs
+        -- resolved: `expr` refuses reserved names as unbound, so
+        -- lower each class argument to its plain name only.
+        match args, args.tail with
+        | _, [] => none
+        | _, classes =>
+          if classes.all (fun a => match a with
+              | .node .Name (.ident x :: _) _ => reserved (text x)
+              | _ => false) then
+            (expr Γ n args.head!).map fun a =>
+              .callPure (a :: classes.map (fun c => match c with
+                | .node .Name (.ident x :: _) _ => .var (text x)
+                | _ => .litOther))
+          else none
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
@@ -432,10 +455,16 @@ read) is rejected; pure builtins and string methods with pure arguments
 stay. An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
   | 0, _ => false
-  | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
-    ["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
-      "bin", "type"].contains (text f) &&
-      pureTest n args && pureTest n kws
+  | n + 1, .node .Call [.node .Name (.ident f :: _) _, .seq args, kws] _ =>
+    ((["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
+      "bin", "type", "tuple", "dict", "bytes", "bytearray", "complex", "frozenset", "set",
+      "enumerate", "reversed", "hash", "callable", "min", "max", "sorted", "zip"].contains
+        (text f) && !args.isEmpty) ||
+      ((text f == "pow" || text f == "isinstance") &&
+        (args.length == 2 || args.length == 3)) ||
+      (["divmod", "round", "int", "float", "format"].contains (text f) &&
+        args.length == 2)) &&
+      pureTest n (.seq args) && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
