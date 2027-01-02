@@ -273,7 +273,9 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
+      | "strip", [] | "lstrip", [] | "rstrip", [] | "split", [] | "splitlines", [] |
+          "lower", [] | "upper", [] | "title", [] | "capitalize", [] | "swapcase", [] |
+          "casefold", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
       | _, _ => none
     | _ => none
@@ -374,7 +376,8 @@ def pureTest : Nat → Ast → Bool
     ["len", "str", "int", "repr", "abs", "float", "bool"].contains (text f) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+    ["strip", "lstrip", "rstrip", "split", "splitlines", "lower", "upper",
+     "title", "capitalize", "swapcase", "casefold"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)

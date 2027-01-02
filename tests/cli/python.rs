@@ -878,6 +878,74 @@ fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
 }
 
 #[test]
+fn zero_argument_text_transforms_decide_through_the_generic_rule() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    for method in [
+        "strip",
+        "lstrip",
+        "rstrip",
+        "lower",
+        "upper",
+        "title",
+        "capitalize",
+        "swapcase",
+        "casefold",
+    ] {
+        let code = format!(r#"print(open("data").read().{method}())"#);
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":pure(file.clone())}),
+            "{method}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{method}"
+        );
+        // A transformation of a bound value keeps only the value.
+        let code = format!("x = open(\"data\").read()\nprint(x.{method}())");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"],
+            json!({"e":"stdout","val":pure(json!({"e":"var","name":"x"}))}),
+            "{method}"
+        );
+        // A transformation of a pure bound value in a guard stays
+        // decidable: the `pure` gate accepts the call_pure chain.
+        let code = format!("x = \"a\"\nif x.{method}():\n    pass");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][1]["op"], "if", "{method}");
+        // A read inside the guard is still refused by that gate.
+        let code = format!("if open(\"data\").read().{method}():\n    pass");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{method}");
+    }
+    for expr in [
+        r#"print(open("data").read().strip(chars))"#,
+        r#"print(open("data").read().lstrip(" "))"#,
+        r#"print(open("data").read().rstrip(chars=" "))"#,
+        r#"print(open("data").read().lower(x))"#,
+        r#"print(open("data").read().title(sep=" "))"#,
+        r#"print(open("data").read().center(4))"#,
+        r#"print(open("data").read().zfill(4))"#,
+        r#"print(open("data").read().replace("a", "b"))"#,
+        r#"print(open("data").read().startswith("a"))"#,
+    ] {
+        let tree = f.ast("py", expr)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{expr}'"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [

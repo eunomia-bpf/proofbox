@@ -175,6 +175,23 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "for k, v in pairs:\n    open(k)"
 #guard rejects "if len(open('a').read()):\n    pass"
 #guard rejects "if 'a'.strip(open('b').read()):\n    pass"
+-- Zero-argument text transformations carry no effect beyond their
+-- receiver, through the same `callPure` rule in both frontends.
+#guard accepts "print(open('a').read().lstrip())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().rstrip())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().title())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().capitalize())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().swapcase())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().casefold())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = 'a'\nif x.lstrip():\n    pass" []
+#guard rejects "if open('a').read().title():\n    pass"
+#guard rejects "print(open('a').read().lstrip(' '))"
+#guard rejects "print(open('a').read().rstrip(chars=' '))"
+#guard rejects "print(open('a').read().title(x))"
+#guard rejects "print(open('a').read().center(4))"
+#guard rejects "print(open('a').read().zfill(4))"
+#guard rejects "print(open('a').read().replace('a', 'b'))"
+#guard rejects "print(open('a').read().startswith('a'))"
 #guard rejects "if (open if 1 else open)('a'):\n    pass"
 -- A condition or a loop must not change a name that is already bound.
 #guard rejects "p = 'a'\nif (p := 'b'):\n    print(open(p).read())"

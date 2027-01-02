@@ -2422,6 +2422,30 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
+    // Zero-argument text transformations are pure: only the receiver
+    // carries reads or taint. An argument (`strip(chars)`,
+    // `lstrip(chars)`) names a second value the result depends on,
+    // and a keyword stays opaque, as for the other pure string
+    // methods here. The Lean source frontend lowers the same set
+    // through `callPure`.
+    if matches!(
+        method,
+        "strip"
+            | "lstrip"
+            | "rstrip"
+            | "lower"
+            | "upper"
+            | "title"
+            | "capitalize"
+            | "swapcase"
+            | "casefold"
+    ) && args.is_empty()
+        && keywords.is_empty()
+    {
+        return Ok(Value::CallPure {
+            args: vec![value(bindings, &attr.value)?],
+        });
+    }
     if method == "keys" && args.is_empty() {
         let mapping = value(bindings, &attr.value)?;
         ensure!(

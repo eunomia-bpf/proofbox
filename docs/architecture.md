@@ -670,8 +670,12 @@ segment. `Path(...).resolve()` and `.stat()` stay opaque: symlink
 resolution and metadata detail are not modeled.
 
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
-literal string separator. Indexing requires a string or nonnegative
-integer literal. A text report can select the first few lines with
+literal string separator. The zero-argument text transformations
+`strip`, `lstrip`, `rstrip`, `lower`, `upper`, `title`, `capitalize`,
+`swapcase` and `casefold` lower to `call_pure` over the receiver, so
+reads and taint carried by the receiver reach the checker; an
+argument or keyword stays opaque. Indexing requires a string or
+nonnegative integer literal. A text report can select the first few lines with
 `splitlines()[:N]`, where `N` is a positive integer literal. This slice
 requires an omitted start and no stride. The read still covers the whole
 input. Computed keys remain opaque. `json.load` requires a direct `open`
