@@ -2905,8 +2905,9 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     let tree = f.ast("sh", "cat data &> out")?;
     assert_eq!(tree["op"], "simple");
     assert_eq!(tree["redirects"][0]["kind"], "out");
-    // `wait`, `jobs` and `disown` only touch the job table, and
-    // `shift` only discards positional parameters.
+    // `wait`, `jobs`, `disown`, `fg`, `bg` and `suspend` only touch
+    // the job table (or stop the current shell), and `shift` only
+    // discards positional parameters.
     for code in [
         "wait",
         "wait 1",
@@ -2916,6 +2917,13 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "shift",
         "shift 0",
         "shift 2",
+        "fg",
+        "fg %1",
+        "fg 42",
+        "bg %-",
+        "suspend",
+        "suspend TERM",
+        "suspend -9",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
@@ -2939,14 +2947,19 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // A dynamic job id, a leading `&` and a missing redirect
-    // target stay opaque, as does a dynamic `shift` count.
-    // `shift 1 2` parses as a simple command; the checker's
-    // `shiftOk` refuses its second argument.
+    // target stay opaque, as do extra `suspend` arguments and a
+    // dynamic `shift` count. `fg -n` and `bg %cat` stay literal
+    // ASTs here; the checker refuses them, as the ToolOptions
+    // guards assert. `shift 1 2` parses as a simple command; the
+    // checker's `shiftOk` refuses its second argument.
     for code in [
         "wait $x",
         "& echo hi",
         "cat data &>",
         "cat data & &",
+        "fg $x",
+        "suspend TERM INT",
+        "suspend $x",
         "shift $n",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
