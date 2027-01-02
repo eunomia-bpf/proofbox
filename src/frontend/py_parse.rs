@@ -1932,13 +1932,20 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             let Value::LitStr { v } = value(bindings, mode)? else {
                 bail!("dynamic open mode")
             };
-            ensure!(
-                matches!(v.as_str(), "r" | "w" | "a" | "rb" | "wb"),
-                "unsupported open mode"
-            );
+            // Normalise to the effect class, as the Lean source
+            // frontend does: text and binary spellings of one access
+            // share the read/write decision, and `x` creates the
+            // file like `w`. A `+` mode can both read and write and
+            // stays opaque.
+            let mode = match v.as_str() {
+                "r" | "rt" => "r",
+                "rb" => "rb",
+                "w" | "wb" | "a" | "ab" | "x" | "xb" => "w",
+                _ => bail!("unsupported open mode"),
+            };
             Ok(Value::Open {
                 path: boxed(bindings, path)?,
-                mode: v,
+                mode: mode.into(),
             })
         }
         ("sorted", [set @ Expr::Call(inner)], [])
@@ -2150,12 +2157,10 @@ fn bound_method(
                 path: Box::new(path.clone()),
             })
         }
-        (Binding::File { path, mode }, "write", [v]) if mode == "w" || mode == "a" => {
-            Ok(Value::PathWrite {
-                path: Box::new(path.clone()),
-                val: boxed(bindings, v)?,
-            })
-        }
+        (Binding::File { path, mode }, "write", [v]) if mode == "w" => Ok(Value::PathWrite {
+            path: Box::new(path.clone()),
+            val: boxed(bindings, v)?,
+        }),
         (Binding::File { .. }, "read" | "readline" | "write", _) => {
             bail!("unsupported file handle method")
         }
@@ -2258,7 +2263,7 @@ fn method(
                 "json.dump data is the destination handle"
             );
             if let Some(Binding::File { path, mode }) = lookup(bindings, dest_name.id.as_str())
-                && (mode == "w" || mode == "a")
+                && mode == "w"
             {
                 return Ok(Value::PathWrite {
                     path: Box::new(path.clone()),
