@@ -337,7 +337,25 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => none
       | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
-      | _, _ => none
+      -- Value-only string transformations carry no effect of
+      -- their own: lowering the receiver and every argument
+      -- through the one generic `callPure` rule keeps every
+      -- read they carry, as `strip` above. The gate is the
+      -- method name and the arity only; no result is modeled.
+      -- `format` stays opaque (its field access is not a
+      -- value), as do keywords and other arities.
+      | meth, args =>
+        if meth ∈ ["strip", "lstrip", "rstrip", "expandtabs"] && args.length ≤ 1
+            || meth ∈ ["lower", "upper", "casefold", "capitalize", "title", "swapcase",
+              "isalnum", "isalpha", "isascii", "isdecimal", "isdigit", "isidentifier",
+              "islower", "isnumeric", "isprintable", "isspace", "istitle", "isupper"] &&
+              args.isEmpty
+            || meth ∈ ["partition", "rpartition", "removeprefix", "removesuffix", "zfill",
+              "startswith", "endswith"] && args.length == 1
+            || meth ∈ ["replace", "center", "ljust", "rjust"] && args.length == 2 then
+          (expr Γ n recv).bind fun v =>
+            (args.mapM (expr Γ n)).map fun a => .callPure (v :: a)
+        else none
     | _ => none
 
 /-- Lower an expression evaluated for its effect. -/
@@ -437,7 +455,12 @@ def pureTest : Nat → Ast → Bool
       "bin", "type"].contains (text f) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+    (["strip", "split", "splitlines", "lower", "upper", "lstrip", "rstrip", "casefold",
+      "capitalize", "title", "swapcase", "isalnum", "isalpha", "isascii", "isdecimal",
+      "isdigit", "isidentifier", "islower", "isnumeric", "isprintable", "isspace",
+      "istitle", "isupper", "partition", "rpartition", "removeprefix", "removesuffix",
+      "startswith", "endswith", "replace", "center", "ljust", "rjust", "zfill",
+      "expandtabs"].contains (text meth)) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)

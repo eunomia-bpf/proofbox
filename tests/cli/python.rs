@@ -94,12 +94,16 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
             ]}
         ]})
     );
-    // A pure string method on the parameter decides the same way
-    // in the Lean source frontend; the Rust frontend keeps it
-    // opaque, so only the field and conversion forms above are
-    // asserted here.
+    // A pure string method on the parameter decides the same way,
+    // through the generic `call_pure` rule over the parameter.
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: r.upper()))")?;
-    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[{"e":"var","name":"r"}]}
+        ]})
+    );
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: open('x').read()))")?;
     assert_eq!(
         tree["stmts"][0]["expr"]["val"],
@@ -941,6 +945,71 @@ fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
             {"e":"env_read","key":{"e":"lit_str","v":"LABELS"}}
         ]}]})
     );
+    Ok(())
+}
+
+#[test]
+fn python_value_string_methods_decide_receiver_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
+    // A `.read()` on a direct open lowers to the bare `open` node,
+    // so the method's `call_pure` wraps it directly.
+    let read = file.clone();
+    // Value-only string methods lower through the one generic
+    // `call_pure` rule over the receiver and every argument, so a
+    // read in either reaches the checker.
+    // Double-quoted Python literals keep the shell parity
+    // check's single-quoted `-c` argument intact.
+    for (source, printed) in [
+        (
+            r#"print(open("data").read().isdigit())"#,
+            json!({"e":"call_pure","args":[read.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().replace("a", "b"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_str","v":"a"}, {"e":"lit_str","v":"b"}]}),
+        ),
+        (
+            r#"print(open("data").read().strip(" "))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_str","v":" "}]}),
+        ),
+        (
+            r#"print(open("data").read().partition("-"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_str","v":"-"}]}),
+        ),
+        (
+            r#"print(open("data").read().center(10, "*"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_other"}, {"e":"lit_str","v":"*"}]}),
+        ),
+        (
+            r#"print(open("data").read().removeprefix("x"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_str","v":"x"}]}),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            "{source}"
+        );
+        assert_eq!(tree["stmts"][0]["expr"]["val"], printed, "{source}");
+    }
+    // A read in a guard still refuses: `pure` recurses through
+    // `call_pure` and rejects the open.
+    let tree = f.ast("py", "if open('data').read().isdigit():\n    pass")?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    // Refusals: `format`, wrong arity and keywords.
+    for source in [
+        "print(open('data').read().format('x'))",
+        "print(open('data').read().isdigit(1))",
+        "print(open('data').read().removeprefix())",
+        "print(open('data').read().replace('a', 'b', 'c'))",
+        "print(open('data').read().zfill())",
+        "print(open('data').read().strip(chars='x'))",
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{source}");
+    }
     Ok(())
 }
 

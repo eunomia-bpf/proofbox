@@ -63,6 +63,22 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "from pathlib import Path\nprint(Path('src').glob('*.rs'))" ["read w/src", "flow w/src __stdout__"]
 #guard accepts "from pathlib import Path\nprint(Path('tests').rglob('*.rs'))" ["read w/tests", "flow w/tests __stdout__"]
 #guard accepts "from pathlib import Path\np = Path('a') / 'b'\nprint(p.iterdir())" ["read w/a/b", "flow w/a/b __stdout__"]
+-- Value-only string methods lower the receiver and every
+-- argument through the generic `callPure` rule, and the same
+-- set stays decidable in a guard through `pureTest`.
+#guard accepts "print(open('a.txt').read().isdigit())" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().replace('x', 'y'))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().strip(' '))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().partition('-'))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().center(10, '*'))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().startswith('x'))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().removeprefix('x'))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "if 'a'.isdigit():\n    print(open('b').read())" ["read w/b", "flow w/b __stdout__"]
+#guard rejects "if open('a').read().isdigit():\n    pass"
+#guard rejects "print(open('a.txt').read().isdigit(1))"
+#guard rejects "print(open('a.txt').read().replace('x', 'y', 'z'))"
+#guard rejects "print(open('a.txt').read().format('x'))"
+#guard rejects "print(open('a.txt').read().strip(chars='x'))"
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: len(s)))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: s.upper()))"

@@ -2117,9 +2117,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
@@ -2499,6 +2496,58 @@ fn method(
             }
             _ => bail!("unsupported split arguments"),
         }
+        return Ok(Value::CallPure { args: inputs });
+    }
+    // Value-only string transformations carry no effect of their
+    // own: lowering the receiver and every argument through the
+    // one generic `call_pure` rule keeps every read they carry, as
+    // for `split` above. The gate is the method name and the
+    // arity only; no result is modeled. Keywords, `format` (its
+    // field access is not a value), and arities outside the
+    // method's own stay opaque.
+    if keywords.is_empty()
+        && matches!(
+            (method, args.len()),
+            ("strip" | "lstrip" | "rstrip", 0 | 1)
+                | (
+                    "lower" | "upper" | "casefold" | "capitalize" | "title" | "swapcase",
+                    0
+                )
+                | (
+                    "isalnum"
+                        | "isalpha"
+                        | "isascii"
+                        | "isdecimal"
+                        | "isdigit"
+                        | "isidentifier"
+                        | "islower"
+                        | "isnumeric"
+                        | "isprintable"
+                        | "isspace"
+                        | "istitle"
+                        | "isupper",
+                    0
+                )
+                | (
+                    "partition"
+                        | "rpartition"
+                        | "removeprefix"
+                        | "removesuffix"
+                        | "zfill"
+                        | "startswith"
+                        | "endswith",
+                    1
+                )
+                | ("replace" | "center" | "ljust" | "rjust", 2)
+                | ("expandtabs", 0 | 1)
+        )
+    {
+        let mut inputs = vec![value(bindings, &attr.value)?];
+        inputs.extend(
+            args.iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
+        );
         return Ok(Value::CallPure { args: inputs });
     }
     // `os.path.join(...)` joins path components. The checker folds the
