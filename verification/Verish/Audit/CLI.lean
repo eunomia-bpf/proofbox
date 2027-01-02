@@ -88,7 +88,17 @@ partial def parseWord : Json → Option Sh.Word
                 Sh.Word.default name (J.bool? d "use_default" false)
                   (J.bool? d "colon" false) repl
             | _, _ => none
-          | none => none
+          | none =>
+            match J.field? j "trim" with
+            | some t =>
+              match J.str? t "name", J.str? t "pattern" with
+              | some name, some pat => some (Sh.Word.trim name
+                  (J.bool? t "prefix" false) (J.bool? t "longest" false) pat)
+              | _, _ => none
+            | none =>
+              match J.field? j "length" with
+              | some l => (J.str? l "name").map Sh.Word.length
+              | none => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

@@ -29,6 +29,16 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(identifier(&name), "unsupported expansion");
         return Ok(Word::Var(name));
     }
+    if chars.next_if_eq(&'#').is_some() {
+        // `${#name}`: the length of the value, in bytes.
+        let mut name = String::new();
+        while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+            name.push(c);
+        }
+        ensure!(identifier(&name), "unsupported expansion");
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Length { name });
+    }
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);
@@ -36,6 +46,19 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     ensure!(identifier(&name), "unsupported expansion");
     if chars.next_if_eq(&'}').is_some() {
         return Ok(Word::Var(name));
+    }
+    if let Some('#') = chars.peek() {
+        // A prefix trim: `${name#pat}` or `${name##pat}`. The
+        // pattern is a literal word only; a glob pattern has many
+        // match lengths and stays unsupported.
+        chars.next();
+        let longest = chars.next_if_eq(&'#').is_some();
+        return trim(chars, name, true, longest);
+    }
+    if let Some('%') = chars.peek() {
+        chars.next();
+        let longest = chars.next_if_eq(&'%').is_some();
+        return trim(chars, name, false, longest);
     }
     // Parameter expansion with a default or alternate word:
     // `${name:-word}`, `${name-word}`, `${name:+word}` and
@@ -55,6 +78,29 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         colon,
         replacement: Box::new(replacement),
     })
+}
+
+/// Parse the pattern of a `${name#pat}` or `${name%pat}` trim up
+/// to the closing brace. Only a literal pattern is accepted: the
+/// same `word_inner` rules as a default replacement, but any
+/// expansion, glob or concatenation keeps the word opaque.
+fn trim(
+    chars: &mut Peekable<Chars<'_>>,
+    name: String,
+    prefix: bool,
+    longest: bool,
+) -> Result<Word> {
+    let pattern = word_inner(chars, true)?;
+    ensure!(chars.next() == Some('}'), "unsupported expansion");
+    match pattern {
+        Word::Lit(text) if !text.is_empty() => Ok(Word::Trim {
+            name,
+            prefix,
+            longest,
+            pattern: text,
+        }),
+        _ => bail!("unsupported expansion"),
+    }
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
