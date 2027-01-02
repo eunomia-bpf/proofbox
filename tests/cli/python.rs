@@ -3975,21 +3975,24 @@ fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
 }
 
 #[test]
-fn python_input_decides_prompt_through_call_pure() -> Result<()> {
+fn python_input_prints_its_prompt() -> Result<()> {
     let f = Fixture::new()?;
     let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
     let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
     // `input` reads one line from stdin, which names no file, so it
-    // reports no event of its own; a prompt decides through the one
-    // generic `call_pure` rule, so a read inside it reaches the
-    // checker. The shell-embedded form lowers identically.
+    // reports no event of its own. It prints its prompt, which a
+    // literal needs no node for. The shell-embedded form lowers
+    // identically.
     for (code, expected) in [
         (r#"print(input())"#, pure(vec![])),
         (
             r#"print(input("name:"))"#,
             pure(vec![json!({"e": "lit_str", "v": "name:"})]),
         ),
-        (r#"print(input(open("a").read()))"#, pure(vec![file("a")])),
+        (
+            r#"print(input(open("a").read()))"#,
+            pure(vec![json!({"e": "stdout", "val": file("a")})]),
+        ),
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(
@@ -4015,6 +4018,7 @@ fn python_input_decides_prompt_through_call_pure() -> Result<()> {
     }
     for code in [
         "if input(open('a').read()):\n    print(1)",
+        "x = open('a').read()\nif input(x):\n    print(1)",
         "for x in input(open('a').read()):\n    print(x)",
         r#"print(input('a', 'b'))"#,
         r#"print(input(prompt='a'))"#,
