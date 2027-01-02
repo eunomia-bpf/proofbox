@@ -2755,6 +2755,55 @@ fn trailing_redirects_on_compound_commands() -> Result<()> {
 }
 
 #[test]
+fn shift_is_an_inert_positional_discard() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "shift",
+        "shift 1",
+        "shift 2",
+        "shift 0",
+        "shift 12",
+        "shift; echo done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "shift 2")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "shift"}));
+    assert_eq!(tree["args"], json!([{"lit": "2"}]));
+    // A flag, a variable, a glob, a negative or non-decimal count,
+    // extra words, and a shift in a function body or a process
+    // substitution stay opaque.
+    for code in [
+        "shift -1",
+        "shift -x",
+        "shift --",
+        "shift $n",
+        "shift 1x",
+        "shift +1",
+        "shift 1 2",
+        "shift *.txt",
+        "f() { shift; echo $1; }; f a b",
+        "f() { shift 1; echo $1; }; f a b",
+        "cat <(shift) data",
+        "cat <(shift 1) data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // No native lowering: the native planner rejects it before
+    // anything runs.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let out = f.cli().args(["run", "-c", "shift"]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+        "shift"
+    );
+    Ok(())
+}
+
+#[test]
 fn unset_names_are_analysis_only() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

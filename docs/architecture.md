@@ -193,6 +193,14 @@ binding names no file. Function (`-f`) and nameref (`-n`) unsets,
 bad names, dynamic words and the names of `for` variables and functions
 in the program stay opaque, and `unset` has no native execution plan.
 
+The `shift` builtin accepts a bare form or one non-empty decimal
+count and reports no effects: dropping positional parameters names
+no file. A flag, a variable, a glob, a negative or non-decimal
+count, extra words, a `shift` in a function body (where the
+frontend substitutes `$1`..`$9` statically at the call site) and a
+`shift` in a process-substitution body stay opaque, and `shift`
+has no native execution plan.
+
 The `read` builtin accepts the valueless flags `-r` and `-s` and literal
 variable names, and reports no effects of its own: it consumes stdin
 and binds variables, which the checker does not track. A `<` redirect

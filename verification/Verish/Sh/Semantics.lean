@@ -379,6 +379,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" | "shift" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -749,6 +750,13 @@ options. `jobs -x` runs a command and `wait -p` sets a variable. -/
 def jobArgsOk (options : List String) (args : List String) : Bool :=
   args.all fun a => options.contains a || isDigitsStr a ||
     ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
+/-- `shift` drops positional parameters and names no file: bare, or
+one non-empty decimal count. Any other argument shape stays
+refused. -/
+def shiftOk : List String → Bool
+  | [] => true
+  | [n] => isDigitsStr n
+  | _ => false
 
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
@@ -759,6 +767,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
+  | "shift" => shiftOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -873,6 +882,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" => true
+  | ":" | "set" | "unset" | "read" | "shift" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1520,6 +1530,32 @@ theorem cmdEvents_regex_match_leading :
 theorem cmdEvents_regex_match_dangling :
     cmdEvents ["w"] "test" ["data", "=~"] = none := by
   decide +kernel
+
+-- `shift` reports no effects: bare, or one decimal count. A flag,
+-- a negative or non-decimal count, or extra words stay refused.
+theorem cmdEvents_shift_no_events :
+    cmdEvents ["w"] "shift" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shiftOk]
+
+theorem cmdEvents_shift_count_no_events :
+    cmdEvents ["w"] "shift" ["2"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_flag :
+    cmdEvents ["w"] "shift" ["-1"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_negative :
+    cmdEvents ["w"] "shift" ["-2"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_non_decimal :
+    cmdEvents ["w"] "shift" ["x"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_two_args :
+    cmdEvents ["w"] "shift" ["1", "2"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk]
 
 theorem cmdEvents_unset_no_events :
     cmdEvents ["w"] "unset" ["FOO", "-v", "x_1"] = some [] := by
