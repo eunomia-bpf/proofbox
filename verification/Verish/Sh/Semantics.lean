@@ -411,7 +411,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -785,8 +785,9 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
-/-- Arguments of `wait`, `jobs` and `disown`: job or process ids and the given
-options. `jobs -x` runs a command and `wait -p` sets a variable. -/
+/-- Arguments of `wait`, `jobs`, `disown`, `fg` and `bg`: job or process ids
+and the given options. `jobs -x` runs a command and `wait -p` sets a
+variable. `fg` and `bg` take a job id only, so any flag stays refused. -/
 def jobArgsOk (options : List String) (args : List String) : Bool :=
   args.all fun a => options.contains a || isDigitsStr a ||
     ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
@@ -827,6 +828,16 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- Arguments of `suspend`: at most one signal name, a sign-prefixed
+number, or a bare number. It only stops the current shell, so it
+reports no events of its own. -/
+def suspendOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a || match a.toList with
+      | '-' :: rest | '+' :: rest => isDigitsStr (String.ofList rest)
+      | _ => isName a
+  | _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -839,6 +850,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
+  | "fg" | "bg" => jobArgsOk [] args
+  | "suspend" => suspendOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -952,7 +965,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
