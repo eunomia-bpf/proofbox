@@ -1537,3 +1537,111 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    // A definition lowers to the inert `true` command, and a call
+    // expands to its body with `$1`..`$9` substituted in place.
+    let tree = f.ast("sh", "greet() { echo hello $1; }; greet world")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "echo"}));
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"lit": "hello"}, {"lit": "world"}])
+    );
+    // The `function` keyword, spaced `name ()`, a subshell body and
+    // a single-pipeline body are the same definition.
+    for code in [
+        "function greet { echo hello $1; }; greet world",
+        "function greet() { echo hello $1; }; greet world",
+        "greet () { echo hello $1; }; greet world",
+        "greet() (echo hello $1); greet world",
+        "greet() echo hello $1; greet world",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "seq", "{code}");
+        assert_eq!(
+            tree["right"]["args"],
+            json!([{"lit": "hello"}, {"lit": "world"}]),
+            "{code}"
+        );
+    }
+    // Multi-command bodies, `if`, `while` and `for` bodies, and
+    // nested calls expand recursively.
+    let tree = f.ast("sh", "greet() { cat $1; echo done; }; greet data")?;
+    assert_eq!(tree["right"]["op"], "seq");
+    assert_eq!(tree["right"]["left"]["args"], json!([{"lit": "data"}]));
+    let tree = f.ast(
+        "sh",
+        "greet() { if cat $1; then echo yes; fi; }; greet data",
+    )?;
+    assert_eq!(tree["right"]["op"], "if_else");
+    assert_eq!(tree["right"]["cond"]["args"], json!([{"lit": "data"}]));
+    let tree = f.ast(
+        "sh",
+        "greet() { while grep -q $1 data; do cat data; done; }; greet needle",
+    )?;
+    assert_eq!(tree["right"]["op"], "while_do");
+    assert_eq!(tree["right"]["cond"]["args"][1], json!({"lit": "needle"}));
+    let tree = f.ast(
+        "sh",
+        "greet() { for f in $1; do cat $f; done; }; greet data",
+    )?;
+    assert_eq!(tree["right"]["op"], "for_in");
+    assert_eq!(tree["right"]["items"], json!([{"lit": "data"}]));
+    let tree = f.ast(
+        "sh",
+        "helper() { cat $1; }; greet() { helper $1; }; greet data",
+    )?;
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["right"]["args"], json!([{"lit": "data"}]));
+    // A call expands in a pipeline, under `&&`, and in a subshell.
+    let tree = f.ast("sh", "greet() { cat $1; }; greet data | wc -l")?;
+    assert_eq!(tree["right"]["op"], "pipe");
+    assert_eq!(tree["right"]["left"]["args"], json!([{"lit": "data"}]));
+    let tree = f.ast("sh", "greet() { echo hi; } && greet")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "echo"}));
+    let tree = f.ast("sh", "greet() { cat $1; }; (greet data)")?;
+    assert_eq!(tree["right"]["op"], "subshell");
+    assert_eq!(tree["right"]["child"]["args"], json!([{"lit": "data"}]));
+    // Substituted words keep their form: a concatenation splices the
+    // argument, and a dynamic argument stays a dynamic word for the
+    // checker to decide.
+    let tree = f.ast("sh", "greet() { echo pre$1; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"][0]["concat"],
+        json!([{"lit": "pre"}, {"lit": "x"}])
+    );
+    let tree = f.ast("sh", "greet() { cat $1; }; greet $HOME")?;
+    assert_eq!(tree["right"]["args"], json!([{"var": "HOME"}]));
+    // Extra arguments are ignored, and a definition alone is inert.
+    let tree = f.ast("sh", "greet() { echo $1; }; greet a b")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "a"}]));
+    let tree = f.ast("sh", "greet() { echo hello; }")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    // Refusals: a call before its definition, recursion, a duplicate
+    // definition, a missing argument, `$0`, an unbound positional
+    // parameter, a glob argument, a redirect or assignment on the
+    // call, and an unknown command all stay opaque.
+    for code in [
+        "greet data; greet() { cat $1; }",
+        "greet() { greet data; }; greet data",
+        "greet() { cat data; }; greet() { cat other; }",
+        "greet() { echo $1; }; greet",
+        "greet() { cat $1; cat $2; }; greet data",
+        "greet() { cat $0; }; greet data",
+        "greet() { echo $1; }; greet $1",
+        "echo $1",
+        "greet() { cat $1; }; greet *.rs",
+        "greet() { cat $1; }; greet data > out",
+        "greet() { cat $1; }; FOO=bar greet data",
+        "greet world",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

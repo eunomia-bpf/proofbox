@@ -3,7 +3,7 @@ use anyhow::{Result, bail, ensure};
 use std::iter::Peekable;
 use std::str::Chars;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Token {
     Word(Word),
     Op(&'static str),
@@ -26,12 +26,22 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
             name.push(c);
         }
+        // A single digit is a positional parameter (`$1`, `$0`). The
+        // function expansion in `sh_parse` substitutes it; elsewhere
+        // it stays opaque because no binding is known for it.
+        if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() {
+            return Ok(Word::Var(name));
+        }
         ensure!(identifier(&name), "unsupported expansion");
         return Ok(Word::Var(name));
     }
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);
+    }
+    if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() {
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Var(name));
     }
     ensure!(identifier(&name), "unsupported expansion");
     if chars.next_if_eq(&'}').is_some() {
@@ -73,7 +83,16 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
         if quote.is_none() && " \t\n;|&<>".contains(c) {
             break;
         }
-        if quote.is_none() && c == ')' {
+        // `)` closes a `case` pattern list, except when it closes a
+        // folded `name()` function header.
+        if quote.is_none()
+            && c == ')'
+            && !(parts.is_empty()
+                && lit.ends_with('(')
+                && lit[..lit.len() - 1]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        {
             break;
         }
         if in_default && quote.is_none() && c == '}' {
@@ -116,6 +135,19 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 if parts.is_empty() && (lit.is_empty() || lit.ends_with(['=', ':'])) =>
             {
                 bail!("unsupported shell metacharacter")
+            }
+            // `()` after a bare identifier is a function-definition
+            // header; the parser decides from the token stream. `()`
+            // anywhere else is a metacharacter, as before.
+            (None, '(')
+                if parts.is_empty()
+                    && !lit.is_empty()
+                    && lit.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+            {
+                lit.push(c);
+            }
+            (None, ')') if parts.is_empty() && lit.ends_with('(') => {
+                lit.push(c);
             }
             (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
                 bail!("unsupported shell metacharacter")
