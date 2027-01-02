@@ -577,6 +577,9 @@ opaque, and rebinding a gated name is refused. The `isinstance` and
 `issubclass` class arguments must stay type shapes and lower as
 constants, so a read cannot hide behind a class argument; the
 `sum`/`all`/`any`/`set` generator forms keep their line-reduction gate.
+`range` bounds take one to three values and decide through the same
+rule, so a read in any bound reaches the checker; a zero or excess
+bound count, a keyword form, and rebinding the name stay opaque.
 The narrower `list`/`set` reduction forms (CSV readers, distinct line
 sets, generator reductions) keep their own lowering where they model a
 different shape.

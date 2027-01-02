@@ -136,7 +136,7 @@ def valueOnlyAritySeq : String → Ast → Bool
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
+    "ord", "hex", "oct", "bin", "type", "format", "range", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
     "iter", "isinstance", "issubclass", "hasattr", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
@@ -472,6 +472,12 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- both inputs decide through the one generic `callPure` rule,
         -- as for an f-string's parts. A third argument stays refused.
         (args.mapM (expr Γ n)).map fun as => .callPure as
+      else if text f == "range" && !args.isEmpty && args.length ≤ 3 then
+        -- `range` bounds are values only: lowering each through the
+        -- generic `callPure` rule decides any read they carry, and
+        -- the `pureTest` gate at the `for` site rejects one.
+        -- Keywords and excess bounds stay refused.
+        (args.mapM (expr Γ n)).map fun as => .callPure as
       else if valueOnlyAritySeq (text f) (.seq args) then
         -- Multi-argument, value-only builtins carry no effect of
         -- their own: every argument decides through the one generic
@@ -692,6 +698,7 @@ def pureTest : Nat → Ast → Bool
       "bin", "type", "hash", "callable", "id", "list", "tuple", "set", "frozenset",
       "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
       text f == "format" && assemblySeqLen args == 2 ||
+      text f == "range" && assemblySeqLen args ≠ 0 && assemblySeqLen args ≤ 3 ||
       valueOnlyAritySeq (text f) args &&
         (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) &&
       pureTest n args && pureTest n kws
