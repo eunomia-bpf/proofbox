@@ -1,3 +1,77 @@
+#[test]
+fn python_open_accepts_named_arguments_and_read_write_modes() -> Result<()> {
+    let f = Fixture::new()?;
+    let file =
+        |mode: &str| json!({"e": "open", "mode": mode, "path": {"e": "lit_str", "v": "data"}});
+    // `file` and `mode` as named arguments decide the same opening as
+    // the positional spelling, and the inert tuning keywords are
+    // dropped after their literal shape is checked.
+    for (source, mode) in [
+        (r#"print(open(file="data", mode="r").read())"#, "r"),
+        (
+            r#"print(open("data", mode="rb", encoding="utf-8", errors="strict", newline=None, buffering=-1, closefd=True).read())"#,
+            "rb",
+        ),
+        (
+            r#"print(open(file="data", mode="r+", buffering=0).read())"#,
+            "rw",
+        ),
+        (r#"print(open("data", "w+").read())"#, "rw"),
+        (r#"print(open("data", "rb+").read())"#, "rw"),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], file(mode), "{source}");
+    }
+    // A bound `rw` handle can both read and write, as the `rw`
+    // opening itself records both effects.
+    let tree = f.ast(
+        "py",
+        "g = open('data', 'r+')\ng.write('x')\nprint(g.read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([
+            {"op": "assign", "var": "g", "expr": file("rw")},
+            {"op": "expr", "expr": {"e": "path_write", "path": {"e": "lit_str", "v": "data"}, "val": {"e": "lit_str", "v": "x"}}},
+            {"op": "expr", "expr": {"e": "stdout", "val": {"e": "path_read", "path": {"e": "lit_str", "v": "data"}}}}
+        ])
+    );
+    // A `with` handle opened in `rw` mode reads and writes alike.
+    let tree = f.ast(
+        "py",
+        "with open(file='data', mode='w+') as g:\n    g.write('x')\n    print(g.read())",
+    )?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({
+            "op": "seq",
+            "stmts": [
+                {"op": "expr", "expr": file("rw")},
+                {"op": "expr", "expr": {"e": "path_write", "path": {"e": "lit_str", "v": "data"}, "val": {"e": "lit_str", "v": "x"}}},
+                {"op": "expr", "expr": {"e": "stdout", "val": {"e": "path_read", "path": {"e": "lit_str", "v": "data"}}}}
+            ]
+        })
+    );
+    // A duplicate, unknown, computed or misplaced argument, a computed
+    // mode and a `+` spelling outside the read-write class stay opaque.
+    for source in [
+        r#"print(open("data", file="other").read())"#,
+        r#"print(open("data", mode="r", mode="r").read())"#,
+        r#"print(open("data", unknown=1).read())"#,
+        r#"enc = "utf-8"
+print(open("data", encoding=enc).read())"#,
+        r#"print(open("data", buffering=1.5).read())"#,
+        r#"print(open("data", closefd=1).read())"#,
+        r#"print(open(mode="r").read())"#,
+        r#"m = "r"
+print(open("data", m).read())"#,
+        r#"print(open("data", "r++").read())"#,
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
 use super::{Fixture, Result, Value, json};
 
 #[test]
@@ -901,6 +975,9 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         "any(x.strip() for x in open('data', 'a'))",
         "any(x.strip() for x in open('data').read())",
         "any(x.strip() for x in open('data', 'rb'))",
+        // A named `mode` on a bare name path is a dynamic path, so the
+        // line source stays refused even though the opening itself is
+        // decided by the named-argument rule.
         "any(x.strip() for x in open(path, mode='r'))",
     ] {
         let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
@@ -909,6 +986,15 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         assert_eq!(stmts[0]["line"], 2, "{expr}");
         assert!(stmts.get(1).is_none());
     }
+    // A named `mode` on a literal path decides the same line source
+    // as the positional spelling.
+    assert_eq!(
+        f.ast(
+            "py",
+            "lines = 'a'.splitlines()\nprint(any(x.strip() for x in open('data', mode='r')))"
+        )?["stmts"][1]["expr"]["val"],
+        json!({"e": "call_pure", "args": [{"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}}]})
+    );
     for name in ["sum", "all", "any", "bool"] {
         let ast = f.ast("py", &format!("{name} = len"))?;
         assert_eq!(ast["stmts"][0]["op"], "opaque", "{name}");
@@ -1642,10 +1728,30 @@ with open("data", "rt") as h: print(h.read())"#,
             {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
         ]})
     );
-    for mode in ["r+", "w+", "a+", "r+b", "rw", ""] {
+    for mode in ["rw", ""] {
         let code = format!(r#"with open("data", "{mode}") as f: print(f.read())"#);
         assert_eq!(f.ast("py", &code)?["stmts"][0]["op"], "opaque", "{mode}");
     }
+    // The `+` spellings keep the `rw` class: the opening records the
+    // class, and the bound handle can both read and write.
+    for mode in ["r+", "r+b", "w+", "a+", "x+"] {
+        let code = format!(r#"with open("data", "{mode}") as f: f.write("x")"#);
+        assert_eq!(
+            f.ast("py", &code)?["stmts"][0],
+            json!({"op":"seq","stmts":[
+                {"op":"expr","expr":open("rw")},
+                {"op":"expr","expr":write(json!({"e":"lit_str","v":"x"}))}
+            ]}),
+            "{mode}"
+        );
+    }
+    assert_eq!(
+        f.ast("py", r#"with open("data", "r+") as f: print(f.read())"#)?["stmts"][0],
+        json!({"op":"seq","stmts":[
+            {"op":"expr","expr":open("rw")},
+            {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
+        ]})
+    );
     for (context, expected) in [
         (
             r#"open("data") as f: print(f.readline())"#,

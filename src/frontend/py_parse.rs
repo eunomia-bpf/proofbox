@@ -1077,7 +1077,7 @@ fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
         }
     }
     let bound = propagated.or_else(|| match rhs {
-        Expr::Call(call) if call.keywords.is_empty() && name(&call.func).ok() == Some("open") => {
+        Expr::Call(call) if name(&call.func).ok() == Some("open") => {
             if let Value::Open { path, mode } = lowered {
                 Some(Binding::File {
                     path: (**path).clone(),
@@ -2033,30 +2033,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
             labelled_print(bindings, args, keywords)
         }
-        ("open", [path], []) => Ok(Value::Open {
-            path: boxed(bindings, path)?,
-            mode: "r".into(),
-        }),
-        ("open", [path, mode], []) => {
-            let Value::LitStr { v } = value(bindings, mode)? else {
-                bail!("dynamic open mode")
-            };
-            // Normalise to the effect class, as the Lean source
-            // frontend does: text and binary spellings of one access
-            // share the read/write decision, and `x` creates the
-            // file like `w`. A `+` mode can both read and write and
-            // stays opaque.
-            let mode = match v.as_str() {
-                "r" | "rt" => "r",
-                "rb" => "rb",
-                "w" | "wb" | "a" | "ab" | "x" | "xb" => "w",
-                _ => bail!("unsupported open mode"),
-            };
-            Ok(Value::Open {
-                path: boxed(bindings, path)?,
-                mode: mode.into(),
-            })
-        }
+        ("open", _, _) => open_call(bindings, args, keywords),
         ("sorted", [set @ Expr::Call(inner)], [])
             if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")
                 && inner.keywords.is_empty()
@@ -2098,6 +2075,104 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
     }
 }
 
+// Lower `open()` in any of its spellings: positional `file` and `mode`, or
+// the same two as named arguments, plus the inert tuning arguments. The
+// tuning arguments cannot widen the effect of the opening, so only their
+// literal shape is checked: `encoding` and `newline` are literal strings
+// or `None`, `errors` is a literal string, `buffering` is a nonnegative
+// integer literal or `0`/`-1`, and `closefd` is a literal `True`/`False`.
+// Anything computed, unknown, duplicated or misplaced stays opaque, as
+// does a `+` spelling outside the read-write class `rw`, whose read and
+// write are both decided by the checker.
+fn open_call(bindings: &Bindings, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
+    let mut file = None;
+    let mut mode = None;
+    let mut seen = Vec::new();
+    for arg in args {
+        let Some((name, value)) = (match file.is_none() {
+            true => Some(("file", arg)),
+            false => mode.is_none().then_some(("mode", arg)),
+        }) else {
+            bail!("too many open arguments")
+        };
+        ensure!(!seen.contains(&name), "duplicate open argument");
+        seen.push(name);
+        if name == "file" {
+            file = Some(value);
+        } else {
+            mode = Some(value);
+        }
+    }
+    for kw in keywords {
+        let name = kw.arg.as_deref().unwrap_or("");
+        ensure!(!seen.contains(&name), "duplicate open argument");
+        seen.push(name);
+        match name {
+            "file" if file.is_none() => file = Some(&kw.value),
+            "mode" if mode.is_none() => mode = Some(&kw.value),
+            "encoding" | "newline" => {
+                ensure!(
+                    matches!(&kw.value, Expr::Constant(c)
+                        if matches!(&c.value, Constant::Str(_) | Constant::None)),
+                    "expected a literal encoding or newline"
+                );
+            }
+            "errors" => {
+                ensure!(
+                    matches!(&kw.value, Expr::Constant(c) if matches!(&c.value, Constant::Str(_))),
+                    "expected a literal errors argument"
+                );
+            }
+            "buffering" => {
+                ensure!(
+                    matches!(&kw.value, Expr::Constant(c)
+                        if matches!(&c.value, Constant::Int(n) if *n >= 0.into()))
+                        || matches!(&kw.value, Expr::UnaryOp(u)
+                            if u.op == ast::UnaryOp::USub
+                                && matches!(&*u.operand, Expr::Constant(c)
+                                    if matches!(&c.value, Constant::Int(n) if *n == 1.into()))),
+                    "expected a literal buffering argument"
+                );
+            }
+            "closefd" => {
+                ensure!(
+                    matches!(&kw.value, Expr::Constant(c) if matches!(&c.value, Constant::Bool(_))),
+                    "expected a literal closefd argument"
+                );
+            }
+            _ => bail!("unsupported open keyword"),
+        }
+    }
+    let Some(file) = file else {
+        bail!("open without a file")
+    };
+    let mode = match mode {
+        Some(mode) => {
+            let Value::LitStr { v } = value(bindings, mode)? else {
+                bail!("dynamic open mode")
+            };
+            // Normalise to the effect class, as the Lean source
+            // frontend does: text and binary spellings of one access
+            // share the read/write decision, and `x` creates the
+            // file like `w`. A `+` mode can both read and write, so
+            // it keeps the `rw` class, which the checker decides as
+            // a read followed by a write.
+            match v.as_str() {
+                "r" | "rt" => "r",
+                "rb" => "rb",
+                "w" | "wb" | "a" | "ab" | "x" | "xb" => "w",
+                "r+" | "rt+" | "w+" | "w+b" | "a+" | "a+b" | "x+" | "x+b" | "rb+" | "r+b" => "rw",
+                _ => bail!("unsupported open mode"),
+            }
+        }
+        None => "r",
+    };
+    Ok(Value::Open {
+        path: boxed(bindings, file)?,
+        mode: mode.into(),
+    })
+}
+
 fn labelled_print(
     bindings: &Bindings,
     columns: &[Expr],
@@ -2134,8 +2209,9 @@ fn read_open(bindings: &Bindings, expr: &Expr, modes: &[&str]) -> Result<Value> 
     );
     let input = value(bindings, expr)?;
     ensure!(
-        matches!(&input, Value::Open {mode, ..} if modes.contains(&mode.as_str())),
-        "unsupported file input mode"
+        matches!(&input, Value::Open { path, mode } if modes.contains(&mode.as_str())
+            && matches!(&**path, Value::LitStr { .. } | Value::EnvRead { .. } | Value::JoinPath { .. })),
+        "unsupported file input"
     );
     Ok(input)
 }
@@ -2224,7 +2300,7 @@ fn report_text(bindings: &Bindings, expr: &Expr) -> Result<Value> {
         (Value::LitStr { .. } | Value::Var { .. }, None)
         | (Value::EnvRead { .. }, Some("getenv"))
         | (Value::PathRead { .. }, Some("read_text")) => Ok(input),
-        (Value::Open { mode, .. }, Some("read")) if mode == "r" => Ok(input),
+        (Value::Open { mode, .. }, Some("read")) if mode == "r" || mode == "rw" => Ok(input),
         _ => bail!("expected a text input"),
     }
 }
@@ -2261,15 +2337,19 @@ fn bound_method(
 ) -> Result<Value> {
     ensure!(keywords.is_empty(), "unsupported Python keyword");
     match (binding, method, args) {
-        (Binding::File { path, mode }, "read" | "readline", []) if mode == "r" || mode == "rb" => {
+        (Binding::File { path, mode }, "read" | "readline", [])
+            if mode == "r" || mode == "rb" || mode == "rw" =>
+        {
             Ok(Value::PathRead {
                 path: Box::new(path.clone()),
             })
         }
-        (Binding::File { path, mode }, "write", [v]) if mode == "w" => Ok(Value::PathWrite {
-            path: Box::new(path.clone()),
-            val: boxed(bindings, v)?,
-        }),
+        (Binding::File { path, mode }, "write", [v]) if mode == "w" || mode == "rw" => {
+            Ok(Value::PathWrite {
+                path: Box::new(path.clone()),
+                val: boxed(bindings, v)?,
+            })
+        }
         (Binding::File { .. }, "read" | "readline" | "write", _) => {
             bail!("unsupported file handle method")
         }
@@ -2465,13 +2545,16 @@ fn method(
         });
     }
     if let Expr::Call(call) = attr.value.as_ref() {
+        if name(&call.func)? == "open" {
+            if method == "read" && args.is_empty() {
+                return value(bindings, &attr.value);
+            }
+            if method == "readline" && args.is_empty() {
+                return read_open(bindings, &attr.value, &["r", "rw"]);
+            }
+            bail!("unsupported open method")
+        }
         ensure!(call.keywords.is_empty(), "unsupported method receiver");
-        if name(&call.func)? == "open" && method == "read" && args.is_empty() {
-            return value(bindings, &attr.value);
-        }
-        if method == "readline" && args.is_empty() {
-            return read_open(bindings, &attr.value, &["r"]);
-        }
         let [path] = call.args.as_slice() else {
             bail!("unsupported path")
         };
@@ -2523,7 +2606,7 @@ fn method(
             key: boxed(bindings, key)?,
         }),
         ("json", "load", [input]) => Ok(Value::CallPure {
-            args: vec![read_open(bindings, input, &["r", "rb"])?],
+            args: vec![read_open(bindings, input, &["r", "rb", "rw"])?],
         }),
         ("tomllib", "load", [input]) => Ok(Value::CallPure {
             args: vec![read_open(bindings, input, &["rb"])?],

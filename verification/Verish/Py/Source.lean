@@ -73,12 +73,34 @@ def plainPath (s : String) : Option String :=
 def joinConst (a b : String) : Option String :=
   if b.startsWith "/" || b.isEmpty || a.isEmpty then none else some (a ++ "/" ++ b)
 
-/-- Open modes, normalised to the spelling `runPy` interprets. -/
+/-- Open modes, normalised to the spelling `runPy` interprets. A `+`
+spelling can both read and write, so it keeps the `rw` class, which
+`runPy` decides as a read followed by a write. -/
 def openMode : String → Option String
   | "r" | "rt" => some "r"
   | "rb" => some "rb"
   | "w" | "wb" | "a" | "ab" | "x" | "xb" => some "w"
+  | "r+" | "rt+" | "w+" | "w+b" | "a+" | "a+b" | "x+" | "x+b" | "rb+" | "r+b" => some "rw"
   | _ => none
+
+/-- A constant `open` keyword argument by name: a literal string or
+`None` for `encoding` and `newline`, a literal string for `errors`, a
+nonnegative integer literal or `0`/`-1` for `buffering`, and a literal
+`True`/`False` for `closefd`. These tune the opening without widening
+its effect, so only their literal shape is decided; anything computed
+or unknown is refused. -/
+def openKeywordOk (name : String) (v : Ast) : Bool :=
+  match name, v with
+  | "encoding", .node .Constant (.const (.str _) :: _) _ => true
+  | "encoding", .node .Constant (.const .none :: _) _ => true
+  | "newline", .node .Constant (.const (.str _) :: _) _ => true
+  | "newline", .node .Constant (.const .none :: _) _ => true
+  | "errors", .node .Constant (.const (.str _) :: _) _ => true
+  | "buffering", .node .Constant (.const (.int k) :: _) _ => k >= -1
+  | "buffering", .node .UnaryOp [.node .USub _ _, .node .Constant (.const (.int k) :: _) _] _ => k == 1
+  | "closefd", .node .Constant (.const .true_ :: _) _ => true
+  | "closefd", .node .Constant (.const .false_ :: _) _ => true
+  | _, _ => false
 
 /-- The value of a constant string expression. -/
 def constStr (Γ : Scope) : Nat → Ast → Option String
@@ -122,22 +144,56 @@ def constPath (Γ : Scope) : Nat → Ast → Option String
       | _, _ => none
     | _ => none
 
-/-- `open(p)` or `open(p, mode)` with constant arguments. -/
-def openCall (Γ : Scope) (n : Nat) : Ast → Option (String × String)
-  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq []] _ =>
-    if text o != "open" then none else
-    match args with
-    | [p] => ((constStr Γ n p).bind plainPath).map (·, "r")
-    | [p, m] =>
-      match (constStr Γ n p).bind plainPath, (constStr Γ n m).bind openMode with
+/-- The `file` and `mode` of an `open` call, from positional arguments
+or named arguments, with the inert tuning keywords checked and dropped.
+A repeated name, a misplaced positional, an unknown keyword or a
+non-constant `file` or `mode` is refused. -/
+def openArgs (Γ : Scope) (n : Nat) (args kws : List Ast) :
+    Option (String × String) :=
+  let rec go : List Ast → Option Ast → Option Ast → List String → Option (Option Ast × Option Ast)
+    | [], f, m, seen => some (f, m)
+    | a :: rest, f, m, seen =>
+      let (name, slot) := if f.isNone then ("file", (a : Option Ast)) else
+        if m.isNone then ("mode", (a : Option Ast)) else ("" , none)
+      if slot.isNone || seen.contains name then none else
+        match name with
+        | "file" => go rest (some a) m (seen ++ [name])
+        | "mode" => go rest f (some a) (seen ++ [name])
+        | _ => none
+  match go args none none [] with
+  | some (f, m) =>
+    let rec kwGo : List Ast → Option Ast → Option Ast → List String → Option (Option Ast × Option Ast)
+      | [], f, m, seen => some (f, m)
+      | .node .keyword_ [.ident ks, v] _ :: rest, f, m, seen =>
+        let name := text ks
+        if seen.contains name then none else
+          match name, f.isNone, m.isNone with
+          | "file", true, _ => kwGo rest (some v) m (seen ++ [name])
+          | "mode", _, true => kwGo rest f (some v) (seen ++ [name])
+          | "encoding", _, _ | "newline", _, _ | "errors", _, _ | "buffering", _, _ | "closefd", _, _ =>
+            if openKeywordOk name v then kwGo rest f m (seen ++ [name]) else none
+          | _, _, _ => none
+      | _, _, _, _ => none
+    match kwGo kws f m ((if f.isSome then ["file"] else []) ++ (if m.isSome then ["mode"] else [])) with
+    | some (some p, some mo) =>
+      match (constStr Γ n p).bind plainPath, (constStr Γ n mo).bind openMode with
       | some p, some m => some (p, m)
       | _, _ => none
+    | some (some p, none) => ((constStr Γ n p).bind plainPath).map (·, "r")
     | _ => none
+  | none => none
+
+/-- `open(p)`, `open(p, mode)` or the named-argument spellings, with
+constant arguments. -/
+def openCall (Γ : Scope) (n : Nat) : Ast → Option (String × String)
+  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq kws] _ =>
+    if text o != "open" then none else openArgs Γ n args kws
   | _ => none
 
-/-- The file a method receiver denotes, when it is used with mode class `write`. -/
+/-- The file a method receiver denotes, when it is used with mode class `write`.
+An `rw` handle can both read and write, so it passes either gate. -/
 def target (Γ : Scope) (n : Nat) (write : Bool) (e : Ast) : Option String :=
-  let ok (m : String) := (m == "w") == write
+  let ok (m : String) := m == "rw" || (m == "w") == write
   match e with
   | .node .Name (.ident x :: _) _ =>
     match Γ.lookup (text x) with
@@ -197,7 +253,7 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match Γ.lookup (text m), text a with
       | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
       | _, _ => none
-    | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
+    | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
       else if args.length == 1 && ["len", "str", "int", "repr"].contains (text f) then
@@ -266,11 +322,11 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   match e with
-  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
-    if text f == "print" then
-      (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)
-    else if text f == "open" then
+  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
+    if text f == "open" then
       (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
+    else if text f == "print" && kws.isEmpty then
+      (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)
     else expr Γ n e
   | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
     match text meth, args with

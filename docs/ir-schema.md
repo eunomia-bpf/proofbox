@@ -118,7 +118,7 @@ another type is given.
 | --- | --- |
 | `lit_str`, `lit_other`, `var` | String `v`, no fields, or string `name`, respectively |
 | `join_path`, `binop` | `parts` array, or `left` and `right` |
-| `open` | `path`, string `mode` from `r`, `rb`, `w`, normalised by both frontends from the text, binary, append and exclusive spellings (`rt`, `rb`, `a`, `ab`, `w`, `wb`, `x`, `xb`). The checker treats any other mode as opaque |
+| `open` | `path`, string `mode` from `r`, `rb`, `w` or `rw`, normalised by both frontends from the text, binary, append and exclusive spellings (`rt`, `rb`, `a`, `ab`, `w`, `wb`, `x`, `xb`) and the `+` spellings (`r+`, `rt+`, `w+`, `w+b`, `a+`, `a+b`, `x+`, `x+b`, `rb+`, `r+b`), which keep the `rw` class. `file` and `mode` may be given as named arguments, and the inert tuning keywords `encoding`, `newline`, `errors`, `buffering` and `closefd` are checked for literal shape and dropped. The checker treats any other mode as opaque |
 | `path_read`, `path_delete` | `path` |
 | `path_write` | `path`, `val` |
 | `env_read` | `key` |

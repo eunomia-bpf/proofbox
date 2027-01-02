@@ -593,7 +593,13 @@ print(open("README.md").read().count("~~~") // 2)
 ```
 
 - `tomllib.load` requires a direct `open` in binary read mode.
-  A plain `sorted` takes one positional argument. See
+- `open` takes `file` and `mode` positionally or as named arguments, and
+  the inert tuning keywords `encoding`, `newline`, `errors`, `buffering`
+  and `closefd` with literal values. A `+` mode (`r+`, `w+`, `a+`, and
+  their binary and text spellings) normalises to the `rw` class: the
+  checker records the opening as a read followed by a write, and a bound
+  handle in that class can both read and write.
+- A plain `sorted` takes one positional argument. See
   [data reductions](#python-data-reductions) for the supported sort keys.
 - `tomllib.loads`, `re.findall` and `count` accept text from a string
   literal, a name, `os.getenv(...)`, `Path(...).read_text()` or

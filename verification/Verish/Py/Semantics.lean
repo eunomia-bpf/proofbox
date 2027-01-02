@@ -54,8 +54,9 @@ def joinStrs : List PVal → Option String × List NormPath
     (joined, v.taint ++ t)
 
 /-- Evaluate a Python expression.  `open` accepts the modes of the IR
-schema, normalised by both frontends to one of `r`, `rb` or `w`. Any
-other mode is opaque: `r+` and `w+`, for example, can also read. -/
+schema, normalised by both frontends to one of `r`, `rb`, `w` or `rw`.
+Any other mode is opaque.  An `rw` opening can both read and write, so
+it records a read followed by a write, the superset of either alone. -/
 def evalExpr (cwd : NormPath) (env : PEnv) : PyExpr → Option (PVal × List OsEvent)
   | .litStr s => some ({ str := some s, taint := [] }, [])
   | .litOther => some ({ str := none, taint := [] }, [])
@@ -84,6 +85,8 @@ def evalExpr (cwd : NormPath) (env : PEnv) : PyExpr → Option (PVal × List OsE
           some ({ str := none, taint := [p] }, ev ++ [.read p])
         else if mode == "w" then
           some ({ str := none, taint := [] }, ev ++ [.write p])
+        else if mode == "rw" then
+          some ({ str := none, taint := [p] }, ev ++ [.read p, .write p])
         else none
   | .pathRead path =>
     match evalExpr cwd env path with

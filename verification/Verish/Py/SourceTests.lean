@@ -85,14 +85,35 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a.txt", "read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "g = open('out.txt', 'w')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 -- Binary and append spellings normalise to the same write class as `w`,
--- and `x` creates like `w`; `rt` reads like `r`. A `+` mode can both
--- read and write and stays rejected.
+-- and `x` creates like `w`; `rt` reads like `r`. A `+` mode keeps the
+-- `rw` class: the opening records a read followed by a write, and the
+-- bound handle can both read and write.
 #guard accepts "g = open('out.txt', 'wb')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 #guard accepts "g = open('out.txt', 'ab')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 #guard accepts "g = open('out.txt', 'xb')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 #guard accepts "print(open('a.txt', 'rt').read())" ["read w/a.txt", "flow w/a.txt __stdout__"]
-#guard rejects "g = open('out.txt', 'r+')\ng.write('done')"
-#guard rejects "g = open('out.txt', 'w+')\ng.write('done')"
+#guard accepts "g = open('out.txt', 'r+')\ng.write('done')"
+  ["read w/out.txt", "write w/out.txt", "write w/out.txt"]
+#guard accepts "g = open('out.txt', 'w+')\nprint(g.read())"
+  ["read w/out.txt", "write w/out.txt", "read w/out.txt", "flow w/out.txt __stdout__"]
+#guard accepts "print(open('a.txt', 'r+').read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+-- Named `file` and `mode` arguments, with the inert tuning keywords
+-- dropped, decide the same opening as the positional spelling.
+#guard accepts "print(open(file='a.txt', mode='r').read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "with open(file='a.txt', mode='r', encoding='utf-8', errors='strict', buffering=-1, closefd=True) as f:\n    print(f.read())"
+  ["read w/a.txt", "read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "g = open('out.txt', mode='w', newline=None)\ng.write('done')"
+  ["write w/out.txt", "write w/out.txt"]
+-- A duplicate, unknown, computed or misplaced argument stays rejected.
+#guard rejects "print(open('a.txt', file='b.txt').read())"
+#guard rejects "print(open('a.txt', mode='r', mode='r').read())"
+#guard rejects "print(open('a.txt', unknown=1).read())"
+#guard rejects "enc = 'utf-8'\nprint(open('a.txt', encoding=enc).read())"
+#guard rejects "print(open('a.txt', buffering=1.5).read())"
+#guard rejects "print(open('a.txt', closefd=1).read())"
+#guard rejects "print(open(mode='r').read())"
 -- A read handle never becomes a write, and a rebound handle loses its path.
 #guard rejects "f = open('a.txt')\nf.write('x')"
 #guard rejects "f = open('a.txt')\nf = 1\nprint(f.read())"
