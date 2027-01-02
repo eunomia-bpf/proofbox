@@ -443,6 +443,47 @@ impl Parser {
             return Ok(Sh::WhileDo { cond, body });
         }
 
+        // `exit` and `return` only set the exit status; they read and
+        // write no file. Sequences, conditionals and loops are already
+        // evaluated over every command around them, so a following
+        // command that bash would skip still contributes its effects
+        // to the summary. Desugar both to the inert `true` command,
+        // whose checker events are empty. A bare form uses the
+        // current status and a numeric form uses that status; any
+        // other argument, a redirection or an assignment stays
+        // opaque. A `return` outside a function is a bash error with
+        // no effects either, so the same desugar is sound there.
+        if matches!(self.tokens.peek(), Some(Token::Word(Word::Lit(s))) if s == "exit" || s == "return")
+        {
+            let _ = self.tokens.next();
+            let mut args = Vec::new();
+            while matches!(self.tokens.peek(), Some(Token::Word(_))) {
+                let word = match self.tokens.next() {
+                    Some(Token::Word(word)) => word,
+                    _ => unreachable!(),
+                };
+                ensure!(
+                    args.is_empty()
+                        && matches!(&word, Word::Lit(s) if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())),
+                    "unsupported exit or return arguments"
+                );
+                args.push(word);
+            }
+            ensure!(
+                self.tokens.peek().is_none_or(|t| !matches!(
+                    t,
+                    Token::Op("<" | ">" | ">>" | "2>" | "2>>" | "2>&1")
+                )),
+                "unsupported exit or return arguments"
+            );
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
         let mut env_assigns = Vec::new();
         let mut cmd = self.word()?;
         while let Some((name, val)) = cmd.literal()?.split_once('=') {
