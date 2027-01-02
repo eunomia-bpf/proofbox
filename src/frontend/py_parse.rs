@@ -1161,7 +1161,12 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "all",
         "any",
         "bool",
+        "bytearray",
+        "bytes",
+        "complex",
+        "dict",
         "float",
+        "frozenset",
         "int",
         "isinstance",
         "len",
@@ -1175,6 +1180,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "sorted",
         "str",
         "sum",
+        "tuple",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2071,7 +2077,18 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
+        // Collection and number conversions with one argument carry
+        // no effect of their own: only the operand's effects reach
+        // the checker, exactly as `len` and `str` do. A second
+        // argument names an encoding, real/imaginary part or
+        // mapping source that is not modeled, so those forms stay
+        // opaque below.
+        (
+            "len" | "str" | "sorted" | "tuple" | "frozenset" | "bytes" | "bytearray" | "complex"
+            | "dict",
+            [v],
+            [],
+        ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // Value conversions carry no effect of their own: only the

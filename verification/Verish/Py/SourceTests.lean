@@ -308,6 +308,25 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
+-- One-argument collection and number conversions decide only their
+-- operand through the generic `callPure` rule, as `len` and `str`
+-- do; a second argument or a keyword form stays rejected, a read in
+-- a guard through a conversion is refused by `pureTest`, and
+-- rebinding a conversion name is refused.
+#guard accepts "print(tuple(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(frozenset(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytes(open('a', 'rb').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytearray(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(complex(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dict(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(bytes('x', 'utf-8'))"
+#guard rejects "print(complex(1, 2))"
+#guard rejects "print(tuple(open('a').read(), 2))"
+#guard rejects "print(dict(open('a').read(), a=1))"
+#guard rejects "if tuple(open('a').read()):\n    pass"
+#guard rejects "tuple = 1"
+#guard rejects "bytes = 1"
+#guard rejects "dict = 1"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

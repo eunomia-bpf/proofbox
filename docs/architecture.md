@@ -554,6 +554,14 @@ the interpolated value. A format spec, which can select a representation
 the semantics does not model, makes the whole script opaque. So does an
 f-string with more than 1024 bytes from its first `{` to its last `}`.
 
+Single-argument value-only conversions decide only their operand
+through the generic `call_pure` rule, so a read in the operand reaches
+the checker: `len`, `str`, `int`, `repr`, `abs`, `float`, `bool`,
+`sorted`, `tuple`, `frozenset`, `bytes`, `bytearray`, `complex` and
+`dict`. A second argument, a keyword form, or a rebinding of one of
+these names is opaque. A read in a guard or iterable through a
+conversion is opaque too.
+
 For interpreter metadata, a single-argument `print` can report either
 version field. Both describe the interpreter itself. Neither requires
 access to a workspace file or stream.

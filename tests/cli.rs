@@ -729,6 +729,57 @@ fn python_text_reports_retain_receiver_effects() -> Result<()> {
 }
 
 #[test]
+fn python_single_argument_conversions_decide_operand_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    // One-argument collection and number conversions carry no effect
+    // of their own: the operand, including a file open, reaches the
+    // checker through the generic `call_pure` gate, as `len` does.
+    let input = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
+    for name in [
+        "tuple",
+        "frozenset",
+        "bytes",
+        "bytearray",
+        "complex",
+        "dict",
+    ] {
+        let ast = f.ast("py", &format!("print({name}(open('data').read()))"))?;
+        assert_eq!(
+            ast["stmts"][0]["expr"],
+            json!({"e":"stdout","val":{"e":"call_pure","args":[input]}}),
+            "{name}"
+        );
+    }
+    // The embedded shell form lowers to the same operand.
+    let ast = f.ast("sh", "python3 -c 'print(tuple(open(\"data\").read()))'")?;
+    assert_eq!(
+        ast["embedded_py"]["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[input]}})
+    );
+    // A second argument (encoding, real/imaginary part, keyword) or
+    // a rebinding of a conversion name stays opaque.
+    for source in [
+        "print(bytes('x', 'utf-8'))",
+        "print(bytearray('x', 'utf-8'))",
+        "print(complex(1, 2))",
+        "print(tuple(open('data').read(), 2))",
+        "print(dict(open('data').read(), a=1))",
+        "tuple = 1",
+        "bytes = 1",
+        "dict = 1",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    // A read in a guard through one of these conversions stays
+    // rejected: the `pure` gate refuses it, as for `len`.
+    assert_eq!(
+        f.ast("py", "if tuple(open('data').read()):\n    print('x')")?["stmts"][0]["op"],
+        "opaque"
+    );
+    Ok(())
+}
+
+#[test]
 fn python_json_reports_match_embedded_queries() -> Result<()> {
     let f = Fixture::new()?;
     let code = r#"import json; print(json.load(open("data", "rb"))["items"][0]["name"])"#;
