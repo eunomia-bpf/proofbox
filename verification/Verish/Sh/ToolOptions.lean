@@ -416,6 +416,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("[", ["-f", "a"]), ("[", ["-f", "a", "x"]), ("[", ["-f", "a", "]", "extra"])].all
   fun (cmd, args) => !testExprOk cmd args
 
+-- `shift` only drops positional parameters: no file effect. A dynamic
+-- or non-numeric count, or extra arguments, stay refused.
+#guard [("shift", []), ("shift", ["1"]), ("shift", ["12"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("shift", ["x"]), ("shift", ["-1"]), ("shift", ["1", "2"]), ("shift", [""] )].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- The job builtins have no file effect, except for the forms that run a
 -- command or set a variable.
 #guard [("wait", []), ("wait", ["-n", "%1", "42"]), ("jobs", ["-l"]), ("disown", ["-h", "%+"])].all

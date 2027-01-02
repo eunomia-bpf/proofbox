@@ -2709,6 +2709,24 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
 }
 
 #[test]
+fn shift_drops_positional_parameters() -> Result<()> {
+    let f = Fixture::new()?;
+    // `shift` only drops positional parameters, which the checker
+    // does not track, so the bare form and one literal count are
+    // simple commands with no file effect.
+    for code in ["shift", "shift 1", "shift 12"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // A dynamic count, a non-numeric count and extra arguments stay
+    // opaque.
+    for code in ["shift $n", "shift x", "shift -1", "shift 1 2"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn trailing_redirects_on_compound_commands() -> Result<()> {
     let f = Fixture::new()?;
     // A trailing redirection list on a compound command desugars to

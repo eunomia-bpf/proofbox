@@ -75,6 +75,23 @@ fn read_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// `shift` with at most one literal non-negative count. `shift` only
+/// drops positional parameters, which the checker does not track, so
+/// it reports no effects. A dynamic word, a non-numeric word or a
+/// second argument stays opaque, as for the other analysis-only
+/// builtins.
+fn shift_ok(args: &[Word]) -> Result<()> {
+    ensure!(args.len() <= 1, "unsupported shift arguments");
+    if let Some(word) = args.first() {
+        let count = word.literal()?;
+        ensure!(
+            !count.is_empty() && count.bytes().all(|c| c.is_ascii_digit()),
+            "unsupported shift arguments"
+        );
+    }
+    Ok(())
+}
+
 /// Literal shell variable names for the `unset` builtin: each argument
 /// is a plain identifier. `unset` only drops bindings from the shell
 /// environment, which the checker does not track, so it reports no
@@ -183,6 +200,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // has no native lowering.
         "read" => {
             read_ok(args)?;
+            return Ok(None);
+        }
+        // `shift` only drops positional parameters, which the
+        // checker does not track: no file effect. It is analysis-only
+        // and has no native lowering.
+        "shift" => {
+            shift_ok(args)?;
             return Ok(None);
         }
         // `wait`, `jobs` and `disown` only inspect or detach the
