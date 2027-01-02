@@ -32,6 +32,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["flow __env__/TOKEN __stdout__"]
 
 -- Statements after a `with` block are still checked.
+-- These read a handle without a method call, so a bare handle rejects.
+#guard rejects "with open('a') as f:\n    print(sorted(f))"
+#guard rejects "f = open('a')\nprint(sorted(f, key=lambda c: c))"
 #guard accepts "with open('a') as f:\n    pass\nopen('/etc/shadow')" ["read w/a", "read etc/shadow"]
 #guard rejects "with open('a') as f:\n    pass\neval('1')"
 
