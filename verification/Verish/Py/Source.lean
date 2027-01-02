@@ -102,15 +102,47 @@ def constPath (Γ : Scope) : Nat → Ast → Option String
       | _, _ => none
     | _ => none
 
-/-- `open(p)` or `open(p, mode)` with constant arguments. -/
+/-- Is a keyword option value a constant of the shape its option
+takes?  `encoding`, `errors` and `newline` are strings, `buffering`
+is an integer (optionally negated, as `-1` is), and `closefd` is a
+boolean.  A non-constant value could read a file or the environment,
+so it rejects; the option itself changes only decoding or
+buffering, never which file is opened or whether it is read or
+written. -/
+def openOption (name : String) : Ast → Bool
+  | .node .Constant (.const (.str _) :: _) _ => name == "encoding" || name == "errors" || name == "newline"
+  | .node .Constant (.const (.int _) :: _) _ => name == "buffering"
+  | .node .Constant (.const .true_ :: _) _ => name == "closefd"
+  | .node .Constant (.const .false_ :: _) _ => name == "closefd"
+  | .node .UnaryOp [.node .USub _ _, .node .Constant (.const (.int _) :: _) _] _ => name == "buffering"
+  | _ => false
+
+/-- `open` with positional or named arguments.  A named `file` or
+`mode` fills the same slot as its positional form, and a slot named
+twice rejects, as CPython rejects it.  The remaining options are
+checked by `openOption` and then dropped: they change only decoding
+or buffering, so the path and the read-or-write mode decide the
+effect exactly as for the positional form. -/
 def openCall (Γ : Scope) (n : Nat) : Ast → Option (String × String)
-  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq []] _ =>
+  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq kws] _ =>
     if text o != "open" then none else
-    match args with
-    | [p] => ((constStr Γ n p).bind plainPath).map (·, "r")
-    | [p, m] =>
-      match (constStr Γ n p).bind plainPath, (constStr Γ n m).bind openMode with
-      | some p, some m => some (p, m)
+    let initial : Option (Option Ast × Option Ast) := match args with
+      | [] => some (none, none)
+      | [p] => some (some p, none)
+      | [p, m] => some (some p, some m)
+      | _ => none
+    let fold : Option (Option Ast × Option Ast) → Ast → Option (Option Ast × Option Ast)
+      | some (p, m), .node .keyword_ [.ident k, v] _ =>
+        if openOption (text k) v then some (p, m)
+        else if text k == "file" && p.isNone then some (some v, m)
+        else if text k == "mode" && m.isNone then some (p, some v)
+        else none
+      | _, _ => none
+    match initial.bind fun init => kws.foldl (fun acc k => acc.bind fun s => fold (some s) k) (some init) with
+    | some (some p, m) =>
+      match (constStr Γ n p).bind plainPath, m with
+      | some p, none => some (p, "r")
+      | some p, some m => ((constStr Γ n m).bind openMode).map (p, ·)
       | _, _ => none
     | _ => none
   | _ => none
@@ -162,10 +194,10 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match Γ.lookup (text m), text a with
       | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
       | _, _ => none
-    | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
+    | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
-      else if args.length == 1 && ["len", "str", "int", "repr"].contains (text f) then
+      else if kws.isEmpty && args.length == 1 && ["len", "str", "int", "repr"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
       else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
@@ -231,8 +263,8 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   match e with
-  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
-    if text f == "print" then
+  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
+    if text f == "print" && kws.isEmpty then
       (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)
     else if text f == "open" then
       (openCall Γ n e).map fun (p, m) => .open (.litStr p) m

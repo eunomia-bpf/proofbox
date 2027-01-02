@@ -854,7 +854,7 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         "any(x.strip() for x in open('data', 'a'))",
         "any(x.strip() for x in open('data').read())",
         "any(x.strip() for x in open('data', 'rb'))",
-        "any(x.strip() for x in open(path, mode='r'))",
+        "any(x.strip() for x in open(path, mode='w'))",
     ] {
         let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
         let stmts = &ast["stmts"];
@@ -1750,6 +1750,82 @@ fn with_open_rejects_unrepresented_bindings_and_operations() -> Result<()> {
             {"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"other"},"val":{"e":"lit_str","v":"x"}}}
         ]}]})
     );
+    Ok(())
+}
+
+// `open` accepts its file and mode by name, and its decoding and
+// buffering options by name, as well as positionally. The named
+// form lowers to the same open as the positional one; an option
+// value that is not a constant literal, an unknown keyword, a
+// starred keyword or a slot named twice stays opaque.
+#[test]
+fn open_named_arguments_lower_to_the_positional_open() -> Result<()> {
+    let f = Fixture::new()?;
+    let cases = [
+        (
+            r#"print(open("data", mode="w"))"#,
+            json!({"e":"open","mode":"w","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"print(open(file="data"))"#,
+            json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"print(open(file="data", mode="rb"))"#,
+            json!({"e":"open","mode":"rb","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"print(open("data", encoding="utf-8"))"#,
+            json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}),
+        ),
+        (
+            r#"print(open("data", "w", encoding="utf-8", errors="strict", newline="", buffering=-1, closefd=True))"#,
+            json!({"e":"open","mode":"w","path":{"e":"lit_str","v":"data"}}),
+        ),
+    ];
+    for (code, expected) in cases {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
+        assert_eq!(tree["stmts"][0]["expr"]["e"], "stdout", "{code}");
+    }
+    // A named open binds a file handle the same way a positional one does.
+    let tree = f.ast(
+        "py",
+        r#"f = open(file="data", encoding="utf-8"); print(f.read())"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1]["expr"]["val"],
+        json!({"e":"path_read","path":{"e":"lit_str","v":"data"}})
+    );
+    // A `with` opening may name its mode and options too.
+    let tree = f.ast(
+        "py",
+        r#"with open("data", mode="w", encoding="utf-8") as f: f.write("x")"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op":"seq","stmts":[
+            {"op":"expr","expr":{"e":"open","mode":"w","path":{"e":"lit_str","v":"data"}}},
+            {"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"data"},"val":{"e":"lit_str","v":"x"}}}
+        ]})
+    );
+    // A non-literal option value, an unknown keyword, a starred
+    // keyword, or a slot named twice stays opaque.
+    for code in [
+        r#"print(open("data", encoding=encoding))"#,
+        r#"print(open("data", encoding=1))"#,
+        r#"print(open("data", buffering=1.5))"#,
+        r#"print(open("data", closefd=1))"#,
+        r#"print(open("data", opener=opener))"#,
+        r#"print(open("data", **options))"#,
+        r#"print(open("data", file="other"))"#,
+        r#"print(open("data", "w", mode="r"))"#,
+        r#"print(open())"#,
+        r#"print(open("data", "w", "extra"))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
     Ok(())
 }
 

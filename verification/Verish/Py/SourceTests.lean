@@ -27,6 +27,19 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/d/f", "write w/o", "flow w/d/f w/o"]
 #guard accepts "with open('in') as f:\n    d = f.read()\nwith open('out', 'w') as g:\n    g.write(d.strip())"
   ["read w/in", "read w/in", "write w/out", "write w/out", "flow w/in w/out"]
+-- Named arguments fill the same slots as positional ones, and the
+-- decoding and buffering options drop once checked as literals.
+#guard accepts "print(open(file='a.txt', mode='r'))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt', encoding='utf-8'))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt', 'w', encoding='utf-8', errors='strict', newline='', buffering=-1, closefd=True))" ["write w/a.txt"]
+#guard accepts "with open('a.txt', mode='w', encoding='utf-8') as f:\n    f.write('done')" ["write w/a.txt", "write w/a.txt"]
+#guard rejects "print(open('a.txt', encoding=enc))"
+#guard rejects "print(open('a.txt', encoding=1))"
+#guard rejects "print(open('a.txt', buffering=1.5))"
+#guard rejects "print(open('a.txt', closefd=1))"
+#guard rejects "print(open('a.txt', opener=o))"
+#guard rejects "print(open('a.txt', file='other'))"
+#guard rejects "print(open('a.txt', 'w', mode='r'))"
 #guard accepts "import os\nos.remove(os.path.join('a', 'b'))" ["delete w/a/b"]
 #guard accepts "import os, sys\nsys.stdout.write(os.environ['TOKEN'])"
   ["flow __env__/TOKEN __stdout__"]

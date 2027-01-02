@@ -1049,7 +1049,9 @@ fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
         }
     }
     let bound = propagated.or_else(|| match rhs {
-        Expr::Call(call) if call.keywords.is_empty() && name(&call.func).ok() == Some("open") => {
+        // Keyword options are decided by `open_call`, so a named
+        // form records the same file binding as the positional one.
+        Expr::Call(call) if name(&call.func).ok() == Some("open") => {
             if let Value::Open { path, mode } = lowered {
                 Some(Binding::File {
                     path: (**path).clone(),
@@ -1902,6 +1904,20 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         }
         return method(bindings, attr, args, keywords);
     }
+    // `open` takes its file, mode and options by name as well as
+    // positionally. The named form lowers through the same path
+    // and mode decision as the positional one: a `mode=` value
+    // fills the mode slot, a `file=` value fills the path slot,
+    // and the remaining options (`encoding`, `errors`, `newline`,
+    // `buffering`, `closefd`) change only how the stream is
+    // decoded or buffered, never which file is opened or whether
+    // it is read or written. Each option value must therefore be
+    // a constant literal, so it can carry no read of its own, and
+    // an unknown or starred keyword stays opaque. The mode keeps
+    // its spelling, as before, and the same gates decide it.
+    if name(&call.func)? == "open" {
+        return open_call(bindings, args, keywords);
+    }
     match (name(&call.func)?, args, keywords) {
         ("Counter", [input], []) => reports::counter(input),
         // A `Path` construction in value position lowers to its single
@@ -1923,23 +1939,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         }),
         ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
             labelled_print(bindings, args, keywords)
-        }
-        ("open", [path], []) => Ok(Value::Open {
-            path: boxed(bindings, path)?,
-            mode: "r".into(),
-        }),
-        ("open", [path, mode], []) => {
-            let Value::LitStr { v } = value(bindings, mode)? else {
-                bail!("dynamic open mode")
-            };
-            ensure!(
-                matches!(v.as_str(), "r" | "w" | "a" | "rb" | "wb"),
-                "unsupported open mode"
-            );
-            Ok(Value::Open {
-                path: boxed(bindings, path)?,
-                mode: v,
-            })
         }
         ("sorted", [set @ Expr::Call(inner)], [])
             if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")
@@ -1980,6 +1979,80 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         }
         _ => bail!("unsupported Python call"),
     }
+}
+
+/// Lower an `open` call, positional or named. A positional file or
+/// mode may be repeated only by name, so a call naming the same
+/// slot twice stays opaque, as CPython rejects it. Option values
+/// must be constant literals: `encoding`, `errors` and `newline`
+/// are strings, `buffering` is an integer and `closefd` is a
+/// boolean, and any other shape or keyword stays opaque.
+fn open_call(bindings: &Bindings, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
+    let mut path: Option<&Expr> = None;
+    let mut mode: Option<&Expr> = None;
+    match args {
+        [] => {}
+        [p] => path = Some(p),
+        [p, m] => {
+            path = Some(p);
+            mode = Some(m);
+        }
+        _ => bail!("unsupported open arguments"),
+    }
+    for kw in keywords {
+        let Some(key) = kw.arg.as_deref() else {
+            bail!("unsupported open keyword");
+        };
+        match key {
+            "file" | "mode" => {
+                let slot = if key == "file" { &mut path } else { &mut mode };
+                ensure!(slot.is_none(), "duplicate open argument");
+                *slot = Some(&kw.value);
+            }
+            "encoding" | "errors" | "newline" => {
+                ensure!(
+                    matches!(&kw.value, Expr::Constant(c) if matches!(&c.value, Constant::Str(_))),
+                    "unsupported open option"
+                );
+            }
+            "buffering" => {
+                let negated = matches!(&kw.value, Expr::UnaryOp(o)
+                    if o.op == ast::UnaryOp::USub
+                        && matches!(&*o.operand, Expr::Constant(c)
+                            if matches!(&c.value, Constant::Int(_))));
+                let plain = matches!(&kw.value, Expr::Constant(c)
+                    if matches!(&c.value, Constant::Int(_)));
+                ensure!(plain || negated, "unsupported open option");
+            }
+            "closefd" => {
+                ensure!(
+                    matches!(&kw.value, Expr::Constant(c) if matches!(&c.value, Constant::Bool(_))),
+                    "unsupported open option"
+                );
+            }
+            _ => bail!("unsupported open keyword"),
+        }
+    }
+    let Some(path) = path else {
+        bail!("unsupported open arguments");
+    };
+    let mode = match mode {
+        None => "r".to_owned(),
+        Some(mode) => {
+            let Value::LitStr { v } = value(bindings, mode)? else {
+                bail!("dynamic open mode")
+            };
+            ensure!(
+                matches!(v.as_str(), "r" | "w" | "a" | "rb" | "wb"),
+                "unsupported open mode"
+            );
+            v
+        }
+    };
+    Ok(Value::Open {
+        path: boxed(bindings, path)?,
+        mode,
+    })
 }
 
 fn labelled_print(
