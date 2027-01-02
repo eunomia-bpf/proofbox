@@ -430,5 +430,26 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("shift", ["-1"]), ("shift", ["+1"]), ("shift", ["1x"]), ("shift", ["x"]),
     ("shift", ["1", "2"]), ("shift", ["--"]), ("shift", [""])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+-- `umask`, `ulimit`, `alias` and `unalias` change only shell-local
+-- state: the accepted shapes report no events.
+#guard [("umask", []), ("umask", ["-S"]), ("umask", ["-p"]), ("umask", ["-S", "022"]),
+    ("umask", ["-p", "u=rwx,go=rx"]),     ("umask", ["--", "022"]), ("umask", ["--", "-x"]), ("umask", ["+r"]), ("umask", ["022"]),
+    ("umask", ["u=rwx,go=rx"]), ("umask", ["u+rwx,g-w"]), ("umask", ["=rwx"]),
+    ("ulimit", []), ("ulimit", ["-n"]), ("ulimit", ["-Hn", "4096"]),
+    ("ulimit", ["-Sn", "2048"]),     ("ulimit", ["-s", "unlimited"]), ("ulimit", ["-n", "hard"]),
+    ("ulimit", ["-n", "soft"]), ("ulimit", ["-nH", "1024"]),
+    ("ulimit", ["--open-files", "1024"]), ("alias", []), ("alias", ["-p"]),
+    ("alias", ["ll=ls -l"]), ("unalias", ["ll"]), ("unalias", ["-a"]),
+    ("unalias", ["-a", "ll"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("umask", ["-x"]), ("umask", ["022", "077"]), ("umask", ["u="]),
+    ("umask", ["u=rwx,"]), ("umask", ["u"]), ("umask", [""]), ("umask", ["u+rwx,go"]),
+    ("ulimit", ["-n", "1024", "2048"]), ("ulimit", ["-n", "1024", "-Hn"]),
+    ("ulimit", ["1024", "-n"]), ("ulimit", ["-1"]), ("ulimit", ["--"]),
+    ("ulimit", ["-n", "x"]), ("ulimit", ["-h"]), ("ulimit", ["-hn"]),
+    ("ulimit", ["-n", "-5"]), ("alias", ["-d", "ll"]), ("alias", ["-v", "ll"]),
+    ("alias", ["1bad=x"]), ("unalias", []), ("unalias", ["ll=now"]),
+    ("unalias", ["-d", "ll"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
 end Verish.Sh
