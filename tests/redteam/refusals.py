@@ -38,7 +38,7 @@ OPAQUE = {
         "print(",
         "print(1, 2)",
         "print('item', end='')",
-        "print('item'.upper())",
+        "print('item'.lower(1))",
         "print('{}'.format(42, y=1))",
         "import json as data",
         "import csv; csv.reader(open('data'), delimiter='::')",

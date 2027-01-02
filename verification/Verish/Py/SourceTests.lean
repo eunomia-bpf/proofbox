@@ -109,6 +109,11 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: s.upper()))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().lower().expandtabs(4))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard rejects "print(open('a.txt').read().lower(1))"
+#guard rejects "print(open('a.txt').read().expandtabs(1, 2))"
+#guard rejects "print(open('a.txt').read().expandtabs(tabsize=4))"
 #guard accepts "print(max(open('a.txt').read().splitlines(), key=lambda s: s))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard rejects "print(sorted(rows, key=lambda r: other))"

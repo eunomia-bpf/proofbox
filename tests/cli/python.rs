@@ -94,12 +94,17 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
             ]}
         ]})
     );
-    // A pure string method on the parameter decides the same way
-    // in the Lean source frontend; the Rust frontend keeps it
-    // opaque, so only the field and conversion forms above are
-    // asserted here.
+    // A zero-argument case method on the parameter decides the
+    // same way: the body lowers through the generic `call_pure`
+    // rule over the parameter, as in the Lean source frontend.
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: r.upper()))")?;
-    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[{"e":"var","name":"r"}]}
+        ]})
+    );
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: open('x').read()))")?;
     assert_eq!(
         tree["stmts"][0]["expr"]["val"],
@@ -124,6 +129,50 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
         assert_eq!(tree["stmts"][0]["line"], 1, "{code}");
+    }
+    Ok(())
+}
+
+// Case methods and `expandtabs` are value-only string methods:
+// the receiver and each argument decide through the one generic
+// `call_pure` rule, so a read reaches the checker through them.
+// Wrong arities and keywords stay opaque.
+#[test]
+fn case_methods_and_expandtabs_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    for (source, expected) in [
+        (r#"print(open("data").read().lower())"#, pure(file.clone())),
+        (r#"print(open("data").read().upper())"#, pure(file.clone())),
+        (
+            r#"print(open("data").read().lower().expandtabs())"#,
+            pure(pure(file.clone())),
+        ),
+        (
+            r#"print(open("data").read().expandtabs(4))"#,
+            json!({"e":"call_pure","args":[file.clone(), {"e":"lit_other"}]}),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{source}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            "{source}"
+        );
+    }
+    for source in [
+        r#"print(open("data").read().lower(x))"#,
+        r#"print(open("data").read().expandtabs(1, 2))"#,
+        r#"print(open("data").read().expandtabs(tabsize=4))"#,
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{source}");
     }
     Ok(())
 }

@@ -74,6 +74,7 @@ def stringValueArity : String → Option (Nat × Nat)
   | "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
     | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii"
     | "title" | "capitalize" | "swapcase" | "casefold" => some (0, 0)
+  | "expandtabs" => some (0, 1)
   | _ => none
 
 /-- Whether a call matches `stringValueArity`, for the `.seq`
