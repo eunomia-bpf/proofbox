@@ -20,6 +20,7 @@ import Verish.Sh.Neg
 import Verish.Sh.RedirectAssign
 import Verish.Sh.CompoundRedirect
 import Verish.Sh.BashLeanSyntax
+import Verish.Sh.BashLeanEnv
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
@@ -173,7 +174,20 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.BashLean.simpleRedirections_append
   , `Verish.Sh.BashLean.hereDocsIn_append
   , `Verish.Sh.BashLean.span_read?_size
-  , `Verish.Sh.BashLean.script_fragments_lossless ]
+  , `Verish.Sh.BashLean.script_fragments_lossless
+  , `Verish.Sh.BashLeanEnv.lookup_set_same
+  , `Verish.Sh.BashLeanEnv.hookDirty_false_paths
+  , `Verish.Sh.BashLeanEnv.snapshot_sound
+  , `Verish.Sh.BashLeanEnv.evalWorldOS_no_hijack
+  , `Verish.Sh.BashLeanEnv.startup_lookup_trusted
+  , `Verish.Sh.BashLeanEnv.pathLookup_eq_some_iff
+  , `Verish.Sh.BashLeanEnv.pathLookup_eq_none_iff
+  , `Verish.Sh.BashLeanEnv.executable_of_pathLookup
+  , `Verish.Sh.BashLeanEnv.cleanSnap_accepted
+  , `Verish.Sh.BashLeanEnv.preload_rejected
+  , `Verish.Sh.BashLeanEnv.preload_hijack
+  , `Verish.Sh.BashLeanEnv.writablePath_rejected
+  , `Verish.Sh.BashLeanEnv.writablePath_hijack ]
 
 #eval show MetaM Unit from do
   let env ← getEnv
