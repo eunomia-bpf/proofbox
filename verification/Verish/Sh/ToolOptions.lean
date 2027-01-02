@@ -203,9 +203,10 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 -- operands are read, in any position, attached or separate.
 #guard [(["--include", "*.rs", "a", "data"], [OsEvent.read ["w", "data"]]),
     (["--include=*.rs", "a", "data"], [OsEvent.read ["w", "data"]]),
-    (["--exclude=*.log", "-r", "a", "src"], [OsEvent.read ["w", "src"]]),
+    (["--exclude=*.log", "-r", "a", "src"],
+      [OsEvent.read ["w", "src"], OsEvent.read ["w", "src", "**"]]),
     (["-r", "--include", "*.rs", "--exclude", "*.log", "a", "src"],
-      [OsEvent.read ["w", "src"]]),
+      [OsEvent.read ["w", "src"], OsEvent.read ["w", "src", "**"]]),
     (["a", "--include", "*.rs", "data"], [OsEvent.read ["w", "data"]]),
     (["--include=*.rs", "--", "a", "data"], [OsEvent.read ["w", "data"]]),
     (["--include", "*.rs", "--include", "*.py", "a", "src"],
@@ -247,10 +248,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-d", "2", "src"], [OsEvent.read ["w", "src"]]),
     (["-B", "1K", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "du" args) == reprStr evs
-#guard [(["-u", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
-    (["-u", "-", "a"], [OsEvent.read ["w", "-"], OsEvent.read ["w", "a"]]),
-    (["-I", "pattern", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
-    (["-r", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
+#guard [(["-u", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"],
+      OsEvent.read ["w", "a", "**"], OsEvent.read ["w", "b", "**"]]),
+    (["-u", "-", "a"], [OsEvent.read ["w", "-"], OsEvent.read ["w", "a"],
+      OsEvent.read ["w", "a", "**"]]),
+    (["-I", "pattern", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"],
+      OsEvent.read ["w", "a", "**"], OsEvent.read ["w", "b", "**"]]),
+    (["-r", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"],
+      OsEvent.read ["w", "a", "**"], OsEvent.read ["w", "b", "**"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "diff" args) == reprStr evs
 #guard [(["a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
     (["-s", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]])].all
@@ -261,8 +266,8 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [(["a", "b"], [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
     (["-b", "data"], [OsEvent.read ["w", "data"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "sha256sum" args) == reprStr evs
-#guard [(["-l", "Policy", "src"], [OsEvent.read ["w", "src"]]),
-    (["-n", "fn", "src"], [OsEvent.read ["w", "src"]]),
+#guard [(["-l", "Policy", "src"], [OsEvent.read ["w", "src"], OsEvent.read ["w", "src", "**"]]),
+    (["-n", "fn", "src"], [OsEvent.read ["w", "src"], OsEvent.read ["w", "src", "**"]]),
     (["--files", "src"], [OsEvent.read ["w", "src"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "rg" args) == reprStr evs
 
@@ -271,12 +276,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [(["-t", "dest", "a"], [OsEvent.read ["w", "a"], OsEvent.write ["w", "dest"],
       OsEvent.flow ["w", "a"] ["w", "dest"]]),
     (["-rv", "a", "b"], [OsEvent.read ["w", "a"], OsEvent.write ["w", "b"],
-      OsEvent.flow ["w", "a"] ["w", "b"]])].all
+      OsEvent.flow ["w", "a"] ["w", "b"], OsEvent.read ["w", "a", "**"],
+      OsEvent.flow ["w", "a", "**"] ["w", "b"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "cp" args) == reprStr evs
 -- `mv` also deletes its source.
 #guard [["-v", "a", "b"], ["-t", "b", "a"], ["a", "-t", "b"]].all fun args =>
   reprStr (cmdEventsList ["w"] "mv" args) == reprStr [OsEvent.read ["w", "a"],
-    OsEvent.write ["w", "b"], OsEvent.flow ["w", "a"] ["w", "b"], OsEvent.delete ["w", "a"]]
+    OsEvent.write ["w", "b"], OsEvent.flow ["w", "a"] ["w", "b"], OsEvent.delete ["w", "a"],
+    OsEvent.read ["w", "a", "**"], OsEvent.flow ["w", "a", "**"] ["w", "b"]]
 #guard [(["-m", "755", "d"], [OsEvent.write ["w", "d"]]),
     (["-p", "a/b"], [OsEvent.write ["w", "a", "b"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "mkdir" args) == reprStr evs
@@ -328,11 +335,19 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-h", "^fn ", "--", "tests"], ["tests"]), (["-nh", "use .*::", "--", "src"], ["src"]),
     (["--no-filename", "x+", "--", "data"], ["data"]), (["-q", "-i", "a"], ["."])].all
   fun (args, paths) => gitGrepPaths args == paths
-#guard [(["grep", "-h", "^fn ", "--", "tests"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "tests"]]),
-    (["grep", "-nh", "use .*::", "--", "src"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "src"]]),
-    (["grep", "a", "--", "data"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "data"]]),
+#guard [(["grep", "-h", "^fn ", "--", "tests"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "tests"],
+      OsEvent.read ["w", "tests", "**"]]),
+    (["grep", "-nh", "use .*::", "--", "src"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "src"],
+      OsEvent.read ["w", "src", "**"]]),
+    (["grep", "a", "--", "data"], [OsEvent.read ["w", ".git"], OsEvent.read ["w", "data"],
+      OsEvent.read ["w", "data", "**"]]),
     (["describe", "--always", "--dirty"], [OsEvent.read ["w", ".git"], .write ["w", ".git"], OsEvent.read ["w"]]),
-    (["describe", "--always"], [OsEvent.read ["w", ".git"]])].all
+    (["describe", "--always"], [OsEvent.read ["w", ".git"]]),
+    (["show"], [OsEvent.read ["w", ".git"], OsEvent.flow ["w", "**"] ["__stdout__"]]),
+    (["show", "HEAD:d/a"], [OsEvent.read ["w", ".git"], OsEvent.flow ["w", "d", "a", "**"] ["__stdout__"]]),
+    (["diff", "HEAD~1", "HEAD", "--", "src"],
+      [OsEvent.read ["w", ".git"], OsEvent.flow ["w", "src", "**"] ["__stdout__"]]),
+    (["diff", "--cached", "--stat"], [OsEvent.read ["w", ".git"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
 
 -- The branch, remote and tag listing forms the frontend admits read

@@ -243,7 +243,7 @@ theorem native_secret_stdout (s : LiveEnvSnapshot) (w : World) (P : Policy)
   | nil => cases hm
   | cons _ _ ih =>
     cases hm with
-    | head => exact hsafe.1 hs
+    | head => exact hsafe.1 (Policy.secretSource_of_mem hs)
     | tail _ h => exact ih h hsafe.2
 
 end Verish.OS

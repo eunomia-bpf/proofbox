@@ -124,6 +124,7 @@ def auditedTheorems : List Name :=
   , `Verish.checkPolicy_net
   , `Verish.checkPolicy_execs
   , `Verish.checkPolicy_secret_flow
+  , `Verish.Policy.secretSource_tree
   , `Verish.checkPolicy_secret_net
   , `Verish.OS.native_execution_sound
   , `Verish.Sh.evalWord_extends

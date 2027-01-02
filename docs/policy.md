@@ -37,6 +37,12 @@ paths. A file under `data/private` is classified as secret in this example,
 even though `data` is readable. Secret environment entries are names. The
 checker receives the names without looking up their values.
 
+A command that prints or copies every file below a directory, such as
+`grep -r`, `rg`, `cp -r`, `mv`, `diff` or `git grep`, is a secret source if a
+secret path is at or below that directory. The report shows such a read as
+`DIR/**`. The same rule applies to the patches of `git show` and `git diff`.
+Commands that show only names or sizes, such as `ls`, `find` and `du`, are not.
+
 The three filesystem lists describe readable, writable and deletable
 paths. Network entries are strings for the checker. The two booleans
 express permitted secret flows to standard output and the network.

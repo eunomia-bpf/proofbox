@@ -243,6 +243,21 @@ def check_variables(cli, checker, root):
     print("Words with unknown variables are opaque")
 
 
+def check_trees(cli, checker, root):
+    """A command that prints or copies a tree takes the secret files in it."""
+    check_sources(cli, checker, root, "read_allow: [.]\nwrite_allow: [out]\ndelete_allow: [src]\n"
+                  "secret_paths: [src/key]\n", {
+        "VIOLATION": ["grep -rn x .", "grep -R x src", "rg x src", "cp -r src out",
+                      "cp -a src out", "mv src out", "diff src lib", "git grep x",
+                      "git grep x -- src", "git show", "git show HEAD:src/key",
+                      "git diff --cached", "grep -r x src | head -3"],
+        "PROVED": ["grep -rn x lib", "grep x src/main", "cp -r lib out", "mv src/main out",
+                   "git grep x -- lib", "git show --stat", "git show HEAD:src/main",
+                   "ls -R", "find . -type f", "du -sh src", "ls src > out"],
+    })
+    print("Trees with secret files are secret")
+
+
 def check_bindings(cli, checker, root):
     """A bound path keeps the value its variables had when it was bound."""
     source = "from pathlib import Path\n{}".format
@@ -493,6 +508,7 @@ if __name__ == "__main__":
     check_if_conditions(cli, checker, evidence / "if-conditions")
     check_variables(cli, checker, evidence / "variables")
     check_bindings(cli, checker, evidence / "bindings")
+    check_trees(cli, checker, evidence / "trees")
     check_find(cli, checker, evidence / "find")
     check_directories(cli, checker, evidence / "directories")
     check_copies(cli, checker, evidence / "copies")
