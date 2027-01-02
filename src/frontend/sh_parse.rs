@@ -156,6 +156,7 @@ pub enum Sh {
 
 pub fn parse(source: &str) -> Sh {
     fn program(source: &str) -> Result<Sh> {
+        ensure!(!source.contains('\0'), "NUL in the script");
         let mut parser = Parser {
             tokens: VecDeque::from(lex(source)?),
             depth: 0,
@@ -434,7 +435,41 @@ fn inert_true() -> Sh {
 /// sentinel as an operand, a redirect target, a loop item or a
 /// command word (see `proc_subst_ok`), and the native planner takes
 /// no `Seq`, so a desugared program never reaches a real pathname.
-const PROC_SUBST_SENTINEL: &str = "__proofbox_procsubst__";
+/// A script cannot contain this word, because `parse` refuses NUL.
+const PROC_SUBST_SENTINEL: &str = "\0procsubst";
+
+/// Whether the checker may drop the placeholders in `args`. It decides
+/// the command without them, so they must not change the meaning of the
+/// other words. This is true only for a command that reads each of its
+/// operands, and not for the value of an option. Not so in
+/// `grep <(…) data`, where `data` would become the pattern, or in
+/// `uniq <(…) out`, which writes `out`.
+fn proc_subst_ok(cmd: &Word, args: &[Word]) -> bool {
+    let placeholder = |w: &Word| matches!(w, Word::Lit(s) if s == PROC_SUBST_SENTINEL);
+    if !args.iter().any(placeholder) {
+        return true;
+    }
+    let Word::Lit(cmd) = cmd else { return false };
+    // The last letters of short options that take the next word.
+    let values = match cmd.as_str() {
+        "cat" | "wc" | "comm" | "tee" | "sha256sum" | "md5sum" | "sha1sum" => "",
+        "head" | "tail" => "nc",
+        "sort" => "kotST",
+        "cut" => "bcdf",
+        "diff" => "IDxCFLSUWX",
+        _ => return false,
+    };
+    args.windows(2).all(|pair| {
+        !placeholder(&pair[1])
+            || match &pair[0] {
+                Word::Lit(s) if s == "-" || s == "--" => true,
+                Word::Lit(s) if s.starts_with("--") => s.contains('='),
+                Word::Lit(s) if s.starts_with('-') => !s.ends_with(|c| values.contains(c)),
+                Word::Lit(_) => true,
+                _ => false,
+            }
+    })
+}
 
 /// Parse one process-substitution body as a shell program through
 /// the same pipeline as a top-level program. The body must be one
@@ -1508,6 +1543,10 @@ impl Parser {
                             .iter()
                             .any(|(name, _)| self.loop_names.contains(name)),
                     "assignment to a loop variable or IFS"
+                );
+                ensure!(
+                    proc_subst_ok(&cmd, &args),
+                    "unsupported use of a process substitution"
                 );
                 // `read` stores its input in these variables.
                 if cmd.literal()? == "read" {

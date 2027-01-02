@@ -50,7 +50,10 @@ process substitution `<( … )` and `>( … )` (desugared to a sequence:
 producers first, then the command with a placeholder argument, then
 consumers; the checker drops the placeholder and joins the traces, so
 producer reads flow to the command's writes and the command's reads
-flow to consumer writes. Only a single simple command may appear
+flow to consumer writes. The command must be `cat`, `comm`, `cut`,
+`diff`, `head`, `sort`, `tail`, `tee`, `wc` or a checksum tool, because
+these read each operand, and a substitution may not be the value of an
+option. Only a single simple command may appear
 inside; nested substitutions, pipelines, compounds, function
 definitions and `cd` stay opaque), and
 `case` (desugared to nested `ifElse` nodes whose conditions are
