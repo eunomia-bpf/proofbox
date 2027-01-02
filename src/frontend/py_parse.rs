@@ -1267,6 +1267,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "Counter",
         "Path",
         "abs",
+        "divmod",
         "format",
         "all",
         "any",
@@ -1288,6 +1289,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "oct",
         "open",
         "ord",
+        "pow",
         "print",
         "repr",
         "round",
@@ -2283,6 +2285,24 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
+        // Multi-argument, value-only builtins carry no effect of
+        // their own: every operand decides through the one generic
+        // `call_pure` rule, exactly as for the single-argument forms
+        // above. `round` takes at most its digit count, `pow` and
+        // `divmod` their operands, and `min`/`max` any number of
+        // values; a `default=` or other keyword stays opaque below,
+        // as does a `min`/`max` over a single iterable, which the
+        // `key` and reduction rules already cover.
+        (cmd @ ("pow" | "min" | "max"), args @ [_, _, ..], [])
+        | (cmd @ ("round" | "divmod"), args @ [_, _], []) => {
+            ensure!(!(cmd == "pow" && args.len() > 3), "unsupported Python call");
+            Ok(Value::CallPure {
+                args: args
+                    .iter()
+                    .map(|arg| value(bindings, arg))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
         // `format(value, spec)` renders a value with a format spec:
         // both inputs decide through the generic `call_pure` rule,
         // as for an f-string's parts. One argument (the bare
