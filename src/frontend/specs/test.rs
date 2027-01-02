@@ -18,7 +18,7 @@ const FILE_PRIMS: &[&str] = &[
 ];
 const FILE_BINARY_PRIMS: &[&str] = &["-nt", "-ot", "-ef"];
 const INT_PRIMS: &[&str] = &["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
-const STRING_PRIMS: &[&str] = &["=", "!=", "<", ">", "=="];
+const STRING_PRIMS: &[&str] = &["=", "!=", "<", ">", "==", "=~"];
 
 fn is_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -51,6 +51,11 @@ fn primary(args: &[&str], i: &mut usize) -> bool {
     if p == "(" {
         *i += 1;
         return expr(args, i) && operand(args, i) && args[*i - 1] == ")";
+    }
+    // `=~` is binary only: it follows a left operand and never
+    // leads a primary.
+    if p == "=~" {
+        return false;
     }
     *i += 1; // consume the primary itself
     if FILE_PRIMS.contains(&p) {

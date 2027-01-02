@@ -311,6 +311,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
   fun ((cmd, args), evs) => reprStr (cmdEventsList ["w"] cmd args) == reprStr evs
 #guard testExprOk "test" ["-f", "data"] && testExprOk "[" ["-s", "f", "]"] &&
   testExprOk "test" ["a", ">", "b"] && testExprOk "test" ["!"] = false
+#guard testExprOk "test" ["x", "=~", "^a+$"] && testExprOk "test" ["x", "=~", "p", "-a", "-n", "y"] &&
+  testExprOk "test" ["=~", "p"] = false && testExprOk "test" ["x", "=~"] = false &&
+  reprStr (cmdEventsList ["w"] "test" ["x", "=~", "^a+$"]) == reprStr ([] : List OsEvent)
 #guard [("test", []), ("test", ["-f"]), ("test", ["-Q", "a"]), ("test", ["1", "-eq", "x"]),
     ("test", ["-t", "fd"]), ("test", ["-f", "a", "-f", "b"]), ("test", ["-f", "a", "-a"]),
     ("[", ["-f", "a"]), ("[", ["-f", "a", "x"]), ("[", ["-f", "a", "]", "extra"])].all

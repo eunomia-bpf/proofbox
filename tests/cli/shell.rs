@@ -381,6 +381,13 @@ fn double_bracket_conditions_desugar_to_test() -> Result<()> {
             json!([{"lit": "-n"}, {"lit": "x"}, {"lit": "-a"}, {"lit": "1"}, {"lit": "-eq"}, {"lit": "1"}]),
         ),
         (
+            // `=~` passes through as a two-operand primary; the
+            // pattern is never matched, so the checker decides only
+            // the operands' effects.
+            "[[ $x =~ '^a+$' ]]",
+            json!([{"var": "x"}, {"lit": "=~"}, {"lit": "^a+$"}]),
+        ),
+        (
             // Grouping parentheses pass through for the checker.
             "[[ ( -f data && -d dir ) || ! -e missing ]]",
             json!([
@@ -436,6 +443,8 @@ fn double_bracket_conditions_desugar_to_test() -> Result<()> {
         "[[ ( -f data ]]",
         "[[ -f data ) ]]",
         "[[ < z ]]",
+        "[[ =~ '^a' ]]",
+        "[[ $x =~ ]]",
         "[[ -f data > ]]",
         "[[ -f data >> out ]]",
         "[[ -f data | cat ]]",

@@ -124,6 +124,12 @@ A `[[ ... ]]` condition desugars to the same `test` node, with `&&` and `||`
 becoming `-a` and `-o` and a leading `!` passing through; the same primaries,
 operands and refusals apply, and a parenthesised sub-expression, a redirect,
 a glob or a missing `]]` stays opaque. It has no native execution plan either.
+Inside `[[ ]]`, `=~` is a two-operand primary between the subject and its
+pattern: the lexer emits it only as a whole token, the parser pushes it
+exactly like `<`/`>`, and both the frontend and the checker require a left
+operand and a pattern, refusing a leading or dangling `=~`. The pattern is
+never matched: `=~` names no file, so the checker decides only the effects
+of the surrounding expression.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts

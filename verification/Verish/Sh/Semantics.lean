@@ -169,8 +169,10 @@ def testFileBinaryPrimaries : List String := ["-nt", "-ot", "-ef"]
 /-- Integer primaries of `test` / `[`: both operands must be integers. -/
 def testIntPrimaries : List String := ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]
 
-/-- String primaries of `test` / `[`: two arbitrary operands. -/
-def testStringPrimaries : List String := ["=", "!=", "<", ">", "=="]
+/-- String primaries of `test` / `[`: two arbitrary operands. `=~` is
+binary only: it follows a left operand and never leads a primary, and
+the pattern is never matched, so it names no file. -/
+def testStringPrimaries : List String := ["=", "!=", "<", ">", "==", "=~"]
 
 /-- `stat` file operands: skip the value of `-c` (separate or attached),
 keep a bare `-` as an operand, and drop every other flag. -/
@@ -206,6 +208,8 @@ mutual
         match testExpr fuel rest with
         | some (ops, ")" :: tail) => some (ops, tail)
         | _ => none
+      else if a == "=~" then
+        none
       else if testFilePrimaries.contains a then
         match rest with
         | op :: tail => some ([op], tail)

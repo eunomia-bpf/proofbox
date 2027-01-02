@@ -710,6 +710,19 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             operators += 1;
             continue;
         }
+        // `=~` is the `[[ ]]` regex-match primary only as a whole
+        // token; glued to a word it stays part of the word.
+        let mut pair = chars.clone();
+        if c == '='
+            && pair.next_if_eq(&'=').is_some()
+            && pair.next_if_eq(&'~').is_some()
+            && pair.peek().is_none_or(|d| " \t\n;|&<>()".contains(*d))
+        {
+            chars = pair;
+            tokens.push(Token::Op("=~"));
+            operators += 1;
+            continue;
+        }
         if !"\n;|&<>".contains(c) {
             tokens.push(Token::Word(word(&mut chars)?));
             continue;
