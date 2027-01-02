@@ -92,8 +92,11 @@ single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
   | "pow" | "divmod" | "isinstance" => some (2, 3)
-  | "round" | "int" | "float" | "str" | "sum" | "next" => some (1, 2)
-  | "min" | "max" | "zip" => some (1, 1000000)
+  | "round" | "next" => some (1, 2)
+  | "int" | "float" | "str" | "sum" => some (0, 2)
+  | "min" | "max" => some (1, 1000000)
+  | "zip" => some (0, 1000000)
+  | "list" | "set" | "frozenset" => some (0, 1)
   | "enumerate" => some (1, 2)
   | "reversed" | "any" | "all" | "iter" | "memoryview" => some (1, 1)
   | "slice" => some (1, 3)
@@ -667,7 +670,9 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
     (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
       "bin", "type", "hash", "callable", "id", "list", "tuple", "set", "frozenset",
-      "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
+      "bytes", "bytearray", "dict", "complex"].contains (text f) &&
+        (assemblySeqLen args == 1 || (assemblySeqLen args == 0 &&
+          ["int", "float", "str", "list", "set", "frozenset"].contains (text f))) ||
       text f == "format" && assemblySeqLen args == 2 ||
       valueOnlyAritySeq (text f) args &&
         (text f != "isinstance" || seqTailAll pureType args)) &&

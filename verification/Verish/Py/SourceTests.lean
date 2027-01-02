@@ -449,6 +449,7 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(min(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard accepts "print(max(open('a').read(), open('b').read(), open('c').read()))" ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
 #guard accepts "print(zip(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(zip())" []
 #guard accepts "print(enumerate(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(enumerate(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard accepts "print(reversed(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
@@ -459,7 +460,6 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(divmod(open('a').read()))"
 #guard rejects "print(round(open('a').read(), 2, 3))"
 #guard rejects "print(pow(open('a').read(), 2, mod=3))"
-#guard rejects "print(zip())"
 #guard rejects "print(enumerate())"
 #guard rejects "print(enumerate(open('a').read(), 1, 2))"
 #guard rejects "print(reversed(open('a').read(), 1))"
@@ -559,6 +559,44 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "type = 1"
 #guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "for x in chr(open('a').read()):\n    print(x)"
+-- The zero-argument forms of `int`, `float`, `str`, `sum`, `zip`,
+-- `list`, `set` and `frozenset` decide through the one generic
+-- `callPure` rule over no arguments, exactly as their
+-- one-argument forms do. Zero-argument forms that are invalid in
+-- Python, keyword forms, counts outside a name's range and
+-- rebinding a gated name stay refused.
+#guard accepts "print(int())" []
+#guard accepts "print(float())" []
+#guard accepts "print(str())" []
+#guard accepts "print(sum())" []
+#guard accepts "print(list())" []
+#guard accepts "print(set())" []
+#guard accepts "print(frozenset())" []
+#guard accepts "if int():\n    print(1)" []
+#guard accepts "if str():\n    print(1)" []
+#guard rejects "print(round())"
+#guard rejects "print(next())"
+#guard rejects "print(min())"
+#guard rejects "print(max())"
+#guard rejects "print(enumerate())"
+#guard rejects "print(any())"
+#guard rejects "print(all())"
+#guard rejects "print(iter())"
+#guard rejects "print(reversed())"
+#guard rejects "print(memoryview())"
+#guard rejects "print(slice())"
+#guard rejects "print(int(x=1))"
+#guard rejects "print(str(x=1))"
+#guard rejects "print(list(rows, extra))"
+#guard rejects "print(set(rows, extra))"
+#guard rejects "print(frozenset(rows, extra))"
+#guard rejects "print(sum(start=1))"
+#guard rejects "print(zip(x=1))"
+#guard rejects "str = 1"
+#guard rejects "zip = 1"
+#guard rejects "list = 1"
+#guard rejects "set = 1"
+#guard rejects "frozenset = 1"
 -- Collection literals and starred unpacking decide every element
 -- through the generic `callPure` rule in the Lean frontend, as the
 -- Rust frontend does: a read in an element, key or starred value

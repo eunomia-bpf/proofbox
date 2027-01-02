@@ -1245,8 +1245,11 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
 fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" => (2, 3),
-        "round" | "int" | "float" | "str" | "sum" | "next" => (1, 2),
-        "min" | "max" | "zip" => (1, usize::MAX),
+        "round" | "next" => (1, 2),
+        "int" | "float" | "str" | "sum" => (0, 2),
+        "min" | "max" => (1, usize::MAX),
+        "zip" => (0, usize::MAX),
+        "list" | "set" | "frozenset" => (0, 1),
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
         "slice" => (1, 3),
@@ -2383,6 +2386,31 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
         }
+        ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
+            Ok(Value::CallPure {
+                args: vec![value(bindings, input)?],
+            })
+        }
+        // A `list`/`set` of a plain name or a bare `open` keeps the
+        // narrow data-source shape; every other operand is a
+        // value-only conversion through the generic rule above.
+        ("list" | "set", [input], []) => {
+            // A plain name or a bare `open` keeps the narrow
+            // data-source shape; every other operand is a value-only
+            // conversion through the generic rule.
+            let bare_open = matches!(
+                input,
+                Expr::Call(call)
+                    if matches!(call.func.as_ref(), Expr::Name(n) if n.id.as_str() == "open")
+            );
+            if matches!(input, Expr::Name(_)) || bare_open {
+                reductions::transform(input)
+            } else {
+                Ok(Value::CallPure {
+                    args: vec![value(bindings, input)?],
+                })
+            }
+        }
         // Multi-argument, value-only builtins carry no effect of
         // their own: every argument decides through the one generic
         // `call_pure` rule, exactly as the single-argument forms
@@ -2426,31 +2454,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             args: vec![value(bindings, v)?],
         }),
         ("map", [callback, input], []) => reductions::mapped(callback, input),
-        ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
-            Ok(Value::CallPure {
-                args: vec![value(bindings, input)?],
-            })
-        }
-        // A `list`/`set` of a plain name or a bare `open` keeps the
-        // narrow data-source shape; every other operand is a
-        // value-only conversion through the generic rule above.
-        ("list" | "set", [input], []) => {
-            // A plain name or a bare `open` keeps the narrow
-            // data-source shape; every other operand is a value-only
-            // conversion through the generic rule.
-            let bare_open = matches!(
-                input,
-                Expr::Call(call)
-                    if matches!(call.func.as_ref(), Expr::Name(n) if n.id.as_str() == "open")
-            );
-            if matches!(input, Expr::Name(_)) || bare_open {
-                reductions::transform(input)
-            } else {
-                Ok(Value::CallPure {
-                    args: vec![value(bindings, input)?],
-                })
-            }
-        }
         ("sum", [input], []) => reductions::transform(input),
         (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
             reductions::keyed(op, input, &kw.value)

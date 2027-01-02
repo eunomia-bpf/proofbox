@@ -1462,7 +1462,6 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         "set = rows",
-        "sorted(set())",
         "sorted(set(rows, other))",
         "sorted(set(rows, key=other))",
         "sorted(set(rows), reverse=True)",
@@ -3390,7 +3389,6 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(round(open("a").read(), 2, 3))"#,
         r#"print(int(open("a").read(), base=2))"#,
         r#"print(pow(open("a").read(), 2, mod=3))"#,
-        r#"print(zip())"#,
         r#"print(enumerate())"#,
         r#"print(enumerate(open("a").read(), 1, 2))"#,
         r#"print(reversed(open("a").read(), 1))"#,
@@ -3585,6 +3583,81 @@ fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
         r#"memoryview = 1"#,
         r#"dir = 1"#,
         r#"vars = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_zero_argument_value_only_builtins_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // The zero-argument forms of `int`, `float`, `str`, `sum`, `zip`,
+    // `list`, `set` and `frozenset` carry no effect of their own, so
+    // they decide through the one generic `call_pure` rule over no
+    // arguments, exactly as their one-argument forms do. The
+    // shell-embedded form lowers identically.
+    for op in [
+        "int",
+        "float",
+        "str",
+        "sum",
+        "zip",
+        "list",
+        "set",
+        "frozenset",
+    ] {
+        let code = format!(r#"print({op}())"#);
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(vec![])}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure zero-argument call in a guard stays decidable.
+    for code in ["if int():\n    print(1)", "if str():\n    print(1)"] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
+    }
+    // Zero-argument forms that are invalid in Python, keyword forms,
+    // counts outside a name's range and rebinding a gated name stay
+    // opaque, as do a second argument for `list`/`set`/`frozenset`
+    // and a zero-argument `sum` with a keyword.
+    for code in [
+        r#"print(round())"#,
+        r#"print(next())"#,
+        r#"print(min())"#,
+        r#"print(max())"#,
+        r#"print(enumerate())"#,
+        r#"print(any())"#,
+        r#"print(all())"#,
+        r#"print(iter())"#,
+        r#"print(reversed())"#,
+        r#"print(memoryview())"#,
+        r#"print(slice())"#,
+        r#"print(int(x=1))"#,
+        r#"print(str(x=1))"#,
+        r#"print(list(rows, extra))"#,
+        r#"print(set(rows, extra))"#,
+        r#"print(frozenset(rows, extra))"#,
+        r#"print(sum(start=1))"#,
+        r#"print(zip(x=1))"#,
+        r#"int = 1"#,
+        r#"float = 1"#,
+        r#"str = 1"#,
+        r#"sum = 1"#,
+        r#"zip = 1"#,
+        r#"list = 1"#,
+        r#"set = 1"#,
+        r#"frozenset = 1"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
