@@ -43,8 +43,12 @@ level), `help` (no argument or one name), `shopt` (no argument,
 `-p` or `-q name`), `enable` (no argument or `-p`), `bind`
 (no argument, `-l`/`-p`/`-q`/`-V` or `-v name`), `fc` (`-l`
 with zero, one or two decimal line numbers) and `logout` (no
-argument or one decimal status) likewise only report shell
-state and open no file; the mutating forms stay opaque. A leading whole-word
+argument or one decimal status) likewise only report shell state and open no file; the mutating forms stay opaque.
+`dirs` with no argument lists the directory stack, and `-v`
+(numbered) and `-l` (long form), in any cluster such as `-vl`,
+only change how it is printed: it opens no file and changes
+no directory. `dirs -c`, `dirs -p`, `dirs -n`, a bare or
+`+`-prefixed index and `pushd`/`popd` stay opaque. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single

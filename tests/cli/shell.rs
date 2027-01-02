@@ -3122,6 +3122,28 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
+    // `dirs` with no argument lists the directory stack, and
+    // `-v`/`-l` clusters only change how it is printed.
+    for code in ["dirs", "dirs -v", "dirs -l", "dirs -vl", "dirs -v -l"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // Clearing, separator, indexed and dynamic forms stay
+    // opaque; `pushd` and `popd` move the directory and mutate
+    // the stack, so they stay opaque too.
+    for code in [
+        "dirs -c",
+        "dirs -p",
+        "dirs -n",
+        "dirs 0",
+        "dirs +1",
+        "dirs -x",
+        "dirs $x",
+        "pushd sub",
+        "popd",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // Mutating forms, history-file forms, editor forms and dynamic
     // words stay opaque.
     for code in [

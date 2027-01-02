@@ -278,6 +278,22 @@ fn shopt_ok(args: &[Word]) -> Result<()> {
     }
 }
 
+/// `dirs` forms the checker accepts (`dirsOk`): no argument, or
+/// flag clusters of `-v` and `-l` only. Clearing, separator,
+/// indexed and dynamic forms stay opaque.
+fn dirs_ok(args: &[Word]) -> Result<()> {
+    for word in args {
+        let text = word.literal()?;
+        ensure!(
+            text.len() > 1
+                && text.starts_with('-')
+                && text[1..].bytes().all(|b| b == b'v' || b == b'l'),
+            "unsupported dirs arguments"
+        );
+    }
+    Ok(())
+}
+
 fn enable_ok(args: &[Word]) -> Result<()> {
     match args {
         [] => Ok(()),
@@ -464,6 +480,15 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             for a in args {
                 a.literal()?;
             }
+            return Ok(None);
+        }
+        // `dirs` only lists the directory stack in the report-only
+        // forms the checker accepts (`dirsOk`). It is analysis-only
+        // and has no native lowering, like `cd`. `pushd` and `popd`
+        // stay opaque: they move the directory and mutate the
+        // stack.
+        "dirs" => {
+            dirs_ok(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands
