@@ -341,6 +341,21 @@ def testFiles (cmd : String) (args : List String) : List String :=
   | some (ops, []) => ops
   | _ => []
 
+/-- A short-option cluster of `n`s only: `-n`, `-nn` and friends. -/
+def sedNCluster (a : String) : Bool :=
+  match a.toList with
+  | '-' :: cs => !cs.isEmpty && cs.all (fun c => c == 'n')
+  | _ => false
+
+/-- Whether a `sed` call carries the bare in-place flag: `-i` alone, or
+an `i` cluster of `n`s after it. -/
+def sedInPlace (args : List String) : Bool :=
+  args.any fun a =>
+    a == "-i" ||
+      match a.toList with
+      | '-' :: 'i' :: cs => !cs.isEmpty && cs.all (fun c => c == 'n')
+      | _ => false
+
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
@@ -385,10 +400,9 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     let fs := filesOf args
     if fs.isEmpty then [.read cwd] else fs.map (fun a => .read (joinPath cwd a))
   | "sed" =>
-    let hasI := args.contains "-i"
     let rest := sedFiles args
     rest.map (fun a => .read (joinPath cwd a)) ++
-      (if hasI then rest.map (fun a => .write (joinPath cwd a)) else [])
+      (if sedInPlace args then rest.map (fun a => .write (joinPath cwd a)) else [])
   | "awk" =>
     (awkFiles args).map (fun a => .read (joinPath cwd a))
   | "find" =>
@@ -621,6 +635,28 @@ def sedScriptOk (script : String) : Bool :=
   | some (',' :: rest) => (sedAddress rest).any command
   | some rest => command rest
 
+/-- A `sed` argument list whose flags only name effects the model
+describes: a bare `-i` or an `-i` cluster of `n`s, `-n` clusters,
+`-e` scripts and plain operands. An `i` after `e` is `sed`'s
+`-escript` form, and `-i.bak` or `-iSUFFIX` name a backup file, so
+those stay refused. -/
+def sedInPlaceOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a == "-i" then sedInPlaceOk rest
+    else if a.startsWith "-i" && a.length > 2 && !a.startsWith "--" then
+      match a.toList with
+      | '-' :: 'i' :: cs => cs.all (fun c => c == 'n') && sedInPlaceOk rest
+      | _ => false
+    else if a == "-e" then
+      match rest with
+      | [] => false
+      | _ :: t => sedInPlaceOk t
+    else if a == "--" then rest.all fun b => !b.startsWith "-" || b == "-"
+    else if a.startsWith "--" then false
+    else if a.startsWith "-" && a.length > 1 then sedNCluster a && sedInPlaceOk rest
+    else sedInPlaceOk rest
+
 /-- The scripts of a `sed` call, split from the files as in `sedFiles`. -/
 def sedScripts : List String → List String
   | [] => []
@@ -703,8 +739,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       "eABCm" "ABCm" false (stripGrepFilters args)
   | "find" => findActionOk args
   | "awk" => awkOptionsOk args
-  | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&
-      (sedScriptsOf args).all sedScriptOk
+  | "sed" => optionsOk "ni" "e" "" true args && sedInPlaceOk args &&
+      !(sedScriptsOf args).isEmpty && (sedScriptsOf args).all sedScriptOk &&
+      (if sedInPlace args then !(sedFiles args).isEmpty && (sedFiles args).all fun f => !f.startsWith "-" && f != "-" else true)
   | "curl" => fetchOptionsOk args
   | "wget" => false
   -- Backups (`-b`, `-S`) write a second file. After `cp -l` or `cp -s`, a write
@@ -1176,20 +1213,56 @@ theorem cmdEvents_sed_multi_e :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "4p", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
-    toolOptionsOk, sedScriptOk, sedAddress,
+    toolOptionsOk, sedScriptOk, sedAddress, sedInPlaceOk, sedInPlace, sedNCluster,
     optionsOk, cmdSpecOk, valueOk]
 
 theorem cmdEvents_sed_multi_e_subst :
     cmdEvents ["w"] "sed" ["-e", "s/a/b/", "-e", "s/c/d/", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
-    toolOptionsOk, sedScriptOk, sedAddress, sedSegment,
+    toolOptionsOk, sedScriptOk, sedAddress, sedSegment, sedInPlaceOk, sedInPlace,
     optionsOk, cmdSpecOk, valueOk]
 
 theorem cmdEvents_sed_multi_e_bad_script :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "2p;6p", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
-    sedAddress, sedSegment, optionsOk, clusterOk]
+    sedAddress, optionsOk]
+
+-- A bare `-i` edits in place: each file operand is read and written,
+-- while the script is still checked and `-i.bak`, `--in-place` and
+-- stdin stay refused.
+theorem cmdEvents_sed_in_place :
+    cmdEvents ["w"] "sed" ["-i", "s/a/b/", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, sedFiles, sedInPlace, sedInPlaceOk, sedScriptsOf,
+    sedScriptOk, sedAddress, sedSegment, toolOptionsOk, optionsOk,
+    cmdSpecOk, operandsSkipping]
+
+theorem cmdEvents_sed_in_place_cluster :
+    cmdEvents ["w"] "sed" ["-in", "1,2p", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "data")] := by
+  have hlen : "-in".length = 3 := rfl
+  simp [cmdEvents, cmdEventsList, sedFiles, sedInPlace, sedInPlaceOk,
+    sedScriptsOf, sedScriptOk, sedAddress, toolOptionsOk, optionsOk,
+    clusterOk, cmdSpecOk, operandsSkipping, hlen]
+
+theorem cmdEvents_sed_in_place_multi_e :
+    cmdEvents ["w"] "sed" ["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedInPlace, sedInPlaceOk,
+    sedScriptsOf, sedScripts, sedScriptOk, sedAddress, sedSegment, toolOptionsOk,
+    optionsOk, valueOk, cmdSpecOk]
+
+theorem cmdEvents_sed_in_place_backup_refused :
+    cmdEvents ["w"] "sed" ["-i.bak", "s/a/b/", "data"] = none := by
+  have hlen : "-i.bak".length = 6 := rfl
+  simp [cmdEvents, toolOptionsOk, sedInPlaceOk, optionsOk, clusterOk,
+    cmdSpecOk, sedScriptsOf, sedScriptOk, sedAddress, hlen]
+
+theorem cmdEvents_sed_in_place_stdin_refused :
+    cmdEvents ["w"] "sed" ["-i", "p", "-"] = none := by
+  simp [cmdEvents, toolOptionsOk, sedInPlace, sedFiles, sedInPlaceOk, sedScriptsOf,
+    sedScriptOk, sedAddress, optionsOk, valueOk, operandsSkipping]
 
 -- Awk `-F` separators and `$NF` prints: the separator is consumed, so
 -- the program is never read as a file operand, and every file operand

@@ -10,6 +10,17 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
+/// A short-option cluster of one `i` followed by `n`s only: `-in`
+/// edits in place, as a bare `-i` does. Any other letter, a second
+/// `i`, or an attached suffix names a backup file or an unknown
+/// option and stays opaque.
+fn is_in_place_cluster(flag: &str) -> bool {
+    let Some(letters) = flag.strip_prefix("-i") else {
+        return false;
+    };
+    !letters.is_empty() && letters.chars().all(|c| c == 'n')
+}
+
 /// Literal `set` option words only: clusters of `e`, `u`, `f` or `x`
 /// under `-` or `+`, and `-o`/`+o` with the `pipefail` name. Anything
 /// else (`-a`, `--`, bare words, `-o` with another name) is opaque.
@@ -198,16 +209,22 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             _ => bail!("unsupported python3 arguments"),
         },
         "sed" => {
-            // Repeated `-n` / `-e` pairs before the file operands: each
-            // script is checked by the same `lines::sed_script` as a bare
-            // positional script, and the checker validates every `-e`
-            // script and reads every file operand. A bare positional
-            // script mixed with `-e`, a missing script, or an option
-            // after the files stays opaque.
+            // Repeated `-n` / `-i` / `-e` flags before the file
+            // operands: each script is checked by the same
+            // `lines::sed_script` as a bare positional script, and
+            // the checker validates every `-e` script and reads (and,
+            // under a bare `-i`, writes) every file operand. A bare
+            // positional script mixed with `-e`, a missing script, a
+            // backup suffix on `-i`, stdin, or an option after the
+            // files stays opaque.
             let mut rest = args.as_slice();
             let mut scripts = 0;
+            let mut in_place = false;
             while let Some((flag, tail)) = rest.split_first() {
                 if matches!(*flag, "-n") {
+                    rest = tail;
+                } else if *flag == "-i" || is_in_place_cluster(flag) {
+                    in_place = true;
                     rest = tail;
                 } else if *flag == "-e" {
                     let Some((code, tail)) = tail.split_first() else {
@@ -227,6 +244,12 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             let paths = if scripts > 0 { rest } else { &rest[1..] };
             ensure!(
                 paths.iter().all(|p| !p.starts_with('-')),
+                "unsupported sed script or flags"
+            );
+            // An in-place edit needs at least one named file; `-`
+            // names stdin, which has no file to edit.
+            ensure!(
+                !in_place || (!paths.is_empty() && !paths.contains(&"-")),
                 "unsupported sed script or flags"
             );
         }

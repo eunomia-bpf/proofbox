@@ -1649,6 +1649,40 @@ fn sed_multi_e_preserves_each_script_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn sed_in_place_edits_literal_files_and_refuses_backups() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "sed -i 's/a/b/' data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-i"}, {"lit": "s/a/b/"}, {"lit": "data"}])
+    );
+    // Clustered `-in`, a separate `-n`, and repeated `-e` scripts
+    // keep the in-place form; every file operand is kept in order.
+    for code in [
+        "sed -in '1,2p' data",
+        "sed -n -i '1,2p' data",
+        "sed -i -e 's/a/b/' -e 's/c/d/' data other",
+        "sed -i -n -e '1,2p' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    // A backup suffix, the long form, stdin, a missing file, an
+    // option after the files and an unchecked script stay opaque.
+    for code in [
+        "sed -i.bak 's/a/b/' data",
+        "sed --in-place 's/a/b/' data",
+        "sed -i 'p' -",
+        "sed -i 's/a/b/'",
+        "sed -i 's/a/b/' data -n",
+        "sed -i 'w out' data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_require_one_complete_program() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
