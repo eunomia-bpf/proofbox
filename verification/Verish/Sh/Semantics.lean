@@ -56,24 +56,30 @@ def grepFiltersOk : List String → Bool
     else if a.startsWith "--exclude=" then grepFilterOk (a.drop 10).toString && grepFiltersOk rest
     else grepFiltersOk rest
 
+/-- `grep` and `rg` options that take the next word as their value. -/
+def grepValueFlags : List String := ["-e", "-f", "-m", "-A", "-B", "-C"]
+
 /-- Drop `grep` filename filters, with their pattern values, before the
-operand scan.  Words after `--` are operands, not filters. -/
+operand scan.  Words after `--` are operands, not filters, and a word
+after `-e` is its pattern even if it looks like a filter. -/
 def stripGrepFilters : List String → List String
   | [] => []
   | "--" :: rest => "--" :: rest
   | "--include" :: _ :: rest => stripGrepFilters rest
   | "--exclude" :: _ :: rest => stripGrepFilters rest
-  | a :: rest =>
-    if a.startsWith "--include=" || a.startsWith "--exclude=" then
-      stripGrepFilters rest
-    else a :: stripGrepFilters rest
+  | [a] => if a.startsWith "--include=" || a.startsWith "--exclude=" then [] else [a]
+  | a :: v :: rest =>
+    if grepValueFlags.contains a then a :: v :: stripGrepFilters rest
+    else if a.startsWith "--include=" || a.startsWith "--exclude=" then
+      stripGrepFilters (v :: rest)
+    else a :: stripGrepFilters (v :: rest)
 
 /-- `grep`/`rg` file operands.  With `-e`/`-f` every non-flag is a file;
 without them the first non-flag is the pattern.  `--include`/`--exclude`
 patterns name no file, so they are stripped first. -/
 def grepFiles (args : List String) : List String :=
   let stripped := stripGrepFilters args
-  let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] stripped
+  let rest := operandsSkipping grepValueFlags stripped
   if stripped.contains "-e" || stripped.contains "-f" then rest else rest.drop 1
 
 /-- The value of the `-t` option of `cp`/`mv`, if present. -/

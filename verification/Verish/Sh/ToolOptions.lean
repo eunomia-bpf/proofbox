@@ -199,7 +199,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["--include", "*.rs", "--include", "*.py", "a", "src"],
       [OsEvent.read ["w", "src"]]),
     (["-e", "a", "--include", "*.rs", "data"], [OsEvent.read ["w", "data"]]),
-    (["--exclude", "*.log", "-n", "a", "data"], [OsEvent.read ["w", "data"]])].all
+    (["--exclude", "*.log", "-n", "a", "data"], [OsEvent.read ["w", "data"]]),
+    (["-e", "--include=x", "data"], [OsEvent.read ["w", "data"]]),
+    (["-e", "--exclude", "a", "data"],
+      [OsEvent.read ["w", "a"], OsEvent.read ["w", "data"]]),
+    (["-m", "1", "-e", "--include=x", "--include=y", "data"],
+      [OsEvent.read ["w", "data"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "grep" args) == reprStr evs
 -- Path and name inspection: `basename`/`dirname` read no file, the
 -- rest read exactly their path operands (a `stat -c` format is not
