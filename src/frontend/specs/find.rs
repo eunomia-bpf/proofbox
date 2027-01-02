@@ -28,9 +28,19 @@ const VALUE_FLAGS: &[&str] = &[
     "-links",
     // `-printf` takes a format only; it writes to stdout, like `-print`.
     "-printf",
+    // Value predicates: the next argument names a regex dialect, a
+    // filesystem type, a reference time, or a file flag, never a root.
+    "-regextype",
+    "-fstype",
+    "-newermt",
+    "-flag",
 ];
 
-const INERT_ACTIONS: &[&str] = &["-print", "-ls", "-prune"];
+// `-print0` writes names to stdout NUL-separated, `-empty` and `-depth`
+// only change traversal, and `-quit` stops it; none names a file.
+const INERT_ACTIONS: &[&str] = &[
+    "-print", "-ls", "-prune", "-print0", "-empty", "-depth", "-quit",
+];
 
 // `!`, `(`, `)` and `,` start the expression, so find would search `.`.
 fn root(value: &str) -> bool {

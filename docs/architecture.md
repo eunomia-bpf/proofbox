@@ -203,8 +203,10 @@ dangling `=~` stays opaque. It has no native execution plan either.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
-one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …),
-the inert actions `-print`, `-ls` and `-prune`, and `-delete`; actions
+one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …,
+including `-regextype`, `-fstype`, `-newermt` and `-flag`),
+the inert actions `-print`, `-print0`, `-ls`, `-prune`, `-empty`,
+`-depth` and `-quit`, and `-delete`; actions
 that run commands (`-exec`, `-ok`, …) or name files (`-fprintf`, `-fls`,
 …) stay opaque, matching the checker's predicate scan. Git and awk
 accept the queries described below.

@@ -196,7 +196,8 @@ action.  `-printf` takes a format only and writes to stdout, like
 def findValueFlags : List String :=
   ["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type",
    "-maxdepth", "-mindepth", "-size", "-mtime", "-atime", "-ctime",
-   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-printf"]
+   "-newer", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-printf",
+   "-regextype", "-fstype", "-newermt", "-flag"]
 
 /-- Files whose timestamps `find` compares with. -/
 def findNewerFiles : List String → List String
@@ -636,8 +637,10 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
 matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a
 named file (`-fprintf`, `-fls`, `-fprint0`).  These are refused; the
 predicates the model does describe (`-print`, `-ls`, `-prune`, `-delete`,
-and `-printf`, whose format writes to stdout) stay.  A missing value for
-a predicate or `-printf` is refused too. -/
+and `-printf`, whose format writes to stdout; `-print0` likewise writes
+names to stdout, and `-empty`, `-depth` and `-quit` only shape the
+traversal) stay.  A missing value for a predicate or `-printf` is
+refused too. -/
 def findActionOk : List String → Bool
   | [] => true
   | "--" :: _ => true

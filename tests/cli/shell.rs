@@ -1120,6 +1120,36 @@ fn find_printf_preserves_roots_and_refuses_named_files() -> Result<()> {
 }
 
 #[test]
+fn find_accepts_stdout_and_traversal_actions_and_value_predicates() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "find . -type f -print0",
+        "find . -type f -empty",
+        "find . -depth -type f -print",
+        "find . -type f -quit",
+        "find . -regextype posix-extended -regex '.*'",
+        "find . -fstype ext4 -type f",
+        "find . -newermt 2026-01-01 -print",
+        "find . -flag nodump -print",
+        "find . -regextype -exec",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "find"}), "{code}");
+    }
+    for code in [
+        "find . -regextype",
+        "find . -fstype",
+        "find . -newermt",
+        "find . -flag",
+        "find . -print0 -exec rm {} ;",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
