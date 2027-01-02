@@ -153,6 +153,19 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "read w/b", "flow w/b __stdout__"]
 #guard accepts "assert True, open('a').read()" ["read w/a"]
 #guard accepts "assert open('a')" ["read w/a"]
+-- An assignment expression decides its value through the generic
+-- `callPure` rule and binds nothing: a read nested in the value
+-- reaches the checker, and a prior binding is untouched, so `p`
+-- still reads the file it was opened on. `pureTest` rejects it in
+-- conditions and iterables, where a rebinding would be dropped.
+#guard accepts "(x := open('a').read())\nprint(open('b').read())"
+  ["read w/a", "read w/b", "flow w/b __stdout__"]
+#guard accepts "p = open('a')\n(p := 'b')\nprint(p.read())"
+  ["read w/a", "read w/a", "flow w/a __stdout__"]
+#guard rejects "if (x := True):\n    print(open('a').read())"
+#guard rejects "while (x := True):\n    print(open('a').read())"
+#guard rejects "for i in (x := 'ab'):\n    print(open('a').read())"
+#guard rejects "if len((x := 'ab')):\n    print(open('a').read())"
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.

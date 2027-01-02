@@ -142,6 +142,12 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       | _, _ => none
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
+    -- An assignment expression decides its value through the one
+    -- generic `callPure` rule, as `assert` and an augmented assignment
+    -- do. The target binds nothing: a later use of the name resolves
+    -- as before, never to the walrus value. `pureTest` rejects it in
+    -- conditions and iterables, where a rebinding would be dropped.
+    | .node .NamedExpr [_target, v] _ => (expr Γ n v).map fun e => .callPure [e]
     | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
         key :: _) _ =>
       match Γ.lookup (text m), text a with
