@@ -1736,20 +1736,81 @@ fn constant_integer_arithmetic_folds_to_a_literal() -> Result<()> {
             assert_eq!(tree["args"][0], arg, "{code}");
         }
     }
-    // Variables, bases, assignments, `++`/`--`, shifts, comparisons,
-    // zero divisors, overflow, and unterminated expansions stay
-    // opaque: the fold must be exactly the value bash computes.
+    // Bitwise operators, shifts, exponentiation, comparisons,
+    // logical operators and the conditional fold too, in bash
+    // precedence: `**` is right-associative with unary binding
+    // tighter, shifts mask the count by 64, and `&&`/`||` yield
+    // 1 or 0.
+    for (code, arg) in [
+        ("echo $((1 << 3))", json!({"lit": "8"})),
+        ("echo $((8 >> 2))", json!({"lit": "2"})),
+        ("echo $((1 << 64))", json!({"lit": "1"})),
+        ("echo $((1 << 65))", json!({"lit": "2"})),
+        ("echo $((-1 >> 1))", json!({"lit": "-1"})),
+        ("echo $((5 & 3))", json!({"lit": "1"})),
+        ("echo $((5 | 3))", json!({"lit": "7"})),
+        ("echo $((5 ^ 3))", json!({"lit": "6"})),
+        ("echo $((~5))", json!({"lit": "-6"})),
+        ("echo $((!5))", json!({"lit": "0"})),
+        ("echo $((!0))", json!({"lit": "1"})),
+        ("echo $((2 ** 3))", json!({"lit": "8"})),
+        ("echo $((2 ** 3 ** 2))", json!({"lit": "512"})),
+        ("echo $((-2 ** 2))", json!({"lit": "4"})),
+        ("echo $((1 < 2))", json!({"lit": "1"})),
+        ("echo $((2 <= 2))", json!({"lit": "1"})),
+        ("echo $((3 > 2))", json!({"lit": "1"})),
+        ("echo $((3 >= 4))", json!({"lit": "0"})),
+        ("echo $((1 == 1))", json!({"lit": "1"})),
+        ("echo $((1 != 1))", json!({"lit": "0"})),
+        ("echo $((1 && 2))", json!({"lit": "1"})),
+        ("echo $((1 && 0))", json!({"lit": "0"})),
+        ("echo $((0 || 7))", json!({"lit": "1"})),
+        ("echo $((0 || 0))", json!({"lit": "0"})),
+        ("echo $((1 ? 10 : 20))", json!({"lit": "10"})),
+        ("echo $((0 ? 10 : 20))", json!({"lit": "20"})),
+        ("echo $((1 ? 2 : 3 ? 4 : 5))", json!({"lit": "2"})),
+        // Non-decimal literals: leading-zero octal, hex and
+        // `base#digits` with the `@`/`_` digits of bases above 36.
+        ("echo $((010))", json!({"lit": "8"})),
+        ("echo $((0x10))", json!({"lit": "16"})),
+        ("echo $((0Xff))", json!({"lit": "255"})),
+        ("echo $((2#101))", json!({"lit": "5"})),
+        ("echo $((8#17))", json!({"lit": "15"})),
+        ("echo $((36#z))", json!({"lit": "35"})),
+        ("echo $((64#_))", json!({"lit": "63"})),
+        // Mixed precedence across the new operators.
+        ("echo $((1 + 2 << 1))", json!({"lit": "6"})),
+        ("echo $((1 << 2 + 1))", json!({"lit": "8"})),
+        ("echo $((1 + 2 ** 3))", json!({"lit": "9"})),
+        ("echo $((5 & 3 == 1))", json!({"lit": "0"})),
+        ("echo $((1 | 2 ^ 3 & 1))", json!({"lit": "3"})),
+        ("echo $((1 ? 0 ? 10 : 20 : 30))", json!({"lit": "20"})),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"][0], arg, "{code}");
+    }
+    // Variables, assignments, `++`/`--`, zero divisors, negative
+    // exponents, digits invalid for their base, values outside
+    // the signed 64-bit range (bash wraps or errors on those),
+    // and unterminated expansions stay opaque: the fold must be
+    // exactly the value bash computes.
     for code in [
         "echo $((x + 1))",
-        "echo $((2#101))",
         "echo $((x = 1))",
         "echo $((x++))",
-        "echo $((1 << 2))",
-        "echo $((1 < 2))",
+        "echo $((2 ** -1))",
+        "echo $((08))",
+        "echo $((0xG))",
+        "echo $((1#1))",
+        "echo $((65#10))",
+        "echo $((2#102))",
+        "echo $((1 ? 2))",
         "echo $((1 / 0))",
         "echo $((1 % 0))",
         "echo $((9223372036854775807 + 1))",
         "echo $((9223372036854775808))",
+        "echo $((2 ** 63))",
         "echo $((1 + 2)",
         "echo $((1 +))",
         "echo $(1 + 2)",
