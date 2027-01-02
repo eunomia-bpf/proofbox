@@ -3490,6 +3490,22 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
             pure(vec![file("data"), json!({"e": "lit_other"})]),
         ),
         (
+            r#"print(issubclass(open("data").read(), str))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(issubclass(open("data").read(), (int, str)))"#,
+            pure(vec![file("data"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(hasattr(open("data").read(), "read"))"#,
+            pure(vec![file("data"), json!({"e": "lit_str", "v": "read"})]),
+        ),
+        (
+            r#"print(hasattr(open("data").read(), open("b").read()))"#,
+            pure(vec![file("data"), file("b")]),
+        ),
+        (
             r#"print(sum(open("data").read(), open("b").read()))"#,
             pure(vec![file("data"), file("b")]),
         ),
@@ -3552,6 +3568,14 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
         r#"print(isinstance(open("a").read(), open("b").read()))"#,
         r#"print(isinstance(open("a").read(), str, open("b").read()))"#,
         r#"print(isinstance(open("a").read(), str, len()))"#,
+        r#"print(issubclass(open("a").read(), open("b").read()))"#,
+        r#"print(issubclass(open("a").read(), str, open("b").read()))"#,
+        r#"print(issubclass(open("a").read()))"#,
+        r#"print(hasattr(open("a").read()))"#,
+        r#"print(hasattr(open("a").read(), "x", "y"))"#,
+        r#"print(hasattr(open("a").read(), name="x"))"#,
+        r#"hasattr = 1"#,
+        r#"issubclass = 1"#,
         r#"print(isinstance(open("a").read(), str, open("b").read().splitlines()))"#,
         r#"print(isinstance(open("a").read()))"#,
         r#"print(sum(open("a").read(), 0, 1))"#,
