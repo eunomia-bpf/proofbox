@@ -2700,6 +2700,24 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
+    // `type` and `hash` only report or forget command-table state:
+    // they open no file, so they reach the checker as simple
+    // commands. A dynamic word stays opaque, as for the other
+    // analysis-only builtins.
+    for code in [
+        "type cat",
+        "type -t cat",
+        "type -a -P cat",
+        "hash",
+        "hash -r",
+        "hash cat ls",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    for code in ["type $x", "hash $x"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // A dynamic job id, a leading `&` and a missing redirect
     // target stay opaque.
     for code in ["wait $x", "& echo hi", "cat data &>", "cat data & &"] {
