@@ -395,9 +395,26 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 saw_glob = true;
                 lit.push(c);
             }
-            // `~` and `^` are literal mid-word, as in `HEAD~1` and `v1^`.
-            // Bash expands `~` at the start of a word and in an argument
-            // that looks like an assignment, such as `a=~/f`.
+            // A leading `~` (or one after `=` or `:` in a word, as in
+            // `a=~/f` or `PATH=~/bin:/usr/bin`) expands to `$HOME`:
+            // flush the text so far and push the variable, so the
+            // word becomes a concatenation headed by it, or the bare
+            // variable for a lone `~`. The checker decides `HOME`
+            // from the environment it binds, exactly as for `$HOME`;
+            // unbound, it stays opaque. `~user` is a named user's
+            // home, which no binding names, so it stays opaque. `^`
+            // is literal mid-word, as in `v1^`, and `~` after any
+            // other character is literal, as in `HEAD~1`.
+            (None, '~')
+                if parts.is_empty()
+                    && (lit.is_empty() || lit.ends_with(['=', ':']))
+                    && chars
+                        .peek()
+                        .is_none_or(|c| *c == '/' || " \t\n;|&<>".contains(*c)) =>
+            {
+                flush(&mut lit, &mut parts);
+                parts.push(Word::Var("HOME".to_owned()));
+            }
             (None, '~' | '^')
                 if parts.is_empty() && (lit.is_empty() || lit.ends_with(['=', ':'])) =>
             {

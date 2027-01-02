@@ -29,7 +29,7 @@ OPAQUE = {
         "git log --stat --name-only",
         "git diff --stat -U3 HEAD",
         "git diff HEAD",
-        "cat a=~/f",
+        "cat a=~user/f",
         "python3 --version",
         "python3 data",
         "python3 -c 'print(1.5)'",
