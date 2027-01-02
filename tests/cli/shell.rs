@@ -3405,6 +3405,11 @@ fn read_and_exec_bindings_and_replacement_are_analysis_only() -> Result<()> {
         "mapfile a b",
         "mapfile 1x",
         "mapfile $name",
+        "for x in a; do mapfile -t x <<< b; cat \"$x\"; done",
+        "for x in a; do readarray x < data; done",
+        "mapfile -t PATH <<< .; cat data",
+        "mapfile IFS < data",
+        "mapfile x < data; ((x))",
         "mapfile *.txt",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
