@@ -757,10 +757,9 @@ fn python_json_reports_match_embedded_queries() -> Result<()> {
 fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
-        "body.split(sep)",
-        "body.split('')",
-        "body.split(',', 1)",
-        "body.splitlines(True)",
+        "body.split(',', 1, 2)",
+        "body.split(sep=',')",
+        "body.splitlines(True, False)",
         "body.splitlines(keepends=True)",
         "unknown().split()",
         "json.load(stream)",

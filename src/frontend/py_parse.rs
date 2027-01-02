@@ -208,6 +208,8 @@ const SCALAR_CALLS: &[&str] = &[
 
 /// Methods that return a number or a string.
 const SCALAR_METHODS: &[&str] = &[
+    "split",
+    "splitlines",
     "read",
     "readline",
     "read_text",
@@ -243,6 +245,24 @@ const SCALAR_METHODS: &[&str] = &[
     "endswith",
     "hexdigest",
 ];
+
+/// The accepted argument-count range of a value-only class constructor
+/// on a bare type name (`bytes.fromhex`, `str.maketrans`,
+/// `dict.fromkeys`), or `None` for any other class or method. Every
+/// form lowers through the one generic `call_pure` rule over every
+/// argument, exactly as a value-only builtin does; the class name and
+/// the range are the only per-name facts, so a wrong class, a count
+/// outside the range or a keyword stays opaque. A `dict.fromkeys`
+/// call builds a mapping from its iterable, so a value is only the
+/// second argument.
+fn class_value_arity(class: &str, method: &str) -> Option<(usize, usize)> {
+    Some(match (class, method) {
+        ("bytes", "fromhex") => (1, 1),
+        ("str", "maketrans") => (1, 3),
+        ("dict", "fromkeys") => (1, 2),
+        _ => return None,
+    })
+}
 
 /// Which variables can hold the same object. In `m = l; m += [x]`, the
 /// update also changes `l`, because `+=` changes a list in place.
@@ -3197,21 +3217,25 @@ fn method(
         }
         return Ok(Value::CallPure { args: inputs });
     }
-    // Only the transformation is pure. Keep the receiver's reads and
-    // dependencies in the argument list, even for a zero-argument method.
-    if matches!(method, "split" | "splitlines") {
+    // A `split` or `splitlines` changes only the value: the receiver
+    // and every argument decide through the one generic `call_pure`
+    // rule, exactly as the other value-argument string methods do.
+    // The table records only each method's arity, so a separator, a
+    // split count or a line-break flag may be any value, and a call
+    // on an attribute receiver stays refused. Keywords and wrong
+    // arities stay opaque.
+    let split_args = match method {
+        "split" => Some((0, 2)),
+        "splitlines" => Some((0, 1)),
+        _ => None,
+    };
+    if let Some((lo, hi)) = split_args
+        && (lo..=hi).contains(&args.len())
+        && !matches!(&*attr.value, Expr::Attribute(_))
+    {
         let mut inputs = vec![value(bindings, &attr.value)?];
-        match (method, args) {
-            (_, []) => (),
-            ("split", [separator]) => {
-                let sep = value(bindings, separator)?;
-                ensure!(
-                    matches!(&sep, Value::LitStr { v } if !v.is_empty()),
-                    "expected nonempty literal separator"
-                );
-                inputs.push(sep);
-            }
-            _ => bail!("unsupported split arguments"),
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
         }
         return Ok(Value::CallPure { args: inputs });
     }
@@ -3293,6 +3317,24 @@ fn method(
             ("unlink", []) => Ok(Value::PathDelete { path }),
             _ => bail!("unsupported path method"),
         };
+    }
+    // A value-only class constructor on a bare type name carries no
+    // effect of its own: every argument decides through the one
+    // generic `call_pure` rule, exactly as a value-only builtin does.
+    // A rebound class name, a qualified or attribute receiver, a
+    // keyword, or a count outside the table stays opaque.
+    if keywords.is_empty()
+        && let Expr::Name(class) = &*attr.value
+        && lookup(bindings, class.id.as_str()).is_none()
+        && let Some((lo, hi)) = class_value_arity(class.id.as_str(), method)
+        && (lo..=hi).contains(&args.len())
+    {
+        return Ok(Value::CallPure {
+            args: args
+                .iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
+        });
     }
     match (name(&attr.value)?, method, args) {
         ("statistics", "median" | "stdev", [Expr::GeneratorExp(generator)]) => {
