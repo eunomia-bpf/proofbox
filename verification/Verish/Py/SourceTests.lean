@@ -578,6 +578,20 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "memoryview = 1"
 #guard rejects "dir = 1"
 #guard rejects "vars = 1"
+-- `input` reads one line from stdin, which names no file, so it
+-- reports no event of its own; a prompt decides through the one
+-- generic `callPure` rule, so a read inside it reaches the checker.
+-- A count outside the arity, a keyword, a read in a guard or
+-- iterable, and a rebinding stay refused.
+#guard accepts "print(input())" []
+#guard accepts "print(input('name:'))" []
+#guard accepts "print(input(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "if input():\n    print(1)" []
+#guard rejects "print(input('a', 'b'))"
+#guard rejects "print(input(prompt=open('a').read()))"
+#guard rejects "if input(open('a').read()):\n    print(1)"
+#guard rejects "for x in input(open('a').read()):\n    print(x)"
+#guard rejects "input = 1"
 #guard rejects "isinstance = 1"
 #guard rejects "sum = 1"
 #guard rejects "any = 1"
