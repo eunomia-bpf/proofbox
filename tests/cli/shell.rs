@@ -95,6 +95,49 @@ fn arithmetic_commands_and_c_style_for_loops_lower_to_inert_forms() -> Result<()
 }
 
 #[test]
+fn let_builtin_lower_to_inert_true_via_generic_arithmetic() -> Result<()> {
+    let f = Fixture::new()?;
+    // `let` evaluates each argument as an arithmetic expression, so
+    // it shares the `(( ))` lowering: one inert `true`, no effects.
+    for code in [
+        "let 'x=1+2'",
+        "let 'x=1+2' 'y=x*3' 'z'",
+        "let 'i++' 'i--'",
+        "let 'x>0?1:0'",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+    }
+    // A bare `let` evaluates nothing and keeps the inert lowering.
+    assert_eq!(f.ast("sh", "let")?["cmd"], json!({"lit": "true"}));
+    // A redirect on a `let` keeps its write.
+    let tree = f.ast("sh", "let 'x=1' > out/log")?;
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "out/log"}));
+    // `let` composes with sequences and pipelines' neighbours.
+    let tree = f.ast("sh", "let 'x=1'; cat data")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    // A non-arithmetic or dynamic argument stays opaque, and a
+    // function named `let` makes a builtin use ambiguous.
+    for code in [
+        "let '1 +'",
+        "let 'x = $y'",
+        "let \"$x\"",
+        "let 'x=1' 'foo bar'",
+        "let() { cat data; }; let 'x=1'",
+        "let 'x=1'; let() { cat data; }",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn if_without_else_and_elif_desugar_to_nested_if_else() -> Result<()> {
     let f = Fixture::new()?;
     // `if C; then T; fi` lowers the omitted `else` to the inert `true`.

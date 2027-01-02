@@ -143,6 +143,7 @@ pub fn parse(source: &str) -> Sh {
             depth: 0,
             loops: Vec::new(),
             skips_functions: false,
+            let_builtin: false,
         };
         let tree = parser.sequence(&[])?;
         ensure!(
@@ -154,6 +155,13 @@ pub fn parse(source: &str) -> Sh {
         ensure!(
             seen.is_empty() || !parser.skips_functions,
             "command or builtin with function definitions"
+        );
+        // The `let` builtin rewrite happens before definitions are
+        // known, so a program that also defines a function named
+        // `let` stays opaque rather than silently using the builtin.
+        ensure!(
+            !parser.let_builtin || !seen.iter().any(|(n, _)| n == "let"),
+            "let builtin with a let function definition"
         );
         // Parsing defers `specs::inspect` until every call has been
         // expanded and its arguments substituted, so a body that
@@ -177,6 +185,10 @@ struct Parser {
     /// Whether `command` or `builtin` occurred. They run a command
     /// even when a function has its name, but the tree drops them.
     skips_functions: bool,
+    /// Whether a `let` builtin invocation was rewritten. A function
+    /// named `let` defined anywhere in the program makes the
+    /// rewrite ambiguous, so the whole program stays opaque.
+    let_builtin: bool,
 }
 
 impl Parser {
@@ -201,15 +213,18 @@ impl Parser {
 
 impl Parser {
     fn arith_token(&mut self) -> Option<String> {
-        match self.tokens.next_if(|t| matches!(t, Token::Arith(_))) {
-            Some(Token::Arith(expr)) => Some(expr),
+        match self.tokens.front() {
+            Some(Token::Arith(_)) => match self.tokens.pop_front() {
+                Some(Token::Arith(expr)) => Some(expr),
+                _ => None,
+            },
             _ => None,
         }
     }
 
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.tokens.front() {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -219,7 +234,7 @@ impl Parser {
                 Token::Op("2>&1") => "err_merge",
                 _ => break,
             };
-            self.tokens.next();
+            self.tokens.pop_front();
             ensure!(
                 !kind.starts_with("err_")
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
@@ -1070,8 +1085,14 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
                 .ok_or_else(|| anyhow::anyhow!("missing function argument"))
         }
         Word::Var(_) => Ok(word.clone()),
-        // A trim or a length takes a variable name, never a parameter.
-        Word::Lit(_) | Word::Glob(_) | Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
+        // A trim, a length, a substring or a case conversion takes a
+        // variable name, never a parameter.
+        Word::Lit(_)
+        | Word::Glob(_)
+        | Word::Trim { .. }
+        | Word::Length { .. }
+        | Word::Sub { .. }
+        | Word::Case { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,
@@ -1100,7 +1121,11 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
         Word::Lit(_) | Word::Glob(_) => false,
-        Word::Var(name) | Word::Trim { name, .. } | Word::Length { name } => name == var,
+        Word::Var(name)
+        | Word::Trim { name, .. }
+        | Word::Length { name }
+        | Word::Sub { name, .. }
+        | Word::Case { name, .. } => name == var,
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
         Word::Default {
             name, replacement, ..
