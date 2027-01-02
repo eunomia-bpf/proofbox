@@ -1998,6 +1998,69 @@ fn set_options_and_colon_are_analysis_only() -> Result<()> {
 }
 
 #[test]
+fn declaration_builtins_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "export FOO=1",
+        "export FOO",
+        "export FOO=1 BAR",
+        "export FOO= BAR",
+        "declare -i n=0",
+        "declare -a arr",
+        "declare -A map",
+        "declare -r FLAG=1",
+        "local x",
+        "local -a items",
+        "readonly PATH",
+        "readonly -r LIMIT=9",
+        "typeset -a arr",
+        "typeset -i n=0",
+        "export FOO=1; cat data",
+        "declare -i n=0; echo done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "declare -i n=0")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "declare"}));
+    assert_eq!(tree["args"], json!([{"lit": "-i"}, {"lit": "n=0"}]));
+    // Print/list forms, namerefs, separate-value options, bad names,
+    // missing names and dynamic words stay opaque.
+    for code in [
+        "export",
+        "declare -i",
+        "export -p",
+        "export -p FOO",
+        "export -f helper",
+        "declare -f fn",
+        "typeset -n ref",
+        "declare -n ref",
+        "readonly -n ref=x",
+        "export 1x",
+        "export =1",
+        "export FOO=bar -p",
+        "export $name",
+        "declare -i n=$v",
+        "export FOO=*",
+        "declare -- x",
+        "local -",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // None has a native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["export FOO=1", "declare -i n=0; echo done"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+#[test]
 fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     // `time`, `command` and `builtin` only change how the wrapped

@@ -94,6 +94,12 @@ default, allowed anywhere) and reports no effects: dropping a shell
 binding names no file. Function (`-f`) and nameref (`-n`) unsets,
 bad names and dynamic words stay opaque, and `unset` has no native
 execution plan.
+The declaration builtins `export`, `declare`, `local`, `readonly`
+and `typeset` share one rule: attribute clusters under `-`/`+`
+(any letters except the print/list forms `p`/`f` and namerefs `n`)
+plus literal `name` or `name=value` words, with at least one name.
+Binding a shell variable names no file, so they report no effects,
+and none has a native execution plan.
 
 These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these

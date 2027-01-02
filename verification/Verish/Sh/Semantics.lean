@@ -299,7 +299,8 @@ def testFiles (cmd : String) (args : List String) : List String :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset"
+  | "export" | "declare" | "local" | "readonly" | "typeset" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -614,6 +615,35 @@ def isName (s : String) : Bool :=
   | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlpha || c.isDigit || c == '_'
   | [] => false
 
+/-- The tail of a declaration name word after its first character:
+identifier characters, or the first `=` of an assignment, after
+which the literal value is unconstrained. -/
+def declNameRest : List Char → Bool
+  | [] => true
+  | '=' :: _ => true
+  | c :: rest => (c.isAlpha || c.isDigit || c == '_') && declNameRest rest
+
+/-- One declaration-builtin word: an attribute cluster under `-`/`+`
+(any letters except the print/list forms `p`/`f` and the nameref `n`,
+whose state-changing semantics the checker does not model), or a
+literal `name` / `name=value` word. An empty name, a name starting
+with a digit, or any other flag-like word is refused. -/
+def declNameOk (a : String) : Bool :=
+  match a.toList with
+  | '-' :: cs | '+' :: cs =>
+      !cs.isEmpty && cs.all fun c =>
+        (c.isAlpha || c.isDigit) && c != 'p' && c != 'f' && c != 'n'
+  | c :: rest => (c.isAlpha || c == '_') && declNameRest rest
+  | [] => false
+
+/-- A declaration builtin invocation (`export`, `declare`, `local`,
+`readonly`, `typeset`): at least one literal variable name, with
+attribute clusters allowed anywhere. All five bind shell variables
+only, which the checker does not track, so they report no events. -/
+def declareOk : List String → Bool
+  | [] => false
+  | a :: rest => declNameOk a && (rest.isEmpty || declareOk rest)
+
 /-- An `unset` invocation: at least one argument, each a literal variable
 name, with `-v` (the default variable form) allowed anywhere. `-f`
 (functions) and `-n` (namerefs) name state the checker does not model,
@@ -629,6 +659,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | ":" => true
   | "set" => setOk args
   | "unset" => unsetOk args
+  | "export" | "declare" | "local" | "readonly" | "typeset" => declareOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -741,6 +772,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" => true
+  | "export" | "declare" | "local" | "readonly" | "typeset" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1272,6 +1304,33 @@ theorem cmdEvents_unset_bad_name :
 theorem cmdEvents_unset_no_args :
     cmdEvents ["w"] "unset" [] = none := by
   simp [cmdEvents, toolOptionsOk, unsetOk]
+theorem cmdEvents_declare_no_events :
+    cmdEvents ["w"] "declare" ["-i", "n=0"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declareOk, declNameOk, declNameRest]
+
+theorem cmdEvents_export_value_no_events :
+    cmdEvents ["w"] "export" ["FOO=1", "BAR"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declareOk, declNameOk, declNameRest]
+
+theorem cmdEvents_local_attr_no_events :
+    cmdEvents ["w"] "local" ["-a", "arr"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declareOk, declNameOk, declNameRest]
+
+theorem cmdEvents_typeset_print_refused :
+    cmdEvents ["w"] "typeset" ["-p", "x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declareOk, declNameOk]
+
+theorem cmdEvents_readonly_nameref_refused :
+    cmdEvents ["w"] "readonly" ["-n", "ref"] = none := by
+  simp [cmdEvents, toolOptionsOk, declareOk, declNameOk]
+
+theorem cmdEvents_declare_bad_name :
+    cmdEvents ["w"] "declare" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declareOk, declNameOk, declNameRest]
+
+theorem cmdEvents_export_no_args :
+    cmdEvents ["w"] "export" [] = none := by
+  simp [cmdEvents, toolOptionsOk, declareOk]
 
 theorem cmdEvents_stat_bad_format :
     cmdEvents ["w"] "stat" ["-c"] = none := by
