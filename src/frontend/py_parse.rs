@@ -2083,7 +2083,20 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
+        // Single-argument value-only conversions carry no effect of
+        // their own: only the operand's effects reach the checker,
+        // through the one generic `call_pure` rule, exactly as for
+        // `len` and `str`. A second argument names a base, digits
+        // count or extra type that is not modeled, and keyword forms
+        // are not modeled either, so those forms stay opaque below.
+        // `sorted` joins the same rule here: its single argument is
+        // likewise only its operand's effects.
+        (
+            "len" | "str" | "sorted" | "int" | "repr" | "abs" | "float" | "bool" | "round" | "chr"
+            | "ord" | "hex" | "oct" | "bin" | "type",
+            [v],
+            [],
+        ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // `range` bounds are values only: lowering each through the
