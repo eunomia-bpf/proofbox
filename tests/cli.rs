@@ -763,12 +763,7 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
         "body.splitlines(True)",
         "body.splitlines(keepends=True)",
         "unknown().split()",
-        "items[key]",
-        "items[True]",
-        "items[-1]",
         "items[:2]",
-        "items[0, 1]",
-        "unknown()[0]",
         "json.load(stream)",
         "json.load(open('data', 'w'))",
         "json.load(open('data', 'a'))",
@@ -782,9 +777,13 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
         assert_eq!(stmts[0]["line"], 2);
         assert!(stmts.get(1).is_none());
     }
+    // Subscripts decide their container and index through `call_pure`,
+    // so a plain field access is accepted; only slices stay opaque.
     assert_eq!(
-        f.ast("sh", "python3 -c 'print(items[key])'")?["op"],
-        "opaque"
+        f.ast("sh", "python3 -c 'print(items[key])'")?["embedded_py"]["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": {"e": "call_pure", "args": [
+            {"e": "var", "name": "items"}, {"e": "var", "name": "key"}
+        ]}})
     );
     Ok(())
 }

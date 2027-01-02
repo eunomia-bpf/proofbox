@@ -2017,13 +2017,27 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             if let Expr::Slice(slice) = s.slice.as_ref() {
                 return reports::line_prefix(&s.value, slice);
             }
-            let Expr::Constant(index) = s.slice.as_ref() else {
-                bail!("expected literal Python index")
-            };
-            ensure!(
-                matches!(index.value, Constant::Str(_) | Constant::Int(_)),
-                "unsupported Python index"
-            );
+            // `os.environ[key]` reads the environment entry named by
+            // `key`, exactly as `os.getenv(key)` does: the key must
+            // be a determined literal, and the entry reaches the
+            // checker as an environment read. Any other subscript
+            // selects from a value already lowered; the selection
+            // itself carries no effect of its own, so both the
+            // container and the index decide through the one generic
+            // `call_pure` rule, as a comparison or a binary operation
+            // does. The index may be any expression: a read in the
+            // container or in the index reaches the checker, and the
+            // `pure` gate at the `if`/`while`/`for` sites still
+            // rejects a guard or iterable carrying one.
+            if let Expr::Attribute(attr) = s.value.as_ref()
+                && attr.attr.as_str() == "environ"
+                && let Expr::Name(module) = attr.value.as_ref()
+                && module.id.as_str() == "os"
+            {
+                return Ok(Value::EnvRead {
+                    key: boxed(bindings, &s.slice)?,
+                });
+            }
             Ok(Value::CallPure {
                 args: vec![value(bindings, &s.value)?, value(bindings, &s.slice)?],
             })
@@ -2115,9 +2129,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             [v],
             [],
         ) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // `range` bounds are values only: lowering each through the

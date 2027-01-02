@@ -539,6 +539,14 @@ frontends: they carry no effect of their own, so only the operand's effects
 reach the checker. A second argument (a base, digit count or default) and
 keyword forms stay opaque, and rebinding a gated name is refused.
 
+A subscript decides its container and its index through the one generic
+`call_pure` rule in both frontends: the selection carries no effect of
+its own, so a read in either reaches the checker, and the index need
+not be a literal. `os.environ[key]` reads the environment entry named
+by `key`, exactly as `os.getenv(key)` does. A slice keeps its own
+report gate. A condition or iterable carrying a read through a
+subscript stays opaque.
+
 An annotated assignment with a value lowers like an ordinary assignment;
 Python runs the annotation too, so it may contain only names, constants,
 attributes, subscripts, lists, tuples and `|`. A bare annotation

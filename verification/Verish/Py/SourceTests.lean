@@ -285,6 +285,18 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "nonlocal x"
 #guard rejects "nonlocal x\nprint(open('a').read())"
 -- A `with` block is not required to be last; its handle closes after it.
+-- A general subscript decides its container and its index through
+-- the one generic `callPure` rule, so a read in either reaches the
+-- checker; a read in a guard still stays rejected. `os.environ`
+-- reads the entry, as `os.getenv` does.
+#guard accepts "print(open('a').read()[0])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(rows[open('a').read()])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read()[open('b').read()])"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "import os\nprint(os.environ['TOKEN'])" ["flow __env__/TOKEN __stdout__"]
+#guard rejects "if open('a').read()[0]:\n    print(1)"
+#guard rejects "if rows[open('a').read()]:\n    print(1)"
+#guard rejects "for x in open('a').read()[0]:\n    print(x)"
 -- A binary operation other than `+` or `/` decides both operands
 -- through the generic `callPure` rule, so a read in either reaches
 -- the checker; a read in a guard still stays rejected.

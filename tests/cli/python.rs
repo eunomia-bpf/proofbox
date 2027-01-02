@@ -1256,7 +1256,6 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "statistics.median(xs[n:m])",
         "statistics.median(xs[n::stride])",
         "statistics.median(xs[offset():])",
-        "statistics.median(xs[config[key]:])",
         "statistics.median(xs[config()[0]:])",
         "statistics.median(xs[True:])",
         "statistics.median(xs[-1:])",
@@ -1274,7 +1273,6 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "min(rows, key=lambda min: float(min[0]))",
         "min(rows, key=lambda r=other: float(r[0]))",
         "max(rows, key=lambda float: float(float[0]))",
-        "max(rows, key=lambda r: len(r[True]))",
         "sum(int(r[-1]) for r in rows)",
         "float = other",
     ] {

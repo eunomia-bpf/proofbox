@@ -244,6 +244,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match Γ.lookup (text m), text a with
       | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
       | _, _ => none
+    -- A general subscript decides its container and its index
+    -- through the one generic `callPure` rule, as a comparison or a
+    -- binary operation does: the selection itself carries no effect
+    -- of its own, and the `pureTest` gate at the `if`/`while`/`for`
+    -- sites still rejects a guard or iterable carrying a read.
+    | .node .Subscript [recv, key, _] _ =>
+      match expr Γ n recv, expr Γ n key with
+      | some a, some b => some (.callPure [a, b])
+      | _, _ => none
     | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
