@@ -21,19 +21,50 @@ fn flush(lit: &mut String, parts: &mut Vec<Word>) {
 }
 
 fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
-    let braced = chars.next_if_eq(&'{').is_some();
+    if chars.next_if_eq(&'{').is_none() {
+        let mut name = String::new();
+        while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+            name.push(c);
+        }
+        ensure!(identifier(&name), "unsupported expansion");
+        return Ok(Word::Var(name));
+    }
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);
     }
-    ensure!(
-        identifier(&name) && (!braced || chars.next() == Some('}')),
-        "unsupported expansion"
-    );
-    Ok(Word::Var(name))
+    ensure!(identifier(&name), "unsupported expansion");
+    if chars.next_if_eq(&'}').is_some() {
+        return Ok(Word::Var(name));
+    }
+    // Parameter expansion with a default or alternate word:
+    // `${name:-word}`, `${name-word}`, `${name:+word}` and
+    // `${name+word}`. The replacement word is parsed with the same
+    // word rules, so nested expansions keep their structure.
+    let colon = chars.next_if_eq(&':').is_some();
+    let use_default = match chars.next_if(|c| *c == '-' || *c == '+') {
+        Some('-') => true,
+        Some('+') => false,
+        _ => bail!("unsupported expansion"),
+    };
+    let replacement = word_inner(chars, true)?;
+    ensure!(chars.next() == Some('}'), "unsupported expansion");
+    Ok(Word::Default {
+        name,
+        use_default,
+        colon,
+        replacement: Box::new(replacement),
+    })
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    word_inner(chars, false)
+}
+
+/// Lex one word. When `in_default` is set, an unquoted `}` ends the
+/// word without being consumed, so a `${name:-word}` replacement
+/// stops at its closing brace.
+fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word> {
     let mut lit = String::new();
     let mut parts = Vec::new();
     let mut quote = None;
@@ -43,6 +74,9 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
             break;
         }
         if quote.is_none() && c == ')' {
+            break;
+        }
+        if in_default && quote.is_none() && c == '}' {
             break;
         }
         chars.next();
@@ -109,6 +143,7 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         return if saw_glob {
             match part {
                 Word::Lit(s) => Ok(Word::Glob(s)),
+                Word::Default { .. } => bail!("unsupported expansion"),
                 other => Ok(other),
             }
         } else {
@@ -116,6 +151,10 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         };
     }
     if saw_glob {
+        ensure!(
+            !parts.iter().any(|p| matches!(p, Word::Default { .. })),
+            "unsupported expansion"
+        );
         Ok(Word::Glob(
             parts
                 .iter()

@@ -16,6 +16,16 @@ pub enum Word {
     /// An unquoted `*` or `?` in a literal. Only `case` patterns
     /// accept this; every other position rejects it.
     Glob(String),
+    /// A `${name:-word}`, `${name-word}`, `${name:+word}` or
+    /// `${name+word}` parameter expansion. `use_default` is true
+    /// for `-`, false for `+`; `colon` records the `:` form, which
+    /// treats an empty value as unset.
+    Default {
+        name: String,
+        use_default: bool,
+        colon: bool,
+        replacement: Box<Word>,
+    },
 }
 
 impl Word {
@@ -90,6 +100,7 @@ pub fn parse(source: &str) -> Sh {
         let mut parser = Parser {
             tokens: lex(source)?.into_iter().peekable(),
             depth: 0,
+            loops: Vec::new(),
         };
         let tree = parser.sequence(&[])?;
         ensure!(parser.tokens.next().is_none(), "unexpected trailing syntax");
@@ -103,6 +114,12 @@ pub fn parse(source: &str) -> Sh {
 struct Parser {
     tokens: Peekable<IntoIter<Token>>,
     depth: usize,
+    /// Names bound by enclosing `for` loops, innermost last. The
+    /// checker binds a loop variable for each item, so a
+    /// `${name-op}` word for one of these names is decided by the
+    /// checker. Any other name may hold a caller value, and the
+    /// expansion stays opaque.
+    loops: Vec<String>,
 }
 
 impl Parser {
@@ -123,7 +140,42 @@ impl Parser {
     fn word(&mut self) -> Result<Word> {
         let word = self.pattern_or_word()?;
         ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
-        Ok(word)
+        self.resolve(word)
+    }
+
+    /// Desugar `${name:-word}` and its siblings when `name` is a
+    /// loop variable, which the checker always binds to a literal
+    /// item, so the value is never empty: the `-` forms take the
+    /// variable and the `+` forms take the replacement. Every
+    /// other name may be set by the caller, so the expansion is
+    /// opaque. The replacement is itself resolved, so nested
+    /// expansions of loop variables keep their structure.
+    fn resolve(&mut self, word: Word) -> Result<Word> {
+        match word {
+            Word::Default {
+                name,
+                use_default,
+                replacement,
+                ..
+            } => {
+                ensure!(
+                    self.loops.iter().any(|n| n == &name),
+                    "unsupported expansion"
+                );
+                if use_default {
+                    Ok(Word::Var(name))
+                } else {
+                    self.resolve(*replacement)
+                }
+            }
+            Word::Concat(parts) => Ok(Word::Concat(
+                parts
+                    .into_iter()
+                    .map(|part| self.resolve(part))
+                    .collect::<Result<Vec<_>>>()?,
+            )),
+            other => Ok(other),
+        }
     }
 
     fn pattern_or_word(&mut self) -> Result<Word> {
@@ -242,7 +294,9 @@ impl Parser {
             }
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
+            self.loops.push(var.clone());
             let body = Box::new(self.sequence(&["done"])?);
+            self.loops.pop();
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::ForIn { var, items, body });
         }
