@@ -337,6 +337,141 @@ fn diff(args: &[&str]) -> bool {
     }
 }
 
+// A `--list`/`-l` pattern for `git branch` / `git tag`: git matches it
+// against ref names inside `.git`, never against the working tree, so
+// a glob or wildcard stays safe and the checker still reads only
+// `.git`. A leading dash or a path escape is refused.
+fn listing_pattern(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('-')
+        && !value
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        && value.bytes().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    b'*' | b'?' | b'[' | b']' | b'_' | b'-' | b'.' | b'/' | b'^' | b'!'
+                )
+        })
+}
+
+// `--sort` keys the two listing reports accept; any other value is
+// refused rather than guessed at.
+fn sort_key(value: &str) -> bool {
+    matches!(
+        value,
+        "refname"
+            | "-refname"
+            | "creatordate"
+            | "-creatordate"
+            | "committerdate"
+            | "-committerdate"
+            | "authordate"
+            | "-authordate"
+            | "authorname"
+            | "-authorname"
+            | "committername"
+            | "-committername"
+            | "taggerdate"
+            | "-taggerdate"
+            | "version:refname"
+            | "-version:refname"
+    )
+}
+
+// Report-only flags for `git branch` and `git tag` listings, in any
+// order. `--list`/`-l` may take one pattern, `--contains` and
+// `--points-at` one revision; `--sort` and `--format` take attached
+// values. A bare name is a creation (`git branch x`, `git tag x`), and
+// `-d`/`-D`/`--delete`, `-f`, `-m` and the other mutating forms are
+// refused, so only listing invocations reach the checker.
+fn listing_flags(args: &[&str], column: bool) -> bool {
+    let mut rest = args;
+    while let Some(first) = rest.first() {
+        let next = match *first {
+            "--list" | "-l" => {
+                rest = &rest[1..];
+                match rest.first() {
+                    Some(pattern) if !pattern.starts_with('-') => {
+                        if !listing_pattern(pattern) {
+                            return false;
+                        }
+                        &rest[1..]
+                    }
+                    _ => rest,
+                }
+            }
+            "--contains" | "--points-at" => match rest.get(1) {
+                Some(rev) if revision(rev) => &rest[2..],
+                _ => return false,
+            },
+            "-v" | "--verbose" => {
+                // A bare word after `-v` is a branch/tag name being
+                // created, not a listing.
+                if rest.get(1).is_some_and(|v| !v.starts_with('-')) {
+                    return false;
+                }
+                &rest[1..]
+            }
+            "--no-contains" | "--no-merged" | "--merged" | "-a" | "--all" | "-r" | "--remotes"
+            | "-q" | "--quiet" | "--no-abbrev" => &rest[1..],
+            _ if first.starts_with("--format=") => {
+                if first.len() <= "--format=".len() {
+                    return false;
+                }
+                &rest[1..]
+            }
+            _ if first.starts_with("--sort=") => {
+                if !sort_key(&first["--sort=".len()..]) {
+                    return false;
+                }
+                &rest[1..]
+            }
+            "--sort" => match rest.get(1) {
+                Some(key) if sort_key(key) => &rest[2..],
+                _ => return false,
+            },
+            "--column" | "--no-column" => {
+                if !column {
+                    return false;
+                }
+                &rest[1..]
+            }
+            "--abbrev=0" => &rest[1..],
+            _ if *first == "-vv" => &rest[1..],
+            _ => return false,
+        };
+        rest = next;
+    }
+    true
+}
+
+// `git branch` with no arguments, or only listing flags, reads only
+// `.git`. Anything else creates, deletes or renames a branch.
+fn branch(args: &[&str]) -> bool {
+    listing_flags(args, false)
+}
+
+// `git remote` lists remotes; `-v` adds URLs; `show` and `get-url`
+// report one named remote. The mutating forms (`add`, `remove`,
+// `rename`, `set-url`, `prune`, `update`) fall through to opaque.
+fn remote(args: &[&str]) -> bool {
+    match args {
+        [] | ["-v"] | ["--verbose"] => true,
+        ["show", remote] | ["get-url", remote] if name(remote) => true,
+        ["show", remote, rev] if name(remote) && head_revision(rev) => true,
+        _ => false,
+    }
+}
+
+// `git tag` with no arguments, or only listing flags, reads only
+// `.git`. A bare name creates a tag and `-d`/`-a`/`-f`/`-m` forms
+// write, so they stay opaque.
+fn tag(args: &[&str]) -> bool {
+    listing_flags(args, true)
+}
+
 pub(super) fn query(args: &[&str]) -> bool {
     match args {
         ["--version"]
@@ -360,6 +495,9 @@ pub(super) fn query(args: &[&str]) -> bool {
         ["rev-parse", "--git-dir"] => true,
         ["rev-parse", "--show-prefix"] => true,
         ["log", rest @ ..] => log(rest),
+        ["branch", rest @ ..] => branch(rest),
+        ["remote", rest @ ..] => remote(rest),
+        ["tag", rest @ ..] => tag(rest),
         ["diff", rest @ ..] => diff(rest),
         ["grep", rest @ ..] => grep(rest),
         ["describe", rest @ ..] => describe(rest),
