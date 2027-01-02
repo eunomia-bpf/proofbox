@@ -46,6 +46,11 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
       cases hf : e.find? (fun p => p.1 == x) with
       | none => simp [hf] at he
       | some kv => rw [h x kv hf]; simpa [hf] using he
+    | trim name pat isPrefix longest =>
+      simp only [evalWord] at he ⊢
+      cases hf : e.find? (fun p => p.1 == name) with
+      | none => simp [hf] at he
+      | some kv => rw [h name kv hf]; simpa [hf] using he
     | default name useDefault colon repl =>
       have hsz : sizeOf repl < n := by
         simp only [Word.default.sizeOf_spec] at hw

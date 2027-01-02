@@ -26,6 +26,16 @@ pub enum Word {
         colon: bool,
         replacement: Box<Word>,
     },
+    /// A `${name#pat}`, `${name##pat}`, `${name%pat}` or
+    /// `${name%%pat}` trim. `pattern` is literal text only, so the
+    /// checker evaluates the trim from the value it binds for
+    /// `name`; a glob or expansion pattern stays opaque.
+    Trim {
+        name: String,
+        pattern: String,
+        prefix: bool,
+        longest: bool,
+    },
 }
 
 impl Word {

@@ -1457,14 +1457,69 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     // Other parameter operators, glob and command-substitution
     // replacements, and unterminated expansions stay opaque.
     for code in [
-        "for f in data; do cat ${f#*.}; done",
-        "for f in data; do cat ${f%.*}; done",
         "for f in data; do cat ${#f}; done",
         "for f in data; do cat ${f:=data}; done",
         "for f in data; do cat ${f:?missing}; done",
         "for f in data; do cat ${f:-$(echo x)}; done",
         "for f in data; do cat ${f:-data; done",
         "for f in data; do cat ${f:?}; done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn trim_words_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    fn trim_word(name: &str, pattern: &str, prefix: bool, longest: bool) -> Value {
+        json!({"trim": {"name": name, "pattern": pattern, "prefix": prefix, "longest": longest}})
+    }
+    // A literal trim keeps its shape for every name; the checker
+    // evaluates it from the value it binds, so a loop variable and a
+    // caller value take the same rule. The doubled operators are the
+    // same trim: a literal pattern has a single match.
+    for (code, arg) in [
+        ("cat ${f#pre}", trim_word("f", "pre", true, false)),
+        ("cat ${f##pre}", trim_word("f", "pre", true, true)),
+        ("cat ${f%fix}", trim_word("f", "fix", false, false)),
+        ("cat ${f%%fix}", trim_word("f", "fix", false, true)),
+        ("cat ${f#}", trim_word("f", "", true, false)),
+        (
+            "cat pre${f%fix}",
+            json!({"concat": [
+                {"lit": "pre"},
+                trim_word("f", "fix", false, false)
+            ]}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["args"][0], arg, "{code}");
+    }
+    for (code, arg) in [
+        (
+            "for f in data; do cat ${f#d}; done",
+            trim_word("f", "d", true, false),
+        ),
+        (
+            "for f in data; do cat ${f%ta}; done",
+            trim_word("f", "ta", false, false),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "for_in", "{code}");
+        assert_eq!(tree["body"]["args"][0], arg, "{code}");
+    }
+    // Glob, expansion and unterminated trim patterns stay opaque.
+    for code in [
+        "cat ${f#*.}",
+        "cat ${f%.*}",
+        "cat ${f#pre*}",
+        "cat ${f%$x}",
+        "cat ${f#$(echo x)}",
+        "cat ${f#pre",
+        "cat ${f#pre}extra${f%*}",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "opaque", "{code}");

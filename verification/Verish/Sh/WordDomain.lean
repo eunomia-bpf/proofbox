@@ -19,6 +19,17 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
+/-- Remove a literal prefix from a value. A literal pattern has a
+single match, so the shortest and longest trims agree. -/
+def trimPrefix (pat val : String) : String :=
+  if pat.length ≤ val.length ∧ List.isPrefixOf pat.toList val.toList
+    then String.ofList (List.drop pat.length val.toList) else val
+
+/-- Remove a literal suffix from a value. -/
+def trimSuffix (pat val : String) : String :=
+  if pat.length ≤ val.length ∧ List.isSuffixOf pat.toList val.toList
+    then String.ofList (List.take (val.length - pat.length) val.toList) else val
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -38,7 +49,49 @@ def evalWord (env : List (String × String)) : Word → Option String
         if useDefault then evalWord env repl else some ""
       else if useDefault then some kv.2 else evalWord env repl
     | none => none
+  | .trim name pat isPrefix _longest =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => some (if isPrefix then trimPrefix pat kv.2 else trimSuffix pat kv.2)
+    | none => none
   | .opaqueWord _ => none
+
+theorem evalWord_trim_set (env : List (String × String)) (name val pat : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.trim name pat true false) = some (trimPrefix pat val) ∧
+    evalWord env (.trim name pat true true) = some (trimPrefix pat val) ∧
+    evalWord env (.trim name pat false false) = some (trimSuffix pat val) ∧
+    evalWord env (.trim name pat false true) = some (trimSuffix pat val) := by
+  simp only [evalWord, hf]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem evalWord_trim_unset (env : List (String × String)) (name pat : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.trim name pat true false) = none ∧
+    evalWord env (.trim name pat false true) = none := by
+  simp only [evalWord, hf]
+  exact ⟨trivial, trivial⟩
+
+theorem trimPrefix_match (pat val : String) (h : pat.length ≤ val.length)
+    (hpre : List.isPrefixOf pat.toList val.toList = true) :
+    trimPrefix pat val = String.ofList (List.drop pat.length val.toList) := by
+  simp only [trimPrefix, h, hpre, and_self, ite_true]
+
+theorem trimSuffix_match (pat val : String) (h : pat.length ≤ val.length)
+    (hsuf : List.isSuffixOf pat.toList val.toList = true) :
+    trimSuffix pat val = String.ofList (List.take (val.length - pat.length) val.toList) := by
+  simp only [trimSuffix, h, hsuf, and_self, ite_true]
+
+theorem trimPrefix_nomatch (pat val : String)
+    (h : ¬(pat.length ≤ val.length ∧ List.isPrefixOf pat.toList val.toList)) :
+    trimPrefix pat val = val := by
+  unfold trimPrefix
+  rw [if_neg h]
+
+theorem trimSuffix_nomatch (pat val : String)
+    (h : ¬(pat.length ≤ val.length ∧ List.isSuffixOf pat.toList val.toList)) :
+    trimSuffix pat val = val := by
+  unfold trimSuffix
+  rw [if_neg h]
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
     (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
@@ -94,6 +147,10 @@ def evalWordAbstract (env : Env) : Word → WordVal
     | some xs, some ys => some (if useDefault then xs ++ ys else ys ++ [""])
     | none, _ => none
     | _, none => none
+  | .trim name pat isPrefix _longest =>
+    match Env.get env name with
+    | some xs => some (xs.map fun v => if isPrefix then trimPrefix pat v else trimSuffix pat v)
+    | none => none
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -343,6 +400,36 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
                 rw [← ha]
                 have hc' : evalWord env repl = some s := by simp_all
                 exact List.mem_append_left _ (ih repl hsize ys hrep s hc')
+    | trim name pat isPrefix longest =>
+      intro xs ha s hc
+      have hp : isPrefix = true ∨ isPrefix = false := by cases isPrefix <;> simp
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none =>
+        simp only [evalWord, hf] at hc
+        cases hc
+      | some kv =>
+        have hpkey : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hpkey.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        cases hga : Env.get aenv name with
+        | none =>
+          simp only [evalWordAbstract, hga] at ha
+          cases ha
+        | some _ =>
+          cases isPrefix
+          · simp only [evalWordAbstract, hxs'] at ha
+            simp only [evalWord, hf] at hc
+            simp only [Option.some.injEq] at ha hc
+            rw [← ha]
+            exact List.mem_map.mpr ⟨kv.2, hmem, hc⟩
+          · simp only [evalWordAbstract, hxs'] at ha
+            simp only [evalWord, hf] at hc
+            simp only [Option.some.injEq] at ha hc
+            rw [← ha]
+            exact List.mem_map.mpr ⟨kv.2, hmem, hc⟩
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc
