@@ -1638,6 +1638,35 @@ impl Parser {
                 embedded_py: None,
             });
         }
+        // `exit` and `return` only set the exit status: they read
+        // and write no file, and the checker already evaluates the
+        // commands around them, so a command Bash would skip still
+        // contributes its effects to the summary. Lower both to
+        // the inert `true` command, keeping any redirects so a
+        // redirected form still records its write. A bare form
+        // uses the current status and a single decimal form uses
+        // that status; any other word, a second status or a
+        // dynamic word stays opaque, as does a `return` Bash
+        // would reject outside a function (no effects either, so
+        // the same desugar is sound there).
+        if self.keyword("exit") || self.keyword("return") {
+            if let Some(Token::Word(_)) = self.tokens.front() {
+                let word = self.word()?;
+                let status = word.literal()?;
+                ensure!(
+                    !status.is_empty() && status.bytes().all(|b| b.is_ascii_digit()),
+                    "unsupported exit or return status"
+                );
+            }
+            let redirects = self.arith_redirects()?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects,
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
         // `let expr …` evaluates each argument as an arithmetic
         // expression, exactly as `(( expr ))` does: names, numeric
         // literals, operators and balanced parentheses only. A
