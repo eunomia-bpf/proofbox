@@ -80,7 +80,7 @@ class Controls(unittest.TestCase):
     def test_file_reports_need_both_operands(self):
         for name, case in FILE_REPORTS.items():
             with self.subTest(source=case.source):
-                operand = ".git" if name == "history" else "tools/report.py" if name == "python-script" else "data"
+                operand = ".git" if name == "history" else "data"
                 self.assertEqual(case.reads, (operand,))
                 with self.assertRaisesRegex(ValueError, "missing reads entry"):
                     case.validate(report("PROVED", writes=["out/report"]), "PROVED", ROOT)
