@@ -93,10 +93,14 @@ impl<'a> Pipeline<'a> {
             redirects,
             env_assigns,
             embedded_py,
+            heredoc,
         } = sh
         else {
             bail!("unsupported native control flow")
         };
+        // A heredoc supplies stdin data the native plan has no
+        // channel for, so heredoc forms stay checker-only.
+        ensure!(heredoc.is_none(), "unsupported heredoc");
         ensure!(
             env_assigns.is_empty() && self.output.is_none(),
             "assignment or non-final output"

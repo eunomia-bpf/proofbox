@@ -10,7 +10,32 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
-pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
+/// Inspect a simple command. `heredoc` is the constant stdin body of
+/// a `<<`/`<<-` redirection, when present. `python3`/`python` with a
+/// heredoc read their program from stdin, so the body is parsed as
+/// embedded Python exactly as a `-c` argument is. Every other
+/// command keeps the body as opaque stdin data: it names no file,
+/// so the checker needs no effect for it.
+pub fn inspect(cmd: &str, args: &[Word], heredoc: Option<&str>) -> Result<Option<Python>> {
+    if (cmd == "python3" || cmd == "python")
+        && let Some(body) = heredoc
+    {
+        let lits = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
+        ensure!(
+            lits.iter().all(|a| *a == "-"),
+            "unsupported python heredoc arguments"
+        );
+        let py = py_parse::parse(body);
+        if let Some(reason) = py.rejection() {
+            bail!("embedded Python: {reason}")
+        }
+        return Ok(Some(py));
+    }
+    if heredoc.is_some() {
+        // A heredoc on `cd` would be discarded by the checker, which
+        // drops `cd`'s redirections; refuse it like a file redirect.
+        ensure!(cmd != "cd", "unsupported heredoc");
+    }
     match cmd {
         name if super::native::supports(name) => return Ok(None),
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
@@ -55,7 +80,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     }
     let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
     match cmd {
-        "python3" => match args.as_slice() {
+        "python3" | "python" => match args.as_slice() {
             ["-c", source] => {
                 let py = py_parse::parse(source);
                 if let Some(reason) = py.rejection() {

@@ -41,6 +41,14 @@ redirection on a group stays opaque.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
+Heredocs (`<<DELIM` and `<<-DELIM`) are captured by the lexer as
+constant stdin data: the body is consumed up to its delimiter line
+and carried on the simple command. Quoted delimiters make the body
+literal; an unquoted body containing `$` or a backtick is refused,
+since the shell would expand or execute it. `python3` and `python`
+read their program from a heredoc body, parsed as embedded Python
+like `-c`. A heredoc has no native lowering.
+
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
 each as a write of the named file (or a flow to stdout for `2>&1`);

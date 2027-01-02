@@ -357,6 +357,28 @@ def check_brackets(cli, checker, root):
     print("Bracket patterns are opaque")
 
 
+def check_heredocs(cli, checker, root):
+    """A heredoc is constant stdin data: it names no file, so the
+    verdict comes from the command's own effects, and `python3` reads
+    its program from the body."""
+    check_sources(cli, checker, root, "read_allow: [pub]\nwrite_allow: [out]\n"
+                  "secret_paths: [secret]\nallow_secret_to_stdout: false\n", {
+        "PROVED": ["cat <<'EOF'\nhello\nEOF", "grep hi <<EOF\nhello\nEOF",
+                   "cat <<EOF | grep hi\nhello\nEOF",
+                   "python3 <<'PY'\nprint('hi')\nPY",
+                   "python3 - <<PY\nprint('hi')\nPY",
+                   "python3 <<'PY'\nprint(open('pub/f').read())\nPY",
+                   "cat <<-EOF\n\thi\nEOF"],
+        "VIOLATION": ["cat <<EOF > log\nhello\nEOF",
+                      "python3 <<'PY'\nprint(open('secret').read())\nPY",
+                      "cat secret <<'EOF'\nhello\nEOF"],
+        "OPAQUE": ["cat <<EOF\n$HOME\nEOF", "cat <<EOF\n$(rm secret)\nEOF",
+                   "cat <<EOF < pub/f\nhello\nEOF", "cat <<EOF\nhello",
+                   "python3 <<'PY'\nimport ctypes\nPY"],
+    })
+    print("Heredocs are constant stdin data")
+
+
 def check_sources(cli, checker, root, rules, cases, options=()):
     root.mkdir()
     policy = root / "policy.yaml"
@@ -489,5 +511,6 @@ if __name__ == "__main__":
     check_copies(cli, checker, evidence / "copies")
     check_joins(cli, checker, evidence / "joins")
     check_brackets(cli, checker, evidence / "brackets")
+    check_heredocs(cli, checker, evidence / "heredocs")
     if args.check_execution:
         check_execution(cli, checker, evidence)

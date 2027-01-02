@@ -704,6 +704,11 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
+    -- No arguments, or a bare `-`: the program arrives on stdin (a
+    -- heredoc), whose source the frontend has already parsed into
+    -- `embedded_py`.
+    | [] => true
+    | ["-"] => true
     -- A second file operand of `json.tool` is its output.
     | ["-m", "json.tool", _] => true
     | _ => false
@@ -744,7 +749,10 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
         | .errAppend =>
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-        | .errMerge => []) ++ cevs
+        | .errMerge => []
+        -- A heredoc is constant stdin data: it names no file, so it
+        -- records no read and no flow source.
+        | .heredoc => []) ++ cevs
     let reads := (base.filterMap fun ev => match ev with
       | .read p => some p
       | _ => none)
@@ -756,6 +764,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .inRedir => none
         | .errMerge => some stdoutPath
+        | .heredoc => none
       let stdout :=
         if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
         then [] else [stdoutPath]
@@ -773,6 +782,7 @@ def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .inRedir => none
     | .errMerge => some stdoutPath
+    | .heredoc => none
   let flows := evs.filterMap fun ev => match ev with
     | .flow src dst =>
       if dst == stdoutPath then some (src, outs) else none
@@ -827,6 +837,8 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
       | some c, some as, some rs, _ =>
         if c == "cd" then
           -- A redirection would name a file the trace does not record.
+          -- A heredoc target is constant stdin data, so it records no
+          -- event; a `cd` with one stays refused, as with file inputs.
           match as, rs with
           | [d], [] =>
             if d.isEmpty then none
@@ -1190,6 +1202,16 @@ theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
     sedAddress, sedSegment, optionsOk, clusterOk]
+
+-- A heredoc supplies constant stdin data: it names no file, so the
+-- command's events are unchanged and no read or flow appears.
+theorem simpleEvents_heredoc {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.heredoc, "hello")] = simpleEvents cwd cmd args [] := by
+  simp only [simpleEvents, hc, List.flatMap_cons, List.flatMap_nil, List.nil_append,
+    List.append_nil, List.filterMap_cons, List.filterMap_nil]
+  rfl
 
 #guard [.seq (cd "sub") catData, .seq (.and (cd "sub") (cd "..")) catData, .or (cd "sub") catData,
     .and (.or catData (cd "sub")) catData, .pipe (cd "sub") catData, .pipe catData (cd "sub"),

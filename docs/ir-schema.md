@@ -70,6 +70,12 @@ of `in`, `out`, `append`, `err_out`, `err_append` or `err_merge` and a
 `target` word. `2>` and `2>>` name a stderr file; `2>&1` is `err_merge`
 with target `1`. A command takes at most one stderr redirection.
 
+A `<<` or `<<-` heredoc adds a `heredoc` field to the `simple` node
+holding the constant body. The frontend refuses bodies the shell
+would expand or execute; a heredoc on `python3`/`python` parses the
+body as `embedded_py` instead. The checker records no read for a
+heredoc: stdin names no file.
+
 | Node tag in `op` | Other fields |
 | --- | --- |
 | `simple` | `cmd` word, `args` words, `redirects` list, `env_assigns` list of `[name,word]` pairs, optional `embedded_py` Python tree |

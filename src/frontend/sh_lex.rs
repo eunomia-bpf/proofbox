@@ -7,6 +7,10 @@ use std::str::Chars;
 pub enum Token {
     Word(Word),
     Op(&'static str),
+    /// A heredoc body, attached to its `<<`/`<<-` operator by `lex`.
+    Heredoc {
+        body: String,
+    },
 }
 
 pub fn identifier(s: &str) -> bool {
@@ -194,6 +198,165 @@ fn stderr_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<&'static st
     Ok(Some(op))
 }
 
+/// Read the delimiter word after `<<` or `<<-`. Returns the unquoted
+/// delimiter text and whether any quote or escape made it literal.
+/// A dynamic delimiter stays opaque: it may name a file the trace
+/// does not record.
+fn read_delim_word(chars: &mut Peekable<Chars<'_>>) -> Result<(String, bool)> {
+    let mut text = String::new();
+    let mut quoted = false;
+    while let Some(&c) = chars.peek() {
+        if " \t\r\n;|&<>()".contains(c) {
+            break;
+        }
+        chars.next();
+        match c {
+            '\'' => {
+                quoted = true;
+                let mut closed = false;
+                while let Some(&c) = chars.peek() {
+                    chars.next();
+                    if c == '\'' {
+                        closed = true;
+                        break;
+                    }
+                    text.push(c);
+                }
+                ensure!(closed, "unterminated quote");
+            }
+            '"' => {
+                quoted = true;
+                let mut closed = false;
+                while let Some(&c) = chars.peek() {
+                    chars.next();
+                    if c == '"' {
+                        closed = true;
+                        break;
+                    }
+                    if c == '\\' {
+                        let Some(&e) = chars.peek() else {
+                            bail!("unterminated quote");
+                        };
+                        chars.next();
+                        if "$\"\\\n".contains(e) {
+                            ensure!(e != '\n', "line continuation");
+                            text.push(e);
+                        } else {
+                            text.push('\\');
+                            text.push(e);
+                        }
+                    } else {
+                        text.push(c);
+                    }
+                }
+                ensure!(closed, "unterminated quote");
+            }
+            '\\' => {
+                quoted = true;
+                let Some(e) = chars.next() else {
+                    bail!("unterminated heredoc");
+                };
+                ensure!(e != '\n', "line continuation");
+                text.push(e);
+            }
+            '$' | '`' => bail!("unsupported heredoc delimiter"),
+            _ => text.push(c),
+        }
+    }
+    ensure!(!text.is_empty(), "unterminated heredoc");
+    Ok((text, quoted))
+}
+
+/// Whether the body holds an unescaped `$` or backtick, which an
+/// unquoted heredoc expands or executes.
+fn has_unescaped(body: &str, needle: char) -> bool {
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if c == needle {
+            return true;
+        }
+    }
+    false
+}
+
+/// Read heredoc bodies at the newline that ends the command line.
+/// Each body runs until a line equal to its delimiter (leading tabs
+/// stripped for `<<-`). A quoted delimiter makes the body constant
+/// data; an unquoted body with an expansion or command substitution
+/// stays opaque, since the shell would rewrite it before the
+/// command sees it.
+fn collect_heredoc_bodies(
+    chars: &mut Peekable<Chars<'_>>,
+    pending: Vec<(String, bool, bool)>,
+    tokens: &mut Vec<Token>,
+) -> Result<()> {
+    for (delim, strip_tabs, quoted) in pending {
+        let mut body = String::new();
+        loop {
+            let mut line = String::new();
+            let mut got_newline = false;
+            while let Some(&c) = chars.peek() {
+                chars.next();
+                if c == '\n' {
+                    got_newline = true;
+                    break;
+                }
+                line.push(c);
+            }
+            if chars.peek().is_none() && line.is_empty() && !got_newline {
+                bail!("unterminated heredoc");
+            }
+            let compare = if strip_tabs {
+                line.trim_start_matches('\t').to_owned()
+            } else {
+                line.clone()
+            };
+            if compare == delim {
+                break;
+            }
+            body.push_str(&line);
+            body.push('\n');
+            ensure!(got_newline, "unterminated heredoc");
+        }
+        ensure!(
+            quoted || (!has_unescaped(&body, '$') && !has_unescaped(&body, '`')),
+            "unsupported heredoc expansion"
+        );
+        tokens.push(Token::Heredoc { body });
+    }
+    Ok(())
+}
+
+/// Move each heredoc body token to the `<<`/`<<-` operator that
+/// opened it, so the parser sees the body where the redirection is.
+fn attach_heredocs(tokens: Vec<Token>) -> Result<Vec<Token>> {
+    let mut bodies = Vec::new();
+    let mut rest = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if let Token::Heredoc { body } = token {
+            bodies.push(body);
+        } else {
+            rest.push(token);
+        }
+    }
+    let mut out = Vec::with_capacity(rest.len());
+    let mut next = bodies.into_iter();
+    for token in rest {
+        if matches!(token, Token::Op("heredoc")) {
+            let body = next
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("unterminated heredoc"))?;
+            out.push(Token::Heredoc { body });
+        } else {
+            out.push(token);
+        }
+    }
+    ensure!(next.next().is_none(), "unterminated heredoc");
+    Ok(out)
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>> {
     ensure!(
         source.len() <= 65536 && !source.contains('\0'),
@@ -202,6 +365,9 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
     let mut chars = source.chars().peekable();
     let mut tokens = Vec::new();
     let mut operators = 0;
+    // Heredoc delimiters opened on the current line, in order:
+    // (delimiter, strip leading tabs, quoted).
+    let mut pending: Vec<(String, bool, bool)> = Vec::new();
     while let Some(&c) = chars.peek() {
         ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
         if c == ' ' || c == '\t' {
@@ -249,6 +415,36 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             continue;
         }
         chars.next();
+        if c == '\n' && !pending.is_empty() {
+            collect_heredoc_bodies(&mut chars, std::mem::take(&mut pending), &mut tokens)?;
+            continue;
+        }
+        // A `;` after a heredoc delimiter ends the command, so the body
+        // follows the newline that ends this line as well.
+        if c == ';' && !pending.is_empty() {
+            while matches!(chars.peek(), Some(' ' | '\t')) {
+                chars.next();
+            }
+            if matches!(chars.peek(), Some('\n')) {
+                chars.next();
+                collect_heredoc_bodies(&mut chars, std::mem::take(&mut pending), &mut tokens)?;
+            }
+            // Fall through to lex the `;` itself below.
+            let op = if chars.next_if_eq(&';').is_some() {
+                if chars.next_if_eq(&'&').is_some() {
+                    ";;&"
+                } else {
+                    ";;"
+                }
+            } else if chars.next_if_eq(&'&').is_some() {
+                ";&"
+            } else {
+                ";"
+            };
+            tokens.push(Token::Op(op));
+            operators += 1;
+            continue;
+        }
         let op = match c {
             '\n' if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) => continue,
             ';' => {
@@ -270,11 +466,30 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             '|' => "|",
             '>' if chars.next_if_eq(&'>').is_some() => ">>",
             '>' => ">",
+            '<' if chars.next_if_eq(&'<').is_some() => {
+                // A heredoc opens here; its body follows the newline
+                // ending this line and is attached by `attach_heredocs`.
+                ensure!(chars.next_if_eq(&'<').is_none(), "unsupported heredoc");
+                let strip_tabs = chars.next_if_eq(&'-').is_some();
+                while matches!(chars.peek(), Some(' ' | '\t')) {
+                    chars.next();
+                }
+                ensure!(
+                    matches!(chars.peek(), Some(c) if *c != '\n'),
+                    "unterminated heredoc"
+                );
+                let (delim, quoted) = read_delim_word(&mut chars)?;
+                pending.push((delim, strip_tabs, quoted));
+                tokens.push(Token::Op("heredoc"));
+                operators += 1;
+                continue;
+            }
             '<' => "<",
             _ => bail!("background execution"),
         };
         tokens.push(Token::Op(op));
         operators += 1;
     }
-    Ok(tokens)
+    ensure!(pending.is_empty(), "unterminated heredoc");
+    attach_heredocs(tokens)
 }

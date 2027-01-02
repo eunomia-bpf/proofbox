@@ -53,6 +53,11 @@ pub enum Sh {
         env_assigns: Vec<(String, Word)>,
         #[serde(skip_serializing_if = "Option::is_none")]
         embedded_py: Option<Python>,
+        /// Constant stdin data from a `<<`/`<<-` heredoc. The lexer
+        /// already refused bodies that the shell would expand, so
+        /// the checker only needs to know that stdin names no file.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        heredoc: Option<String>,
     },
     Pipe {
         left: Box<Sh>,
@@ -367,6 +372,7 @@ impl Parser {
                 redirects: Vec::new(),
                 env_assigns: Vec::new(),
                 embedded_py: None,
+                heredoc: None,
             };
             for (patterns, body) in arms.into_iter().rev() {
                 let mut cond_args: Vec<Word> = Vec::new();
@@ -394,6 +400,7 @@ impl Parser {
                     redirects: Vec::new(),
                     env_assigns: Vec::new(),
                     embedded_py: None,
+                    heredoc: None,
                 });
                 chain = Sh::IfElse {
                     cond,
@@ -427,6 +434,7 @@ impl Parser {
                         redirects: Vec::new(),
                         env_assigns: Vec::new(),
                         embedded_py: None,
+                        heredoc: None,
                     })
                 };
                 if outermost {
@@ -473,6 +481,7 @@ impl Parser {
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
+        let mut heredoc: Option<String> = None;
         while let Some(token) = self.tokens.peek() {
             let kind = match token {
                 Token::Op("<") => "in",
@@ -484,6 +493,20 @@ impl Parser {
                 Token::Op(_) => break,
                 Token::Word(_) => {
                     args.push(self.word()?);
+                    continue;
+                }
+                Token::Heredoc { .. } => {
+                    // A heredoc supplies the command's stdin. A second
+                    // one, or one combined with a file input, would
+                    // silently discard one of the two, so refuse it.
+                    let Some(Token::Heredoc { body }) = self.tokens.next() else {
+                        bail!("expected heredoc body")
+                    };
+                    ensure!(
+                        heredoc.is_none() && !redirects.iter().any(|r: &Redir| r.kind == "in"),
+                        "duplicate heredoc"
+                    );
+                    heredoc = Some(body);
                     continue;
                 }
             };
@@ -500,19 +523,25 @@ impl Parser {
             };
             redirects.push(Redir { kind, target });
         }
+        // A heredoc is stdin, so it must not coexist with `<FILE`.
+        ensure!(
+            heredoc.is_none() || !redirects.iter().any(|r: &Redir| r.kind == "in"),
+            "duplicate heredoc"
+        );
         // The checker threads `cd`'s directory and drops its redirections,
         // so a redirected `cd` must never reach it.
         ensure!(
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
         );
-        let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+        let embedded_py = specs::inspect(cmd.literal()?, &args, heredoc.as_deref())?;
         Ok(Sh::Simple {
             cmd,
             args,
             redirects,
             env_assigns,
             embedded_py,
+            heredoc,
         })
     }
 }

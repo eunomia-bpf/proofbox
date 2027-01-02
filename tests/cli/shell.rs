@@ -1537,3 +1537,76 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn heredocs_are_constant_stdin_data() -> Result<()> {
+    let f = Fixture::new()?;
+    // A quoted heredoc is constant stdin data: the IR records the body
+    // and no redirect, and the command keeps its own arguments.
+    let tree = f.ast("sh", "cat <<'EOF'\nhello\nEOF")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["args"], json!([]));
+    assert_eq!(tree["redirects"], json!([]));
+    assert_eq!(tree["heredoc"], json!("hello\n"));
+    // A clean unquoted body and `<<-` tab stripping keep the same shape.
+    let tree = f.ast("sh", "grep x <<EOF\nx\nEOF")?;
+    assert_eq!(tree["cmd"], json!({"lit": "grep"}));
+    assert_eq!(tree["args"], json!([{"lit": "x"}]));
+    assert_eq!(tree["heredoc"], json!("x\n"));
+    let tree = f.ast("sh", "cat <<-EOF\n\thi\nEOF")?;
+    assert_eq!(tree["heredoc"], json!("\thi\n"));
+    // Two heredocs on one line are collected in order.
+    let tree = f.ast("sh", "cat <<A; grep y <<B\nx\nA\ny\nB")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["heredoc"], json!("x\n"));
+    assert_eq!(tree["right"]["heredoc"], json!("y\n"));
+    // A heredoc composes with pipes and output redirections.
+    let tree = f.ast("sh", "cat <<EOF | grep hi\nhello\nEOF")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["heredoc"], json!("hello\n"));
+    let tree = f.ast("sh", "cat <<EOF > out/log\nhello\nEOF")?;
+    assert_eq!(tree["heredoc"], json!("hello\n"));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    // `python3`/`python` read their program from a heredoc, parsed as
+    // embedded Python exactly like `-c`.
+    let tree = f.ast("sh", "python3 <<'PY'\nprint('hi')\nPY")?;
+    assert_eq!(tree["cmd"], json!({"lit": "python3"}));
+    assert_eq!(tree["args"], json!([]));
+    let py = f.ast("py", "print('hi')")?;
+    assert_eq!(tree["embedded_py"], py);
+    let tree = f.ast("sh", "python - <<PY\nprint('hi')\nPY")?;
+    assert_eq!(tree["cmd"], json!({"lit": "python"}));
+    assert_eq!(tree["args"], json!([{"lit": "-"}]));
+    assert_eq!(tree["embedded_py"], py);
+    // Expansions, command substitutions, dynamic delimiters, duplicate
+    // stdin, and unterminated bodies stay opaque.
+    for code in [
+        "cat <<EOF\n$HOME\nEOF",
+        "cat <<EOF\n$(rm secret)\nEOF",
+        "cat <<EOF\n`rm secret`\nEOF",
+        "cat <<$D\nx\n$D",
+        "cat <<EOF\nx",
+        "cat <<EOF < data\nx\nEOF",
+        "cat <<EOF\nx\nEOF <<EOF2\ny\nEOF2",
+        "cd sub <<EOF\nx\nEOF",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn heredocs_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["cat <<EOF\nhello\nEOF", "python3 <<'PY'\nprint('hi')\nPY"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported heredoc"),
+            "{code}"
+        );
+    }
+    Ok(())
+}

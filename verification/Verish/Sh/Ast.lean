@@ -23,6 +23,8 @@ inductive RedirKind : Type where
   | errAppend : RedirKind
   /-- `2>&1` (stderr merged into stdout). -/
   | errMerge : RedirKind
+  /-- `<<`/`<<-` heredoc: constant stdin data, no file is named. -/
+  | heredoc : RedirKind
   deriving Repr, Inhabited, DecidableEq
 
 structure Redir where
