@@ -1252,6 +1252,8 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "slice" => (1, 3),
         "dir" | "vars" => (0, 1),
         "tuple" => (0, 1),
+        "bool" => (0, 1),
+        "complex" | "bytes" | "bytearray" | "dict" => (0, 2),
         _ => return None,
     })
 }
