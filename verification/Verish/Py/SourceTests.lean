@@ -107,6 +107,18 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "break"
 #guard rejects "if True:\n    continue"
 #guard accepts "for x in 'ab':\n    if True:\n        break" []
+-- A loop `else` runs after the loop, so a `break`/`continue` directly
+-- in it (even under an `if`) is stray and rejected, as CPython rejects
+-- it; a nested loop inside the `else` may use its own, and the `else`
+-- effects are still decided in the one folded iteration.
+#guard rejects "while True:\n    pass\nelse:\n    break"
+#guard rejects "while True:\n    pass\nelse:\n    continue"
+#guard rejects "for x in 'ab':\n    pass\nelse:\n    break"
+#guard rejects "for x in 'ab':\n    pass\nelse:\n    continue"
+#guard rejects "while True:\n    pass\nelse:\n    if True:\n        break"
+#guard accepts "while True:\n    pass\nelse:\n    for x in 'ab':\n        break" []
+#guard accepts "while True:\n    print(open('a').read())\nelse:\n    print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
 #guard rejects "for x in 'ab':\n    open(x)"
 #guard rejects "if open('a').read():\n    pass"
 #guard rejects "for x in open('a').read():\n    pass"
