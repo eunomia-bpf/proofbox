@@ -111,14 +111,44 @@ fn trim(
     }
 }
 
+/// Parse the pattern and replacement of a `${name/pat/repl}` or
+/// `${name//pat/repl}` substitution. The pattern is a literal word
+/// only; a glob pattern or an expansion inside it stays opaque.
+/// The replacement is a general word, parsed with the same rules
+/// as a default replacement, so nested expansions keep their
+/// structure. An omitted replacement deletes each match.
+fn subst(chars: &mut Peekable<Chars<'_>>, name: String, all: bool) -> Result<Word> {
+    let pattern = word_inner(chars, true, true)?;
+    let pattern = match pattern {
+        Word::Lit(text) if !text.is_empty() => text,
+        _ => bail!("unsupported expansion"),
+    };
+    let replacement = if chars.next_if_eq(&'/').is_some() {
+        let replacement = word_inner(chars, true, false)?;
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        replacement
+    } else {
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        Word::Lit(String::new())
+    };
+    Ok(Word::Subst {
+        name,
+        all,
+        pattern,
+        replacement: Box::new(replacement),
+    })
+}
+
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     word_inner(chars, false, false)
 }
 
 /// Lex one word. When `in_default` is set, an unquoted `}` ends the
 /// word without being consumed, so a `${name:-word}` replacement
-/// stops at its closing brace.
-fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word> {
+/// stops at its closing brace. When `stop_slash` is set, an unquoted
+/// `/` also ends the word, so a substitution pattern stops at its
+/// separator.
+fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool, stop_slash: bool) -> Result<Word> {
     let mut lit = String::new();
     let mut parts = Vec::new();
     let mut quote = None;

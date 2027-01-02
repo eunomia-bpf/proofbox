@@ -1453,6 +1453,26 @@ fn pattern_substitutions_stay_in_the_ir_for_the_checker() -> Result<()> {
     // expansions. The doubled form selects every occurrence.
     for (code, arg) in [
         (
+            "cat ${f/a/b}",
+            subst_word("f", false, "a", json!({"lit": "b"})),
+        ),
+        (
+            "cat ${f//a/b}",
+            subst_word("f", true, "a", json!({"lit": "b"})),
+        ),
+        (
+            "cat ${f/a}",
+            subst_word("f", false, "a", json!({"lit": ""})),
+        ),
+        (
+            "cat ${f//a}",
+            subst_word("f", true, "a", json!({"lit": ""})),
+        ),
+        (
+            "cat ${f//b}",
+            subst_word("f", true, "b", json!({"lit": ""})),
+        ),
+        (
             "cat ${f/data/pre${f:-/x}}",
             subst_word(
                 "f",
