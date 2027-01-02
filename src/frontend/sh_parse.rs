@@ -67,6 +67,16 @@ pub enum Word {
     Indirect {
         name: String,
     },
+    /// `$@` or `${@}`: every positional parameter, one word each.
+    /// Function-call expansion splices the call arguments in place;
+    /// anywhere else the parameters are unbound and the word is
+    /// opaque. The IR never carries this form.
+    All,
+    /// `$*` or `${*}`: every positional parameter joined into one
+    /// word. Function-call expansion replaces it with a
+    /// concatenation of the call arguments; anywhere else it is
+    /// opaque. The IR never carries this form.
+    Star,
 }
 
 impl Word {
@@ -865,11 +875,42 @@ impl Parser {
                 }
                 Token::Word(_) => {
                     let word = self.word()?;
+                    // A literal `name=value` is an assignment. A
+                    // concatenation whose first literal part ends in
+                    // `=` is an assignment whose value carries
+                    // expansions, e.g. `FOO=$@` or `FOO=$1`: the
+                    // value is the rest of the word, with the
+                    // literal prefix split at the `=`. Anything
+                    // else is the command word.
+                    let mut assignment: Option<(String, Word)> = None;
                     if let Ok(lit) = word.literal()
                         && let Some((name, val)) = lit.split_once('=')
                     {
                         ensure!(identifier(name), "invalid assignment");
-                        env_assigns.push((name.to_owned(), Word::Lit(val.to_owned())));
+                        assignment = Some((name.to_owned(), Word::Lit(val.to_owned())));
+                    } else if let Word::Concat(parts) = &word
+                        && let Some(Word::Lit(first)) = parts.first()
+                        && let Some((name, val)) = first.split_once('=')
+                        && identifier(name)
+                    {
+                        // Drop an empty literal prefix (`FOO=$1`):
+                        // the value is just the remaining parts.
+                        let mut value_parts: Vec<Word> = Vec::new();
+                        if !val.is_empty() {
+                            value_parts.push(Word::Lit(val.to_owned()));
+                        }
+                        value_parts.extend(parts[1..].iter().cloned());
+                        assignment = Some((
+                            name.to_owned(),
+                            if value_parts.len() == 1 {
+                                value_parts.remove(0)
+                            } else {
+                                Word::Concat(value_parts)
+                            },
+                        ));
+                    }
+                    if let Some((name, value)) = assignment {
+                        env_assigns.push((name, value));
                         continue;
                     }
                     cmd = word;
@@ -1197,10 +1238,12 @@ fn has_positional(cmd: &Word, args: &[Word], redirects: &[Redir], envs: &[(Strin
         || envs.iter().any(|(_, v)| contains_positional(v))
 }
 
-/// Whether any word in `w` is a positional parameter (`$1`..`$9` or `$0`).
+/// Whether any word in `w` is a positional parameter (`$1`..`$9`,
+/// `$0`, `$@` or `$*`).
 fn contains_positional(w: &Word) -> bool {
     match w {
         Word::Var(name) => name.len() == 1 && name.as_bytes()[0].is_ascii_digit(),
+        Word::All | Word::Star => true,
         Word::Concat(parts) => parts.iter().any(contains_positional),
         Word::Default { replacement, .. } => contains_positional(replacement),
         _ => false,
@@ -1213,9 +1256,33 @@ fn contains_positional(w: &Word) -> bool {
 /// a `$0` stays opaque, since the shell would expand it to a distinct
 /// string. A positional parameter inside a concatenation is replaced
 /// in place, so `prefix$1suffix` becomes a concatenation of the
-/// literal pieces and the argument word.
+/// literal pieces and the argument word. A whole-word `$@` splices
+/// every argument in place, and `$*` joins them into one word.
+/// Whether `w` is a standalone word in a position that can take a
+/// spliced list. `$@` splices to zero or more words, so it is only
+/// meaningful as a whole argument, redirect target, assignment value
+/// or command word, never inside a concatenation. `$*` joins into
+/// one word, so it may appear inside a concatenation.
+fn splices(w: &Word) -> bool {
+    matches!(w, Word::All)
+}
+
 fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
     match word {
+        Word::All => bail!("$@ must be a whole word"),
+        Word::Star => {
+            // `$*` joins every parameter into one word: a
+            // concatenation of the call arguments. Zero arguments
+            // give one empty word, and one argument is the word
+            // itself, exactly as Bash joins nothing.
+            if args.is_empty() {
+                return Ok(Word::Lit(String::new()));
+            }
+            if args.len() == 1 {
+                return Ok(args[0].clone());
+            }
+            Ok(Word::Concat(args.to_vec()))
+        }
         Word::Var(name) if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() => {
             let n = (name.as_bytes()[0] - b'0') as usize;
             ensure!(n >= 1, "unsupported positional parameter");
@@ -1248,6 +1315,7 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
         Word::Concat(parts) => {
             let mut out: Vec<Word> = Vec::with_capacity(parts.len());
             for part in parts {
+                ensure!(!splices(part), "$@ must be a whole word");
                 match substitute(part, args)? {
                     Word::Concat(inner) => out.extend(inner),
                     other => out.push(other),
@@ -1258,10 +1326,19 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
     }
 }
 
+/// Substitute one word position, splicing a whole-word `$@` into
+/// zero or more words in place. Any other word becomes one word.
+fn substitute_one(word: &Word, args: &[Word]) -> Result<Vec<Word>> {
+    if matches!(word, Word::All) {
+        return Ok(args.to_vec());
+    }
+    Ok(vec![substitute(word, args)?])
+}
+
 /// Whether the value of a word depends on the variable `var`.
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
-        Word::Lit(_) | Word::Glob(_) => false,
+        Word::Lit(_) | Word::Glob(_) | Word::All | Word::Star => false,
         Word::Var(name)
         | Word::Trim { name, .. }
         | Word::Length { name }
@@ -1276,7 +1353,6 @@ fn mentions(word: &Word, var: &str) -> bool {
 }
 
 fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
-    let map_word = |w: &Word| substitute(w, args);
     match sh {
         Sh::Simple {
             cmd,
@@ -1287,20 +1363,44 @@ fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
         } => {
             // `embedded_py` is always `None` here: parsing defers
             // `specs::inspect` to `validate`, after expansion.
+            // A whole-word `$@` splices to zero or more words, so
+            // the command word, arguments, redirect targets and
+            // assignment values each take a list. Exactly one
+            // word must survive as the command word, and exactly
+            // one as each redirect target or assignment value;
+            // Bash cannot run a spliced command or open a spliced
+            // target, so those stay opaque.
+            let mut cmds = substitute_one(&cmd, args)?;
+            ensure!(cmds.len() == 1, "$@ must name one command");
+            let cmd = cmds.remove(0);
+            let mut new_args = Vec::new();
+            for a in &a {
+                new_args.extend(substitute_one(a, args)?);
+            }
             let mut new_redirects = Vec::with_capacity(redirects.len());
             for r in &redirects {
+                let mut targets = substitute_one(&r.target, args)?;
+                ensure!(targets.len() == 1, "$@ must name one redirect target");
                 new_redirects.push(Redir {
                     kind: r.kind,
-                    target: map_word(&r.target)?,
+                    target: targets.remove(0),
                 });
             }
             let mut new_envs = Vec::with_capacity(env_assigns.len());
             for (name, val) in &env_assigns {
-                new_envs.push((name.clone(), map_word(val)?));
+                // An assignment value never word-splits, so a
+                // whole-word `$@` joins like `$*` here.
+                let mut values = if matches!(val, Word::All) {
+                    Ok(vec![substitute(&Word::Star, args)?])
+                } else {
+                    substitute_one(val, args)
+                }?;
+                ensure!(values.len() == 1, "$@ must name one assignment value");
+                new_envs.push((name.clone(), values.remove(0)));
             }
             Ok(Sh::Simple {
-                cmd: map_word(&cmd)?,
-                args: a.iter().map(map_word).collect::<Result<Vec<_>>>()?,
+                cmd,
+                args: new_args,
                 redirects: new_redirects,
                 env_assigns: new_envs,
                 embedded_py,
@@ -1334,9 +1434,13 @@ fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
                 !args.iter().any(|arg| mentions(arg, &var)),
                 "function argument uses a loop variable of the body"
             );
+            let mut new_items = Vec::new();
+            for item in &items {
+                new_items.extend(substitute_one(item, args)?);
+            }
             Ok(Sh::ForIn {
                 var,
-                items: items.iter().map(map_word).collect::<Result<Vec<_>>>()?,
+                items: new_items,
                 body: Box::new(substitute_tree(*body, args)?),
             })
         }
