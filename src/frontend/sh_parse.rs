@@ -299,6 +299,7 @@ pub fn parse(source: &str) -> Sh {
             loop_names: vec!["IFS".to_owned()],
             arith: String::new(),
             functions: Vec::new(),
+            in_function: false,
         };
         let tree = parser.sequence(&[])?;
         ensure!(
@@ -359,6 +360,11 @@ struct Parser {
     arith: String,
     /// Every function name of the program, known after `define`.
     functions: Vec<String>,
+    /// Whether the commands now being parsed are inside a function
+    /// body. A `shift` there is refused: call expansion substitutes
+    /// `$1..$9` statically, so a shift would change which call
+    /// argument every later parameter denotes.
+    in_function: bool,
 }
 
 impl Parser {
@@ -655,6 +661,7 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
         loop_names: vec!["IFS".to_owned()],
         arith: String::new(),
         functions: Vec::new(),
+        in_function: false,
     };
     let tree = parser.sequence(&[])?;
     ensure!(
@@ -683,6 +690,10 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
             ensure!(
                 !matches!(cmd, Word::Lit(c) if c == "cd"),
                 "cd in process substitution"
+            );
+            ensure!(
+                !matches!(cmd, Word::Lit(c) if c == "shift"),
+                "shift in process substitution"
             );
         }
         _ => bail!("process substitution is not a simple command"),
@@ -1655,6 +1666,14 @@ impl Parser {
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
         );
+        // A `shift` in a function body would change which call
+        // argument every later `$1..$9` denotes, and call expansion
+        // substitutes those parameters statically, so refuse it here
+        // while the body boundary is still known.
+        ensure!(
+            !self.in_function || cmd.literal().map_or(true, |c| c != "shift"),
+            "shift in function body"
+        );
         // `specs::inspect` runs in `validate`, after function calls
         // have been expanded and their arguments substituted.
         Ok(wrap_proc_subst(
@@ -1724,7 +1743,11 @@ impl Parser {
             _ => false,
         };
         ensure!(compound, "expected function body");
-        self.command()
+        let outer = self.in_function;
+        self.in_function = true;
+        let body = self.command();
+        self.in_function = outer;
+        body
     }
 
     /// Run the `specs::inspect` gate on every simple command of an

@@ -377,7 +377,7 @@ def treeReads (cwd : NormPath) (paths : List String) : List OsEvent :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" | "shift" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -743,12 +743,23 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- A `shift` invocation: no argument, or one non-empty decimal
+literal, as Bash requires. A flag, a sign, a dynamic word or an
+extra argument stays refused. `shift` discards positional
+parameters only, which the checker does not track, so it reports
+no events of its own. -/
+def shiftOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a
+  | _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "shift" => shiftOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -862,7 +873,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" => true
+  | ":" | "set" | "unset" | "read" | "shift" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1546,6 +1557,34 @@ theorem cmdEvents_read_bad_name :
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_shift_no_events :
+    cmdEvents ["w"] "shift" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shiftOk]
+
+theorem cmdEvents_shift_count_no_events :
+    cmdEvents ["w"] "shift" ["2"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_leading_zero_no_events :
+    cmdEvents ["w"] "shift" ["01"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_negative :
+    cmdEvents ["w"] "shift" ["-1"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_sign :
+    cmdEvents ["w"] "shift" ["+1"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk, isDigitsStr]
+
+theorem cmdEvents_shift_two_args :
+    cmdEvents ["w"] "shift" ["1", "2"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk]
+
+theorem cmdEvents_shift_flag :
+    cmdEvents ["w"] "shift" ["-e"] = none := by
+  simp [cmdEvents, toolOptionsOk, shiftOk, isDigitsStr]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by

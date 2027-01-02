@@ -75,6 +75,26 @@ fn read_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// `shift` with no argument or one non-empty decimal literal: the
+/// builtin discards positional parameters, which the checker does not
+/// track, so it reports no effects. A flag, a sign, a dynamic word or
+/// an extra argument stays opaque; a `shift` inside a function body or
+/// a process-substitution body is refused by the parser itself.
+fn shift_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [word] => {
+            let text = word.literal()?;
+            ensure!(
+                !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()),
+                "unsupported shift arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported shift arguments"),
+    }
+}
+
 /// Literal shell variable names for the `unset` builtin: each argument
 /// is a plain identifier. `unset` only drops bindings from the shell
 /// environment, which the checker does not track, so it reports no
@@ -183,6 +203,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // has no native lowering.
         "read" => {
             read_ok(args)?;
+            return Ok(None);
+        }
+        // `shift` discards positional parameters, which the checker
+        // does not track: no file effect. It is analysis-only and
+        // has no native lowering.
+        "shift" => {
+            shift_ok(args)?;
             return Ok(None);
         }
         // `wait`, `jobs` and `disown` only inspect or detach the
