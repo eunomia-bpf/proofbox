@@ -142,10 +142,18 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
   | _ => none
 
+/-- Is a node the literal name of an attribute that does not start with `_`?
+`f.__globals__` has the value of each global variable, also of a secret one, but
+the expression names none of them. -/
+def publicAttribute : Ast → Bool
+  | .node .Constant (.const (.str s) :: _) _ => !(text s).startsWith "_"
+  | _ => false
+
 /-- Whether a call matches `valueOnlyArity`, for the `.seq`
-argument field of a call node. -/
+argument field of a call node. `getattr` also needs a `publicAttribute`. -/
 def valueOnlyAritySeq : String → Ast → Bool
   | f, .seq args =>
+    (f != "getattr" || (args[1]?.map publicAttribute).getD false) &&
     match valueOnlyArity f with
     | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
     | none => false

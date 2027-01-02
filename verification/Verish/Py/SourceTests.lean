@@ -702,7 +702,11 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(hasattr(open('a').read(), 'read'))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(hasattr(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard accepts "print(getattr(open('a').read(), 'read'))" ["read w/a", "flow w/a __stdout__"]
-#guard accepts "print(getattr(open('a').read(), open('b').read(), open('c').read()))" ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
+#guard accepts "print(getattr(open('a').read(), 'read', open('c').read()))" ["read w/a", "read w/c", "flow w/a __stdout__", "flow w/c __stdout__"]
+-- `f.__globals__` has the value of each global variable.
+#guard rejects "def f(): return 1\nprint(getattr(f, '__globals__'))"
+#guard rejects "def f(): return 1\nn = '__globals__'\nprint(getattr(f, n))"
+#guard rejects "print(getattr(open('a').read(), open('b').read()))"
 #guard accepts "if getattr(x, 'read'):\n    print(1)" []
 #guard accepts "if issubclass(int, str):\n    print(1)" []
 #guard accepts "if hasattr(x, 'read'):\n    print(1)" []

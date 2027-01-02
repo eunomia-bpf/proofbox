@@ -1569,6 +1569,14 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     })
 }
 
+/// Is this the literal name of an attribute that does not start with `_`?
+/// `f.__globals__` has the value of each global variable, also of a secret
+/// one, but the expression names none of them.
+fn public_attribute(expr: &Expr) -> bool {
+    matches!(expr, Expr::Constant(c)
+        if matches!(&c.value, Constant::Str(name) if !name.starts_with('_')))
+}
+
 fn value_only_arity_ok(name: &str, argc: usize) -> bool {
     value_only_arity(name).is_some_and(|(lo, hi)| lo <= argc && argc <= hi)
 }
@@ -2763,6 +2771,10 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // the generator reduction, so `sum`/`all`/`any`/`set` over
         // a generator keep their line-reduction gate.
         (name, args, []) if value_only_arity_ok(name, args.len()) => {
+            ensure!(
+                name != "getattr" || public_attribute(&args[1]),
+                "expected a literal public attribute name"
+            );
             let mut lowered = Vec::with_capacity(args.len());
             for (index, arg) in args.iter().enumerate() {
                 lowered.push(

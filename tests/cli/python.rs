@@ -4122,10 +4122,6 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
             pure(vec![file("data"), json!({"e": "lit_str", "v": "read"})]),
         ),
         (
-            r#"print(getattr(open("data").read(), open("b").read()))"#,
-            pure(vec![file("data"), file("b")]),
-        ),
-        (
             r#"print(getattr(open("data").read(), "read", open("b").read()))"#,
             pure(vec![
                 file("data"),
@@ -4205,6 +4201,12 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
         r#"print(hasattr(open("a").read(), name="x"))"#,
         r#"hasattr = 1"#,
         r#"print(getattr(open("a").read()))"#,
+        // `f.__globals__` has the value of each global variable.
+        "print(getattr(f, '__globals__'))",
+        "print(getattr(f, name))",
+        "print(getattr(f, '__glo' + 'bals__'))",
+        "print(getattr(f, f'__globals__'))",
+        r#"print(getattr(open("a").read(), open("b").read()))"#,
         r#"print(getattr(open("a").read(), "x", "y", "z"))"#,
         r#"print(getattr(open("a").read(), name="x"))"#,
         r#"print(getattr(open("a").read(), "x", default="y"))"#,

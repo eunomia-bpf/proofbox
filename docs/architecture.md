@@ -581,7 +581,9 @@ alongside the positional arguments, so a read in either reaches
 the checker; `reverse` on `min`/`max`, any other keyword, and a
 `set(...)` iterable under `sorted` stay opaque. The `isinstance` and
 `issubclass` class arguments must stay type shapes and lower as
-constants, so a read cannot hide behind a class argument; the
+constants, so a read cannot hide behind a class argument. The attribute
+name of `getattr` must be a literal that does not start with `_`, because
+`f.__globals__` has the value of each global variable; the
 `sum`/`all`/`any`/`set` generator forms keep their line-reduction gate.
 `range` bounds take one to three values and decide through the same
 rule, so a read in any bound reaches the checker; a zero or excess
