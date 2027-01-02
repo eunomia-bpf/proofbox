@@ -324,6 +324,54 @@ def pureType : Ast → Bool
   | .seq (a :: rest) => pureType a && pureType (.seq rest)
   | _ => false
 
+/-- The four parts of a `try` node: body, handlers, `else`, `finally`. -/
+def tryFields : List Ast → Option (List Ast × List Ast × List Ast × List Ast)
+  | .seq b :: .seq h :: .seq e :: .seq f :: _ => some (b, h, e, f)
+  | _ => none
+
+/-- The type and body of an `ExceptHandler` node. -/
+def handlerFields : List Ast → Option (Ast × List Ast)
+  | t :: _ :: .seq hb :: _ => some (t, hb)
+  | _ => none
+
+/-- Whether a statement is a top-level binding statement. -/
+def isAssignStmt : Ast → Bool
+  | .node .Assign _ _ => true
+  | .node .AnnAssign _ _ => true
+  | .node .AugAssign _ _ => true
+  | .node .Delete _ _ => true
+  | _ => false
+
+/-- A `try` part may not assign at its top level: the lowering decides
+each part as a branch, and the checker drops bindings across branches,
+so an assignment here would not be seen by a later statement. -/
+def noAssigns : List Ast → Bool
+  | [] => true
+  | s :: rest => !isAssignStmt s && noAssigns rest
+
+mutual
+
+/-- Lower a `try` (or `try*`): decide the body, each handler, the `else`
+and the `finally`, each against the enclosing scope, as one `seq`.
+A handler type must be a plain type expression, since it is evaluated
+before the body runs; a handler's `as` name binds nothing, so a use of
+it inside its body stays unbound. `break` and `continue` in any part
+steer the enclosing loop, so `depth` passes through unchanged. -/
+def tryStmt (Γ : Scope) : Nat → Nat → List Ast × List Ast × List Ast × List Ast →
+    Option (Scope × List PyStmt)
+  | n, depth, (body, handlers, orelse, fin) =>
+    if !(noAssigns body && noAssigns orelse && noAssigns fin) then none else do
+    let (_, bodyOut) ← stmts n Γ body depth
+    let handlerOut ← handlers.mapM fun h => match h with
+      | Ast.node .ExceptHandler fields _ => match handlerFields fields with
+        | some (.null, hb) => if noAssigns hb then (stmts n Γ hb depth).map Prod.snd else none
+        | some (t, hb) => if pureType t && noAssigns hb then (stmts n Γ hb depth).map Prod.snd else none
+        | none => none
+      | _ => none
+    let (_, elseOut) ← stmts n Γ orelse depth
+    let (_, finOut) ← stmts n Γ fin depth
+    pure (Γ, [.seq (bodyOut ++ handlerOut.flatten ++ elseOut ++ finOut)])
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -407,9 +455,15 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (after, out) ← stmts n inner body depth
         let after ← bind after (text f) .closed
         pure (after, .expr (.open (.litStr p) m) :: out)
+      | .node .Try fields _ =>
+        (tryFields fields).bind (tryStmt Γ n depth)
+      | .node .TryStar fields _ =>
+        (tryFields fields).bind (tryStmt Γ n depth)
       | _ => none
     let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
+
+end
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/

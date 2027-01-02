@@ -425,6 +425,66 @@ fn python_match_decides_every_case_like_an_if() -> Result<()> {
 }
 
 #[test]
+fn python_try_decides_every_part_like_a_branch() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
+    let stmt = |file: &str| json!({"op":"expr","expr":print_read(file)});
+    let source = "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())";
+    let tree = f.ast("py", source)?;
+    // Every part decides, in source order, as one sequence: the body,
+    // the handler, the else and the finally all reach the checker.
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"seq","stmts":[stmt("a"), stmt("b"), stmt("c"), stmt("d")]}])
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    // A bare handler, several handlers, and `try*` decide the same way.
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open('a').read())\nexcept:\n    print(open('b').read())"
+        )?["stmts"],
+        json!([{"op":"seq","stmts":[stmt("a"), stmt("b")]}])
+    );
+    // `try*` handlers decide the same way as plain handlers.
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open('a').read())\nexcept* ValueError:\n    print(open('b').read())"
+        )?["stmts"],
+        json!([{"op":"seq","stmts":[stmt("a"), stmt("b")]}])
+    );
+    // `finally` alone, and a `try` inside a loop, keep steering the
+    // loop: `break` in the body steers it, and the finally decides.
+    let inert = json!({"op":"expr","expr":{"e":"lit_other"}});
+    assert_eq!(
+        f.ast(
+            "py",
+            "while flag:\n    try:\n        break\n    finally:\n        print(open('a').read())"
+        )?["stmts"],
+        json!([{"op":"loop","body":[{"op":"seq","stmts":[inert.clone(), stmt("a")]}]}])
+    );
+    // An assignment in any part, an effectful handler type, or a
+    // `break` outside a loop makes the whole script opaque.
+    for source in [
+        "try:\n    p = 'secret'\nexcept:\n    pass",
+        "try:\n    pass\nexcept ValueError:\n    p = 'secret'",
+        "try:\n    pass\nelse:\n    p = 'secret'",
+        "try:\n    pass\nfinally:\n    p = 'secret'",
+        "try:\n    pass\nexcept open('a'):\n    pass",
+        "try:\n    break\nexcept:\n    pass",
+        "try:\n    pass\nexcept* ValueError as e:\n    e = 'x'",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_report_limits_reject_the_whole_script() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

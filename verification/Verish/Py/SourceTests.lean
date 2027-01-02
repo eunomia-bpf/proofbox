@@ -155,6 +155,28 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "assert open('a')" ["read w/a"]
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
+-- A `try` decides every part it can run, in source order: the body,
+-- each handler, the `else` and the `finally`, like a branch of an `if`.
+#guard accepts "try:\n    print(open('a').read())\nexcept ValueError:\n    print(open('b').read())\nelse:\n    print(open('c').read())\nfinally:\n    print(open('d').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__", "read w/d", "flow w/d __stdout__"]
+#guard accepts "try:\n    print(open('a').read())\nexcept:\n    print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
+#guard accepts "try:\n    print(open('a').read())\nexcept* ValueError:\n    print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
+#guard accepts "try:\n    print(open('a').read())\nexcept ValueError as e:\n    pass\nfinally:\n    print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
+#guard accepts "while True:\n    try:\n        print(open('a').read())\n    finally:\n        break"
+  ["read w/a", "flow w/a __stdout__"]
+-- An assignment in any part, an effectful handler type, or a use of a
+-- handler's `as` name makes the program opaque.
+#guard rejects "try:\n    p = 'x'\nexcept:\n    pass"
+#guard rejects "try:\n    pass\nexcept ValueError:\n    p = 'x'"
+#guard rejects "try:\n    pass\nelse:\n    p = 'x'"
+#guard rejects "try:\n    pass\nfinally:\n    p = 'x'"
+#guard rejects "try:\n    pass\nexcept open('a'):\n    pass"
+#guard rejects "try:\n    print(open('a').read())\nexcept ValueError as e:\n    print(open(e).read())"
+#guard rejects "try:\n    break\nexcept:\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]

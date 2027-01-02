@@ -241,6 +241,21 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
+        Stmt::Try(_) | Stmt::TryStar(_) => match stmt {
+            Stmt::Try(s) => {
+                nested.extend([&s.body[..], &s.orelse[..], &s.finalbody[..]]);
+                nested.extend(s.handlers.iter().map(|h| match h {
+                    ast::ExceptHandler::ExceptHandler(h) => &h.body[..],
+                }));
+            }
+            Stmt::TryStar(s) => {
+                nested.extend([&s.body[..], &s.orelse[..], &s.finalbody[..]]);
+                nested.extend(s.handlers.iter().map(|h| match h {
+                    ast::ExceptHandler::ExceptHandler(h) => &h.body[..],
+                }));
+            }
+            _ => unreachable!(),
+        },
         Stmt::Expr(_)
         | Stmt::Import(_)
         | Stmt::ImportFrom(_)
@@ -366,7 +381,117 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
             body: expand_stmts(&s.body, defs, depth)?,
             type_comment: s.type_comment.clone(),
         })),
+        Stmt::Try(s) => Ok(Stmt::Try(s.expand(defs, depth)?)),
+        Stmt::TryStar(s) => Ok(Stmt::TryStar(s.expand(defs, depth)?)),
         _ => Ok(stmt.clone()),
+    }
+}
+
+/// Every `try` shape shares these four parts: expand a registered-`def`
+/// call inside each one, in the order Python evaluates them.
+trait TryPart: Sized {
+    fn expand(&self, defs: &[(String, Vec<String>, Expr)], depth: usize) -> Result<Self>;
+    /// The `body`, `orelse` and `finalbody` statement lists, for the
+    /// lowering below, which decides each one through `branch`.
+    fn body_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>>;
+    fn else_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>>;
+    fn finally_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>>;
+    fn handlers(&self) -> Vec<&ast::ExceptHandlerExceptHandler>;
+}
+
+impl TryPart for ast::StmtTry {
+    fn expand(&self, defs: &[(String, Vec<String>, Expr)], depth: usize) -> Result<Self> {
+        Ok(ast::StmtTry {
+            range: self.range,
+            body: expand_stmts(&self.body, defs, depth)?,
+            handlers: self
+                .handlers
+                .iter()
+                .map(|h| match h {
+                    ast::ExceptHandler::ExceptHandler(h) => Ok(ast::ExceptHandler::ExceptHandler(
+                        ast::ExceptHandlerExceptHandler {
+                            range: h.range,
+                            type_: h
+                                .type_
+                                .as_deref()
+                                .map(|t| expand_expr(t, defs, depth, &[]))
+                                .transpose()?
+                                .map(Box::new),
+                            name: h.name.clone(),
+                            body: expand_stmts(&h.body, defs, depth)?,
+                        },
+                    )),
+                })
+                .collect::<Result<Vec<_>>>()?,
+            orelse: expand_stmts(&self.orelse, defs, depth)?,
+            finalbody: expand_stmts(&self.finalbody, defs, depth)?,
+        })
+    }
+
+    fn body_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>> {
+        branch(bindings, &self.body, in_loop)
+    }
+    fn else_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>> {
+        branch(bindings, &self.orelse, in_loop)
+    }
+    fn finally_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>> {
+        branch(bindings, &self.finalbody, in_loop)
+    }
+    fn handlers(&self) -> Vec<&ast::ExceptHandlerExceptHandler> {
+        self.handlers
+            .iter()
+            .map(|h| match h {
+                ast::ExceptHandler::ExceptHandler(h) => h,
+            })
+            .collect()
+    }
+}
+
+impl TryPart for ast::StmtTryStar {
+    fn expand(&self, defs: &[(String, Vec<String>, Expr)], depth: usize) -> Result<Self> {
+        Ok(ast::StmtTryStar {
+            range: self.range,
+            body: expand_stmts(&self.body, defs, depth)?,
+            handlers: self
+                .handlers
+                .iter()
+                .map(|h| match h {
+                    ast::ExceptHandler::ExceptHandler(h) => Ok(ast::ExceptHandler::ExceptHandler(
+                        ast::ExceptHandlerExceptHandler {
+                            range: h.range,
+                            type_: h
+                                .type_
+                                .as_deref()
+                                .map(|t| expand_expr(t, defs, depth, &[]))
+                                .transpose()?
+                                .map(Box::new),
+                            name: h.name.clone(),
+                            body: expand_stmts(&h.body, defs, depth)?,
+                        },
+                    )),
+                })
+                .collect::<Result<Vec<_>>>()?,
+            orelse: expand_stmts(&self.orelse, defs, depth)?,
+            finalbody: expand_stmts(&self.finalbody, defs, depth)?,
+        })
+    }
+
+    fn body_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>> {
+        branch(bindings, &self.body, in_loop)
+    }
+    fn else_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>> {
+        branch(bindings, &self.orelse, in_loop)
+    }
+    fn finally_parts(&self, bindings: &Bindings, in_loop: bool) -> Result<Vec<Statement>> {
+        branch(bindings, &self.finalbody, in_loop)
+    }
+    fn handlers(&self) -> Vec<&ast::ExceptHandlerExceptHandler> {
+        self.handlers
+            .iter()
+            .map(|h| match h {
+                ast::ExceptHandler::ExceptHandler(h) => h,
+            })
+            .collect()
     }
 }
 
@@ -1211,6 +1336,16 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             body.extend(branch(bindings, &s.orelse, false)?);
             Ok(Statement::Loop { body })
         }
+        // A `try` decides every part it can run: the body, each
+        // handler, the `else` (reached only when the body completes)
+        // and the `finally` (run on every path). Each part lowers
+        // against a copy of the bindings, like an `if` branch, and a
+        // handler's `as` name binds nothing, so a body assigning the
+        // handler name is refused by the same rule as a branch. A
+        // handler type must be a plain type expression, so it cannot
+        // carry an effect the lowering would drop.
+        Stmt::Try(s) => try_block(bindings, s, in_loop),
+        Stmt::TryStar(s) => try_block(bindings, s, in_loop),
         Stmt::For(s) if s.type_comment.is_none() => {
             // The target gets no binding, so a use of it is unresolved.
             // An earlier value of the same name would be used instead.
@@ -1402,6 +1537,31 @@ fn match_cases(bindings: &Bindings, cases: &[ast::MatchCase], in_loop: bool) -> 
         then_body: branch(bindings, &first.body, in_loop)?,
         else_body,
     })
+}
+
+/// Lower a `try`: decide the body, each handler, the `else` and the
+/// `finally` in that order, each against a copy of the bindings, so
+/// the checker's branch rule decides every effect once. `break` and
+/// `continue` in the body and handlers steer the enclosing loop; in
+/// the `else` and `finally` they steer it too, exactly as in a plain
+/// statement list, so `in_loop` passes through unchanged. A handler
+/// type must be a plain type expression: it is evaluated before the
+/// body runs, so anything else could carry an effect the lowering
+/// would drop. A handler's `as` name binds nothing, so a use of it
+/// inside its body stays unresolved, and an assignment to it is
+/// refused as a branch assignment.
+fn try_block<S: TryPart>(bindings: &Bindings, s: &S, in_loop: bool) -> Result<Statement> {
+    let mut parts = Vec::new();
+    parts.extend(s.body_parts(bindings, in_loop)?);
+    for handler in s.handlers() {
+        if let Some(type_) = handler.type_.as_deref() {
+            ensure!(is_type(type_), "effectful except type");
+        }
+        parts.extend(branch(bindings, &handler.body, in_loop)?);
+    }
+    parts.extend(s.else_parts(bindings, in_loop)?);
+    parts.extend(s.finally_parts(bindings, in_loop)?);
+    Ok(Statement::Seq { stmts: parts })
 }
 
 /// Whether a pattern can match without binding a name and without
