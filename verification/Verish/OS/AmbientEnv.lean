@@ -110,6 +110,23 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
         have hkv : e'.find? (fun kv => kv.1 == name) = some kv := h name kv hf
         simp only [evalWord, hf, hkv] at he ⊢
         exact he
+    | indirect name =>
+      cases hf : e.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at he
+      | some kv =>
+        have hkv : e'.find? (fun kv => kv.1 == name) = some kv := h name kv hf
+        cases ht : e.find? (fun kv' => kv'.1 == kv.2) with
+        | none => simp [evalWord, hf, ht] at he
+        | some target =>
+          have ht' : e'.find? (fun kv' => kv'.1 == kv.2) = some target := h kv.2 target ht
+          have hkey : kv.1 = name := by
+            have := List.find?_some hf
+            simpa using this
+          have hfind : e'.find? (fun kv => kv.1 == name) = some (name, kv.2) := by
+            rw [hkv]; subst hkey; rfl
+          simp only [evalWord, hf, ht] at he
+          simp only [evalWord, hfind, ht'] at he ⊢
+          exact he
     | concat ws =>
       have go : ∀ (ws' : List Word) (pre : String), (∀ w ∈ ws', w ∈ ws) →
           concatConcrete e ws' pre = some s → concatConcrete e' ws' pre = some s := by

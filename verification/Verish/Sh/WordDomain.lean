@@ -80,6 +80,12 @@ def evalWord (env : List (String × String)) : Word → Option String
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (caseMap kv.2 upper all)
     | none => none
+  | .indirect name =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some idx => match env.find? (fun kv => kv.1 == idx.2) with
+      | some target => some target.2
+      | none => none
+    | none => none
   | .opaqueWord _ => none
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
@@ -149,7 +155,42 @@ def evalWordAbstract (env : Env) : Word → WordVal
     (Env.get env name).map fun xs => xs.map fun s => substr s offset length
   | .case name upper all =>
     (Env.get env name).map fun xs => xs.map fun s => caseMap s upper all
+  | .indirect name =>
+    match Env.get env name with
+    | some idxs =>
+        match idxs.mapM (fun t => Env.get env t) with
+        | some sets => some sets.flatten
+        | none => none
+    | none => none
   | .opaqueWord _ => none
+
+/-- A value the abstract map found for a member of `idxs` is one of
+the mapped sets. -/
+theorem mem_mapM_get {f : String → WordVal} {idxs : List String}
+    {sets : List (List String)} (h : idxs.mapM f = some sets)
+    {t : String} (ht : t ∈ idxs) {ys : List String} (hys : f t = some ys) :
+    ys ∈ sets := by
+  induction idxs generalizing sets with
+  | nil => simp at ht
+  | cons u us ih =>
+    rw [List.mapM_cons] at h
+    cases h1 : f u with
+    | none => simp [h1] at h
+    | some ys' =>
+      rw [h1] at h
+      cases h2 : us.mapM f with
+      | none => simp [h2] at h
+      | some rs =>
+        have hsets : ys' :: rs = sets := by simpa [h2] using h
+        simp only [List.mem_cons] at ht
+        rcases ht with heq | hmem
+        · subst heq
+          rw [hys] at h1
+          have : ys ∈ ys' :: rs := Option.some.inj h1 ▸ List.mem_cons_self
+          rwa [hsets] at this
+        · have hih : ys ∈ rs := ih h2 hmem
+          have : ys ∈ ys' :: rs := List.mem_cons_of_mem _ hih
+          rwa [hsets] at this
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
 def WordSound (env : List (String × String)) (aenv : Env) (w : Word) : Prop :=
@@ -462,6 +503,36 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         cases ha
         simp only [List.mem_map]
         exact ⟨kv.2, hmem, by simpa using hc⟩
+    | indirect name =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        cases ht : env.find? (fun kv' => kv'.1 == kv.2) with
+        | none => simp [ht] at hc
+        | some target =>
+          have htarget : target.2 = s := by simpa [ht] using hc
+          have htkey : target.1 = kv.2 := by
+            have := List.find?_some ht
+            simpa using this
+          have htargeteq : (kv.2, target.2) = target := Prod.ext htkey.symm rfl
+          have hsound' := hs kv.2 target.2 (by rw [ht]; rw [← htargeteq])
+          obtain ⟨xs'', hxs'', hmem'⟩ := hsound'
+          cases hmap : xs'.mapM (fun t => Env.get aenv t) with
+          | none => simp [hmap] at ha
+          | some sets =>
+            simp only [hmap] at ha
+            cases ha
+            rw [← htarget]
+            exact List.mem_flatten.mpr ⟨xs'', mem_mapM_get hmap hmem hxs'', hmem'⟩
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc

@@ -1438,6 +1438,59 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
             assert_eq!(tree["args"][0], arg, "{code}");
         }
     }
+    // The indirect form keeps its shape for the checker too, and a
+    // function body carries its substring, case and indirect words
+    // through substitution unchanged.
+    for (code, arg) in [
+        ("cat ${!k}", json!({"indirect": {"name": "k"}})),
+        (
+            "cat pre${!k}post",
+            json!({"concat": [
+                {"lit": "pre"},
+                json!({"indirect": {"name": "k"}}),
+                {"lit": "post"},
+            ]}),
+        ),
+        (
+            "for k in f; do for f in data; do cat ${!k}; done; done",
+            json!({"indirect": {"name": "k"}}),
+        ),
+        (
+            "g() { cat ${f:1}; }; g x y",
+            json!({"sub": {"name": "f", "offset": 1}}),
+        ),
+        (
+            "g() { cat ${f^^}; }; g x y",
+            json!({"case": {"name": "f", "upper": true, "all": true}}),
+        ),
+        (
+            "g() { cat ${!k}; }; g x y",
+            json!({"indirect": {"name": "k"}}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        // A function definition lowers to `true` sequenced with the
+        // substituted call, so descend to the expanded call.
+        let mut node = if tree["op"] == "seq" && tree["left"]["op"] == "simple" {
+            &tree["right"]
+        } else {
+            &tree
+        };
+        while node["op"] == "for_in" {
+            node = &node["body"];
+        }
+        assert_eq!(node["args"][0], arg, "{code}");
+    }
+    // The name-listing forms and a digit name stay opaque.
+    for code in [
+        "cat ${!prefix*}",
+        "cat ${!prefix@}",
+        "cat ${!1}",
+        "cat ${!}",
+        "cat ${!k",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     // Arithmetic bounds, a missing bound and a case form with a
     // pattern stay opaque. `${f:-2}` is a default form, not a
     // substring, and keeps its default shape.

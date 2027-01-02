@@ -59,6 +59,13 @@ pub enum Word {
         upper: bool,
         all: bool,
     },
+    /// A `${!name}` indirect expansion: the value of the variable
+    /// whose name is the value of `name`. Both names are decided
+    /// from the environment the checker binds, as with the other
+    /// name-only forms.
+    Indirect {
+        name: String,
+    },
 }
 
 impl Word {
@@ -864,8 +871,15 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
                 .ok_or_else(|| anyhow::anyhow!("missing function argument"))
         }
         Word::Var(_) => Ok(word.clone()),
-        // A trim or a length takes a variable name, never a parameter.
-        Word::Lit(_) | Word::Glob(_) | Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
+        // A trim, a length, a substring, a case conversion or an
+        // indirect expansion takes variable names, never a parameter.
+        Word::Lit(_)
+        | Word::Glob(_)
+        | Word::Trim { .. }
+        | Word::Length { .. }
+        | Word::Sub { .. }
+        | Word::Case { .. }
+        | Word::Indirect { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,
@@ -894,7 +908,12 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
         Word::Lit(_) | Word::Glob(_) => false,
-        Word::Var(name) | Word::Trim { name, .. } | Word::Length { name } => name == var,
+        Word::Var(name)
+        | Word::Trim { name, .. }
+        | Word::Length { name }
+        | Word::Sub { name, .. }
+        | Word::Case { name, .. }
+        | Word::Indirect { name } => name == var,
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
         Word::Default {
             name, replacement, ..
