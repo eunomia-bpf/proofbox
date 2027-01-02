@@ -612,44 +612,14 @@ fn inert_true() -> Sh {
 
 /// The placeholder word a process substitution leaves behind in the
 /// enclosing command. It names no file: the checker refuses the
-/// sentinel as an operand, a redirect target, a loop item or a
-/// command word (see `proc_subst_ok`), and the native planner takes
-/// no `Seq`, so a desugared program never reaches a real pathname.
-/// A script cannot contain this word, because `parse` refuses NUL.
+/// sentinel as a command word, a redirect target, a loop item or an
+/// assignment value, and the native planner takes no `Seq`, so a
+/// desugared program never reaches a real pathname. A script cannot
+/// contain this word, because `parse` refuses NUL. In the argument
+/// list the checker keeps it in its position, where the operand
+/// scans see it as a stream, so it never names a file and never
+/// changes the role of the words around it.
 const PROC_SUBST_SENTINEL: &str = "\0procsubst";
-
-/// Whether the checker may drop the placeholders in `args`. It decides
-/// the command without them, so they must not change the meaning of the
-/// other words. This is true only for a command that reads each of its
-/// operands, and not for the value of an option. Not so in
-/// `grep <(…) data`, where `data` would become the pattern, or in
-/// `uniq <(…) out`, which writes `out`.
-fn proc_subst_ok(cmd: &Word, args: &[Word]) -> bool {
-    let placeholder = |w: &Word| matches!(w, Word::Lit(s) if s == PROC_SUBST_SENTINEL);
-    if !args.iter().any(placeholder) {
-        return true;
-    }
-    let Word::Lit(cmd) = cmd else { return false };
-    // The last letters of short options that take the next word.
-    let values = match cmd.as_str() {
-        "cat" | "wc" | "comm" | "tee" | "sha256sum" | "md5sum" | "sha1sum" => "",
-        "head" | "tail" => "nc",
-        "sort" => "kotST",
-        "cut" => "bcdf",
-        "diff" => "IDxCFLSUWX",
-        _ => return false,
-    };
-    args.windows(2).all(|pair| {
-        !placeholder(&pair[1])
-            || match &pair[0] {
-                Word::Lit(s) if s == "-" || s == "--" => true,
-                Word::Lit(s) if s.starts_with("--") => s.contains('='),
-                Word::Lit(s) if s.starts_with('-') => !s.ends_with(|c| values.contains(c)),
-                Word::Lit(_) => true,
-                _ => false,
-            }
-    })
-}
 
 /// Parse one process-substitution body as a shell program through
 /// the same pipeline as a top-level program. The body must be one
@@ -983,6 +953,21 @@ impl Parser {
             while self.keyword("-p") || self.keyword("-v") {}
             return self.pipeline();
         }
+        // `command -v` / `command -V` / `builtin -v` only report a
+        // name's resolution; they run nothing and open no file, so
+        // the form lowers to the inert `true` command. `-p` only
+        // changes the search path of the report, which no checker
+        // rule reads. A dynamic name stays opaque.
+        if let Some(tree) = self.command_query()? {
+            let mut tree = tree;
+            while self.take("|") {
+                tree = Sh::Pipe {
+                    left: Box::new(tree),
+                    right: Box::new(self.command()?),
+                };
+            }
+            return Ok(tree);
+        }
         if self.keyword("command") || self.keyword("builtin") {
             self.skips_functions = true;
             return self.pipeline();
@@ -1054,6 +1039,63 @@ impl Parser {
             };
         }
         Ok(tree)
+    }
+
+    /// The inert `true` command for a `command`/`builtin` name
+    /// report (`-v`/`-V`), or `None` when the next tokens are not
+    /// such a report. Leading `-p` flags change only the search
+    /// path and are dropped; a form with no `-v`/`-V` is left for
+    /// the plain wrapper path. The report's words must be literal
+    /// names, and a trailing redirection list is kept on the
+    /// inert command exactly as for a simple command.
+    fn command_query(&mut self) -> Result<Option<Sh>> {
+        let Some(Token::Word(Word::Lit(kw))) = self.tokens.front().cloned() else {
+            return Ok(None);
+        };
+        if kw != "command" && kw != "builtin" {
+            return Ok(None);
+        }
+        let mut query = false;
+        let mut flags = 0;
+        while let Some(Token::Word(Word::Lit(flag))) = self.tokens.get(flags + 1).cloned() {
+            if flag == "-p" {
+                flags += 1;
+            } else if flag == "-v" || flag == "-V" {
+                query = true;
+                flags += 1;
+            } else {
+                break;
+            }
+        }
+        if !query {
+            return Ok(None);
+        }
+        for _ in 0..=flags {
+            self.tokens.pop_front();
+        }
+        self.skips_functions = true;
+        let mut names = 0;
+        while let Some(Token::Word(word)) = self.tokens.front().cloned() {
+            word.literal()?;
+            self.tokens.pop_front();
+            names += 1;
+        }
+        ensure!(names > 0, "unsupported command arguments");
+        let redirects = self.trailing_redirects()?;
+        if redirects.is_empty() {
+            Ok(Some(inert_true()))
+        } else {
+            Ok(Some(Sh::Seq {
+                left: Box::new(inert_true()),
+                right: Box::new(Sh::Simple {
+                    cmd: Word::Lit("true".to_owned()),
+                    args: Vec::new(),
+                    redirects,
+                    env_assigns: Vec::new(),
+                    embedded_py: None,
+                }),
+            }))
+        }
     }
 
     /// Whether the next tokens are a coproc name followed by a
@@ -1923,10 +1965,6 @@ impl Parser {
                             .iter()
                             .any(|(name, _)| self.loop_names.contains(name)),
                     "assignment to a loop variable or IFS"
-                );
-                ensure!(
-                    proc_subst_ok(&cmd, &args),
-                    "unsupported use of a process substitution"
                 );
                 // `read` stores its input in these variables.
                 if cmd.literal()? == "read" {

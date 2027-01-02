@@ -44,7 +44,7 @@ theorem evalShCwd_true_redirs {rs : List (RedirKind × String)} {se : List OsEve
   | some evrs =>
     have hev : evrs = rs := Option.some.inj (h1.symm.trans hr)
     subst hev
-    simp [evalWord, embeddedEvents, hse, dropProcSubst]
+    simp [evalWord, embeddedEvents, hse]
 
 theorem evalSh_true_redirs {rs : List (RedirKind × String)} {se : List OsEvent}
     (hse : simpleEvents cwd "true" [] rs = some se)

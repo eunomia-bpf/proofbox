@@ -2794,18 +2794,65 @@ fn process_substitution_desugars_to_sequenced_programs() -> Result<()> {
         "cat data > >(sort)",
         "diff <(cd sub) b",
         "diff <(cat a) >(cd sub)",
-        // Without the placeholder, the next words get another role:
-        // a pattern becomes a file, or an output an input.
-        "grep <(echo x) data",
-        "grep -f <(echo x) data",
-        "uniq <(cat a) out",
-        "xxd <(cat a) out",
-        "sort -o <(cat a) out",
-        "head -n <(cat a) data",
-        "cut -s -d <(cat a) data",
-        "f() { uniq $1 out; }; f <(cat a)",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A substitution keeps its argument position for every command,
+    // so the words around it keep their roles: a pattern stays a
+    // pattern, an output stays an output, an option value stays a
+    // value. The checker skips only the placeholder itself.
+    for (code, cmd, args) in [
+        (
+            "grep <(echo x) data",
+            "grep",
+            json!([{"lit": "\0procsubst"}, {"lit": "data"}]),
+        ),
+        (
+            "grep -f <(echo x) data",
+            "grep",
+            json!([{"lit": "-f"}, {"lit": "\0procsubst"}, {"lit": "data"}]),
+        ),
+        (
+            "uniq <(cat a) out",
+            "uniq",
+            json!([{"lit": "\0procsubst"}, {"lit": "out"}]),
+        ),
+        (
+            "xxd <(cat a) out",
+            "xxd",
+            json!([{"lit": "\0procsubst"}, {"lit": "out"}]),
+        ),
+        (
+            "sort -o <(cat a) out",
+            "sort",
+            json!([{"lit": "-o"}, {"lit": "\0procsubst"}, {"lit": "out"}]),
+        ),
+        (
+            "head -n <(cat a) data",
+            "head",
+            json!([{"lit": "-n"}, {"lit": "\0procsubst"}, {"lit": "data"}]),
+        ),
+        (
+            "cut -s -d <(cat a) data",
+            "cut",
+            json!([{"lit": "-s"}, {"lit": "-d"}, {"lit": "\0procsubst"}, {"lit": "data"}]),
+        ),
+        (
+            "f() { uniq $1 out; }; f <(cat a)",
+            "uniq",
+            json!([{"lit": "\0procsubst"}, {"lit": "out"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "seq", "{code}");
+        let right = &tree["right"];
+        let leaf = if right["op"] == "seq" {
+            &right["right"]
+        } else {
+            right
+        };
+        assert_eq!(leaf["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(leaf["args"], args, "{code}");
     }
     // A substitution in a function body desugars inside the body,
     // so the call keeps the sequenced form.
@@ -3195,6 +3242,45 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
         "builtin -p echo hi",
         "time -x cat data",
         "cat a | time cat b",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn command_and_builtin_reports_are_inert() -> Result<()> {
+    let f = Fixture::new()?;
+    // `command -v` / `command -V` / `builtin -v` only report how a
+    // name resolves: they run nothing and open no file, so the IR
+    // is the inert `true` command, exactly as for a plain `true`.
+    for code in [
+        "command -v cat",
+        "command -V cat",
+        "command -v cat grep",
+        "command -p -v cat",
+        "command -v -p cat",
+        "builtin -v echo",
+        "builtin -v -p cat",
+    ] {
+        assert_eq!(f.ast("sh", code)?, f.ast("sh", "true")?, "{code}");
+    }
+    // A report composes with `!` and keeps its redirect on the
+    // inert command, so a redirect still records its file event.
+    let tree = f.ast("sh", "! command -v cat")?;
+    assert_eq!(tree["op"], "neg");
+    assert_eq!(tree["child"]["cmd"], json!({"lit": "true"}));
+    let tree = f.ast("sh", "command -v cat > out/log")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "out");
+    // `command -p` without a report stays opaque, as before, and
+    // a report of a dynamic name stays opaque.
+    for code in [
+        "command -v",
+        "command -v $name",
+        "command -x cat",
+        "command -p cat data",
+        "builtin -p echo hi",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

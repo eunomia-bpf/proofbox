@@ -30,11 +30,16 @@ mid-word, quoted or escaped `#` stays literal. A newline right after
 `subshell` node: the child runs in its own process, so its trace
 is kept in full and a `cd` in it ends with it. `wait`, `jobs`
 and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
+<<<<<<< HEAD
 and `wait -p` are refused. `umask` (one octal or symbolic mode, or
 `-S`/`-p`), `ulimit` (resource options and one decimal or
-`unlimited` limit), `alias` (`name=value` definitions or `-p`) and
-`unalias` (names or `-a`) only change shell-local state no file
-effect depends on, so they are inert too; any other shape is refused. A leading whole-word
+`unlimited`, `hard` or `soft` limit), `alias` (`name=value`
+definitions or `-p`) and `unalias` (names or `-a`) only change
+shell-local state no file effect depends on, so they are inert too;
+any other shape is refused. `command -v` / `command -V` /
+`builtin -v` only report how a name resolves, so they desugar to
+the inert `true` command (a leading `-p` changes only the search
+path). A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
@@ -65,12 +70,12 @@ assignments, `++`/`--`, zero divisors and negative exponents stay
 opaque),
 process substitution `<( … )` and `>( … )` (desugared to a sequence:
 producers first, then the command with a placeholder argument, then
-consumers; the checker drops the placeholder and joins the traces, so
-producer reads flow to the command's writes and the command's reads
-flow to consumer writes. The command must be `cat`, `comm`, `cut`,
-`diff`, `head`, `sort`, `tail`, `tee`, `wc` or a checksum tool, because
-these read each operand, and a substitution may not be the value of an
-option. Only a single simple command may appear
+consumers; the checker keeps the placeholder in its argument position,
+where the operand scans see it as a stream that names no file, so the
+words around it keep their roles — a pattern stays a pattern, an
+output stays an output, an option value stays a value — and joins the
+traces, so producer reads flow to the command's writes and the
+command's reads flow to consumer writes. Only a single simple command may appear
 inside; nested substitutions, pipelines, compounds, function
 definitions and `cd` stay opaque), and
 `case` (desugared to nested `ifElse` nodes whose conditions are

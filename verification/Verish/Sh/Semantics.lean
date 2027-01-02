@@ -15,6 +15,26 @@ namespace Verish.Sh
 
 open Verish.Py (PyAst runPy)
 
+/-- The placeholder word the frontend leaves for a process
+substitution argument: a NUL-prefixed name no script can spell, so
+no real argument equals it. It stands in for a stream the
+producer or consumer supplies, so it occupies the argument's own
+position in every operand scan below and is skipped only when the
+scan names a file. Keeping it in place means the words around it
+keep the roles they would have with the substitution present. -/
+def procSubstSentinel : String := "\x00procsubst"
+
+/-- Whether `w` is exactly the placeholder word. -/
+def isProcSubstWord : Word → Bool
+  | .lit s => s == procSubstSentinel
+  | _ => false
+
+theorem isProcSubstWord_lit {s : String} :
+    isProcSubstWord (.lit s) = (s == procSubstSentinel) := rfl
+
+/-- Whether an evaluated argument is the placeholder. -/
+def isProcSubstArg (a : String) : Bool := a == procSubstSentinel
+
 /-- Files named by arguments (non-flag strings). -/
 def filesOf (args : List String) : List String :=
   args.filter (fun a => !a.startsWith "-")
@@ -80,7 +100,8 @@ patterns name no file, so they are stripped first. -/
 def grepFiles (args : List String) : List String :=
   let stripped := stripGrepFilters args
   let rest := operandsSkipping grepValueFlags stripped
-  if stripped.contains "-e" || stripped.contains "-f" then rest else rest.drop 1
+  if stripped.contains "-e" || stripped.contains "-f" then rest
+  else rest.drop 1
 
 /-- The value of the `-t` option of `cp`/`mv`, if present. -/
 def targetDir (args : List String) : Option String :=
@@ -371,7 +392,19 @@ def hasShort (letters : String) (args : List String) : Bool :=
 /-- A command that prints or copies the files below `paths` reads each tree.
 Commands such as `ls` and `find` show only names, so they do not. -/
 def treeReads (cwd : NormPath) (paths : List String) : List OsEvent :=
-  paths.map fun a => .read (joinPath cwd a ++ [treeMark])
+  (paths.filter (fun a => !isProcSubstArg a)).map fun a => .read (joinPath cwd a ++ [treeMark])
+
+/-- Read events for operands, in their positional order. The
+placeholder names a stream, not a file, so it contributes no
+event while keeping the slot it occupies in the operand list. -/
+def procSubstReads (cwd : NormPath) (args : List String) : List OsEvent :=
+  (args.filter (fun a => !isProcSubstArg a)).map (fun a => .read (joinPath cwd a))
+
+/-- Write events for operands, in their positional order. The
+placeholder names a stream, not a file, so it contributes no
+event while keeping the slot it occupies in the operand list. -/
+def procSubstWrites (cwd : NormPath) (args : List String) : List OsEvent :=
+  (args.filter (fun a => !isProcSubstArg a)).map (fun a => .write (joinPath cwd a))
 
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
@@ -381,76 +414,83 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "umask" | "ulimit" | "alias" | "unalias" => []
   | "cat" | "wc" =>
-    files.map (fun a => OsEvent.read (joinPath cwd a))
+    procSubstReads cwd files
   | "cut" =>
-    (operandsSkipping ["-d", "-b", "-c", "-f", "--output-delimiter"] args).map
-      (fun a => .read (joinPath cwd a))
+    procSubstReads cwd (operandsSkipping ["-d", "-b", "-c", "-f", "--output-delimiter"] args)
   | "sort" =>
     let ins := operandsSkipping ["-k", "-t", "-o", "-S", "-T", "--key", "--field-separator"] args
-    ins.map (fun a => .read (joinPath cwd a)) ++
+    procSubstReads cwd ins ++
       (match sortOut args with
        | some o =>
-         [.write (joinPath cwd o)] ++ ins.map (fun a => .flow (joinPath cwd a) (joinPath cwd o))
+         if isProcSubstArg o then [] else
+           [.write (joinPath cwd o)] ++
+             (ins.filter (fun a => !isProcSubstArg a)).map (fun a => .flow (joinPath cwd a) (joinPath cwd o))
        | none => [])
   | "uniq" =>
     let ins := operandsSkipping ["-f", "-s", "-w"] args
     match ins with
     | [] => []
-    | [a] => [.read (joinPath cwd a)]
+    | [a] => procSubstReads cwd [a]
     | a :: b :: _ =>
-      [.read (joinPath cwd a), .write (joinPath cwd b),
-       .flow (joinPath cwd a) (joinPath cwd b)]
+      (if isProcSubstArg a then [] else [.read (joinPath cwd a)]) ++
+        (if isProcSubstArg b then [] else [.write (joinPath cwd b)] ++
+          (if isProcSubstArg a then [] else [.flow (joinPath cwd a) (joinPath cwd b)]))
   | "head" | "tail" =>
-    (headTailFiles args).map (fun a => .read (joinPath cwd a))
+    procSubstReads cwd (headTailFiles args)
   | "grep" =>
-    (grepFiles args).map (fun a => .read (joinPath cwd a)) ++
+    procSubstReads cwd (grepFiles args) ++
       (if hasShort "rR" args then treeReads cwd (grepFiles args) else [])
   | "rg" =>
     -- `--files` takes no pattern, so every non-flag operand is a
     -- directory or file to list.
     if args.contains "--files" then
-      (args.filter (fun a => !a.startsWith "-")).map (fun a => .read (joinPath cwd a))
+      procSubstReads cwd (args.filter (fun a => !a.startsWith "-"))
     else
-      (grepFiles args).map (fun a => .read (joinPath cwd a)) ++ treeReads cwd (grepFiles args)
+      procSubstReads cwd (grepFiles args) ++ treeReads cwd (grepFiles args)
   | "tr" =>
     let ops := operandsSkipping [] args
     let rest := if args.contains "-d" || args.contains "--delete" then ops.drop 1 else ops.drop 2
-    rest.map (fun a => .read (joinPath cwd a))
+    procSubstReads cwd rest
   | "ls" =>
     let fs := filesOf args
-    if fs.isEmpty then [.read cwd] else fs.map (fun a => .read (joinPath cwd a))
+    if fs.isEmpty then [.read cwd] else procSubstReads cwd fs
   | "sed" =>
     let rest := sedFiles args
-    rest.map (fun a => .read (joinPath cwd a)) ++
-      (if sedInPlace args then rest.map (fun a => .write (joinPath cwd a)) else [])
+    procSubstReads cwd rest ++
+      (if sedInPlace args then procSubstWrites cwd rest else [])
   | "awk" =>
-    (awkFiles args).map (fun a => .read (joinPath cwd a))
+    procSubstReads cwd (awkFiles args)
   | "find" =>
     let roots := operandsSkipping findValueFlags args
-    (roots ++ findNewerFiles args).map (fun r => .read (joinPath cwd r)) ++
-      (if args.contains "-delete" then roots.map (fun r => .delete (joinPath cwd r)) else [])
+    procSubstReads cwd (roots ++ findNewerFiles args) ++
+      (if args.contains "-delete" then
+        (roots.filter (fun r => !isProcSubstArg r)).map (fun r => .delete (joinPath cwd r)) else [])
   | "cp" | "mv" =>
     let operands := match targetDir args with
       | some dst => operandsSkipping ["-t"] args ++ [dst]
       | none => files
     match operands with
     | [s, d] =>
-      [.read (joinPath cwd s), .write (joinPath cwd d), .flow (joinPath cwd s) (joinPath cwd d)] ++
-        (if cmd == "mv" then [.delete (joinPath cwd s)] else []) ++
-        (if cmd == "mv" || hasShort "rRa" args then
-          treeReads cwd [s] ++ [.flow (joinPath cwd s ++ [treeMark]) (joinPath cwd d)] else [])
+      (if isProcSubstArg s then [] else [.read (joinPath cwd s)]) ++
+        (if isProcSubstArg d then [] else [.write (joinPath cwd d)] ++
+          (if isProcSubstArg s then [] else [.flow (joinPath cwd s) (joinPath cwd d)])) ++
+        (if cmd == "mv" && !isProcSubstArg s then [.delete (joinPath cwd s)] else []) ++
+        (if !isProcSubstArg s && (cmd == "mv" || hasShort "rRa" args) then
+          treeReads cwd [s] ++
+            (if isProcSubstArg d then [] else
+              [.flow (joinPath cwd s ++ [treeMark]) (joinPath cwd d)]) else [])
     | _ => []
-  | "rm" => files.map (fun a => .delete (joinPath cwd a))
+  | "rm" => (files.filter (fun a => !isProcSubstArg a)).map (fun a => .delete (joinPath cwd a))
   | "mkdir" =>
-    (operandsSkipping ["-m"] args).map (fun a => .write (joinPath cwd a))
+    procSubstWrites cwd (operandsSkipping ["-m"] args)
   | "tee" =>
     -- Copies stdin to each file operand. A pipeline join supplies
     -- the flow from an upstream read; an input redirection adds
     -- its own read through `simpleEvents`.
-    (operandsSkipping [] args).map (fun a => .write (joinPath cwd a))
+    procSubstWrites cwd (operandsSkipping [] args)
   | "touch" =>
     -- Updates timestamps or creates each named file.
-    (operandsSkipping ["-d", "-t"] args).map (fun a => .write (joinPath cwd a))
+    procSubstWrites cwd (operandsSkipping ["-d", "-t"] args)
   | "base64" | "od" | "xxd" | "nl" =>
     -- Stdin filters: each reads only its file operands; value-taking
     -- options (`-w`, `-j`, `-s`, `-n`, …) name no file. A bare `-`
@@ -459,15 +499,15 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
       | "base64" => ["-w"]
       | "od" => ["-j", "-N", "-A", "-t"]
       | "xxd" => ["-s", "-l", "-g", "-c", "-o", "-R"]
-      | _ => ["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"]) args).map
-      (fun a => .read (joinPath cwd a))
+      | _ => ["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"]) args)
+    |> procSubstReads cwd
   | "git" =>
     let gitDir := cwd ++ [".git"]
     match args with
     | [] => [OsEvent.read gitDir]
     | "add" :: rest =>
       [OsEvent.read gitDir, OsEvent.write gitDir] ++
-        rest.map (fun a => OsEvent.read (joinPath cwd a))
+        procSubstReads cwd rest
     | sub :: rest =>
       let fs := rest.filter (fun a => !a.startsWith "-")
       if sub == "commit" then
@@ -481,12 +521,13 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
         [OsEvent.read gitDir, OsEvent.read cwd, OsEvent.delete cwd]
       else if sub == "rm" then
         [OsEvent.read gitDir, OsEvent.write gitDir] ++
-          fs.map (fun a => OsEvent.delete (joinPath cwd a))
+          (fs.filter (fun a => !isProcSubstArg a)).map (fun a => OsEvent.delete (joinPath cwd a))
       else if sub == "mv" then
         match fs with
         | a :: b :: _ =>
-          [OsEvent.read gitDir, OsEvent.write gitDir, OsEvent.read (joinPath cwd a),
-           OsEvent.write (joinPath cwd b), OsEvent.flow (joinPath cwd a) (joinPath cwd b)]
+          [OsEvent.read gitDir, OsEvent.write gitDir] ++ procSubstReads cwd [a] ++ procSubstWrites cwd [b] ++
+            (if isProcSubstArg a || isProcSubstArg b then [] else
+              [.flow (joinPath cwd a) (joinPath cwd b)])
         | _ => [OsEvent.read gitDir, OsEvent.write gitDir]
       else if sub == "push" then
         [OsEvent.read gitDir, OsEvent.net "git"]
@@ -506,21 +547,21 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     (args.filter (fun a => a.startsWith "http")).map (fun u => .net (hostOf u))
   | "python3" | "python" =>
     match args with
-    | ["-m", "json.tool", file] => [.read (joinPath cwd file)]
+    | ["-m", "json.tool", file] => procSubstReads cwd [file]
     | _ => []
   | "cmp" =>
     let fs := filesOf args
     match fs with
-    | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
-    | fs => fs.map (fun a => .read (joinPath cwd a))
+    | a :: b :: _ => procSubstReads cwd [a, b]
+    | fs => procSubstReads cwd fs
   | "comm" =>
     let fs := filesOf args
     match fs with
-    | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
-    | fs => fs.map (fun a => .read (joinPath cwd a))
+    | a :: b :: _ => procSubstReads cwd [a, b]
+    | fs => procSubstReads cwd fs
   | "du" =>
-    (operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
-      args).map (fun a => .read (joinPath cwd a))
+    procSubstReads cwd (operandsSkipping ["-d", "--max-depth", "-B", "--block-size", "-t", "--threshold"]
+      args)
   | "diff" =>
     -- GNU diff reads its one or two operands (a single operand is
     -- compared with stdin, which names no file). The `-D` labels are
@@ -528,14 +569,14 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     -- refused in `toolOptionsOk`.
     match diffOperands args with
     | [] => []
-    | [a] => [.read (joinPath cwd a)]
+    | [a] => procSubstReads cwd [a]
     | a :: b :: _ =>
       -- `diff` also compares the files in two directories.
-      [.read (joinPath cwd a), .read (joinPath cwd b)] ++
+      procSubstReads cwd [a, b] ++
         treeReads cwd ([a, b].filter (· != "-"))
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
-    fs.map (fun a => .read (joinPath cwd a))
+    procSubstReads cwd fs
   -- Path/name inspection. `basename` and `dirname` are pure string
   -- operations: no file is opened. The others read exactly their path
   -- operands. `realpath`/`readlink` keep the first operand even under
@@ -545,11 +586,11 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   -- operands: `-f` names a list file and `-m` a magic file, so both
   -- stay refused in `toolOptionsOk`.
   | "basename" | "dirname" => []
-  | "realpath" | "readlink" => (filesOf args).map (fun a => .read (joinPath cwd a))
-  | "stat" => (statOperands args).map (fun a => .read (joinPath cwd a))
-  | "file" => (filesOf args).map (fun a => .read (joinPath cwd a))
+  | "realpath" | "readlink" => procSubstReads cwd (filesOf args)
+  | "stat" => procSubstReads cwd (statOperands args)
+  | "file" => procSubstReads cwd (filesOf args)
   | "test" | "[" =>
-    (testFiles cmd args).map (fun a => .read (joinPath cwd a))
+    procSubstReads cwd (testFiles cmd args)
   | "c_filter" =>
     -- The project's own verified filter utility
     -- (`tools/c-filter/verification/Cfilter/FilterProof.lean`): it filters a
@@ -1067,40 +1108,15 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
     let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
     some (base ++ flows)
 
-/-- The placeholder word the frontend leaves for a process
-substitution argument. It names no file: a whole-word sentinel in
-an argument list is dropped before the operand scan, so a
-desugared program never reports a read or a write for the
-placeholder itself; the inner program's own effects are sequenced
-around the enclosing command by the frontend. The frontend emits it
-only for commands that read each operand, where dropping one does not
-change the role of the others, and refuses scripts with the NUL
-character, so no other word is equal to it. The sentinel in
+/-- Whether a simple command carries the placeholder only as whole
+argument words, never as the command, a redirect target or an
+assignment value. The placeholder stays in its argument position
+when the command is decided, so it never names a file and never
+changes the role of the words around it. The sentinel in
 any other position — a command word, a redirect target, a loop
 item, an assignment value or inside a concatenation — is
 refused, so a real file of that name cannot be mistaken for a
 descriptor. -/
-def procSubstSentinel : String := "\x00procsubst"
-
-/-- Whether `w` is exactly the placeholder word. -/
-def isProcSubstWord : Word → Bool
-  | .lit s => s == procSubstSentinel
-  | _ => false
-
-theorem isProcSubstWord_lit {s : String} :
-    isProcSubstWord (.lit s) = (s == procSubstSentinel) := rfl
-
-/-- Drop whole-word placeholders from an evaluated argument list,
-leaving every other argument in order. -/
-def dropProcSubst : List String → List String
-  | [] => []
-  | a :: rest => if a == procSubstSentinel then dropProcSubst rest else a :: dropProcSubst rest
-
-theorem dropProcSubst_nil : dropProcSubst [] = [] := rfl
-
-/-- Whether a simple command carries the placeholder only as whole
-argument words, never as the command, a redirect target or an
-assignment value. -/
 def procSubstOk (cmd : Word) (args : List Word) (redirs : List Redir)
     (envs : List (String × Word)) : Bool :=
   !isProcSubstWord cmd && !redirs.any (fun r => isProcSubstWord r.target) &&
@@ -1191,8 +1207,8 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
   | .simple cmd args redirs envs emb =>
     -- A process substitution leaves whole-word placeholders in the
     -- argument list. Outside the argument list the placeholder is
-    -- refused, so a desugared program is decided exactly as the
-    -- enclosing command with the placeholder arguments removed.
+    -- refused. In the argument list it keeps its position, where
+    -- the operand scans see it as a stream that names no file.
     if procSubstOk cmd args redirs envs then
     match envs.mapM (fun kv => match evalWord env kv.2 with
       | some v => some (kv.1, v) | none => none) with
@@ -1213,7 +1229,7 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         else
           match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
           | some pe =>
-            match simpleEvents cwd c (dropProcSubst as) rs with
+            match simpleEvents cwd c as rs with
             | some se => some (cwd, se ++ pe)
             | none => none
           | none => none
@@ -1383,14 +1399,14 @@ theorem cmdEvents_sed_multi_e :
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
     toolOptionsOk, sedScriptOk, sedAddress, sedInPlaceOk, sedInPlace, sedNCluster,
-    optionsOk, cmdSpecOk, valueOk]
+    optionsOk, cmdSpecOk, valueOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_sed_multi_e_subst :
     cmdEvents ["w"] "sed" ["-e", "s/a/b/", "-e", "s/c/d/", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedScriptsOf, sedScripts,
     toolOptionsOk, sedScriptOk, sedAddress, sedSegment, sedInPlaceOk, sedInPlace,
-    optionsOk, cmdSpecOk, valueOk]
+    optionsOk, cmdSpecOk, valueOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_sed_multi_e_bad_script :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "-e", "2p;6p", "data"] = none := by
@@ -1405,7 +1421,7 @@ theorem cmdEvents_sed_in_place :
       some [OsEvent.read (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedInPlace, sedInPlaceOk, sedScriptsOf,
     sedScriptOk, sedAddress, sedSegment, toolOptionsOk, optionsOk,
-    cmdSpecOk, operandsSkipping]
+    cmdSpecOk, operandsSkipping, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 -- `-in` writes the backup `datan`.
 theorem cmdEvents_sed_in_place_cluster_refused :
@@ -1418,7 +1434,7 @@ theorem cmdEvents_sed_in_place_multi_e :
       some [OsEvent.read (joinPath ["w"] "data"), OsEvent.write (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, sedFiles, sedEFiles, sedInPlace, sedInPlaceOk,
     sedScriptsOf, sedScripts, sedScriptOk, sedAddress, sedSegment, toolOptionsOk,
-    optionsOk, valueOk, cmdSpecOk]
+    optionsOk, valueOk, cmdSpecOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_sed_in_place_backup_refused :
     cmdEvents ["w"] "sed" ["-i.bak", "s/a/b/", "data"] = none := by
@@ -1439,24 +1455,24 @@ theorem cmdEvents_awk_sep_attached :
       some [OsEvent.read (joinPath ["w"] "out/functions.csv")] := by
   have hlen : "-F,".length = 3 := rfl
   simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
-    cmdSpecOk, toolOptionsOk, hlen]
+    cmdSpecOk, toolOptionsOk, hlen, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_awk_sep_separate :
     cmdEvents ["w"] "awk" ["-F", ".", "{print $NF}", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
-    cmdSpecOk, toolOptionsOk]
+    cmdSpecOk, toolOptionsOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_awk_last_field :
     cmdEvents ["w"] "awk" ["{print $NF}", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
-    cmdSpecOk, toolOptionsOk]
+    cmdSpecOk, toolOptionsOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_awk_bad_separator :
     cmdEvents ["w"] "awk" ["-F,,", "{print $1}", "data"] = none := by
   simp [cmdEvents, cmdEventsList, awkFiles, awkOptionsOk, awkBodyOk, awkSepOk,
-    cmdSpecOk, toolOptionsOk]
+    cmdSpecOk, toolOptionsOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 -- `tee` writes each file operand (appending under `-a`), and `touch`
 -- writes each named file; unmodelled options fail closed.
@@ -1470,7 +1486,7 @@ theorem cmdEvents_tee_writes_operands :
   have h3 : operandsSkipping [] ["-a", "out/log", "out/extra"] = ["out/log", "out/extra"] := by
     simp only [operandsSkipping]
     decide +kernel
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_tee_bad_option :
     cmdEvents ["w"] "tee" ["-x", "out/log"] = none := by
@@ -1490,7 +1506,7 @@ theorem cmdEvents_touch_writes_operands :
   have h3 : operandsSkipping ["-d", "-t"] ["-c", "out/log", "data"] = ["out/log", "data"] := by
     simp only [operandsSkipping]
     decide +kernel
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_touch_reference :
     cmdEvents ["w"] "touch" ["-r", "ref", "out/log"] = none := by
@@ -1510,7 +1526,7 @@ theorem cmdEvents_base64_reads_operands :
   have h3 : operandsSkipping ["-w"] ["-w", "0", "data"] = ["data"] := by
     simp only [operandsSkipping]
     decide +kernel
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_base64_bad_option :
     cmdEvents ["w"] "base64" ["-x", "data"] = none := by
@@ -1528,7 +1544,7 @@ theorem cmdEvents_od_reads_operands :
   have h3 : operandsSkipping ["-j", "-N", "-A", "-t"] ["-j", "4", "-N", "8", "data"] = ["data"] := by
     simp only [operandsSkipping]
     decide +kernel
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_xxd_reads_operands :
     cmdEvents ["w"] "xxd" ["-s", "16", "-l", "32", "data"] =
@@ -1538,7 +1554,7 @@ theorem cmdEvents_xxd_reads_operands :
   have h3 : operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] ["-s", "16", "-l", "32", "data"] = ["data"] := by
     simp only [operandsSkipping]
     decide +kernel
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_nl_reads_operands :
     cmdEvents ["w"] "nl" ["-v", "5", "data"] =
@@ -1548,7 +1564,7 @@ theorem cmdEvents_nl_reads_operands :
   have h3 : operandsSkipping ["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"] ["-v", "5", "data"] = ["data"] := by
     simp only [operandsSkipping]
     decide +kernel
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_nl_bad_option :
     cmdEvents ["w"] "nl" ["-q", "data"] = none := by
@@ -1564,13 +1580,13 @@ theorem cmdEvents_awk_option_after_program :
 theorem cmdEvents_basename_no_reads :
     cmdEvents ["w"] "basename" ["-s", ".txt", "a/b.txt"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
-    filesOf, valueOk, clusterOk, operandsSkipping]
+    filesOf, valueOk, clusterOk, operandsSkipping, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_realpath_reads_operand :
     cmdEvents ["w"] "realpath" ["-m", "a/b"] =
       some [OsEvent.read (joinPath ["w"] "a/b")] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
-    filesOf, valueOk, clusterOk]
+    filesOf, valueOk, clusterOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_stat_reads_file_operand :
     cmdEvents ["w"] "stat" ["-c", "%s", "data"] =
@@ -1578,13 +1594,13 @@ theorem cmdEvents_stat_reads_file_operand :
   have hstat : statOperands ["-c", "%s", "data"] = ["data"] := by
     simp [statOperands]
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
-    valueOk, clusterOk, hstat]
+    valueOk, clusterOk, hstat, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_file_reads_file_operand :
     cmdEvents ["w"] "file" ["-b", "data"] =
       some [OsEvent.read (joinPath ["w"] "data")] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
-    filesOf, valueOk, clusterOk]
+    filesOf, valueOk, clusterOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_basename_no_operand :
     cmdEvents ["w"] "basename" [] = none := by
@@ -1599,13 +1615,13 @@ theorem cmdEvents_realpath_bad_option :
 -- names stay refused.
 theorem cmdEvents_colon_no_events :
     cmdEvents ["w"] ":" ["data", "other"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_set_no_events :
     cmdEvents ["w"] "set" ["-e", "-u", "-o", "pipefail", "+x", "-f"] = some [] := by
   have h : setOk ["-e", "-u", "-o", "pipefail", "+x", "-f"] = true := by
     simp [setOk, setRestOk, clusterOk]
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_set_bad_option :
     cmdEvents ["w"] "set" ["-a"] = none := by
@@ -1641,15 +1657,15 @@ theorem cmdEvents_regex_match_dangling :
 
 theorem cmdEvents_unset_no_events :
     cmdEvents ["w"] "unset" ["FOO", "-v", "x_1"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, unsetOk, isName]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, unsetOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_read_no_events :
     cmdEvents ["w"] "read" ["-r", "x"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_read_two_names :
     cmdEvents ["w"] "read" ["-s", "-r", "x", "y_1"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 theorem cmdEvents_read_value_flag :
     cmdEvents ["w"] "read" ["-p", "prompt", "x"] = none := by
@@ -1702,29 +1718,66 @@ theorem cmdEvents_sed_multi_e_option_after_file :
 
 -- Process substitution: the frontend sequences a producer before
 -- and a consumer after the enclosing command, with the sentinel
--- standing in for the placeholder argument. The sentinel names no
--- file, so the enclosing command is decided as if the placeholder
--- were absent, and the `Seq` join flows the producer's reads into
+-- standing in for the placeholder argument. The sentinel keeps
+-- its argument position, so the words around it keep their roles
+-- and it names no file, and the `Seq` join flows the producer's reads into
 -- the enclosing command's writes and its reads into the consumer's
 -- writes. A sentinel anywhere else is refused.
-/-- The sentinel is dropped before the operand scan, so the
-enclosing command is decided exactly as without it. -/
+/-- The sentinel keeps its argument position, so `diff <(…) b`
+is decided as a two-operand diff whose first operand is a stream:
+only `b` is read, and its flow to stdout is the command's own. -/
 theorem evalShCwd_procsubst_sentinel (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
-      some (cwd, [.read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) := by
+      some (cwd, [.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
+        .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
   have hok : procSubstOk (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] = true := by decide
   unfold evalShCwd
   rw [if_pos hok]
-  have hdiff : diffOperands ["b"] = ["b"] := by decide +kernel
-  simp [evalWord, dropProcSubst, procSubstSentinel, embeddedEvents, simpleEvents, cmdEvents,
-    cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk, clusterOk, filesOf, valueOk,
-    hdiff]
+  have hdiff : diffOperands [procSubstSentinel, "b"] = [procSubstSentinel, "b"] := by decide +kernel
+  have hread : procSubstReads cwd [procSubstSentinel, "b"] = [.read (joinPath cwd "b")] := by
+    simp [procSubstReads, isProcSubstArg, procSubstSentinel]
+  have hgate : toolOptionsOk "diff" [procSubstSentinel, "b"] = true := by decide +kernel
+  have htree : treeReads cwd ([procSubstSentinel, "b"].filter (· != "-")) = [.read (joinPath cwd "b" ++ [treeMark])] := by
+    simp [treeReads, procSubstSentinel, isProcSubstArg]
+  have hcevs : cmdEvents cwd "diff" [procSubstSentinel, "b"] =
+      some ([.read (joinPath cwd "b")] ++ [.read (joinPath cwd "b" ++ [treeMark])]) := by
+    simp [cmdEvents, cmdSpecOk, hgate, cmdEventsList, hdiff, hread, htree]
+  have hse : simpleEvents cwd "diff" [procSubstSentinel, "b"] [] =
+      some ([.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark])] ++
+        [.flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
+    simp [simpleEvents, hcevs]
+  simp [evalWord, embeddedEvents, hse]
 
 theorem evalShCwd_procsubst_sentinel_cmd (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit procSubstSentinel) [.lit "b"] [] [] none) = none := by
   have hok : ¬ procSubstOk (.lit procSubstSentinel) [.lit "b"] [] [] = true := by decide
   unfold evalShCwd
   rw [if_neg hok]
+
+/-- Keeping the sentinel in place keeps the role of the words
+around it: `grep <(…) secret` reads `secret` as a file, not as
+the pattern, and the pattern position stays a stream, so the
+read of `secret` remains in the trace. -/
+theorem evalShCwd_procsubst_pattern_position (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "grep") [.lit procSubstSentinel, .lit "secret"] [] [] none) =
+      some (cwd, [.read (joinPath cwd "secret"),
+        .flow (joinPath cwd "secret") stdoutPath]) := by
+  have hok : procSubstOk (.lit "grep") [.lit procSubstSentinel, .lit "secret"] [] [] = true := by decide
+  unfold evalShCwd
+  rw [if_pos hok]
+  have hgrep : grepFiles [procSubstSentinel, "secret"] = ["secret"] := by decide +kernel
+  have hread : procSubstReads cwd ["secret"] = [.read (joinPath cwd "secret")] := by
+    simp [procSubstReads, isProcSubstArg, procSubstSentinel]
+  have hgate : toolOptionsOk "grep" [procSubstSentinel, "secret"] = true := by decide +kernel
+  have hrec : hasShort "rR" [procSubstSentinel, "secret"] = false := by
+    simp [hasShort, procSubstSentinel]
+  have hcevs : cmdEvents cwd "grep" [procSubstSentinel, "secret"] =
+      some [.read (joinPath cwd "secret")] := by
+    simp [cmdEvents, cmdSpecOk, hgate, cmdEventsList, hgrep, hread, hrec]
+  have hse : simpleEvents cwd "grep" [procSubstSentinel, "secret"] [] =
+      some [.read (joinPath cwd "secret"), .flow (joinPath cwd "secret") stdoutPath] := by
+    simp [simpleEvents, hcevs]
+  simp [evalWord, embeddedEvents, hse]
 
 theorem evalShCwd_procsubst_sentinel_redir (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }] [] none) =
@@ -1743,7 +1796,7 @@ theorem evalShCwd_cat_one (cwd : NormPath) (f : String) (hf : f ≠ procSubstSen
     simp [procSubstOk, isProcSubstWord, procSubstSentinel, hf]
   unfold evalShCwd
   rw [if_pos hok]
-  simp [evalWord, dropProcSubst, hf, embeddedEvents, simpleEvents, hcat]
+  simp [evalWord, hf, embeddedEvents, simpleEvents, hcat]
 
 /-- A `sort -o out` writes `out`. -/
 theorem evalShCwd_sort_out (cwd : NormPath) :
@@ -1753,9 +1806,9 @@ theorem evalShCwd_sort_out (cwd : NormPath) :
   have hsort : sortOut ["-o", "out"] = some "out" := by decide +kernel
   unfold evalShCwd
   rw [if_pos hok]
-  simp [evalWord, dropProcSubst, embeddedEvents, simpleEvents, cmdEvents, cmdEventsList,
+  simp [evalWord, embeddedEvents, simpleEvents, cmdEvents, cmdEventsList,
     toolOptionsOk, cmdSpecOk, optionsOk, clusterOk, filesOf, operandsSkipping,
-    valueOk, procSubstSentinel, hsort]
+    valueOk, procSubstSentinel, hsort, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
 /-- A producer's read flows to the enclosing command's stdout,
 through the same `Seq` join as any sequence. -/
@@ -1763,16 +1816,18 @@ theorem evalShCwd_procsubst_producer_join (cwd : NormPath) :
     evalShCwd [] cwd (.seq (.simple (.lit "cat") [.lit "a"] [] [] none)
       (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none)) =
       some (cwd, [.read (joinPath cwd "a"), .flow (joinPath cwd "a") stdoutPath,
-        .read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) := by
+        .read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
+        .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
   have ha : "a" ≠ procSubstSentinel := by decide
   have hcat : cmdEvents cwd "cat" ["a"] = some [.read (joinPath cwd "a")] := by
     simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk, clusterOk,
-      filesOf, valueOk]
+      filesOf, valueOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
   have h1 : evalShCwd [] cwd (.simple (.lit "cat") [.lit "a"] [] [] none) =
       some (cwd, [.read (joinPath cwd "a"), .flow (joinPath cwd "a") stdoutPath]) :=
     evalShCwd_cat_one cwd "a" ha hcat
   have h2 : evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
-      some (cwd, [.read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) :=
+      some (cwd, [.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
+        .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) :=
     evalShCwd_procsubst_sentinel cwd
   unfold evalShCwd
   simp only [h1, h2]
@@ -1788,7 +1843,7 @@ theorem evalShCwd_procsubst_consumer_join (cwd : NormPath) :
   have ha : "data" ≠ procSubstSentinel := by decide
   have hcat : cmdEvents cwd "cat" ["data"] = some [.read (joinPath cwd "data")] := by
     simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk, clusterOk,
-      filesOf, valueOk]
+      filesOf, valueOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
   have h1 : evalShCwd [] cwd (.simple (.lit "cat") [.lit "data"] [] [] none) =
       some (cwd, [.read (joinPath cwd "data"), .flow (joinPath cwd "data") stdoutPath]) :=
     evalShCwd_cat_one cwd "data" ha hcat
