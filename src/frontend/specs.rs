@@ -291,13 +291,25 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             return Ok(None);
         }
         // The checker threads the directory into later commands
-        // (evalShCwd), so one nonempty literal argument is all it needs.
-        // `cd` has no native lowering, so `run` still refuses it.
-        "cd" => {
+        // (evalShCwd), so one nonempty literal argument is all it
+        // needs. `pushd` threads exactly like `cd`: the directory
+        // stack itself is not modelled, and `popd` stays opaque.
+        // Neither has a native lowering, so `run` still refuses.
+        "cd" | "pushd" => {
             ensure!(
                 matches!(args, [dir] if !dir.literal()?.is_empty()),
-                "unsupported cd arguments"
+                "unsupported directory-change arguments"
             );
+            return Ok(None);
+        }
+        // `dirs` only reports the directory stack, so it opens no
+        // file. The checker gates its report forms (`dirsOk`), the
+        // frontend only requires literal arguments. It has no
+        // native lowering, so `run` still refuses it.
+        "dirs" => {
+            for a in args {
+                a.literal()?;
+            }
             return Ok(None);
         }
         // The checker gates `curl` to http(s) URLs and value-free

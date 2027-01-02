@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "dirs" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -816,6 +816,22 @@ def suspendOk : List String → Bool
       | _ => isName a
   | _ => false
 
+/-- Arguments of `dirs`: at most one report form. A bare `dirs`
+prints the stack, `-v` numbers it, `-l`/`-p` print one entry in
+long or plain form, `-c` clears the stack (shell state only, no
+file), and `+N`/`-N` print one entry by stack index. The
+directory stack itself is not modelled, so a `+N`/`-N` index
+names no file either. `--` ends the options. Any other word,
+a second argument, or an option that would change the stack
+beyond clearing it stays refused. -/
+def dirsOk : List String → Bool
+  | [] => true
+  | ["-v"] | ["-l"] | ["-p"] | ["-c"] | ["--"] => true
+  | [a] => match a.toList with
+      | '+' :: rest | '-' :: rest => !rest.isEmpty && rest.all Char.isDigit
+      | _ => false
+  | _ => false
+
 /-- A `ulimit` resource flag: `-` followed by one letter naming a
 limit the shell reports. A clustered form stays refused. -/
 def ulimitResourceOk (a : String) : Bool :=
@@ -894,6 +910,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
   | "fg" | "bg" => jobArgsOk [] args
   | "suspend" => suspendOk args
+  | "dirs" => dirsOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
   | "shift" => shiftOk args
@@ -1013,7 +1030,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1178,11 +1195,19 @@ end Verish.Sh
 
 namespace Verish.Sh
 
+/-- A directory-changing builtin: `cd DIR` moves to `DIR` and
+`pushd DIR` moves to `DIR` and pushes the previous directory on the
+stack. The stack itself is not modelled, so `pushd` threads its
+directory exactly like `cd`, and `popd`, which pops the stack, stays
+refused. -/
+def isCd (c : String) : Bool := c == "cd" || c == "pushd"
+
 /-- Concrete evaluation carrying the working directory across commands:
-`cd DIR` updates it, sequential/pipe/and/or threads the left result into
-the right, and a loop threads each iteration's cwd. This assumes that every
-`cd` succeeds and runs in the main shell. `evalSh` refuses programs where
-that matters, see `cdOk`. -/
+`cd DIR` and `pushd DIR` update it, sequential/pipe/and/or threads the
+left result into the right, and a loop threads each iteration's cwd.
+This assumes that every directory change succeeds and runs in the
+main shell. `evalSh` refuses programs where that matters, see
+`cdOk`. -/
 def evalShCwd (env : List (String × String)) (cwd : NormPath) :
     ShAst → Option (NormPath × List OsEvent)
   | .opaque _ => none
@@ -1201,7 +1226,7 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         redirs.mapM (fun r => match evalWord env r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
-        if c == "cd" then
+        if isCd c then
           -- A redirection would name a file the trace does not record.
           match as, rs with
           | [d], [] =>
@@ -1270,11 +1295,11 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
       | none => none
 
 /-- May this program change the directory of the commands after it? A command
-name that is not literal may be `cd`. -/
+name that is not literal may be `cd` or `pushd`. -/
 def usesCd : ShAst → Bool
   | .opaque _ => false
   | .simple cmd _ _ _ _ => match cmd with
-    | .lit c => c == "cd"
+    | .lit c => isCd c
     | _ => true
   | .neg inner => usesCd inner
   | .subshell _ => false
@@ -1283,15 +1308,17 @@ def usesCd : ShAst → Bool
   | .ifElse c t e => usesCd c || usesCd t || usesCd e
   | .whileDo c body => usesCd c || usesCd body
 
-/-- Is the working directory of every command known? A failed `cd` leaves the
-directory unchanged, so only commands joined by `&&` may follow one. Pipeline
-stages run in subshells, where `cd` does not affect the next command, so it is
-refused there. So are `cd -`, options, which select `$OLDPWD` or `$HOME`, and
-assignments, which may set `CDPATH`. An inherited `CDPATH` is assumed unset. -/
+/-- Is the working directory of every command known? A failed `cd` or
+`pushd` leaves the directory unchanged, so only commands joined by
+`&&` may follow one. Pipeline stages run in subshells, where a
+directory change does not affect the next command, so it is refused
+there. So are `cd -`, options, which select `$OLDPWD` or `$HOME`,
+and assignments, which may set `CDPATH`. An inherited `CDPATH` is
+assumed unset. -/
 def cdOk : ShAst → Bool
   | .opaque _ => true
   | .simple cmd args _ envs _ => match cmd with
-    | .lit c => c != "cd" || (envs.isEmpty && args.all fun a => match a with
+    | .lit c => !isCd c || (envs.isEmpty && args.all fun a => match a with
       | .lit d => !d.startsWith "-"
       | _ => false)
     | _ => true
@@ -1326,22 +1353,51 @@ theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
   unfold evalShCwd
-  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel]
+  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel, isCd]
+
+theorem evalShCwd_pushd (cwd : NormPath) (d : String) (hd : d ≠ "") :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit d] [] [] none)
+      = some (joinPath cwd d, []) := by
+  unfold evalShCwd
+  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel, isCd]
+
+theorem evalShCwd_pushd_no_arg (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord, isCd]
+
+theorem evalShCwd_pushd_empty (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit ""] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord, isCd]
+
+theorem evalShCwd_pushd_two_args (cwd : NormPath) (a b : String) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit a, .lit b] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord, isCd]
+
+theorem evalShCwd_pushd_redirected (cwd : NormPath) (d : String) (r : Redir) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit d] [r] [] none) = none := by
+  unfold evalShCwd
+  simp only [evalWord, List.mapM_cons, List.mapM_nil]
+  cases h : evalWord [] r.target with
+  | none => simp [isCd]
+  | some t => simp [isCd]
 
 theorem evalShCwd_cd_no_arg (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cd") [] [] [] none) = none := by
   unfold evalShCwd
-  simp [evalWord]
+  simp [evalWord, isCd]
 
 theorem evalShCwd_cd_empty (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit ""] [] [] none) = none := by
   unfold evalShCwd
-  simp [evalWord]
+  simp [evalWord, isCd]
 
 theorem evalShCwd_cd_two_args (cwd : NormPath) (a b : String) :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit a, .lit b] [] [] none) = none := by
   unfold evalShCwd
-  simp [evalWord]
+  simp [evalWord, isCd]
 
 -- A single redirection evaluates to either `none` or a one-element list,
 -- so the accepting `cd` arm (`[d], []`) is never reached.
@@ -1359,15 +1415,23 @@ theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
   unfold evalShCwd
   simp only [evalWord, List.mapM_cons, List.mapM_nil]
   cases h : evalWord [] r.target with
-  | none => simp
-  | some t => simp
+  | none => simp [isCd]
+  | some t => simp [isCd]
 
 private def cd (d : String) : ShAst := .simple (.lit "cd") [.lit d] [] [] none
+private def pushd (d : String) : ShAst := .simple (.lit "pushd") [.lit d] [] [] none
 private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
 
 #guard [cd "sub", .and (cd "sub") catData, .and (.and (cd "a") (cd "..")) catData,
     .seq catData (.and (cd "sub") catData), .or catData catData, .pipe catData catData,
-    .seq (.subshell (.and (cd "sub") catData)) catData].all cdOk
+    .seq (.subshell (.and (cd "sub") catData)) catData,
+    pushd "sub", .and (pushd "sub") catData,
+    .and (.and (pushd "a") (pushd "..")) catData].all cdOk
+#guard !cdOk (.pipe (pushd "sub") catData)
+#guard !cdOk (.neg (pushd "sub"))
+#guard !cdOk (.seq (pushd "sub") catData)
+#guard reprStr (evalSh [] ["w"] (.and (pushd "sub") catData)) ==
+  reprStr (evalSh [] ["w", "sub"] catData)
 -- The directory of a subshell ends with it, and its own `cd` rules still hold.
 #guard reprStr (evalSh [] ["w"] (.and (.subshell (cd "sub")) catData)) == reprStr (evalSh [] ["w"] catData)
 #guard reprStr (evalSh [] ["w"] (.subshell (.and (cd "sub") catData))) == reprStr (evalSh [] ["w", "sub"] catData)
@@ -1698,6 +1762,26 @@ theorem cmdEvents_ulimit_unknown_resource :
     cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
   simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
 
+theorem cmdEvents_dirs_bare :
+    cmdEvents ["w"] "dirs" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_numbered :
+    cmdEvents ["w"] "dirs" ["-v"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_index :
+    cmdEvents ["w"] "dirs" ["+1"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk, isDigitsStr]
+
+theorem cmdEvents_dirs_bad_index :
+    cmdEvents ["w"] "dirs" ["-x"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk, isDigitsStr]
+
+theorem cmdEvents_dirs_two_args :
+    cmdEvents ["w"] "dirs" ["-v", "-l"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
   simp [cmdEvents, toolOptionsOk, unsetOk]
@@ -1753,7 +1837,7 @@ theorem evalShCwd_procsubst_sentinel (cwd : NormPath) :
       some ([.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark])] ++
         [.flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
     simp [simpleEvents, hcevs]
-  simp [evalWord, embeddedEvents, hse]
+  simp [evalWord, embeddedEvents, hse, isCd]
 
 theorem evalShCwd_procsubst_sentinel_cmd (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit procSubstSentinel) [.lit "b"] [] [] none) = none := by
@@ -1784,7 +1868,7 @@ theorem evalShCwd_procsubst_pattern_position (cwd : NormPath) :
   have hse : simpleEvents cwd "grep" [procSubstSentinel, "secret"] [] =
       some [.read (joinPath cwd "secret"), .flow (joinPath cwd "secret") stdoutPath] := by
     simp [simpleEvents, hcevs]
-  simp [evalWord, embeddedEvents, hse]
+  simp [evalWord, embeddedEvents, hse, isCd]
 
 theorem evalShCwd_procsubst_sentinel_redir (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }] [] none) =
@@ -1803,7 +1887,7 @@ theorem evalShCwd_cat_one (cwd : NormPath) (f : String) (hf : f ≠ procSubstSen
     simp [procSubstOk, isProcSubstWord, procSubstSentinel, hf]
   unfold evalShCwd
   rw [if_pos hok]
-  simp [evalWord, hf, embeddedEvents, simpleEvents, hcat]
+  simp [evalWord, hf, embeddedEvents, simpleEvents, hcat, isCd]
 
 /-- A `sort -o out` writes `out`. -/
 theorem evalShCwd_sort_out (cwd : NormPath) :
@@ -1815,7 +1899,7 @@ theorem evalShCwd_sort_out (cwd : NormPath) :
   rw [if_pos hok]
   simp [evalWord, embeddedEvents, simpleEvents, cmdEvents, cmdEventsList,
     toolOptionsOk, cmdSpecOk, optionsOk, clusterOk, filesOf, operandsSkipping,
-    valueOk, procSubstSentinel, hsort, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+    valueOk, procSubstSentinel, hsort, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel, isCd]
 
 /-- A producer's read flows to the enclosing command's stdout,
 through the same `Seq` join as any sequence. -/

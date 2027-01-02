@@ -40,7 +40,7 @@ theorem evalSh_redirectedPython (src : String)
     rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn]
   have hok : procSubstOk (.lit "python3") [.lit "-c", .lit src] [⟨k, target⟩] [] = true := by
     simp [procSubstOk, isProcSubstWord_lit, procSubstSentinel, hword]
-  simp [redirectedPython, evalSh, cdOk, evalShCwd, evalWord, embeddedEvents, hp, ht, he, hok]
+  simp [redirectedPython, evalSh, cdOk, evalShCwd, evalWord, embeddedEvents, hp, ht, he, hok, isCd]
 
 /-- Both the original stdout dependency and its file destination occur
 in the actual summary returned by the decoded shell checker. -/

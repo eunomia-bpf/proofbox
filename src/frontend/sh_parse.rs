@@ -689,8 +689,8 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
     match &tree {
         Sh::Simple { cmd, .. } => {
             ensure!(
-                !matches!(cmd, Word::Lit(c) if c == "cd"),
-                "cd in process substitution"
+                !matches!(cmd, Word::Lit(c) if c == "cd" || c == "pushd"),
+                "directory change in process substitution"
             );
         }
         _ => bail!("process substitution is not a simple command"),
@@ -1832,11 +1832,12 @@ impl Parser {
             };
             redirects.push(Redir { kind, target });
         }
-        // The checker threads `cd`'s directory and drops its redirections,
-        // so a redirected `cd` must never reach it.
+        // The checker threads a directory change's directory and drops
+        // its redirections, so a redirected `cd` or `pushd` must
+        // never reach it.
         ensure!(
-            cmd.literal()? != "cd" || redirects.is_empty(),
-            "redirected cd"
+            !matches!(cmd.literal()?, "cd" | "pushd") || redirects.is_empty(),
+            "redirected directory change"
         );
         // `specs::inspect` runs in `validate`, after function calls
         // have been expanded and their arguments substituted.

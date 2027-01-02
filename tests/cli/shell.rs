@@ -460,6 +460,48 @@ fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn pushd_threads_like_cd_and_dirs_reports_only() -> Result<()> {
+    let f = Fixture::new()?;
+    // `pushd` takes exactly the one literal directory `cd` takes,
+    // and the checker threads it into the next command.
+    let tree = f.ast("sh", "pushd sub && cat data")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "pushd"}));
+    assert_eq!(tree["left"]["args"], json!([{"lit": "sub"}]));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    for code in [
+        "pushd",
+        "pushd ''",
+        "pushd a b",
+        "pushd $dir",
+        "pushd sub > out/log",
+        "pushd sub 2>out/err",
+        "pushd sub 2>&1",
+        // `popd` pops the unmodelled stack, so it stays opaque.
+        "popd",
+        "popd 1",
+        "popd +1",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `dirs` only reports the stack: the checker gates its report
+    // forms (`dirsOk`), and the frontend requires literals.
+    for code in [
+        "dirs", "dirs -v", "dirs -l", "dirs -p", "dirs -c", "dirs +1", "dirs -1", "dirs --",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    assert_eq!(f.ast("sh", "dirs $x")?["op"], "opaque");
+    // Unknown or extra `dirs` forms parse as simple commands; the
+    // checker's `dirsOk` refuses them, as the Lean guards assert.
+    for code in ["dirs -x", "dirs -v -l"] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

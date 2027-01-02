@@ -92,7 +92,7 @@ theorem evalSh_ifElse_true_else
     unfold evalShCwd
     rw [if_pos hok]
     simp [simpleEvents, cmdEvents, cmdEventsList, cmdSpecOk,
-      toolOptionsOk, embeddedEvents, evalWord]
+      toolOptionsOk, embeddedEvents, evalWord, isCd]
   simp [evalSh, evalShCwd, ok, hc, ht, htrue, hcd]
 
 /-- An `elif` chain lowers to an `ifElse` whose else branch is the
