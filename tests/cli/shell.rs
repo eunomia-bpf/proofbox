@@ -2278,6 +2278,63 @@ fn grep_include_exclude_patterns_are_literal_arguments() -> Result<()> {
 }
 
 #[test]
+fn process_substitution_desugars_to_sequenced_programs() -> Result<()> {
+    let f = Fixture::new()?;
+    // A producer sequences before the enclosing command and a
+    // consumer after it, each with the sentinel standing in for
+    // the placeholder argument.
+    let tree = f.ast("sh", "diff <(cat a) <(cat b)")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["right"]["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(
+        tree["right"]["right"]["args"],
+        json!([{"lit": "__proofbox_procsubst__"}, {"lit": "__proofbox_procsubst__"}])
+    );
+    let tree = f.ast("sh", "grep -f <(cut -d: -f1 hosts) data")?;
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "cut"}));
+    assert_eq!(
+        tree["right"]["args"][1],
+        json!({"lit": "__proofbox_procsubst__"})
+    );
+    let tree = f.ast("sh", "cat data | tee >(sort -o out)")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["right"]["op"], "seq");
+    assert_eq!(tree["right"]["left"]["cmd"], json!({"lit": "tee"}));
+    assert_eq!(
+        tree["right"]["left"]["args"],
+        json!([{"lit": "__proofbox_procsubst__"}])
+    );
+    assert_eq!(tree["right"]["right"]["cmd"], json!({"lit": "sort"}));
+    // A quoted body stays raw until the parser re-lexes it.
+    let tree = f.ast("sh", "diff <(cat 'a b') data")?;
+    assert_eq!(tree["left"]["args"][0], json!({"lit": "a b"}));
+    // Nested substitution, a pipeline body, an empty body, a
+    // substitution as command word or redirect target, a `cd`
+    // body, and a `cd` in a consumer body stay opaque.
+    for code in [
+        "diff <(cat <(cat a)) b",
+        "diff <(cat a | sort) b",
+        "diff <() b",
+        "<(cat a)",
+        "cat data > >(sort)",
+        "diff <(cd sub) b",
+        "diff <(cat a) >(cd sub)",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A substitution in a function body desugars inside the body,
+    // so the call keeps the sequenced form.
+    let tree = f.ast("sh", "f() { diff <(cat a) b; }; f")?;
+    assert_eq!(tree["right"]["op"], "seq");
+    // `run` takes no `Seq`, so a desugared program has no native
+    // plan even though the checker decides it.
+    let out = f.cli().args(["run", "-c", "diff <(cat a) b"]).output()?;
+    assert!(!out.status.success());
+    Ok(())
+}
+
+#[test]
 fn trailing_redirects_on_compound_commands() -> Result<()> {
     let f = Fixture::new()?;
     // A trailing redirection list on a compound command desugars to

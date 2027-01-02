@@ -95,7 +95,10 @@ not an event list). -/
 theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
     {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
     {se : List OsEvent} (hcd : cmd ≠ "cd")
-    (he : simpleEvents cwd cmd args redirs = some se) :
+    (he : simpleEvents cwd cmd args redirs = some se)
+    (hdrop : dropProcSubst args = args)
+    (hok : procSubstOk (.lit cmd) (args.map .lit)
+      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [] = true) :
     evalSh env cwd (.simple (.lit cmd) (args.map .lit)
         (redirs.map fun r => ⟨r.1, .lit r.2⟩) [] none) = some se := by
   have hred : List.mapM
@@ -108,38 +111,39 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
     mapM_evalWord_lit (env ++ env) args
   rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
   unfold evalShCwd
+  rw [if_pos hok]
   simp only [List.mapM_nil]
   show Option.map (fun p => p.2)
-    (match (pure ([] : List (String × String))) with
-    | none => none
-    | some newEnv =>
-      match evalWord (newEnv ++ env) (.lit cmd),
-        List.mapM (evalWord (newEnv ++ env)) (args.map .lit),
-        (redirs.map fun (r : RedirKind × String) =>
-          (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
-          match evalWord (newEnv ++ env) r.target with
-          | some t => some (r.kind, t) | none => none),
-        (none : Option Py.PyAst) with
-      | some c, some as, some rs, x =>
-        if (c == "cd") = true then
-          match as, rs with
-          | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
-          | x, x_1 => none
-        else
-          match embeddedEvents cwd
-              (.simple (.lit cmd) (args.map .lit)
-                (redirs.map fun (r : RedirKind × String) =>
-                  (⟨r.1, .lit r.2⟩ : Redir)) [] none) rs with
-          | some pe =>
-            match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
+      (match (pure ([] : List (String × String))) with
+      | none => none
+      | some newEnv =>
+        match evalWord (newEnv ++ env) (.lit cmd),
+          List.mapM (evalWord (newEnv ++ env)) (args.map .lit),
+          (redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
+            match evalWord (newEnv ++ env) r.target with
+            | some t => some (r.kind, t) | none => none),
+          (none : Option Py.PyAst) with
+        | some c, some as, some rs, x =>
+          if (c == "cd") = true then
+            match as, rs with
+            | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+            | x, x_1 => none
+          else
+            match embeddedEvents cwd
+                (.simple (.lit cmd) (args.map .lit)
+                  (redirs.map fun (r : RedirKind × String) =>
+                    (⟨r.1, .lit r.2⟩ : Redir)) [] none) rs with
+            | some pe =>
+              match simpleEvents cwd c (dropProcSubst as) rs with
+              | some se => some (cwd, se ++ pe)
+              | none => none
             | none => none
-          | none => none
-      | x, x_1, x_2, x_3 => none) = some se
+        | x, x_1, x_2, x_3 => none) = some se
   simp only [mapM_evalWord_lit, mapM_evalRedir_lit_map,
-    evalWord, embeddedEvents, he, beq_iff_eq]
+    evalWord, embeddedEvents, beq_iff_eq]
   rw [ite_eq_right hcd]
-  simp
+  simp [he, hdrop]
 
 /-- A literal assignment prefix does not change a simple command's
 trace: the checker evaluates the prefix words and then runs the
@@ -147,7 +151,10 @@ command with the same events. -/
 theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
     {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
     {se : List OsEvent} {name val : String} (hcd : cmd ≠ "cd")
-    (he : simpleEvents cwd cmd args redirs = some se) :
+    (he : simpleEvents cwd cmd args redirs = some se)
+    (hdrop : dropProcSubst args = args)
+    (hok : procSubstOk (.lit cmd) (args.map .lit)
+      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] = true) :
     evalSh env cwd (.simple (.lit cmd) (args.map .lit)
         (redirs.map fun r => ⟨r.1, .lit r.2⟩) [(name, .lit val)] none) =
       some se := by
@@ -158,40 +165,41 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
     simp [evalWord]
   rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
   unfold evalShCwd
+  rw [if_pos hok]
   show Option.map (fun p => p.2)
-    (match List.mapM (fun (kv : String × Word) =>
-        match evalWord env kv.snd with
-        | some v => some (kv.fst, v) | none => none)
-        ([(name, .lit val)] : List (String × Word)) with
-    | none => none
-    | some _ =>
-      match evalWord env (.lit cmd),
-        List.mapM (evalWord env) (args.map .lit),
-        (redirs.map fun (r : RedirKind × String) =>
-          (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
-          match evalWord env r.target with
-          | some t => some (r.kind, t) | none => none),
-        (none : Option Py.PyAst) with
-      | some c, some as, some rs, x =>
-        if (c == "cd") = true then
-          match as, rs with
-          | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
-          | x, x_1 => none
-        else
-          match embeddedEvents cwd
-              (.simple (.lit cmd) (args.map .lit)
-                (redirs.map fun (r : RedirKind × String) =>
-                  (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] none) rs with
-          | some pe =>
-            match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
+      (match List.mapM (fun (kv : String × Word) =>
+          match evalWord env kv.snd with
+          | some v => some (kv.fst, v) | none => none)
+          ([(name, .lit val)] : List (String × Word)) with
+      | none => none
+      | some _ =>
+        match evalWord env (.lit cmd),
+          List.mapM (evalWord env) (args.map .lit),
+          (redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
+            match evalWord env r.target with
+            | some t => some (r.kind, t) | none => none),
+          (none : Option Py.PyAst) with
+        | some c, some as, some rs, x =>
+          if (c == "cd") = true then
+            match as, rs with
+            | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+            | x, x_1 => none
+          else
+            match embeddedEvents cwd
+                (.simple (.lit cmd) (args.map .lit)
+                  (redirs.map fun (r : RedirKind × String) =>
+                    (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] none) rs with
+            | some pe =>
+              match simpleEvents cwd c (dropProcSubst as) rs with
+              | some se => some (cwd, se ++ pe)
+              | none => none
             | none => none
-          | none => none
-      | x, x_1, x_2, x_3 => none) = some se
+        | x, x_1, x_2, x_3 => none) = some se
   simp only [henv, mapM_evalWord_lit, mapM_evalRedir_lit_map,
-    evalWord, embeddedEvents, he, beq_iff_eq]
+    evalWord, embeddedEvents, beq_iff_eq]
   rw [ite_eq_right hcd]
-  simp
+  simp [he, hdrop]
 
 /-- An assignment prefix whose value does not resolve is opaque:
 the command never runs, so no effect is assumed. -/
@@ -204,37 +212,42 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
   split
   case isFalse => rfl
   unfold evalShCwd
-  show Option.map (fun p => p.2)
-    (match List.mapM (fun (kv : String × Word) =>
-        match evalWord env kv.snd with
-        | some v => some (kv.fst, v) | none => none)
-        ([(name, .var v)] : List (String × Word)) with
-    | none => none
-    | some _ =>
-      match evalWord env (.lit cmd),
-        List.mapM (evalWord env) (args.map .lit),
-        (redirs.map fun (r : RedirKind × String) =>
-          (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
-          match evalWord env r.target with
-          | some t => some (r.kind, t) | none => none),
-        (none : Option Py.PyAst) with
-      | some c, some as, some rs, x =>
-        if (c == "cd") = true then
-          match as, rs with
-          | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
-          | x, x_1 => none
-        else
-          match embeddedEvents cwd
-              (.simple (.lit cmd) (args.map .lit)
-                (redirs.map fun (r : RedirKind × String) =>
-                  (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] none) rs with
-          | some pe =>
-            match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
+  by_cases hok : procSubstOk (.lit cmd) (args.map .lit)
+      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] = true
+  · rw [if_pos hok]
+    show Option.map (fun p => p.2)
+      (match List.mapM (fun (kv : String × Word) =>
+          match evalWord env kv.snd with
+          | some v => some (kv.fst, v) | none => none)
+          ([(name, .var v)] : List (String × Word)) with
+      | none => none
+      | some _ =>
+        match evalWord env (.lit cmd),
+          List.mapM (evalWord env) (args.map .lit),
+          (redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).mapM (fun (r : Redir) =>
+            match evalWord env r.target with
+            | some t => some (r.kind, t) | none => none),
+          (none : Option Py.PyAst) with
+        | some c, some as, some rs, x =>
+          if (c == "cd") = true then
+            match as, rs with
+            | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+            | x, x_1 => none
+          else
+            match embeddedEvents cwd
+                (.simple (.lit cmd) (args.map .lit)
+                  (redirs.map fun (r : RedirKind × String) =>
+                    (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] none) rs with
+            | some pe =>
+              match simpleEvents cwd c (dropProcSubst as) rs with
+              | some se => some (cwd, se ++ pe)
+              | none => none
             | none => none
-          | none => none
-      | x, x_1, x_2, x_3 => none) = none
-  simp [hv]
+        | x, x_1, x_2, x_3 => none) = none
+    simp [hv]
+  · rw [if_neg hok]
+    rfl
 
 variable {env : List (String × String)} {cwd : NormPath}
   {l m r : ShAst} {mid mid2 final : NormPath}
@@ -268,21 +281,33 @@ theorem analyzeSh_pipe3_second_flow (ok : cdOk (.pipe (.pipe l m) r) = true)
 whatever its other effects. -/
 theorem analyzeSh_errOut_write {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
-    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
+    (hdrop : dropProcSubst args = args)
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.errOut, .lit path⟩] [] none)) (.write (joinPath cwd path)) :=
   analyzeSh_eventMem
-    (evalSh_simple_literal hcd (simpleEvents_errOut hc hn)) List.mem_cons_self
+    (evalSh_simple_literal hcd (simpleEvents_errOut hc hn) hdrop
+      (by
+        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+        have h2 : path ≠ "__proofbox_procsubst__" := hpath
+        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2]))
+    List.mem_cons_self
 
 /-- A command read flows to the `2>FILE` target in the summary. -/
 theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
-    (hread : .read a ∈ cevs) :
+    (hread : .read a ∈ cevs) (hdrop : dropProcSubst args = args)
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.errOut, .lit path⟩] [] none)) (.flow a (joinPath cwd path)) := by
   apply analyzeSh_eventMem
-    (evalSh_simple_literal hcd (simpleEvents_errOut hc hn)) _
+    (evalSh_simple_literal hcd (simpleEvents_errOut hc hn) hdrop
+      (by
+        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+        have h2 : path ≠ "__proofbox_procsubst__" := hpath
+        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩
@@ -351,22 +376,32 @@ records only the command's own effects plus their stdout flows,
 never a read of a file named by the word. -/
 theorem analyzeSh_herestring_no_events {cwd : NormPath} {cmd : String}
     {args : List String} {cevs : List OsEvent} {word : String}
-    (hcd : cmd ≠ "cd") (hc : cmdEvents cwd cmd args = some cevs) :
+    (hcd : cmd ≠ "cd") (hc : cmdEvents cwd cmd args = some cevs)
+    (hdrop : dropProcSubst args = args)
+    (hcmd : cmd ≠ procSubstSentinel) (hword' : word ≠ procSubstSentinel) :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.herestring, .lit word⟩] [] none) =
       some ((cevs ++ (cevs.filterMap fun ev => match ev with
         | .read p => some p | _ => none).flatMap fun src =>
           [.flow src stdoutPath]) ++ []) :=
-  evalSh_simple (by simp) rfl (simpleEvents_herestring hc) hcd
+  evalSh_simple (by simp) rfl (simpleEvents_herestring hc) hcd hdrop
+    (by
+      have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+      have h2 : word ≠ "__proofbox_procsubst__" := hword'
+      simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])
 
 /-- A command read flows to stdout under `2>&1`. -/
 theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} (hcd : cmd ≠ "cd")
-    (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs) :
+    (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs)
+    (hdrop : dropProcSubst args = args) (hcmd : cmd ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.errMerge, .lit "1"⟩] [] none)) (.flow a stdoutPath) := by
   apply analyzeSh_eventMem
-    (evalSh_simple_literal hcd (simpleEvents_errMerge hc)) _
+    (evalSh_simple_literal hcd (simpleEvents_errMerge hc) hdrop
+      (by
+        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1])) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩
@@ -376,20 +411,31 @@ theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List Str
 /-- A `3>log` write is recorded in the summary. -/
 theorem analyzeSh_fdOut_write {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
-    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
+    (hdrop : dropProcSubst args = args)
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.fdOut, .lit path⟩] [] none)) (.write (joinPath cwd path)) :=
   analyzeSh_eventMem
-    (evalSh_simple_literal hcd (simpleEvents_fdOut hc hn)) List.mem_cons_self
+    (evalSh_simple_literal hcd (simpleEvents_fdOut hc hn) hdrop
+      (by
+        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+        have h2 : path ≠ "__proofbox_procsubst__" := hpath
+        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2]))
+    List.mem_cons_self
 
 /-- A `3>&1` dup flows every command read to stdout. -/
 theorem analyzeSh_fdDupOut_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} (hcd : cmd ≠ "cd")
-    (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs) :
+    (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs)
+    (hdrop : dropProcSubst args = args) (hcmd : cmd ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.fdDupOut, .lit "1"⟩] [] none)) (.flow a stdoutPath) := by
   apply analyzeSh_eventMem
-    (evalSh_simple_literal hcd (simpleEvents_fdDupOut hc)) _
+    (evalSh_simple_literal hcd (simpleEvents_fdDupOut hc) hdrop
+      (by
+        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1])) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩

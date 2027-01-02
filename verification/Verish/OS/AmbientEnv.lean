@@ -175,23 +175,26 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
     have word {w : Word} {s : String} (hw : evalWord e w = some s) : evalWord e' w = some s :=
       evalWord_extends h _ w s (Nat.lt_succ_self _) hw
     unfold evalShCwd at he ⊢
-    split at he
-    · simp at he
-    · rename_i bound hb
-      rw [mapM_extends (fun kv y hk => by
-        cases hv : evalWord e kv.2 with
-        | none => simp [hv] at hk
-        | some v => rw [word hv]; simpa [hv] using hk) envs bound hb]
+    by_cases hok : procSubstOk cmd args rs envs = true
+    · rw [if_pos hok] at he ⊢
       split at he
-      · rename_i c as rs' hc ha hr
-        simp only
-        rw [word hc, mapM_extends (fun _ _ => word) args as ha,
-          mapM_extends (fun r y hk => by
-            cases hv : evalWord e r.target with
-            | none => simp [hv] at hk
-            | some v => rw [word hv]; simpa [hv] using hk) rs rs' hr]
-        exact he
       · simp at he
+      · rename_i bound hb
+        rw [mapM_extends (fun kv y hk => by
+          cases hv : evalWord e kv.2 with
+          | none => simp [hv] at hk
+          | some v => rw [word hv]; simpa [hv] using hk) envs bound hb]
+        split at he
+        · rename_i c as rs' hc ha hr
+          simp only
+          rw [word hc, mapM_extends (fun _ _ => word) args as ha,
+            mapM_extends (fun r y hk => by
+              cases hv : evalWord e r.target with
+              | none => simp [hv] at hk
+              | some v => rw [word hv]; simpa [hv] using hk) rs rs' hr]
+          exact he
+        · simp at he
+    · rw [if_neg hok] at he; simp at he
   | neg inner ih =>
     intro e e' cwd r h he
     simp only [evalShCwd] at he ⊢
@@ -236,24 +239,27 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
   | forIn v items body ih =>
     intro e e' cwd res h he
     simp only [evalShCwd] at he ⊢
-    have go : ∀ (is : List Word) (cur : NormPath) (acc : List OsEvent),
-        evalShCwd.go e v body is cur acc = some res →
-        evalShCwd.go e' v body is cur acc = some res := by
-      intro is
-      induction is with
-      | nil => intro cur acc hg; simpa [evalShCwd.go] using hg
-      | cons w ws ihw =>
-        intro cur acc hg
-        simp only [evalShCwd.go] at hg ⊢
-        cases hv : evalWord e w with
-        | none => simp [hv] at hg
-        | some val =>
-          rw [evalWord_extends h _ w val (Nat.lt_succ_self _) hv]
-          simp only [hv] at hg ⊢
-          cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
-          | none => simp [hb] at hg
-          | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
-    exact go items cwd [] he
+    by_cases hgate : items.any isProcSubstWord = true
+    · rw [if_pos hgate] at he; simp at he
+    · rw [if_neg hgate] at he ⊢
+      have go : ∀ (is : List Word) (cur : NormPath) (acc : List OsEvent),
+          evalShCwd.go e v body is cur acc = some res →
+          evalShCwd.go e' v body is cur acc = some res := by
+        intro is
+        induction is with
+        | nil => intro cur acc hg; simpa [evalShCwd.go] using hg
+        | cons w ws ihw =>
+          intro cur acc hg
+          simp only [evalShCwd.go] at hg ⊢
+          cases hv : evalWord e w with
+          | none => simp [hv] at hg
+          | some val =>
+            rw [evalWord_extends h _ w val (Nat.lt_succ_self _) hv]
+            simp only [hv] at hg ⊢
+            cases hb : evalShCwd ((v, val) :: e.filter (fun kv => kv.1 != v)) cur body with
+            | none => simp [hb] at hg
+            | some p => rw [ih (h.bind v val) hb]; exact ihw _ _ (by simpa [hb] using hg)
+      exact go items cwd [] he
 
 end Verish.Sh
 

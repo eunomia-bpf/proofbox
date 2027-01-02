@@ -876,6 +876,42 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
     let flows := reads.flatMap fun src => outTargets.map fun dst => OsEvent.flow src dst
     some (base ++ flows)
 
+/-- The placeholder word the frontend leaves for a process
+substitution argument. It names no file: a whole-word sentinel in
+an argument list is dropped before the operand scan, so a
+desugared program never reports a read or a write for the
+placeholder itself; the inner program's own effects are sequenced
+around the enclosing command by the frontend. The sentinel in
+any other position — a command word, a redirect target, a loop
+item, an assignment value or inside a concatenation — is
+refused, so a real file of that name cannot be mistaken for a
+descriptor. -/
+def procSubstSentinel : String := "__proofbox_procsubst__"
+
+/-- Whether `w` is exactly the placeholder word. -/
+def isProcSubstWord : Word → Bool
+  | .lit s => s == procSubstSentinel
+  | _ => false
+
+theorem isProcSubstWord_lit {s : String} :
+    isProcSubstWord (.lit s) = (s == procSubstSentinel) := rfl
+
+/-- Drop whole-word placeholders from an evaluated argument list,
+leaving every other argument in order. -/
+def dropProcSubst : List String → List String
+  | [] => []
+  | a :: rest => if a == procSubstSentinel then dropProcSubst rest else a :: dropProcSubst rest
+
+theorem dropProcSubst_nil : dropProcSubst [] = [] := rfl
+
+/-- Whether a simple command carries the placeholder only as whole
+argument words, never as the command, a redirect target or an
+assignment value. -/
+def procSubstOk (cmd : Word) (args : List Word) (redirs : List Redir)
+    (envs : List (String × Word)) : Bool :=
+  !isProcSubstWord cmd && !redirs.any (fun r => isProcSubstWord r.target) &&
+    !envs.any (fun kv => isProcSubstWord kv.2)
+
 /-- A herestring names no file: the word is inline data on stdin, so it
 adds no read and no flow source. The result is the command's own events
 plus its own reads flowing to stdout, exactly as with no redirection. -/
@@ -947,6 +983,11 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
     ShAst → Option (NormPath × List OsEvent)
   | .opaque _ => none
   | .simple cmd args redirs envs emb =>
+    -- A process substitution leaves whole-word placeholders in the
+    -- argument list. Outside the argument list the placeholder is
+    -- refused, so a desugared program is decided exactly as the
+    -- enclosing command with the placeholder arguments removed.
+    if procSubstOk cmd args redirs envs then
     match envs.mapM (fun kv => match evalWord env kv.2 with
       | some v => some (kv.1, v) | none => none) with
     | none => none
@@ -966,11 +1007,12 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         else
           match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
           | some pe =>
-            match simpleEvents cwd c as rs with
+            match simpleEvents cwd c (dropProcSubst as) rs with
             | some se => some (cwd, se ++ pe)
             | none => none
           | none => none
       | _, _, _, _ => none
+    else none
   | .neg inner => evalShCwd env cwd inner
   -- A `cd` in a subshell ends with the subshell.
   | .subshell inner => (evalShCwd env cwd inner).map fun r => (cwd, r.2)
@@ -982,6 +1024,9 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
       | none => none
       | some (c2, t2) => some (c2, joinTraces t1 t2)
   | .forIn v items body =>
+    -- A placeholder as a loop item names no value, so the loop
+    -- has no evaluation.
+    if items.any isProcSubstWord then none else
     let rec go (is : List Word) (cur : NormPath) (acc : List OsEvent) :
         Option (NormPath × List OsEvent) :=
       match is with
@@ -1077,7 +1122,7 @@ theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
   unfold evalShCwd
-  simp [evalWord, hd]
+  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel]
 
 theorem evalShCwd_cd_no_arg (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cd") [] [] [] none) = none := by
@@ -1414,6 +1459,104 @@ theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
     sedAddress, sedSegment, optionsOk, clusterOk]
+
+-- Process substitution: the frontend sequences a producer before
+-- and a consumer after the enclosing command, with the sentinel
+-- standing in for the placeholder argument. The sentinel names no
+-- file, so the enclosing command is decided as if the placeholder
+-- were absent, and the `Seq` join flows the producer's reads into
+-- the enclosing command's writes and its reads into the consumer's
+-- writes. A sentinel anywhere else is refused.
+/-- The sentinel is dropped before the operand scan, so the
+enclosing command is decided exactly as without it. -/
+theorem evalShCwd_procsubst_sentinel (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
+      some (cwd, [.read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) := by
+  have hok : procSubstOk (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] = true := by decide
+  unfold evalShCwd
+  rw [if_pos hok]
+  have hdiff : diffOperands ["b"] = ["b"] := by decide +kernel
+  simp [evalWord, dropProcSubst, procSubstSentinel, embeddedEvents, simpleEvents, cmdEvents,
+    cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk, clusterOk, filesOf, valueOk,
+    hdiff]
+
+theorem evalShCwd_procsubst_sentinel_cmd (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit procSubstSentinel) [.lit "b"] [] [] none) = none := by
+  have hok : ¬ procSubstOk (.lit procSubstSentinel) [.lit "b"] [] [] = true := by decide
+  unfold evalShCwd
+  rw [if_neg hok]
+
+theorem evalShCwd_procsubst_sentinel_redir (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }] [] none) =
+      none := by
+  have hok : ¬ procSubstOk (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }] [] =
+      true := by decide
+  unfold evalShCwd
+  rw [if_neg hok]
+
+/-- A `cat` of one operand reads it and flows it to stdout. -/
+theorem evalShCwd_cat_one (cwd : NormPath) (f : String) (hf : f ≠ procSubstSentinel)
+    (hcat : cmdEvents cwd "cat" [f] = some [.read (joinPath cwd f)]) :
+    evalShCwd [] cwd (.simple (.lit "cat") [.lit f] [] [] none) =
+      some (cwd, [.read (joinPath cwd f), .flow (joinPath cwd f) stdoutPath]) := by
+  have hok : procSubstOk (.lit "cat") [.lit f] [] [] = true := by
+    simp [procSubstOk, isProcSubstWord, procSubstSentinel, hf]
+  unfold evalShCwd
+  rw [if_pos hok]
+  simp [evalWord, dropProcSubst, hf, embeddedEvents, simpleEvents, hcat]
+
+/-- A `sort -o out` writes `out`. -/
+theorem evalShCwd_sort_out (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "sort") [.lit "-o", .lit "out"] [] [] none) =
+      some (cwd, [.write (joinPath cwd "out")]) := by
+  have hok : procSubstOk (.lit "sort") [.lit "-o", .lit "out"] [] [] = true := by decide
+  have hsort : sortOut ["-o", "out"] = some "out" := by decide +kernel
+  unfold evalShCwd
+  rw [if_pos hok]
+  simp [evalWord, dropProcSubst, embeddedEvents, simpleEvents, cmdEvents, cmdEventsList,
+    toolOptionsOk, cmdSpecOk, optionsOk, clusterOk, filesOf, operandsSkipping,
+    valueOk, procSubstSentinel, hsort]
+
+/-- A producer's read flows to the enclosing command's stdout,
+through the same `Seq` join as any sequence. -/
+theorem evalShCwd_procsubst_producer_join (cwd : NormPath) :
+    evalShCwd [] cwd (.seq (.simple (.lit "cat") [.lit "a"] [] [] none)
+      (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none)) =
+      some (cwd, [.read (joinPath cwd "a"), .flow (joinPath cwd "a") stdoutPath,
+        .read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) := by
+  have ha : "a" ≠ procSubstSentinel := by decide
+  have hcat : cmdEvents cwd "cat" ["a"] = some [.read (joinPath cwd "a")] := by
+    simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk, clusterOk,
+      filesOf, valueOk]
+  have h1 : evalShCwd [] cwd (.simple (.lit "cat") [.lit "a"] [] [] none) =
+      some (cwd, [.read (joinPath cwd "a"), .flow (joinPath cwd "a") stdoutPath]) :=
+    evalShCwd_cat_one cwd "a" ha hcat
+  have h2 : evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
+      some (cwd, [.read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) :=
+    evalShCwd_procsubst_sentinel cwd
+  unfold evalShCwd
+  simp only [h1, h2]
+  simp [joinTraces, crossFlows]
+
+/-- A consumer's write receives the enclosing command's reads,
+through the same `Seq` join as any sequence. -/
+theorem evalShCwd_procsubst_consumer_join (cwd : NormPath) :
+    evalShCwd [] cwd (.seq (.simple (.lit "cat") [.lit "data"] [] [] none)
+      (.simple (.lit "sort") [.lit "-o", .lit "out"] [] [] none)) =
+      some (cwd, [.read (joinPath cwd "data"), .flow (joinPath cwd "data") stdoutPath,
+        .write (joinPath cwd "out"), .flow (joinPath cwd "data") (joinPath cwd "out")]) := by
+  have ha : "data" ≠ procSubstSentinel := by decide
+  have hcat : cmdEvents cwd "cat" ["data"] = some [.read (joinPath cwd "data")] := by
+    simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk, clusterOk,
+      filesOf, valueOk]
+  have h1 : evalShCwd [] cwd (.simple (.lit "cat") [.lit "data"] [] [] none) =
+      some (cwd, [.read (joinPath cwd "data"), .flow (joinPath cwd "data") stdoutPath]) :=
+    evalShCwd_cat_one cwd "data" ha hcat
+  have h2 : evalShCwd [] cwd (.simple (.lit "sort") [.lit "-o", .lit "out"] [] [] none) =
+      some (cwd, [.write (joinPath cwd "out")]) := evalShCwd_sort_out cwd
+  unfold evalShCwd
+  simp only [h1, h2]
+  simp [joinTraces, crossFlows]
 
 #guard [.seq (cd "sub") catData, .seq (.and (cd "sub") (cd "..")) catData, .or (cd "sub") catData,
     .and (.or catData (cd "sub")) catData, .pipe (cd "sub") catData, .pipe catData (cd "sub"),

@@ -12,6 +12,18 @@ pub enum Token {
     /// command substitution and unbalanced parentheses; the parser
     /// splits and validates each clause.
     Arith(String),
+    /// The raw inner text of a `<(...)` (producer, `input`) or
+    /// `>(...)` (consumer, `output`) process substitution. The
+    /// lexer captures the body balanced over parentheses, quotes,
+    /// escapes and backticks; the parser lexes the body as a shell
+    /// program through the same pipeline as a top-level program and
+    /// desugars it around the enclosing simple command. A
+    /// substitution glued to other word text, inside a quoted word,
+    /// or inside another substitution body stays opaque.
+    ProcSubst {
+        input: bool,
+        body: String,
+    },
 }
 
 pub fn identifier(s: &str) -> bool {
@@ -988,6 +1000,88 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
                 operators += 1;
                 continue;
             }
+        }
+        // Process substitution: `<(...)` feeds the enclosing command
+        // from a child program and `>(...)` drains it into one, so
+        // the operator is recognised only as a whole token. A
+        // `<` or `>` followed by `(` inside a word keeps its previous
+        // handling. The body is captured raw, with parentheses,
+        // quotes, escapes and backticks balanced, so the parser can
+        // lex it as its own program; a nested substitution inside
+        // the body is refused there.
+        if (c == '<' || c == '>') && chars.clone().nth(1) == Some('(') {
+            let input = c == '<';
+            chars.next();
+            chars.next();
+            let mut depth = 1i32;
+            let mut body = String::new();
+            let mut closed = false;
+            while let Some(&ch) = chars.peek() {
+                match ch {
+                    '\\' => {
+                        body.push(ch);
+                        chars.next();
+                        match chars.next() {
+                            Some(esc) => body.push(esc),
+                            None => bail!("unterminated process substitution"),
+                        }
+                    }
+                    '\'' | '"' => {
+                        let quote = ch;
+                        body.push(ch);
+                        chars.next();
+                        let mut closed_quote = false;
+                        while let Some(&qch) = chars.peek() {
+                            body.push(qch);
+                            chars.next();
+                            if qch == quote {
+                                closed_quote = true;
+                                break;
+                            }
+                        }
+                        ensure!(closed_quote, "unterminated process substitution");
+                    }
+                    '`' => {
+                        body.push(ch);
+                        chars.next();
+                        let mut closed_tick = false;
+                        while let Some(&tch) = chars.peek() {
+                            body.push(tch);
+                            chars.next();
+                            if tch == '`' {
+                                closed_tick = true;
+                                break;
+                            }
+                        }
+                        ensure!(closed_tick, "unterminated process substitution");
+                    }
+                    '(' => {
+                        depth += 1;
+                        body.push(ch);
+                        chars.next();
+                    }
+                    ')' => {
+                        depth -= 1;
+                        chars.next();
+                        if depth == 0 {
+                            closed = true;
+                            break;
+                        }
+                        body.push(')');
+                    }
+                    _ => {
+                        body.push(ch);
+                        chars.next();
+                    }
+                }
+            }
+            ensure!(
+                closed && !body.trim().is_empty(),
+                "unterminated process substitution"
+            );
+            tokens.push(Token::ProcSubst { input, body });
+            operators += 1;
+            continue;
         }
         // A fd operator was not matched above, so a digit word
         // touching `<` or `>` is a descriptor form the fd reader
