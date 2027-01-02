@@ -41,6 +41,12 @@ def caseMap (s : String) (upper all : Bool) : String :=
       let c' := if upper then c.toUpper else c.toLower
       String.mk [c'] ++ String.mk rest
 
+/-- Is an unquoted expansion with this value one word with the same text?
+Bash splits the value at blanks, matches it with file names, and drops an
+empty one. Programs that change `IFS` are refused. -/
+def oneWord (s : String) : Bool :=
+  !s.isEmpty && s.toList.all fun c => !" \t\n*?[\\".toList.contains c
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -87,6 +93,7 @@ def evalWord (env : List (String × String)) : Word → Option String
       | some target => some target.2
       | none => none
     | none => none
+  | .split w => (evalWord env w).filter oneWord
   | .opaqueWord _ => none
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
@@ -166,6 +173,7 @@ def evalWordAbstract (env : Env) : Word → WordVal
       targets.foldl (fun acc target => match acc, Env.get env target with
         | some xs, some ys => some (xs ++ ys)
         | _, _ => none) (some [])
+  | .split w => evalWordAbstract env w
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -597,6 +605,11 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
           rw [Option.some.injEq] at hc
           rw [← hc]
           exact indirect_fold_mem aenv xs' kv.2 hmem ys' hys' hmem2 ha
+    | split w' =>
+      intro xs ha s hc
+      simp only [evalWordAbstract] at ha
+      simp only [evalWord, Option.filter_eq_some_iff] at hc
+      exact ih w' (by simp only [Word.split.sizeOf_spec] at hw; omega) xs ha s hc.1
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc

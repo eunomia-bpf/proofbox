@@ -140,6 +140,16 @@ fn curl_ok(args: &[Word]) -> Result<bool> {
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
+        // `printf -v NAME` sets a variable, and it evaluates a subscript
+        // in the name, which can run a command.
+        "printf"
+            if args.first().is_some_and(|a| match a.literal() {
+                Ok(text) => text.starts_with("-v"),
+                Err(_) => args.len() > 2,
+            }) =>
+        {
+            bail!("unsupported printf arguments")
+        }
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
             return Ok(None);
         }

@@ -67,6 +67,10 @@ pub enum Word {
     Indirect {
         name: String,
     },
+    /// A word with an expansion that is not in quotes. Bash splits the
+    /// value at blanks, matches it with file names and drops an empty
+    /// one. The checker refuses a value where that makes a difference.
+    Split(Box<Word>),
     /// `$@` or `${@}`, or `$*` or `${*}` without quotes: every
     /// positional parameter, one word each.
     /// Function-call expansion splices the call arguments in place;
@@ -85,6 +89,136 @@ impl Word {
             Word::Lit(text) => Ok(text),
             _ => bail!("dynamic word"),
         }
+    }
+
+    /// The word in a place where Bash does not split it: an assignment,
+    /// `[[ ]]`, a `case` subject or a here-string.
+    fn unsplit(self) -> Word {
+        match self {
+            Word::Split(word) => *word,
+            word => word,
+        }
+    }
+
+    /// Mark a word again after its parameters got their values.
+    fn split(self) -> Result<Word> {
+        let one_word = |text: &str| !text.contains([' ', '\t', '\n', '*', '?', '[', '\\']);
+        match self {
+            Word::Lit(text) => {
+                ensure!(
+                    !text.is_empty() && one_word(&text),
+                    "function argument that Bash splits or matches with files"
+                );
+                Ok(Word::Lit(text))
+            }
+            Word::Concat(parts)
+                if parts
+                    .iter()
+                    .all(|part| matches!(part, Word::Lit(s) if !s.is_empty() && one_word(s))) =>
+            {
+                Ok(Word::Concat(parts))
+            }
+            word @ Word::Split(_) => Ok(word),
+            word => Ok(Word::Split(Box::new(word))),
+        }
+    }
+}
+
+/// Whether Bash or a program that it starts reads the variable `name`.
+/// A change can select other code, such as `PATH`, `LD_PRELOAD` or
+/// `PYTHONPATH`, other files or another host. Bash also sets some of
+/// these itself, so a loop over them does not see its items.
+fn special_variable(name: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
+        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH",
+    ];
+    const NAMES: &[&str] = &[
+        "_",
+        "PATH",
+        "IFS",
+        "ENV",
+        "HOME",
+        "PWD",
+        "OLDPWD",
+        "CDPATH",
+        "SHELL",
+        "SHELLOPTS",
+        "GLOBIGNORE",
+        "EXECIGNORE",
+        "POSIXLY_CORRECT",
+        "_POSIX2_VERSION",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "LOCPATH",
+        "NLSPATH",
+        "LANGUAGE",
+        "TZ",
+        "TZDIR",
+        "HOSTALIASES",
+        "LOCALDOMAIN",
+        "NETRC",
+        "PAGER",
+        "EDITOR",
+        "VISUAL",
+        "TERM",
+        "TERMINFO",
+        "TERMCAP",
+        "VERSION_CONTROL",
+        "SIMPLE_BACKUP_SUFFIX",
+        "TIMEFORMAT",
+        "TMOUT",
+        "RANDOM",
+        "SRANDOM",
+        "SECONDS",
+        "LINENO",
+        "FUNCNAME",
+        "FUNCNEST",
+        "GROUPS",
+        "DIRSTACK",
+        "PIPESTATUS",
+        "MAPFILE",
+        "COPROC",
+        "REPLY",
+        "OPTIND",
+        "OPTARG",
+        "OPTERR",
+        "UID",
+        "EUID",
+        "PPID",
+        "PS0",
+        "PS4",
+    ];
+    NAMES.contains(&name)
+        || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        || name.to_ascii_lowercase().ends_with("_proxy")
+}
+
+/// The names in the text of arithmetic commands.
+fn arith_names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+}
+
+/// Whether a tree has a loop that binds `var`.
+fn binds(sh: &Sh, var: &str) -> bool {
+    match sh {
+        Sh::Simple { .. } | Sh::Opaque { .. } => false,
+        Sh::Neg { child } | Sh::Subshell { child } => binds(child, var),
+        Sh::Pipe { left, right }
+        | Sh::Seq { left, right }
+        | Sh::And { left, right }
+        | Sh::Or { left, right } => binds(left, var) || binds(right, var),
+        Sh::ForIn {
+            var: name, body, ..
+        } => name == var || binds(body, var),
+        Sh::IfElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => binds(cond, var) || binds(then_branch, var) || binds(else_branch, var),
+        Sh::WhileDo { cond, body } => binds(cond, var) || binds(body, var),
+        Sh::FuncDef { body, .. } => binds(body, var),
     }
 }
 
@@ -181,6 +315,11 @@ pub fn parse(source: &str) -> Sh {
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .any(|word| parser.loop_names.iter().any(|name| name == word)),
             "change of a loop variable or IFS"
+        );
+        ensure!(
+            !arith_names(&parser.arith)
+                .any(|name| special_variable(name) && name != "REPLY" && name != "BASH_REMATCH"),
+            "change of a variable that Bash or a tool reads"
         );
         let mut seen: Vec<(String, Sh)> = Vec::new();
         let tree = parser.define(tree, &mut seen)?;
@@ -291,7 +430,7 @@ impl Parser {
             // token; the parser reads the next word as before.
             self.word()?
         } else {
-            self.word()?
+            self.word()?.unsplit()
         };
         Ok((kind, target))
     }
@@ -431,6 +570,8 @@ impl Parser {
                 Word::Lit("1".to_owned())
             } else if kind == "heredoc" {
                 self.heredoc_target()?
+            } else if kind == "herestring" {
+                self.word()?.unsplit()
             } else {
                 self.word()?
             };
@@ -897,6 +1038,8 @@ impl Parser {
                 Word::Lit("1".to_owned())
             } else if kind == "heredoc" {
                 self.heredoc_target()?
+            } else if kind == "herestring" {
+                self.word()?.unsplit()
             } else {
                 self.word()?
             };
@@ -1024,7 +1167,7 @@ impl Parser {
             // nesting models. Dynamic subjects, `|` inside a pattern
             // list handled as separate patterns, and missing `esac`
             // stay opaque.
-            let subject = self.word()?;
+            let subject = self.word()?.unsplit();
             ensure!(self.keyword("in"), "expected case in");
             self.take(";");
             // Collect arms until `esac`. A pattern is a literal word,
@@ -1240,7 +1383,7 @@ impl Parser {
                         args.push(Word::Lit("!".to_owned()));
                     }
                     Some(Token::Word(_)) => {
-                        args.push(self.word()?);
+                        args.push(self.word()?.unsplit());
                         at_primary_start = false;
                     }
                     _ => bail!("expected ]]"),
@@ -1371,12 +1514,13 @@ impl Parser {
                     // literal prefix split at the `=`. Anything
                     // else is the command word.
                     let mut assignment: Option<(String, Word)> = None;
-                    if let Ok(lit) = word.literal()
+                    let whole = word.clone().unsplit();
+                    if let Ok(lit) = whole.literal()
                         && let Some((name, val)) = lit.split_once('=')
                     {
                         ensure!(identifier(name), "invalid assignment");
                         assignment = Some((name.to_owned(), Word::Lit(val.to_owned())));
-                    } else if let Word::Concat(parts) = &word
+                    } else if let Word::Concat(parts) = &whole
                         && let Some(Word::Lit(first)) = parts.first()
                         && let Some((name, val)) = first.split_once('=')
                         && identifier(name)
@@ -1463,6 +1607,8 @@ impl Parser {
                 Word::Lit("1".to_owned())
             } else if kind == "heredoc" {
                 self.heredoc_target()?
+            } else if kind == "herestring" {
+                self.word()?.unsplit()
             } else {
                 self.word()?
             };
@@ -1592,6 +1738,20 @@ impl Parser {
                     }
                 }
                 let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+                for (name, value) in &env_assigns {
+                    ensure!(
+                        !special_variable(name),
+                        "assignment to a variable that Bash or a tool reads"
+                    );
+                    // Arithmetic evaluates the text of a value, and a
+                    // subscript in it can run a command.
+                    ensure!(
+                        !arith_names(&self.arith).any(|n| n == name)
+                            || matches!(value, Word::Lit(s)
+                                if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())),
+                        "arithmetic with a variable that is not an integer"
+                    );
+                }
                 // A statement of only assignments became `true`. It
                 // changes the loop variable for later commands, but
                 // the tree keeps the loop value.
@@ -1614,6 +1774,10 @@ impl Parser {
                             !self.loop_names.iter().any(|n| n == name),
                             "read of a loop variable or IFS"
                         );
+                        ensure!(
+                            !special_variable(name) && !arith_names(&self.arith).any(|n| n == name),
+                            "read of a variable that arithmetic, Bash or a tool uses"
+                        );
                     }
                 }
                 // `unset` removes a loop variable, or a function if
@@ -1626,6 +1790,10 @@ impl Parser {
                             !self.loop_names.iter().any(|n| n == name)
                                 && !self.functions.iter().any(|n| n == name),
                             "unset of a loop variable, IFS or a function"
+                        );
+                        ensure!(
+                            !special_variable(name),
+                            "unset of a variable that Bash or a tool reads"
                         );
                     }
                 }
@@ -1669,11 +1837,26 @@ impl Parser {
                 left: Box::new(self.validate(*left)?),
                 right: Box::new(self.validate(*right)?),
             }),
-            Sh::ForIn { var, items, body } => Ok(Sh::ForIn {
-                var,
-                items,
-                body: Box::new(self.validate(*body)?),
-            }),
+            Sh::ForIn { var, items, body } => {
+                // Each command stores its last argument in `_`. An empty
+                // name leaves every use of it unbound.
+                let var = if var == "_" { String::new() } else { var };
+                ensure!(
+                    !special_variable(&var),
+                    "loop over a variable that Bash or a tool uses"
+                );
+                // The inner loop leaves its last item in the variable,
+                // but the tree keeps the item of the outer loop.
+                ensure!(
+                    var.is_empty() || !binds(&body, &var),
+                    "nested loops with the same variable"
+                );
+                Ok(Sh::ForIn {
+                    var,
+                    items,
+                    body: Box::new(self.validate(*body)?),
+                })
+            }
             Sh::IfElse {
                 cond,
                 then_branch,
@@ -1829,6 +2012,7 @@ fn contains_positional(w: &Word) -> bool {
     match w {
         Word::Var(name) => name.len() == 1 && name.as_bytes()[0].is_ascii_digit(),
         Word::All | Word::Star => true,
+        Word::Split(word) => contains_positional(word),
         Word::Concat(parts) => parts.iter().any(contains_positional),
         Word::Default { replacement, .. } => contains_positional(replacement),
         _ => false,
@@ -1882,6 +2066,7 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
                 .ok_or_else(|| anyhow::anyhow!("missing function argument"))
         }
         Word::Var(_) => Ok(word.clone()),
+        Word::Split(word) => substitute(word, args)?.split(),
         // A trim, length, substring, case conversion or indirect
         // expansion takes a variable name and literal bounds, never
         // a parameter.
@@ -1923,6 +2108,9 @@ fn substitute_one(word: &Word, args: &[Word]) -> Result<Vec<Word>> {
     if matches!(word, Word::All) {
         return Ok(args.to_vec());
     }
+    if matches!(word, Word::Split(inner) if matches!(**inner, Word::All)) {
+        return args.iter().cloned().map(Word::split).collect();
+    }
     Ok(vec![substitute(word, args)?])
 }
 
@@ -1936,6 +2124,7 @@ fn mentions(word: &Word, var: &str) -> bool {
         | Word::Sub { name, .. }
         | Word::Case { name, .. }
         | Word::Indirect { name } => name == var,
+        Word::Split(word) => mentions(word, var),
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
         Word::Default {
             name, replacement, ..

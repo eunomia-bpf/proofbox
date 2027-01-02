@@ -31,12 +31,12 @@ fn backslash_newline_continuations_join_words() -> Result<()> {
         let tree = f.ast("sh", &code)?;
         assert_eq!(
             tree["body"]["body"]["args"],
-            json!([{"var": "fo"}]),
+            json!([{"split": {"var": "fo"}}]),
             "{code}"
         );
     }
     let tree = f.ast("sh", "echo $\\\nHOME")?;
-    assert_eq!(tree["args"], json!([{"var": "HOME"}]));
+    assert_eq!(tree["args"], json!([{"split": {"var": "HOME"}}]));
     // Single quotes keep the backslash-newline literal, as in Bash.
     let tree = f.ast("sh", "echo 'a\\\nb'")?;
     assert_eq!(tree["args"], json!([{"lit": "a\\\nb"}]));
@@ -2092,9 +2092,9 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
     ] {
         let tree = f.ast("sh", code)?;
         if tree["op"] == "for_in" {
-            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+            assert_eq!(tree["body"]["args"][0], json!({"split": arg}), "{code}");
         } else {
-            assert_eq!(tree["args"][0], arg, "{code}");
+            assert_eq!(tree["args"][0], json!({"split": arg}), "{code}");
         }
     }
     // Substring and case words inside a function body pass through
@@ -2103,9 +2103,16 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
     // The loop-variable guard sees them too, so an argument that
     // names the body's loop variable stays opaque.
     let tree = f.ast("sh", "show() { cat ${f:1:2} ${f^^} ${#f}; }; show x")?;
-    assert_eq!(tree["right"]["args"][0], sub_word("f", 1, Some(2)));
-    assert_eq!(tree["right"]["args"][1], case_word("f", true, true));
-    assert_eq!(tree["right"]["args"][2], json!({"length": {"name": "f"}}));
+    for (arg, word) in [
+        sub_word("f", 1, Some(2)),
+        case_word("f", true, true),
+        json!({"length": {"name": "f"}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(tree["right"]["args"][arg], json!({"split": word}));
+    }
     assert_eq!(
         f.ast("sh", "show() { for f in x; do cat $1; done; }; show ${f^^}")?["op"],
         "opaque"
@@ -2115,7 +2122,7 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
     // substring, and keeps its default shape.
     assert_eq!(
         f.ast("sh", "cat ${f:-2}")?["args"][0],
-        default_word("f", true, true, json!({"lit": "2"}))
+        json!({"split": default_word("f", true, true, json!({"lit": "2"}))})
     );
     for code in [
         "cat ${f:1+1}",
@@ -2153,9 +2160,13 @@ fn indirect_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
     ] {
         let tree = f.ast("sh", code)?;
         if tree["op"] == "for_in" {
-            assert_eq!(tree["body"]["body"]["args"][0], arg, "{code}");
+            assert_eq!(
+                tree["body"]["body"]["args"][0],
+                json!({"split": arg}),
+                "{code}"
+            );
         } else {
-            assert_eq!(tree["args"][0], arg, "{code}");
+            assert_eq!(tree["args"][0], json!({"split": arg}), "{code}");
         }
     }
     // The name-listing forms, a digit name, a missing brace and a
@@ -2202,9 +2213,9 @@ fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
     ] {
         let tree = f.ast("sh", code)?;
         if tree["op"] == "for_in" {
-            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+            assert_eq!(tree["body"]["args"][0], json!({"split": arg}), "{code}");
         } else {
-            assert_eq!(tree["args"][0], arg, "{code}");
+            assert_eq!(tree["args"][0], json!({"split": arg}), "{code}");
         }
     }
     // Glob patterns have many match lengths, so the shortest and
@@ -2273,7 +2284,7 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
         ),
     ] {
         let tree = f.ast("sh", code)?;
-        assert_eq!(tree["args"][0], arg, "{code}");
+        assert_eq!(tree["args"][0], json!({"split": arg}), "{code}");
     }
     for (code, arg) in [
         (
@@ -2291,7 +2302,7 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "for_in", "{code}");
-        assert_eq!(tree["body"]["args"][0], arg, "{code}");
+        assert_eq!(tree["body"]["args"][0], json!({"split": arg}), "{code}");
     }
     // Glob patterns in trims, other parameter operators,
     // command-substitution replacements, and unterminated
@@ -2577,7 +2588,7 @@ fn grep_include_exclude_patterns_are_literal_arguments() -> Result<()> {
     // no frontend binding names it, so the checker refuses it.
     let tree = f.ast("sh", "grep --include $pat a data")?;
     assert_eq!(tree["op"], "simple");
-    assert_eq!(tree["args"][1], json!({"var": "pat"}));
+    assert_eq!(tree["args"][1], json!({"split": {"var": "pat"}}));
     Ok(())
 }
 
@@ -3011,7 +3022,7 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         json!([{"lit": "pre"}, {"lit": "x"}])
     );
     let tree = f.ast("sh", "greet() { cat $1; }; greet $HOME")?;
-    assert_eq!(tree["right"]["args"], json!([{"var": "HOME"}]));
+    assert_eq!(tree["right"]["args"], json!([{"split": {"var": "HOME"}}]));
     // Extra arguments are ignored, and a definition alone is inert.
     let tree = f.ast("sh", "greet() { echo $1; }; greet a b")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": "a"}]));
@@ -3083,7 +3094,7 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     let tree = f.ast("sh", "greet() { echo \"$@\"; }; greet a $HOME")?;
     assert_eq!(
         tree["right"]["args"],
-        json!([{"lit": "a"}, {"var": "HOME"}])
+        json!([{"lit": "a"}, {"split": {"var": "HOME"}}])
     );
     let tree = f.ast(
         "sh",
@@ -3294,10 +3305,10 @@ fn tilde_expands_to_the_home_variable() -> Result<()> {
         tree["env_assigns"],
         json!([["FOO", {"concat": [{"var": "HOME"}, {"lit": "/x"}]}]])
     );
-    let tree = f.ast("sh", "PATH=~/bin:/usr/bin cat data")?;
+    let tree = f.ast("sh", "DIRS=~/bin:/usr/bin cat data")?;
     assert_eq!(
         tree["env_assigns"],
-        json!([["PATH", {"concat": [{"var": "HOME"}, {"lit": "/bin:/usr/bin"}]}]])
+        json!([["DIRS", {"concat": [{"var": "HOME"}, {"lit": "/bin:/usr/bin"}]}]])
     );
     // `for` items expand the same way, so the loop body decides the
     // bound item exactly as for a literal item.
@@ -3373,14 +3384,14 @@ fn select_desugars_to_for_in_over_its_literal_words() -> Result<()> {
         json!([{"lit": "a"}, {"lit": "b"}, {"lit": ""}])
     );
     assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
-    assert_eq!(tree["body"]["args"][0], json!({"var": "f"}));
+    assert_eq!(tree["body"]["args"][0], json!({"split": {"var": "f"}}));
     // Loop-variable defaults resolve inside a `select` body, as in
     // a `for` body, and a `select` composes with a sequence.
     let tree = f.ast("sh", "select f in data; do cat ${f:-other}; done")?;
     assert_eq!(
         tree["body"]["args"][0],
-        json!({"default": {"colon": true, "name": "f",
-            "replacement": {"lit": "other"}, "use_default": true}})
+        json!({"split": {"default": {"colon": true, "name": "f",
+            "replacement": {"lit": "other"}, "use_default": true}}})
     );
     // The empty-binding run decides the default: an empty `f` falls
     // through to `other`, so a policy allowing only `data` refuses.
@@ -3403,6 +3414,69 @@ fn select_desugars_to_for_in_over_its_literal_words() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     let tree = f.ast("sh", "select f in $x; do cat $f; done")?;
-    assert_eq!(tree["items"], json!([{"var": "x"}, {"lit": ""}]));
+    assert_eq!(tree["items"], json!([{"split": {"var": "x"}}, {"lit": ""}]));
+    Ok(())
+}
+
+#[test]
+fn changes_of_special_variables_stay_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        // These select the programs, libraries or hosts that later
+        // commands use.
+        "PATH=sub cat data",
+        "PATH=sub; cat data",
+        "LD_PRELOAD=./x cat data",
+        "PYTHONPATH=sub python3 -c 'import json'",
+        "http_proxy=host cat data",
+        "for PATH in sub; do cat data; done",
+        "unset PATH; cat data",
+        "read PATH; cat data",
+        "((PATH = 1)); cat data",
+        "let PATH=1; cat data",
+        // Bash sets this variable itself.
+        "for RANDOM in data; do cat $RANDOM; done",
+        // The inner loop changes the value of the outer one.
+        "for f in data; do for f in other; do echo; done; cat $f; done",
+        "g() { for f in other; do echo; done; }; for f in data; do g; cat $f; done",
+        // Arithmetic evaluates the value, which can run a command.
+        "x='a[$(id)]'; ((x))",
+        "x='a[$(id)]'; let y=x",
+        "x='a[$(id)]'; for ((i = x; i < 1; i++)); do echo; done",
+        "read x; ((x))",
+        "printf -v 'a[$(id)]' 1",
+        "for f in -v; do printf \"$f\" 'a[$(id)]' 1; done",
+        // Bash splits an argument where the body has no quotes.
+        "g() { cat $1; }; g 'data other'",
+        "g() { cat $@; }; g 'data other'",
+        "g() { cat $1; }; g 'dat?'",
+        "g() { cp $1 a b; }; g ''",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "LC_ALL=C FOO=bar cat data",
+        "x=5; ((x++))",
+        "for _ in a b; do cat data; done",
+        "for _ in a; do for _ in b; do cat data; done; done",
+        "g() { cat \"$1\"; }; g 'data other'",
+        "for f in a; do cat $f; done; for f in b; do cat $f; done",
+        "printf '%s' a",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `$_` is the last argument of the command before.
+    let tree = f.ast("sh", "for _ in data; do cat \"$_\"; done")?;
+    assert_eq!(tree["var"], "");
+    // Bash does not split a word in these places.
+    for code in [
+        "for f in 'a b'; do [[ $f == a ]]; done",
+        "for f in 'a b'; do cat <<< $f; done",
+        "for f in 'a b'; do x=$f; done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+        assert!(!tree.to_string().contains("split"), "{code}");
+    }
     Ok(())
 }

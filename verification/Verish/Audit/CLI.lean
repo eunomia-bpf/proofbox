@@ -133,7 +133,7 @@ partial def parseWord : Json → Option Sh.Word
                   | none =>
                     match J.field? j "indirect" with
                     | some i => (J.str? i "name").map Sh.Word.indirect
-                    | none => none
+                    | none => ((J.field? j "split").bind parseWord).map Sh.Word.split
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

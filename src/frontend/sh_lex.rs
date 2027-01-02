@@ -557,7 +557,8 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         Some('+') => false,
         _ => bail!("unsupported expansion"),
     };
-    let replacement = word_inner(chars, true)?;
+    // The whole word has the mark if this expansion is not in quotes.
+    let replacement = word_inner(chars, true, &mut false)?;
     ensure!(chars.next() == Some('}'), "unsupported expansion");
     Ok(Word::Default {
         name,
@@ -577,7 +578,7 @@ fn trim(
     prefix: bool,
     longest: bool,
 ) -> Result<Word> {
-    let pattern = word_inner(chars, true)?;
+    let pattern = word_inner(chars, true, &mut false)?;
     ensure!(chars.next() == Some('}'), "unsupported expansion");
     match pattern {
         Word::Lit(text) if !text.is_empty() => Ok(Word::Trim {
@@ -738,7 +739,15 @@ fn collect_heredoc(
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
-    word_inner(chars, false)
+    let mut expands = false;
+    let word = word_inner(chars, false, &mut expands)?;
+    Ok(match word {
+        // Constant arithmetic is a number already.
+        Word::Glob(_) | Word::Lit(_) => word,
+        Word::Concat(ref parts) if parts.iter().all(|part| matches!(part, Word::Lit(_))) => word,
+        _ if expands => Word::Split(Box::new(word)),
+        _ => word,
+    })
 }
 
 /// Whether Bash expands a `~` after the unquoted text `lit`, because the
@@ -751,8 +760,13 @@ fn assigns_here(lit: &str) -> bool {
 
 /// Lex one word. When `in_default` is set, an unquoted `}` ends the
 /// word without being consumed, so a `${name:-word}` replacement
-/// stops at its closing brace.
-fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word> {
+/// stops at its closing brace. `expands` becomes true at an expansion
+/// without quotes, whose value Bash splits and matches with file names.
+fn word_inner(
+    chars: &mut Peekable<Chars<'_>>,
+    in_default: bool,
+    expands: &mut bool,
+) -> Result<Word> {
     let mut lit = String::new();
     let mut parts = Vec::new();
     let mut quote = None;
@@ -788,6 +802,7 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             (Some('\''), _) => lit.push(c),
             (_, '$') => {
                 flush(&mut lit, &mut parts);
+                *expands |= quote.is_none();
                 parts.push(match variable(chars)? {
                     // Without quotes, Bash splits `$*` into words, as it
                     // does for `$@`.

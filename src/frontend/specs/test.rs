@@ -10,7 +10,11 @@ use crate::frontend::sh_parse::Word;
 /// literal or a variable.  A concatenation or glob is not a single
 /// operand, so it stays opaque.
 fn operand_word(w: &Word) -> bool {
-    matches!(w, Word::Lit(_) | Word::Var(_))
+    match w {
+        Word::Lit(_) | Word::Var(_) => true,
+        Word::Split(word) => matches!(**word, Word::Var(_)),
+        _ => false,
+    }
 }
 
 const FILE_PRIMS: &[&str] = &[
@@ -131,7 +135,7 @@ pub fn report_words(cmd: &str, args: &[Word]) -> bool {
         }
         text.push(match w {
             Word::Lit(s) => s.as_str(),
-            Word::Var(_) => "\u{1}",
+            Word::Var(_) | Word::Split(_) => "\u{1}",
             _ => unreachable!(),
         });
     }
