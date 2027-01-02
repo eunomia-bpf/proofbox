@@ -2820,6 +2820,17 @@ fn tilde_expands_to_the_home_variable() -> Result<()> {
     // names the home, and `cd` takes a literal argument.
     for code in [
         "cat ~user",
+        // Bash keeps these, because of the quotes or because the word
+        // does not look like an assignment.
+        "echo hi > ''~",
+        "echo hi > \"\"~/log",
+        "echo hi > out:~/log",
+        "echo hi > --log=~/log",
+        "echo hi > a==~/log",
+        "echo hi > \"a\"=~/log",
+        "echo hi > \"${x:-~/log}\"",
+        // Bash expands both.
+        "echo a=~/x:~/y",
         "cat ~1",
         "cat ~user/data",
         "cat ~$x",
