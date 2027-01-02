@@ -99,6 +99,7 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("base64", ["--decode", "data"]), ("base64", ["-x", "data"]),
     ("od", ["-z", "data"]), ("od", ["--address-radix=x", "data"]),
     ("xxd", ["--seek", "4", "data"]), ("xxd", ["-z", "data"]),
+    ("xxd", ["data", "out", "extra"]), ("xxd", ["data", "-"]),
     ("nl", ["--body-numbering=a", "data"]), ("nl", ["-q", "data"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
@@ -158,10 +159,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-"], [])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "base64" args) == reprStr evs
 #guard [(["-An", "-tx1", "data"], [OsEvent.read ["w", "data"]]),
-    (["-j", "4", "-N", "8", "data"], [OsEvent.read ["w", "data"]])].all
+    (["-j", "4", "-N", "8", "data"], [OsEvent.read ["w", "data"]]),
+    (["-w16", "data"], [OsEvent.read ["w", "data"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "od" args) == reprStr evs
 #guard [(["-s", "16", "-l", "32", "data"], [OsEvent.read ["w", "data"]]),
-    (["-i", "data"], [OsEvent.read ["w", "data"]])].all
+    (["-i", "data"], [OsEvent.read ["w", "data"]]),
+    (["data", "out"], [OsEvent.read ["w", "data"], OsEvent.write ["w", "out"]]),
+    (["-r", "-s", "16", "data", "out"],
+      [OsEvent.read ["w", "data"], OsEvent.write ["w", "out"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "xxd" args) == reprStr evs
 #guard [(["-ba", "data"], [OsEvent.read ["w", "data"]]),
     (["-v", "5", "data"], [OsEvent.read ["w", "data"]])].all

@@ -92,7 +92,11 @@ The stdin filters `base64`, `od`, `xxd` and `nl` take only literal
 arguments in the frontend and are gated by `toolOptionsOk` in the
 checker. Each reads exactly its file operands; value-taking options
 (`-w`, `-j`, `-N`, `-s`, `-l`, `-v`, …) are consumed, and a bare `-`
-is stdin, which names no file. Long options and unknown short options
+is stdin, which names no file. `xxd` takes at most two operands: a
+second one is its output file and is written, not read; three or
+more operands, or `-` as the output, stay opaque. `od -w` takes only
+an attached width (`-w16`); the separate form would name a file
+operand and stays opaque. Long options and unknown short options
 stay opaque. None has a native execution plan.
 
 Path and name inspection tools take only literal arguments in the

@@ -479,6 +479,21 @@ fn stdin_filters_preserve_literal_operands() -> Result<()> {
             json!([{"lit": "-i"}, {"lit": "data"}]),
         ),
         (
+            "xxd data out",
+            "xxd",
+            json!([{"lit": "data"}, {"lit": "out"}]),
+        ),
+        (
+            "xxd -r -s 16 data out",
+            "xxd",
+            json!([{"lit": "-r"}, {"lit": "-s"}, {"lit": "16"}, {"lit": "data"}, {"lit": "out"}]),
+        ),
+        (
+            "od -w16 data",
+            "od",
+            json!([{"lit": "-w16"}, {"lit": "data"}]),
+        ),
+        (
             "nl -v 5 data",
             "nl",
             json!([{"lit": "-v"}, {"lit": "5"}, {"lit": "data"}]),
@@ -600,7 +615,13 @@ fn inspection_tools_have_no_native_lowering() -> Result<()> {
 fn stdin_filters_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
-    for code in ["base64 data", "od data", "xxd data", "nl data"] {
+    for code in [
+        "base64 data",
+        "od data",
+        "xxd data",
+        "xxd data out",
+        "nl data",
+    ] {
         let out = f.cli().args(["run", "-c", code]).output()?;
         assert_eq!(out.status.code(), Some(1), "{code}");
         assert!(

@@ -369,14 +369,27 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "touch" =>
     -- Updates timestamps or creates each named file.
     (operandsSkipping ["-d", "-t"] args).map (fun a => .write (joinPath cwd a))
-  | "base64" | "od" | "xxd" | "nl" =>
+  | "xxd" =>
+    -- `xxd` takes at most two operands: a first input (or `-`, stdin)
+    -- and a second output file, which is written, not read. A second
+    -- operand reached only after value-taking options (`-s`, `-l`,
+    -- `-g`, `-c`, `-o`, `-R`) is still the output. The gate keeps
+    -- the operand count at most two and rejects `-`, which the
+    -- operand function below would drop as stdin.
+    let ops := operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] args
+    match ops with
+    | [input] => [.read (joinPath cwd input)]
+    | [input, output] => [.read (joinPath cwd input), .write (joinPath cwd output)]
+    | _ => []
+  | "base64" | "od" | "nl" =>
     -- Stdin filters: each reads only its file operands; value-taking
     -- options (`-w`, `-j`, `-s`, `-n`, …) name no file. A bare `-`
-    -- is stdin, which names no file.
+    -- is stdin, which names no file. `od -w` takes its width only
+    -- attached (`-w16`), so a separate `-w` value is not consumed
+    -- here; the gate refuses the separate form outright.
     (operandsSkipping (match cmd with
       | "base64" => ["-w"]
-      | "od" => ["-j", "-N", "-A", "-w", "-t"]
-      | "xxd" => ["-s", "-l", "-g", "-c", "-o", "-R"]
+      | "od" => ["-j", "-N", "-A", "-t"]
       | _ => ["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"]) args).map
       (fun a => .read (joinPath cwd a))
   | "git" =>
@@ -632,11 +645,17 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- which names no file. Long options are refused.
   | "tee" => optionsOk "a" "" "" true args && !(filesOf args).isEmpty
   -- Stdin filters read only their file operands; a bare `-` is stdin.
-  -- `base64 -w`, `od -j/-N/-A/-w/-t`, `xxd -s/-l/-g/-c/-o` and the
+  -- `base64 -w`, `od -j/-N/-A/-t`, `xxd -s/-l/-g/-c/-o` and the
   -- `nl` format options take values, consumed by `operandsSkipping`.
+  -- `od -w` takes only an attached width (`-w16`); the separate form
+  -- would name a file operand, so it stays refused.
   | "base64" => optionsOk "di" "w" "w" true args
-  | "od" => optionsOk "bcdfovxX" "jNAwt" "jNAwt" true args
-  | "xxd" => optionsOk "ipuCr" "slgcoR" "slgcoR" true args
+  | "od" => optionsOk "bcdfovxX" "jNAt" "jNAwt" true args
+  -- `xxd` takes at most two operands and none of them may be `-`:
+  -- a second operand is its output file, and `-` there would name a
+  -- file the operand function drops. Long options are refused.
+  | "xxd" => optionsOk "ipuCr" "slgcoR" "slgcoR" false args &&
+      (operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] args).length ≤ 2
   | "nl" => optionsOk "p" "bdfhilsnvw" "bdfhilsnvw" true args
   -- `touch` writes each named file. `-r` names a reference file
   -- whose timestamp is read, and `-t`/`-d` take values; all stay refused.
@@ -704,7 +723,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
-    | "-m" :: "json.tool" :: (_ :: _) => true
+    | ["-m", "json.tool", _] => true
     | [script] => !script.startsWith "-"
     | _ => false
   | _ => false
@@ -1107,22 +1126,74 @@ theorem cmdEvents_base64_long_option :
 theorem cmdEvents_od_reads_operands :
     cmdEvents ["w"] "od" ["-j", "4", "-N", "8", "data"] =
       some [.read (joinPath ["w"] "data")] := by
-  have h1 : optionsOk "bcdfovxX" "jNAwt" "jNAwt" true ["-j", "4", "-N", "8", "data"] = true := by
+  have h1 : optionsOk "bcdfovxX" "jNAt" "jNAwt" true ["-j", "4", "-N", "8", "data"] = true := by
     simp [optionsOk, valueOk]
-  have h3 : operandsSkipping ["-j", "-N", "-A", "-w", "-t"] ["-j", "4", "-N", "8", "data"] = ["data"] := by
+  have h3 : operandsSkipping ["-j", "-N", "-A", "-t"] ["-j", "4", "-N", "8", "data"] = ["data"] := by
     simp only [operandsSkipping]
     decide +kernel
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
 
+theorem cmdEvents_od_attached_width :
+    cmdEvents ["w"] "od" ["-w16", "data"] =
+      some [.read (joinPath ["w"] "data")] := by
+  have h1 : optionsOk "bcdfovxX" "jNAt" "jNAwt" true ["-w16", "data"] = true := by
+    simp [optionsOk, valueOk, clusterOk]
+  have h3 : operandsSkipping ["-j", "-N", "-A", "-t"] ["-w16", "data"] = ["data"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+-- `od -w` with a separate value names a file, not a width.
+theorem cmdEvents_od_separate_width :
+    cmdEvents ["w"] "od" ["-w", "data"] = none := by
+  have h : optionsOk "bcdfovxX" "jNAt" "jNAwt" true ["-w", "data"] = false := by
+    simp [optionsOk, valueOk]
+  simp [cmdEvents, toolOptionsOk, h]
+
 theorem cmdEvents_xxd_reads_operands :
     cmdEvents ["w"] "xxd" ["-s", "16", "-l", "32", "data"] =
       some [.read (joinPath ["w"] "data")] := by
-  have h1 : optionsOk "ipuCr" "slgcoR" "slgcoR" true ["-s", "16", "-l", "32", "data"] = true := by
+  have h1 : optionsOk "ipuCr" "slgcoR" "slgcoR" false ["-s", "16", "-l", "32", "data"] = true := by
     simp [optionsOk, valueOk]
   have h3 : operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] ["-s", "16", "-l", "32", "data"] = ["data"] := by
     simp only [operandsSkipping]
     decide +kernel
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+-- A second `xxd` operand is its output file: read the input, write the output.
+theorem cmdEvents_xxd_writes_output :
+    cmdEvents ["w"] "xxd" ["data", "out"] =
+      some [.read (joinPath ["w"] "data"), .write (joinPath ["w"] "out")] := by
+  have h1 : optionsOk "ipuCr" "slgcoR" "slgcoR" false ["data", "out"] = true := by
+    simp [optionsOk]
+  have h3 : operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] ["data", "out"] = ["data", "out"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+theorem cmdEvents_xxd_two_operands_after_options :
+    cmdEvents ["w"] "xxd" ["-r", "-s", "16", "data", "out"] =
+      some [.read (joinPath ["w"] "data"), .write (joinPath ["w"] "out")] := by
+  have h1 : optionsOk "ipuCr" "slgcoR" "slgcoR" false ["-r", "-s", "16", "data", "out"] = true := by
+    simp [optionsOk, valueOk]
+  have h3 : operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] ["-r", "-s", "16", "data", "out"] =
+      ["data", "out"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h3]
+
+-- A third operand, or `-` as the output, is refused.
+theorem cmdEvents_xxd_three_operands :
+    cmdEvents ["w"] "xxd" ["a", "b", "c"] = none := by
+  have h3 : operandsSkipping ["-s", "-l", "-g", "-c", "-o", "-R"] ["a", "b", "c"] =
+      ["a", "b", "c"] := by
+    simp only [operandsSkipping]
+    decide +kernel
+  simp [cmdEvents, toolOptionsOk, optionsOk, h3]
+
+theorem cmdEvents_xxd_dash_output :
+    cmdEvents ["w"] "xxd" ["data", "-"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk]
 
 theorem cmdEvents_nl_reads_operands :
     cmdEvents ["w"] "nl" ["-v", "5", "data"] =
@@ -1200,6 +1271,21 @@ theorem cmdEvents_python_script_option :
 
 theorem cmdEvents_python_script_two_operands :
     cmdEvents ["w"] "python" ["tools/report.py", "data"] = none := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+theorem cmdEvents_python_json_tool_one_file :
+    cmdEvents ["w"] "python3" ["-m", "json.tool", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+-- The frontend accepts exactly one `json.tool` input; a second operand
+-- is its output file, which this model does not describe.
+theorem cmdEvents_python_json_tool_two_files :
+    cmdEvents ["w"] "python3" ["-m", "json.tool", "data", "out"] = none := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+theorem cmdEvents_python_json_tool_no_file :
+    cmdEvents ["w"] "python3" ["-m", "json.tool"] = none := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
 
 theorem cmdEvents_sed_multi_e_option_after_file :
