@@ -56,6 +56,30 @@ def assemblySeq (meth : String) (args : Ast) : Bool :=
   | .seq xs => assemblyList meth xs
   | _ => false
 
+/-- The accepted argument-count range of a value-only string
+method, or `none` for any other name. Every form lowers through
+the one generic `callPure` rule over the receiver and the
+arguments, exactly as the zero-argument `strip`/`lower` forms do;
+`split` with a separator keeps its own literal gate. -/
+def stringValueArity : String → Option (Nat × Nat)
+  | "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => some (0, 1)
+  | "replace" | "partition" | "rpartition" => some (2, 2)
+  | "startswith" | "endswith" | "center" | "zfill" => some (1, 1)
+  | "ljust" | "rjust" => some (1, 2)
+  | "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
+    | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii"
+    | "title" | "capitalize" | "swapcase" | "casefold" => some (0, 0)
+  | _ => none
+
+/-- Whether a call matches `stringValueArity`, for the `.seq`
+argument field of a call node. -/
+def stringValueAritySeq : String → Ast → Bool
+  | meth, .seq args =>
+    match stringValueArity meth with
+    | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
+    | none => false
+  | _, _ => false
+
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
@@ -402,7 +426,8 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       -- in the caller. The `pureTest` gate at the control-flow
       -- sites still rejects a guard or iterable carrying a read.
       | meth, args =>
-        if assemblyList meth args && !isAttribute recv then
+        if (assemblyList meth args || stringValueAritySeq meth (.seq args))
+            && !isAttribute recv then
           (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
         else none
     | _ => none
@@ -506,7 +531,8 @@ def pureTest : Nat → Ast → Bool
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
-      (assemblySeq (text meth) args && !isAttribute recv)) &&
+      (assemblySeq (text meth) args && !isAttribute recv) ||
+      (stringValueAritySeq (text meth) args && !isAttribute recv)) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
