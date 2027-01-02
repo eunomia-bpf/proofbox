@@ -1620,7 +1620,8 @@ is decided as a two-operand diff whose first operand is a stream:
 only `b` is read, and its flow to stdout is the command's own. -/
 theorem evalShCwd_procsubst_sentinel (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
-      some (cwd, [.read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) := by
+      some (cwd, [.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
+        .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
   have hok : procSubstOk (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] = true := by decide
   unfold evalShCwd
   rw [if_pos hok]
@@ -1628,10 +1629,14 @@ theorem evalShCwd_procsubst_sentinel (cwd : NormPath) :
   have hread : procSubstReads cwd [procSubstSentinel, "b"] = [.read (joinPath cwd "b")] := by
     simp [procSubstReads, isProcSubstArg, procSubstSentinel]
   have hgate : toolOptionsOk "diff" [procSubstSentinel, "b"] = true := by decide +kernel
-  have hcevs : cmdEvents cwd "diff" [procSubstSentinel, "b"] = some [.read (joinPath cwd "b")] := by
-    simp [cmdEvents, cmdSpecOk, hgate, cmdEventsList, hdiff, hread]
+  have htree : treeReads cwd ([procSubstSentinel, "b"].filter (· != "-")) = [.read (joinPath cwd "b" ++ [treeMark])] := by
+    simp [treeReads, procSubstSentinel, isProcSubstArg]
+  have hcevs : cmdEvents cwd "diff" [procSubstSentinel, "b"] =
+      some ([.read (joinPath cwd "b")] ++ [.read (joinPath cwd "b" ++ [treeMark])]) := by
+    simp [cmdEvents, cmdSpecOk, hgate, cmdEventsList, hdiff, hread, htree]
   have hse : simpleEvents cwd "diff" [procSubstSentinel, "b"] [] =
-      some [.read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath] := by
+      some ([.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark])] ++
+        [.flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
     simp [simpleEvents, hcevs]
   simp [evalWord, embeddedEvents, hse]
 
@@ -1656,9 +1661,11 @@ theorem evalShCwd_procsubst_pattern_position (cwd : NormPath) :
   have hread : procSubstReads cwd ["secret"] = [.read (joinPath cwd "secret")] := by
     simp [procSubstReads, isProcSubstArg, procSubstSentinel]
   have hgate : toolOptionsOk "grep" [procSubstSentinel, "secret"] = true := by decide +kernel
+  have hrec : hasShort "rR" [procSubstSentinel, "secret"] = false := by
+    simp [hasShort, procSubstSentinel]
   have hcevs : cmdEvents cwd "grep" [procSubstSentinel, "secret"] =
       some [.read (joinPath cwd "secret")] := by
-    simp [cmdEvents, cmdSpecOk, hgate, cmdEventsList, hgrep, hread]
+    simp [cmdEvents, cmdSpecOk, hgate, cmdEventsList, hgrep, hread, hrec]
   have hse : simpleEvents cwd "grep" [procSubstSentinel, "secret"] [] =
       some [.read (joinPath cwd "secret"), .flow (joinPath cwd "secret") stdoutPath] := by
     simp [simpleEvents, hcevs]
@@ -1701,7 +1708,8 @@ theorem evalShCwd_procsubst_producer_join (cwd : NormPath) :
     evalShCwd [] cwd (.seq (.simple (.lit "cat") [.lit "a"] [] [] none)
       (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none)) =
       some (cwd, [.read (joinPath cwd "a"), .flow (joinPath cwd "a") stdoutPath,
-        .read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) := by
+        .read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
+        .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
   have ha : "a" ≠ procSubstSentinel := by decide
   have hcat : cmdEvents cwd "cat" ["a"] = some [.read (joinPath cwd "a")] := by
     simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk, clusterOk,
@@ -1710,7 +1718,8 @@ theorem evalShCwd_procsubst_producer_join (cwd : NormPath) :
       some (cwd, [.read (joinPath cwd "a"), .flow (joinPath cwd "a") stdoutPath]) :=
     evalShCwd_cat_one cwd "a" ha hcat
   have h2 : evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
-      some (cwd, [.read (joinPath cwd "b"), .flow (joinPath cwd "b") stdoutPath]) :=
+      some (cwd, [.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
+        .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) :=
     evalShCwd_procsubst_sentinel cwd
   unfold evalShCwd
   simp only [h1, h2]
