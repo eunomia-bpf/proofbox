@@ -7,12 +7,29 @@ use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 use std::collections::VecDeque;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+// `Sh` has no `Debug`/`PartialEq` derive, so a `Word::Subst` cannot
+// either; drop those derives from `Word` (nothing formats or compares
+// whole words).
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
+    /// A `$(...)` or backtick command substitution. The inner program
+    /// is parsed as a shell program and decided by the checker; its
+    /// value is unknown, so a substitution is decidable only where the
+    /// value is discarded — as an assignment value — and stays opaque
+    /// as a command word, argument, redirect target or loop item.
+    /// The IR never carries this form: the parser resolves an
+    /// assignment value to a `Sh::Subst` node.
+    #[serde(skip_serializing)]
+    Subst(Box<Sh>),
+    /// A raw `$(...)` or backtick body, captured by the lexer before
+    /// the parser lexes it as a shell program. The IR never carries
+    /// this form.
+    #[serde(skip_serializing)]
+    SubstRaw(String),
     /// An unquoted `*` or `?` in a literal. Only `case` patterns
     /// accept this; every other position rejects it.
     Glob(String),
@@ -114,6 +131,16 @@ pub enum Sh {
         right: Box<Sh>,
     },
     Subshell {
+        child: Box<Sh>,
+    },
+    /// An assignment whose value is a command substitution. Bash runs
+    /// the inner program and binds its captured output, which the
+    /// checker does not track; the node carries the inner program so
+    /// its effects are decided and joined into the outer trace. A
+    /// bare assignment becomes an inert `true` carrying the
+    /// substitution, so a prefix assignment before a command becomes
+    /// the substitution followed by the command.
+    Subst {
         child: Box<Sh>,
     },
     Neg {
@@ -548,22 +575,112 @@ fn valid_arith(expr: &str) -> bool {
 
 impl Parser {
     /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
-    /// there to file names, which the checker does not model.
+    /// there to file names, which the checker does not model. A command
+    /// substitution stays opaque here: only an assignment value may
+    /// carry one, so the leading-assignment loop uses
+    /// `assignment_word` instead.
     fn word(&mut self) -> Result<Word> {
+        let word = self.assignment_word()?;
+        ensure!(
+            !contains_subst(&word),
+            "command substitution outside an assignment"
+        );
+        Ok(word)
+    }
+
+    /// A leading-assignment word: like `word`, but a whole-word
+    /// command substitution is allowed through, so the caller can
+    /// record it as a `Sh::Subst` node.
+    fn assignment_word(&mut self) -> Result<Word> {
         let word = self.pattern_or_word()?;
         ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
         self.resolve(word)
     }
 
-    /// A `${name:-word}` and its siblings stay in the IR: the
-    /// checker evaluates them from the environment it binds, so
-    /// loop variables and caller values take the same rule.
+    /// Parse a `$(...)` or backtick body as a shell program, so its
+    /// effects are decided exactly as a top-level program's are. The
+    /// returned word carries the parsed program; only an assignment
+    /// value accepts it, so a substitution anywhere else stays opaque.
+    fn subst_word(&mut self, source: String) -> Result<Word> {
+        let mut parser = Parser {
+            tokens: VecDeque::from(lex(&source)?),
+            depth: 0,
+            loops: Vec::new(),
+            skips_functions: false,
+            loop_names: vec!["IFS".to_owned()],
+            arith: String::new(),
+            functions: Vec::new(),
+        };
+        let tree = parser.sequence(&[])?;
+        ensure!(
+            parser.tokens.pop_front().is_none(),
+            "unexpected trailing syntax in command substitution"
+        );
+        // An assignment in the inner program must not change the
+        // caller's loop variables, just as at the top level.
+        ensure!(
+            !parser
+                .arith
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|name| self.loop_names.iter().any(|loop_name| loop_name == name)),
+            "change of a loop variable or IFS in command substitution"
+        );
+        let mut seen: Vec<(String, Sh)> = Vec::new();
+        let tree = parser.define(tree, &mut seen)?;
+        ensure!(
+            seen.is_empty() || !parser.skips_functions,
+            "command or builtin with function definitions in command substitution"
+        );
+        parser.functions = seen.into_iter().map(|(name, _)| name).collect();
+        Ok(Word::Subst(Box::new(parser.validate(tree)?)))
+    }
+
+    /// A substitution may only appear as an assignment value. Any
+    /// other position — command word, argument, redirect target, loop
+    /// item or a nested expansion word — keeps the value unknown, so
+    /// the substitution stays opaque there.
     fn resolve(&mut self, word: Word) -> Result<Word> {
         match word {
+            Word::SubstRaw(source) => self.subst_word(source),
+            Word::Subst(_) => bail!("command substitution outside an assignment"),
             Word::Concat(parts) => Ok(Word::Concat(
                 parts
                     .into_iter()
                     .map(|part| self.resolve(part))
+                    .collect::<Result<Vec<_>>>()?,
+            )),
+            // A substitution inside a default replacement is not an
+            // assignment value; keep it opaque.
+            Word::Default {
+                name,
+                use_default,
+                colon,
+                replacement,
+            } => Ok(Word::Default {
+                name,
+                use_default,
+                colon,
+                replacement: Box::new(self.resolve_default(*replacement)?),
+            }),
+            other => Ok(other),
+        }
+    }
+
+    /// A `${name:-word}` and its siblings stay in the IR: the
+    /// checker evaluates them from the environment it binds, so
+    /// loop variables and caller values take the same rule.
+    /// A substitution inside a default replacement is an
+    /// assignment-style value only at the top of the word, so it
+    /// stays opaque here.
+    fn resolve_default(&mut self, word: Word) -> Result<Word> {
+        match word {
+            Word::SubstRaw(_) | Word::Subst(_) => {
+                bail!("command substitution outside an assignment")
+            }
+            Word::Concat(parts) => Ok(Word::Concat(
+                parts
+                    .into_iter()
+                    .map(|part| self.resolve_default(part))
                     .collect::<Result<Vec<_>>>()?,
             )),
             other => Ok(other),
@@ -1134,6 +1251,11 @@ impl Parser {
         // all, which becomes the inert `true` carrying the list.
         let mut redirects: Vec<Redir> = Vec::new();
         let mut env_assigns: Vec<(String, Word)> = Vec::new();
+        // Command substitutions in leading assignments run before
+        // the command, and their effects join the trace. Collect
+        // them in order; they become `Sh::Subst` nodes around the
+        // command, or a bare substitution when there is no command.
+        let mut substs: Vec<Sh> = Vec::new();
         // Leading `name=value` words are assignments and redirections
         // may interleave with them (`FOO=bar > out cat data`); the
         // first non-assignment word is the command. A statement with
@@ -1168,7 +1290,7 @@ impl Parser {
                     redirects.push(Redir { kind, target });
                 }
                 Token::Word(_) => {
-                    let word = self.word()?;
+                    let word = self.assignment_word()?;
                     // A literal `name=value` is an assignment. A
                     // concatenation whose first literal part ends in
                     // `=` is an assignment whose value carries
@@ -1204,7 +1326,21 @@ impl Parser {
                         ));
                     }
                     if let Some((name, value)) = assignment {
-                        env_assigns.push((name, value));
+                        // A whole-word substitution binds an unknown
+                        // value, so it is recorded as a `Sh::Subst`
+                        // node instead of an assignment. A literal
+                        // prefix before the substitution (`x=a$(...)`)
+                        // still names a value the checker cannot know,
+                        // so it stays opaque.
+                        if let Word::Subst(child) = &value {
+                            substs.push(Sh::Subst {
+                                child: child.clone(),
+                            });
+                        } else if contains_subst(&value) {
+                            bail!("command substitution in assignment value");
+                        } else {
+                            env_assigns.push((name, value));
+                        }
                         continue;
                     }
                     cmd = word;
@@ -1215,7 +1351,7 @@ impl Parser {
             }
         }
         ensure!(
-            have_cmd || !redirects.is_empty() || !env_assigns.is_empty(),
+            have_cmd || !redirects.is_empty() || !env_assigns.is_empty() || !substs.is_empty(),
             "expected shell word"
         );
         let mut args = Vec::new();
@@ -1268,13 +1404,25 @@ impl Parser {
         );
         // `specs::inspect` runs in `validate`, after function calls
         // have been expanded and their arguments substituted.
-        Ok(Sh::Simple {
+        let mut tree = Sh::Simple {
             cmd,
             args,
             redirects,
             env_assigns,
             embedded_py: None,
-        })
+        };
+        // Each substitution runs before the command, so it wraps
+        // the tree from the last substitution outward. A bare
+        // assignment becomes the substitution followed by an inert
+        // `true` carrying the redirects, so a redirect on a bare
+        // assignment still records its event.
+        for subst in substs.into_iter().rev() {
+            tree = Sh::Seq {
+                left: Box::new(subst),
+                right: Box::new(tree),
+            };
+        }
+        Ok(tree)
     }
 
     /// Look at (without consuming) a function-definition header:
@@ -1403,6 +1551,9 @@ impl Parser {
             Sh::Subshell { child } => Ok(Sh::Subshell {
                 child: Box::new(self.validate(*child)?),
             }),
+            Sh::Subst { child } => Ok(Sh::Subst {
+                child: Box::new(self.validate(*child)?),
+            }),
             Sh::Seq { left, right } => Ok(Sh::Seq {
                 left: Box::new(self.validate(*left)?),
                 right: Box::new(self.validate(*right)?),
@@ -1524,6 +1675,9 @@ impl Parser {
             Sh::Subshell { child } => Ok(Sh::Subshell {
                 child: Box::new(self.expand(*child, depth, seen)?),
             }),
+            Sh::Subst { child } => Ok(Sh::Subst {
+                child: Box::new(self.expand(*child, depth, seen)?),
+            }),
             Sh::Seq { left, right } => Ok(Sh::Seq {
                 left: Box::new(self.expand(*left, depth, seen)?),
                 right: Box::new(self.expand(*right, depth, seen)?),
@@ -1559,8 +1713,17 @@ impl Parser {
     }
 }
 
-/// Whether any word of a simple command is a positional parameter
-/// (`$1`..`$9` or `$0`).
+/// Whether any word in `w` carries a command substitution, at any
+/// depth of concatenation or default replacement.
+fn contains_subst(w: &Word) -> bool {
+    match w {
+        Word::Subst(_) | Word::SubstRaw(_) => true,
+        Word::Concat(parts) => parts.iter().any(contains_subst),
+        Word::Default { replacement, .. } => contains_subst(replacement),
+        _ => false,
+    }
+}
+
 fn has_positional(cmd: &Word, args: &[Word], redirects: &[Redir], envs: &[(String, Word)]) -> bool {
     contains_positional(cmd)
         || args.iter().any(contains_positional)
@@ -1627,6 +1790,10 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
                 .ok_or_else(|| anyhow::anyhow!("missing function argument"))
         }
         Word::Var(_) => Ok(word.clone()),
+        // A command substitution binds the inner program, whose
+        // words are expanded when the inner program is parsed, so a
+        // substitution inside a function body stays opaque here.
+        Word::Subst(_) | Word::SubstRaw(_) => bail!("command substitution in function body"),
         // A trim, length, substring, case conversion or indirect
         // expansion takes a variable name and literal bounds, never
         // a parameter.
@@ -1674,7 +1841,12 @@ fn substitute_one(word: &Word, args: &[Word]) -> Result<Vec<Word>> {
 /// Whether the value of a word depends on the variable `var`.
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
-        Word::Lit(_) | Word::Glob(_) | Word::All | Word::Star => false,
+        Word::Lit(_)
+        | Word::Glob(_)
+        | Word::All
+        | Word::Star
+        | Word::Subst(_)
+        | Word::SubstRaw(_) => false,
         Word::Var(name)
         | Word::Trim { name, .. }
         | Word::Length { name }
@@ -1750,6 +1922,9 @@ fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
             child: Box::new(substitute_tree(*child, args)?),
         }),
         Sh::Subshell { child } => Ok(Sh::Subshell {
+            child: Box::new(substitute_tree(*child, args)?),
+        }),
+        Sh::Subst { child } => Ok(Sh::Subst {
             child: Box::new(substitute_tree(*child, args)?),
         }),
         Sh::Seq { left, right } => Ok(Sh::Seq {

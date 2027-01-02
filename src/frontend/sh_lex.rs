@@ -3,7 +3,10 @@ use anyhow::{Result, bail, ensure};
 use std::iter::Peekable;
 use std::str::Chars;
 
-#[derive(Clone, Debug, PartialEq)]
+// `Word` carries a parsed `Sh`, which has no `Debug`/`PartialEq`
+// derive, so `Token` cannot either; nothing formats or compares
+// whole tokens.
+#[derive(Clone)]
 pub enum Token {
     Word(Word),
     Op(&'static str),
@@ -136,12 +139,144 @@ fn parse_unary(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
     }
 }
 
+/// Capture the body of a `$(...)` substitution, with balanced
+/// parentheses and quotes. The body is returned raw for the parser
+/// to lex as a shell program. A backslash escapes the next character
+/// outside quotes; single quotes are literal, and double quotes and
+/// backticks may nest further substitutions.
+fn subst_body(chars: &mut Peekable<Chars<'_>>) -> Result<String> {
+    let mut depth: i32 = 1;
+    let mut body = String::new();
+    while let Some(&c) = chars.peek() {
+        match c {
+            '\'' => {
+                chars.next();
+                body.push(c);
+                while let Some(&q) = chars.peek() {
+                    chars.next();
+                    body.push(q);
+                    if q == '\'' {
+                        break;
+                    }
+                }
+                ensure!(body.ends_with('\''), "unterminated command substitution");
+            }
+            '"' => {
+                chars.next();
+                body.push(c);
+                while let Some(&q) = chars.peek() {
+                    match q {
+                        '"' => {
+                            chars.next();
+                            body.push(q);
+                            break;
+                        }
+                        '\\' => {
+                            chars.next();
+                            body.push(q);
+                            if let Some(n) = chars.next() {
+                                body.push(n);
+                            }
+                        }
+                        '$' if chars.clone().nth(1) == Some('(') => {
+                            chars.next();
+                            chars.next();
+                            body.push_str("$( ");
+                            let inner = subst_body(chars)?;
+                            body.push_str(&inner);
+                            body.push(')');
+                        }
+                        '`' => {
+                            chars.next();
+                            body.push(q);
+                            while let Some(&b) = chars.peek() {
+                                chars.next();
+                                body.push(b);
+                                if b == '\\'
+                                    && let Some(n) = chars.next()
+                                {
+                                    body.push(n);
+                                } else if b == '`' {
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {
+                            chars.next();
+                            body.push(q);
+                        }
+                    }
+                }
+            }
+            '`' => {
+                chars.next();
+                body.push(c);
+                while let Some(&b) = chars.peek() {
+                    chars.next();
+                    body.push(b);
+                    if b == '\\'
+                        && let Some(n) = chars.next()
+                    {
+                        body.push(n);
+                    } else if b == '`' {
+                        break;
+                    }
+                }
+            }
+            '\\' => {
+                chars.next();
+                body.push(c);
+                if let Some(n) = chars.next() {
+                    body.push(n);
+                }
+            }
+            '(' => {
+                depth += 1;
+                chars.next();
+                body.push(c);
+            }
+            ')' => {
+                chars.next();
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(body);
+                }
+                body.push(c);
+            }
+            _ => {
+                chars.next();
+                body.push(c);
+            }
+        }
+    }
+    bail!("unterminated command substitution")
+}
+
+/// Capture a backtick body. A backslash inside backticks is special
+/// in Bash, so any escape stays opaque; the body is returned raw for
+/// the parser to lex as a shell program.
+fn backtick_body(chars: &mut Peekable<Chars<'_>>) -> Result<String> {
+    let mut body = String::new();
+    while let Some(&c) = chars.peek() {
+        chars.next();
+        match c {
+            '`' => return Ok(body),
+            '\\' => bail!("command substitution"),
+            _ => body.push(c),
+        }
+    }
+    bail!("unterminated command substitution")
+}
+
 fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     if chars.next_if_eq(&'(').is_some() {
         // `$((` opens an arithmetic expansion, not a command
-        // substitution: `$(` followed by anything else is opaque.
-        ensure!(chars.next_if_eq(&'(').is_some(), "unsupported expansion");
-        return arithmetic(chars);
+        // substitution: `$(` followed by anything else captures the
+        // inner program as a substitution word.
+        if chars.next_if_eq(&'(').is_some() {
+            return arithmetic(chars);
+        }
+        return Ok(Word::SubstRaw(subst_body(chars)?));
     }
     if let Some(c) = chars.next_if(|c| *c == '@' || *c == '*') {
         // `$@` and `$*`: every positional parameter. Function-call
@@ -392,7 +527,10 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                     other => other,
                 });
             }
-            (_, '`') => bail!("command substitution"),
+            (_, '`') => {
+                flush(&mut lit, &mut parts);
+                parts.push(Word::SubstRaw(backtick_body(chars)?));
+            }
             (_, '\\') => {
                 plain = false;
                 let escaped = chars

@@ -2783,6 +2783,56 @@ fn leading_redirections_join_the_command_redirects() -> Result<()> {
 }
 
 #[test]
+fn command_substitution_in_assignment_decides_inner_program() -> Result<()> {
+    let f = Fixture::new()?;
+    // `x=$(cat data)` lowers to a `subst` node before the inert
+    // `true` that carries the bare assignment, so the inner read is
+    // decided exactly as a top-level `cat` would be.
+    let tree = f.ast("sh", "x=$(cat data)")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "subst");
+    assert_eq!(tree["left"]["child"]["op"], "simple");
+    assert_eq!(tree["left"]["child"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["left"]["child"]["args"], json!([{"lit": "data"}]));
+    assert_eq!(tree["right"]["op"], "simple");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "true"}));
+    // Backticks capture the same inner program.
+    let tree = f.ast("sh", "x=`cat data`")?;
+    assert_eq!(tree["left"]["op"], "subst");
+    assert_eq!(tree["left"]["child"]["cmd"], json!({"lit": "cat"}));
+    // A prefix assignment runs before its command, and a nested
+    // substitution is decided by the same rule.
+    let tree = f.ast("sh", "FOO=$(cat data) cat other")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "subst");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["right"]["args"], json!([{"lit": "other"}]));
+    let tree = f.ast("sh", "x=$(y=$(cat data))")?;
+    assert_eq!(tree["left"]["child"]["op"], "seq");
+    assert_eq!(tree["left"]["child"]["left"]["op"], "subst");
+    assert_eq!(
+        tree["left"]["child"]["left"]["child"]["cmd"],
+        json!({"lit": "cat"})
+    );
+    // A substitution anywhere the value is used stays opaque: as an
+    // argument, a command word, a redirect target or a loop item,
+    // and with a literal prefix in the assignment value.
+    for code in [
+        "echo $(cat data)",
+        "$(cat data)",
+        "echo x > $(cat data)",
+        "for f in $(ls); do echo $f; done",
+        "x=a$(cat data)",
+        "x=$(cat data",
+        "x=$(cat data))",
+        "x=`cat data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn tilde_expands_to_the_home_variable() -> Result<()> {
     let f = Fixture::new()?;
     // A leading `~` is `$HOME`, so the word is the variable itself or a

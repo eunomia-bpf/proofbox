@@ -968,6 +968,10 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
   | .neg inner => evalShCwd env cwd inner
   -- A `cd` in a subshell ends with the subshell.
   | .subshell inner => (evalShCwd env cwd inner).map fun r => (cwd, r.2)
+  -- A substitution runs in a subshell: its `cd` ends with it, and
+  -- its events join the trace in order. The captured value is not
+  -- tracked, so a `cd` inside it cannot move the following command.
+  | .subst inner => (evalShCwd env cwd inner).map fun r => (cwd, r.2)
   | .pipe l r | .seq l r | .and l r | .or l r =>
     match evalShCwd env cwd l with
     | none => none
@@ -1022,7 +1026,7 @@ def usesCd : ShAst → Bool
     | .lit c => c == "cd"
     | _ => true
   | .neg inner => usesCd inner
-  | .subshell _ => false
+  | .subshell _ | .subst _ => false
   | .pipe l r | .seq l r | .and l r | .or l r => usesCd l || usesCd r
   | .forIn _ _ body => usesCd body
   | .ifElse c t e => usesCd c || usesCd t || usesCd e
@@ -1042,7 +1046,7 @@ def cdOk : ShAst → Bool
     | _ => true
   -- `! cd d && c` runs `c` only when `cd` fails, so in the old directory.
   | .neg inner => !usesCd inner
-  | .subshell inner => cdOk inner
+  | .subshell inner | .subst inner => cdOk inner
   | .and l r => cdOk l && cdOk r
   | .seq l r => !usesCd l && cdOk r
   | .pipe l r | .or l r => !usesCd l && !usesCd r
@@ -1087,6 +1091,35 @@ theorem evalShCwd_cd_two_args (cwd : NormPath) (a b : String) :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit a, .lit b] [] [] none) = none := by
   unfold evalShCwd
   simp [evalWord]
+
+-- A substitution runs its inner program in the caller's directory
+-- and joins its events; its `cd` ends with it, so the following
+-- command still runs in the caller's directory.
+-- The `subst` arm is not reducible by `show`, so unfold the
+-- definition and rewrite the inner evaluation.
+theorem evalShCwd_subst (cwd : NormPath) (d : String) (hd : d ≠ "") :
+    evalShCwd [] cwd (.subst (.simple (.lit "cd") [.lit d] [] [] none))
+      = some (cwd, []) := by
+  unfold evalShCwd
+  rw [evalShCwd_cd cwd d hd]
+  rfl
+
+theorem evalSh_subst_read (cwd : NormPath) :
+    evalSh [] cwd (.subst (.simple (.lit "cat") [.lit "data"] [] [] none))
+      = some [.read (joinPath cwd "data"), .flow (joinPath cwd "data") stdoutPath] := by
+  have hcd : cdOk (.subst (.simple (.lit "cat") [.lit "data"] [] [] none)) = true := rfl
+  rw [evalSh_of_cdOk hcd]
+  have hcat : evalShCwd [] cwd (.simple (.lit "cat") [.lit "data"] [] [] none)
+      = some (cwd, [.read (joinPath cwd "data"), .flow (joinPath cwd "data") stdoutPath]) := by
+    have h1 : optionsOk "AbeEnstTuv" "" "" true ["data"] = true := by simp [optionsOk]
+    have h2 : filesOf ["data"] = ["data"] := by simp [filesOf]
+    unfold evalShCwd
+    simp [evalWord, simpleEvents, cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2,
+      embeddedEvents]
+  unfold evalShCwd
+  rw [hcat]
+  rfl
+
 
 -- A single redirection evaluates to either `none` or a one-element list,
 -- so the accepting `cd` arm (`[d], []`) is never reached.

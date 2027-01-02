@@ -78,6 +78,11 @@ inductive ShAst : Type where
   | ifElse : ShAst → ShAst → ShAst → ShAst
   | whileDo : ShAst → ShAst → ShAst
   | subshell : ShAst → ShAst
+  /-- An assignment value that is a `$(...)` or backtick command
+  substitution: the inner program runs first and its captured output
+  is bound (and not tracked); the node carries the inner program so
+  its effects are decided and joined into the outer trace. -/
+  | subst : ShAst → ShAst
   | opaque : String → ShAst
   deriving Repr, Inhabited
 
