@@ -1535,6 +1535,19 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
             assert_eq!(tree["args"][0], arg, "{code}");
         }
     }
+    // Substring and case words inside a function body pass through
+    // positional substitution unchanged: they name a plain variable
+    // and literal bounds, so a call's arguments never enter them.
+    // The loop-variable guard sees them too, so an argument that
+    // names the body's loop variable stays opaque.
+    let tree = f.ast("sh", "show() { cat ${f:1:2} ${f^^} ${#f}; }; show x")?;
+    assert_eq!(tree["right"]["args"][0], sub_word("f", 1, Some(2)));
+    assert_eq!(tree["right"]["args"][1], case_word("f", true, true));
+    assert_eq!(tree["right"]["args"][2], json!({"length": {"name": "f"}}));
+    assert_eq!(
+        f.ast("sh", "show() { for f in x; do cat $1; done; }; show ${f^^}")?["op"],
+        "opaque"
+    );
     // Arithmetic bounds, a missing bound and a case form with a
     // pattern stay opaque. `${f:-2}` is a default form, not a
     // substring, and keeps its default shape.
