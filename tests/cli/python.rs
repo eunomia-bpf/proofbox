@@ -1974,6 +1974,24 @@ with open("data", "rt") as h: print(h.read())"#,
     Ok(())
 }
 
+/// `os.replace` renames a file. It is not the string method.
+#[test]
+fn a_module_is_not_a_string_receiver() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "import os\nos.replace(\"data\", \"../out\")",
+        "import os\nprint(os.replace(\"data\", \"../out\"))",
+        "import os\nx = os.replace(\"data\", \"../out\")",
+        "import os\nr = os\nr.replace(\"data\", \"../out\")",
+        "import os\nprint([os][0].replace(\"data\", \"../out\"))",
+    ] {
+        assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("py", "print(\"data\".replace(\"d\", \"e\"))")?;
+    assert_eq!(tree["stmts"][0]["op"], "expr");
+    Ok(())
+}
+
 /// `list(f)` and a `key=` lambda read the file without a method call. The
 /// checker sees the contents only if the target is assigned.
 #[test]

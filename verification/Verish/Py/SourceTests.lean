@@ -32,6 +32,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["flow __env__/TOKEN __stdout__"]
 
 -- Statements after a `with` block are still checked.
+-- `os.replace` renames a file. It is not the string method.
+#guard rejects "import os\nos.replace('a', 'b')"
+#guard rejects "import os\nprint(os.replace('a', 'b'))"
 -- These read a handle without a method call, so a bare handle rejects.
 #guard rejects "with open('a') as f:\n    print(sorted(f))"
 #guard rejects "f = open('a')\nprint(sorted(f, key=lambda c: c))"
