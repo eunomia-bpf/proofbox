@@ -1976,6 +1976,36 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     );
     let tree = f.ast("sh", "greet() { cat $1; }; greet $HOME")?;
     assert_eq!(tree["right"]["args"], json!([{"var": "HOME"}]));
+    // Named expansions name a variable, never a positional
+    // parameter, so a trim, length, substring or case word inside a
+    // body survives call expansion unchanged for the checker to
+    // decide from the environment it binds — including next to a
+    // substituted `$1`.
+    let tree = f.ast(
+        "sh",
+        "greet() { for f in $1; do cat ${f#data}; done; }; greet a",
+    )?;
+    assert_eq!(tree["right"]["op"], "for_in");
+    assert_eq!(tree["right"]["items"], json!([{"lit": "a"}]));
+    assert_eq!(
+        tree["right"]["body"]["args"][0],
+        trim_word("f", true, false, "data")
+    );
+    let tree = f.ast("sh", "greet() { cat ${#f} $1; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"length": {"name": "f"}}, {"lit": "x"}])
+    );
+    let tree = f.ast("sh", "greet() { cat ${f:1:2} ${f^^}; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([sub_word("f", 1, Some(2)), case_word("f", true, true)])
+    );
+    let tree = f.ast("sh", "greet() { cat ${f%txt}; }; greet x")?;
+    assert_eq!(
+        tree["right"]["args"],
+        json!([trim_word("f", false, false, "txt")])
+    );
     // Extra arguments are ignored, and a definition alone is inert.
     let tree = f.ast("sh", "greet() { echo $1; }; greet a b")?;
     assert_eq!(tree["right"]["args"], json!([{"lit": "a"}]));
@@ -1996,6 +2026,10 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "greet() { echo $1; }; greet $1",
         "echo $1",
         "greet() { cat $1; }; greet *.rs",
+        // Glob patterns and expansions in a trim pattern stay
+        // opaque inside a body too.
+        "greet() { cat ${f#*.}; }; greet x",
+        "greet() { cat ${f#${g}}; }; greet x",
         "greet() { cat $1; }; greet data > out",
         "greet() { cat $1; }; FOO=bar greet data",
         "greet world",
