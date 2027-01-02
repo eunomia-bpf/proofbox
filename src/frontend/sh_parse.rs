@@ -982,6 +982,28 @@ impl Parser {
         // after the command word, stays opaque.
         // `exec` does not run a function with the name of `CMD`. A
         // function with the name `exec` would replace it, too.
+        // `coproc` runs its command in a subshell connected by a
+        // pair of pipes, so the command's effects are exactly the
+        // wrapped pipeline's: desugar to a subshell around it,
+        // the same node a `&` backgrounding uses. The optional
+        // name before a compound command only names the pipe
+        // array, which no checker rule reads, and is dropped;
+        // before a simple command the first word is the command
+        // itself, as in `coproc cat data` (which runs `cat`), so
+        // a following compound start alone decides the name. A
+        // bare `coproc` falls through to `command`, which finds
+        // no word and fails, and a name before a simple command
+        // names a command that does not exist, so it stays opaque.
+        if self.keyword("coproc") {
+            // A name before a compound command names the pipe
+            // array only; drop it and parse the compound. Before
+            // anything else the first word is the command word
+            // itself, so `coproc cat data` runs `cat`.
+            self.coproc_named()?;
+            return Ok(Sh::Subshell {
+                child: Box::new(self.pipeline()?),
+            });
+        }
         if self.keyword("exec") {
             self.skips_functions = true;
             while let Some(token) = self.tokens.front().cloned() {
@@ -1013,6 +1035,35 @@ impl Parser {
         Ok(tree)
     }
 
+    /// Whether the next tokens are a coproc name followed by a
+    /// compound command: a literal identifier word, then `{`, `(`
+    /// or a compound keyword. Before anything else the first word
+    /// is the command itself, so nothing is consumed then. A
+    /// name before a simple command (e.g. `coproc cat`) is not a
+    /// name at all, so it is left for `command` to reject as an
+    /// unknown command.
+    fn coproc_named(&mut self) -> Result<bool> {
+        let Some(Token::Word(Word::Lit(name))) = self.tokens.front().cloned() else {
+            return Ok(false);
+        };
+        if !identifier(&name) || name.ends_with("()") {
+            return Ok(false);
+        }
+        match self.tokens.get(1) {
+            Some(Token::Op("(" | "{" | "[[")) => {}
+            Some(Token::Word(Word::Lit(kw))) => {
+                if !matches!(
+                    kw.as_str(),
+                    "if" | "for" | "while" | "until" | "select" | "case"
+                ) {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+        self.tokens.pop_front();
+        Ok(true)
+    }
     fn command(&mut self) -> Result<Sh> {
         let tree = self.command_inner()?;
         // A trailing redirection list on a compound command is the

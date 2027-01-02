@@ -206,6 +206,17 @@ flags (`-a`, `-d`, `-e`, `-n`, `-N`, `-p`, `-t`, `-u`), unknown flags,
 bad names, dynamic words, `IFS` and the names of `for` variables in
 the program stay opaque, and `read` has no native execution plan.
 
+`coproc` desugars to a subshell around the wrapped pipeline, like a
+`&` backgrounding: the command runs in a subshell connected by a pair
+of pipes, so its effects are the pipeline's. A name before a compound
+command only names the pipe array, which no checker rule reads, so it
+is dropped; before a simple command the first word is the command
+itself, so `coproc cat data` runs `cat`. A bare `coproc`, a name
+before a simple command, and a dynamic name stay opaque. The
+coproc's pipes are not modeled: reading or writing through the
+name's array is a dynamic descriptor, so such programs stay opaque
+through the existing rules.
+
 `exec` with a command desugars to the wrapped pipeline, like `time`:
 the wrapped command runs in place of the shell, so keeping its effects
 and no trailing command is an over-approximation. The flags `-a`
