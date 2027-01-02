@@ -2820,6 +2820,11 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
             pure(vec![file("data")])
         };
         assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
             tree,
             f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
             "{code}"
