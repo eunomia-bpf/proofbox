@@ -117,6 +117,11 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             {
                 bail!("unsupported shell metacharacter")
             }
+            // `#` is literal inside a word: `a#b` is one word, and
+            // `echo a#b` is an ordinary argument. A `#` at a word
+            // boundary never reaches here; `lex` treats it as a
+            // comment before starting a word.
+            (None, '#') => lit.push(c),
             (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
@@ -206,6 +211,22 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
         if c == ' ' || c == '\t' {
             chars.next();
+            continue;
+        }
+        // A `#` at a word boundary starts a comment: discard the rest
+        // of the line, as Bash does. A `#` inside a word (the lexer
+        // reaches it through `word_inner`, where `#` is literal text)
+        // or inside quotes is never seen here, so `a#b` and `"a#b"`
+        // keep their literal value. A comment runs to the newline,
+        // which is then lexed as a line break, so `echo hi # note`
+        // has the same AST as `echo hi`.
+        if c == '#' {
+            while let Some(&d) = chars.peek() {
+                if d == '\n' {
+                    break;
+                }
+                chars.next();
+            }
             continue;
         }
         if let Some(op) = stderr_operator(&mut chars)? {

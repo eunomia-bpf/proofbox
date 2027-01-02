@@ -1560,3 +1560,69 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn hash_comments_end_lines_and_mid_word_hash_stays_literal() -> Result<()> {
+    let f = Fixture::new()?;
+    // A `#` at a word boundary ends the line: the AST is exactly the
+    // uncommented program's, whether the comment follows `;`, sits
+    // after a word, or is the whole line.
+    for (commented, plain) in [
+        ("echo hi # comment", "echo hi"),
+        ("echo hi; # note", "echo hi"),
+        ("echo hi;#attached", "echo hi"),
+        ("echo hi #", "echo hi"),
+        ("# comment\necho hi", "echo hi"),
+        ("echo hi # note\necho bye", "echo hi; echo bye"),
+        ("echo hi # one\necho bye # two", "echo hi; echo bye"),
+        ("echo hi; echo bye # note", "echo hi; echo bye"),
+        (
+            "case x in a) echo a;; esac # done",
+            "case x in a) echo a;; esac",
+        ),
+        (
+            "if cat data; then echo yes; fi # tail",
+            "if cat data; then echo yes; fi",
+        ),
+        // Comment text is discarded without lexing: quotes, command
+        // substitutions and metacharacters inside it do not matter.
+        (
+            "echo hi # comment with \"unterminated quote and $(sub",
+            "echo hi",
+        ),
+        ("echo hi # comment with `backtick", "echo hi"),
+    ] {
+        assert_eq!(f.ast("sh", commented)?, f.ast("sh", plain)?, "{commented}");
+    }
+    // A `#` inside a word, inside quotes, or inside a `${...}`
+    // replacement stays literal text.
+    assert_eq!(f.ast("sh", "echo a#b")?["args"], json!([{"lit": "a#b"}]));
+    assert_eq!(
+        f.ast("sh", "echo a#b # real")?["args"],
+        json!([{"lit": "a#b"}])
+    );
+    assert_eq!(
+        f.ast("sh", "echo \"a#b\"")?["args"],
+        json!([{"lit": "a#b"}])
+    );
+    assert_eq!(f.ast("sh", "echo 'a#b'")?["args"], json!([{"lit": "a#b"}]));
+    assert_eq!(
+        f.ast("sh", "echo \\#escaped")?["args"],
+        json!([{"lit": "#escaped"}])
+    );
+    assert_eq!(
+        f.ast("sh", "echo ${x:-#foo}")?["args"][0]["default"]["replacement"],
+        json!({"lit": "#foo"})
+    );
+    // Refusals around the comment are unchanged: a comment-only
+    // program is still empty, and a refused word before the comment
+    // still refuses the program.
+    for code in [
+        "# only a comment",
+        "echo $(date) # comment",
+        "echo `date` # comment",
+        "echo ${#HOME} # comment",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

@@ -19,7 +19,7 @@ OPAQUE = {
         "echo sample 2>&2",
         "echo sample 2> out/log 2> out/other",
         "cat *.txt",
-        "echo sample # comment",
+        "echo $(sample) # comment",
         "for item in data; do echo item",
         "for item in d*; do cat $item; done",
         "if true; then echo sample",

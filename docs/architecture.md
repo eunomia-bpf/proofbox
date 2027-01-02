@@ -21,7 +21,11 @@
 ## Analysis syntax
 
 The shell grammar orders pipelines above left-associative `&&` and `||`,
-then sequences separated by semicolons or newlines. A leading whole-word
+then sequences separated by semicolons or newlines. A `#` at a word
+boundary starts a comment that discards the rest of the line, so the
+resulting AST is the uncommented program's; a `#` inside a word,
+inside quotes, or inside a `${...}` replacement stays literal text.
+A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
