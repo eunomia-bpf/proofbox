@@ -242,14 +242,18 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             _ => bail!("unsupported python3 arguments"),
         },
         "sed" => {
-            // Repeated `-n` / `-e` pairs before the file operands: each
-            // script is checked by the same `lines::sed_script` as a bare
-            // positional script, and the checker validates every `-e`
-            // script and reads every file operand. A bare positional
-            // script mixed with `-e`, a missing script, or an option
-            // after the files stays opaque.
+            // Repeated `-n` / `-e` pairs before the file operands, with
+            // an optional bare in-place `i` in a leading flag cluster
+            // (`-i`, `-in`, `-ni`): each script is checked by the same
+            // `lines::sed_script` as a bare positional script, and the
+            // checker validates every `-e` script and reports a read
+            // and a write of every file operand. A bare positional
+            // script mixed with `-e`, a missing script, a backup suffix
+            // (`-i.bak`), an option after the files, or `sed -i`
+            // against stdin stays opaque.
             let mut rest = args.as_slice();
             let mut scripts = 0;
+            let mut in_place = false;
             while let Some((flag, tail)) = rest.split_first() {
                 if matches!(*flag, "-n") {
                     rest = tail;
@@ -259,6 +263,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
                     };
                     ensure!(lines::sed_script(code), "unsupported sed script or flags");
                     scripts += 1;
+                    rest = tail;
+                } else if flag.starts_with('-')
+                    && !flag.starts_with("--")
+                    && flag.len() > 1
+                    && flag[1..].chars().all(|c| c == 'n' || c == 'i')
+                {
+                    in_place |= flag[1..].contains('i');
                     rest = tail;
                 } else {
                     break;
@@ -273,6 +284,9 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
                 paths.iter().all(|p| !p.starts_with('-')),
                 "unsupported sed script or flags"
             );
+            if in_place {
+                ensure!(!paths.is_empty(), "unsupported sed script or flags");
+            }
         }
         "awk" => {
             ensure!(awk::report(&args), "unsupported awk program or flags");

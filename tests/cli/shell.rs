@@ -1686,6 +1686,33 @@ fn sed_multi_e_preserves_each_script_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn sed_in_place_edits_report_read_and_write_of_every_file() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "sed -i 's/a/b/' data",
+        "sed -in '1,2p' data",
+        "sed -ni '1,2p' data",
+        "sed -i -e 's/a/b/' -e 's/c/d/' data",
+        "sed -e 's/a/b/' -i data",
+        "sed -i 's/a/b/' data other",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "sed"}), "{code}");
+    }
+    // A backup suffix, the long form, `sed -i` after the script, and
+    // an edit against stdin stay opaque.
+    for code in [
+        "sed -i.bak 's/a/b/' data",
+        "sed --in-place 's/a/b/' data",
+        "sed 's/a/b/' -i data",
+        "sed -i 'p' -",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+#[test]
 fn line_reports_require_one_complete_program() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
