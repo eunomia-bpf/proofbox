@@ -101,7 +101,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("xxd", ["--seek", "4", "data"]), ("xxd", ["-z", "data"]),
     ("nl", ["--body-numbering=a", "data"]), ("nl", ["-q", "data"]),
     ("xxd", ["data", "out"]), ("xxd", ["-r", "data", "out"]), ("xxd", ["-", "out"]),
-    ("tee", ["-"]), ("tee", ["out", "-"]), ("tee", ["-a", "-", "out"])].all
+    ("tee", ["-"]), ("tee", ["out", "-"]), ("tee", ["-a", "-", "out"]),
+    ("chmod", ["-R", "755", "data"]), ("chmod", ["--reference", "ref", "data"]),
+    ("chmod", ["888", "data"]), ("chmod", ["755"]), ("chmod", ["u+", "data"]),
+    ("chmod", ["-x", "755", "data"]), ("chmod", ["755", "-file"]),
+    ("chown", ["-R", "user", "data"]), ("chown", ["--from=user", "data"]),
+    ("chown", ["user:group:extra", "data"]), ("chown", [":", "data"]),
+    ("chown", ["user"]), ("chown", ["--", "user", "data"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
 #guard [("find", [".", "-name", "-exec"]), ("find", [".", "-type", "f", "-print"]),
@@ -151,8 +157,22 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("base64", ["-w", "0", "data"]), ("base64", ["-d", "data"]), ("base64", ["data"]),
     ("base64", ["-"]), ("od", ["-An", "-tx1", "data"]), ("od", ["-j", "4", "-N", "8", "data"]),
     ("xxd", ["-s", "16", "-l", "32", "data"]), ("xxd", ["-i", "data"]),
-    ("nl", ["-ba", "data"]), ("nl", ["-v", "5", "data"]), ("nl", ["-n", "rz", "data"])].all
+    ("nl", ["-ba", "data"]), ("nl", ["-v", "5", "data"]), ("nl", ["-n", "rz", "data"]),
+    ("chmod", ["755", "data"]), ("chmod", ["-v", "4755", "data"]),
+    ("chmod", ["-cv", "u+x,g-w", "data"]), ("chmod", ["u=rwx,go=", "data"]),
+    ("chown", ["user", "data"]), ("chown", ["-v", "user:group", "data"]),
+    ("chown", [":group", "data"]), ("chown", ["user:", "data"]),
+    ("chown", ["-cf", "1000:1000", "data"])].all
   fun (cmd, args) => toolOptionsOk cmd args
+
+-- `chmod`/`chown` write only their file operands, after the mode or
+-- owner spec; no file is read.
+#guard [(["-v", "755", "data"], [OsEvent.write ["w", "data"]]),
+    (["u+x,g-w", "data"], [OsEvent.write ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "chmod" args) == reprStr evs
+#guard [(["-v", "user:group", "data"], [OsEvent.write ["w", "data"]]),
+    (["1000:1000", "a", "b"], [OsEvent.write ["w", "a"], OsEvent.write ["w", "b"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "chown" args) == reprStr evs
 
 -- Stdin filters read only their file operands; a bare `-` names no file.
 #guard [(["-w", "0", "data"], [OsEvent.read ["w", "data"]]),

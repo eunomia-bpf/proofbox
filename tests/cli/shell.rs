@@ -429,6 +429,73 @@ fn tee_and_touch_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn chmod_and_chown_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "chmod 755 out/log",
+            "chmod",
+            json!([{"lit": "755"}, {"lit": "out/log"}]),
+        ),
+        (
+            "chmod -v u+x,g-w data",
+            "chmod",
+            json!([{"lit": "-v"}, {"lit": "u+x,g-w"}, {"lit": "data"}]),
+        ),
+        (
+            "chown user:group data",
+            "chown",
+            json!([{"lit": "user:group"}, {"lit": "data"}]),
+        ),
+        (
+            "chown -v :group data",
+            "chown",
+            json!([{"lit": "-v"}, {"lit": ":group"}, {"lit": "data"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic arguments stay opaque at the frontend.
+    for code in ["chmod 755 $file", "chown $user data"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Shapes the checker does not model pass the frontend as literal
+    // arguments and are refused by the checker's gates instead
+    // (pinned by the Lean #guards and `cmdEvents_*` theorems):
+    // recursion, `--reference`/`--from`, and malformed modes or specs.
+    for code in [
+        "chmod -R 755 data",
+        "chmod --reference ref data",
+        "chmod 888 data",
+        "chown -R user data",
+        "chown --from=user data",
+        "chown user:group:extra data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn chmod_and_chown_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["chmod 755 data", "chown user:group data"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+        assert!(!f.0.path().join("data").exists(), "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn tee_and_touch_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;

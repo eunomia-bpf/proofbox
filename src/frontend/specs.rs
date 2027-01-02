@@ -50,6 +50,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
+        // `chmod`/`chown` change only the mode or owner of their file
+        // operands. The checker gates the mode and owner-spec shapes
+        // (`chmodArgsOk`/`chownArgsOk`), so the frontend only requires
+        // literal arguments. Neither has a native lowering, so `run`
+        // still refuses.
+        "chmod" | "chown" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
         "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
         _ => bail!("unsupported command"),
     }

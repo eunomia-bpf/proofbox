@@ -295,6 +295,86 @@ def testFiles (cmd : String) (args : List String) : List String :=
   | some (ops, []) => ops
   | _ => []
 
+/-- Split a character list on one separator.  Defined on `List Char`
+rather than with `String.splitOn`, whose auxiliary is irreducible and
+so does not reduce under `decide` or `simp` in the proofs below. -/
+def splitChar (sep : Char) : List Char → List (List Char)
+  | [] => [[]]
+  | c :: cs =>
+    match splitChar sep cs with
+    | [] => [[c]]
+    | first :: rest => if c == sep then [] :: first :: rest else (c :: first) :: rest
+
+/-- Strip leading clusters of valueless short flags (only before the
+spec argument); the first other word ends the scan.  Membership is
+tested on the flag letters' `List Char`, which reduces under `decide`,
+unlike `String.contains`. -/
+def stripFlagClusters (plain : List Char) : List String → List String
+  | [] => []
+  | a :: rest =>
+    if a.startsWith "-" && a.length > 1 && (a.toList.drop 1).all (fun c => plain.contains c) then
+      stripFlagClusters plain rest
+    else a :: rest
+
+/-- One octal `chmod` mode: 1–4 octal digits. -/
+def chmodOctalOk (s : String) : Bool :=
+  !s.isEmpty && s.length ≤ 4 && s.toList.all (fun c => c.isDigit && c != '8' && c != '9')
+
+/-- One symbolic `chmod` clause: who letters, then `+`/`-`/`=` operators,
+then permission letters (`X`, `s`, `t`, and class-copy letters).  `+` and
+`-` need at least one permission; `=` may clear. -/
+def chmodClauseOk (cs : List Char) : Bool :=
+  let (who, rest) := cs.span (fun c => c == 'u' || c == 'g' || c == 'o' || c == 'a')
+  let (ops, perms) := rest.span (fun c => c == '+' || c == '-' || c == '=')
+  !ops.isEmpty && perms.all (fun c => ['r', 'w', 'x', 'X', 's', 't', 'u', 'g', 'o'].contains c) &&
+    (ops.all (· == '=') || !perms.isEmpty)
+
+/-- A `chmod` mode: octal when it starts with a digit, otherwise a
+comma-separated list of symbolic clauses. -/
+def chmodModeOk (s : String) : Bool :=
+  if s.startsWith "-" then false
+  else match s.toList with
+  | [] => false
+  | c :: _ => if c.isDigit then chmodOctalOk s
+      else (splitChar ',' s.toList).all chmodClauseOk
+
+/-- A `chown` user or group name (numeric ids included). -/
+def chownNameOk (cs : List Char) : Bool :=
+  !cs.isEmpty && cs.all
+    (fun c => c.isDigit || ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') ||
+      c == '_' || c == '-' || c == '.' || c == '@')
+
+/-- A `chown` owner spec: `user`, `user:group`, `:group` or `user:`. -/
+def chownSpecOk (s : String) : Bool :=
+  if s.startsWith "-" then false
+  else match splitChar ':' s.toList with
+  | [user] => chownNameOk user
+  | [user, group] =>
+      (user.isEmpty || chownNameOk user) &&
+        (group.isEmpty || chownNameOk group) &&
+        !(user.isEmpty && group.isEmpty)
+  | _ => false
+
+/-- `chmod` arguments: leading `-c`/`-v` flags, one mode, then file
+operands.  `-R` and `--reference` stay refused. -/
+def chmodArgsOk (args : List String) : Bool :=
+  match stripFlagClusters ['c', 'v'] args with
+  | mode :: files => chmodModeOk mode && !files.isEmpty && files.all (fun f => !f.startsWith "-")
+  | _ => false
+
+/-- File operands of a `chmod` call: everything after the mode. -/
+def chmodFiles (args : List String) : List String := (stripFlagClusters ['c', 'v'] args).drop 1
+
+/-- `chown` arguments: leading `-c`/`-f`/`-v` flags, one owner spec,
+then file operands.  `-R` and `--from` stay refused. -/
+def chownArgsOk (args : List String) : Bool :=
+  match stripFlagClusters ['c', 'f', 'v'] args with
+  | spec :: files => chownSpecOk spec && !files.isEmpty && files.all (fun f => !f.startsWith "-")
+  | _ => false
+
+/-- File operands of a `chown` call: everything after the owner spec. -/
+def chownFiles (args : List String) : List String := (stripFlagClusters ['c', 'f', 'v'] args).drop 1
+
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
@@ -366,6 +446,12 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     -- the flow from an upstream read; an input redirection adds
     -- its own read through `simpleEvents`.
     (operandsSkipping [] args).map (fun a => .write (joinPath cwd a))
+  | "chmod" =>
+    -- Changes only the mode of each file operand; no file is read.
+    (chmodFiles args).map (fun a => .write (joinPath cwd a))
+  | "chown" =>
+    -- Changes only the owner of each file operand; no file is read.
+    (chownFiles args).map (fun a => .write (joinPath cwd a))
   | "touch" =>
     -- Updates timestamps or creates each named file.
     (operandsSkipping ["-d", "-t"] args).map (fun a => .write (joinPath cwd a))
@@ -482,7 +568,6 @@ def valueOk (flag : Char) (v : String) : Bool :=
   match v.toList with
   | '-' :: rest => flag != 'o' && (match rest with | [] => true | d :: _ => d.isDigit)
   | _ => true
-
 /-- Accept only options whose file effects the specification describes: letters
 without a value (`plain`), with a separate value (`apart`) or with an attached
 one (`joined`).  Long options are refused, and so is a file named like an option
@@ -641,6 +726,11 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- `touch` writes each named file. `-r` names a reference file
   -- whose timestamp is read, and `-t`/`-d` take values; all stay refused.
   | "touch" => optionsOk "acfhLmn" "" "" false args && !(filesOf args).isEmpty
+  -- `chmod`/`chown` write only their file operands.  Recursion (`-R`)
+  -- would touch unlisted descendants and `--reference`/`--from` name
+  -- other files, so the mode and owner-spec shape gates refuse them.
+  | "chmod" => chmodArgsOk args
+  | "chown" => chownArgsOk args
   -- `diff` reads exactly one or two file operands. The `-I`, `-D` and
   -- `-x` values are patterns and labels, not files; `--output` names a
   -- destination and `--` operands stay operands.
@@ -700,7 +790,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
-  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
+  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file"
+  | "chmod" | "chown" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1083,6 +1174,67 @@ theorem cmdEvents_touch_reference :
 theorem cmdEvents_touch_value_option :
     cmdEvents ["w"] "touch" ["-t", "202701010101", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk]
+
+-- `chmod` writes only its file operands, under an octal or symbolic
+-- mode; recursion and `--reference` fail closed.
+theorem cmdEvents_chmod_writes_operands :
+    cmdEvents ["w"] "chmod" ["-v", "755", "out/log", "data"] =
+      some [.write (joinPath ["w"] "out/log"), .write (joinPath ["w"] "data")] := by
+  have h1 : stripFlagClusters ['c', 'v'] ["-v", "755", "out/log", "data"] =
+      ["755", "out/log", "data"] := by decide +kernel
+  have h2 : chmodModeOk "755" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, chmodArgsOk, chmodFiles, h1, h2]
+
+theorem cmdEvents_chmod_symbolic_writes_operands :
+    cmdEvents ["w"] "chmod" ["u+x,g-w", "data"] =
+      some [.write (joinPath ["w"] "data")] := by
+  have h1 : chmodModeOk "u+x,g-w" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, chmodArgsOk, chmodFiles,
+    stripFlagClusters, h1]
+
+theorem cmdEvents_chmod_recursive :
+    cmdEvents ["w"] "chmod" ["-R", "755", "data"] = none := by
+  have h1 : chmodModeOk "-R" = false := by decide +kernel
+  simp [cmdEvents, toolOptionsOk, chmodArgsOk, stripFlagClusters, h1]
+
+theorem cmdEvents_chmod_bad_mode :
+    cmdEvents ["w"] "chmod" ["888", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, chmodArgsOk, stripFlagClusters, chmodModeOk, chmodOctalOk]
+
+theorem cmdEvents_chmod_reference :
+    cmdEvents ["w"] "chmod" ["--reference", "ref", "data"] = none := by
+  have h1 : chmodModeOk "--reference" = false := by decide +kernel
+  simp [cmdEvents, toolOptionsOk, chmodArgsOk, stripFlagClusters, h1]
+
+-- `chown` writes only its file operands, under a `user:group` spec;
+-- recursion and `--from` fail closed.
+theorem cmdEvents_chown_writes_operands :
+    cmdEvents ["w"] "chown" ["-v", "user:group", "out/log", "data"] =
+      some [.write (joinPath ["w"] "out/log"), .write (joinPath ["w"] "data")] := by
+  have h1 : stripFlagClusters ['c', 'f', 'v'] ["-v", "user:group", "out/log", "data"] =
+      ["user:group", "out/log", "data"] := by decide +kernel
+  have h2 : chownSpecOk "user:group" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, chownArgsOk, chownFiles, h1, h2]
+
+theorem cmdEvents_chown_group_only :
+    cmdEvents ["w"] "chown" [":group", "data"] = some [.write (joinPath ["w"] "data")] := by
+  have h1 : chownSpecOk ":group" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, chownArgsOk, chownFiles,
+    stripFlagClusters, h1]
+
+theorem cmdEvents_chown_recursive :
+    cmdEvents ["w"] "chown" ["-R", "user", "data"] = none := by
+  have h1 : chownSpecOk "-R" = false := by decide +kernel
+  simp [cmdEvents, toolOptionsOk, chownArgsOk, stripFlagClusters, h1]
+
+theorem cmdEvents_chown_from :
+    cmdEvents ["w"] "chown" ["--from=user", "data"] = none := by
+  have h1 : chownSpecOk "--from=user" = false := by decide +kernel
+  simp [cmdEvents, toolOptionsOk, chownArgsOk, stripFlagClusters, h1]
+
+theorem cmdEvents_chown_bad_spec :
+    cmdEvents ["w"] "chown" ["user:group:extra", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, chownArgsOk, stripFlagClusters, chownSpecOk, splitChar]
 
 -- Stdin filters read only their file operands; value-taking options
 -- are consumed, and unknown or long options fail closed.

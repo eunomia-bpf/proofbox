@@ -88,6 +88,14 @@ options `-a`, `-c`, `-f`, `-h`, `-L`, `-m`, `-n`. Options that name a
 reference file (`-r`) or take a value (`-t`, `-d`), and long options,
 stay opaque. Neither tool has a native execution plan.
 
+`chmod` and `chown` also take only literal arguments in the frontend and
+are gated by `toolOptionsOk` in the checker. `chmod` takes one octal
+mode or a comma-separated symbolic mode and `chown` takes one
+`user[:group]` spec; each writes only its file operands and reads no
+file. Recursion (`-R`), `--reference` and `--from`, long options and
+malformed modes or specs stay opaque. Neither tool has a native
+execution plan.
+
 The stdin filters `base64`, `od`, `xxd` and `nl` take only literal
 arguments in the frontend and are gated by `toolOptionsOk` in the
 checker. Each reads exactly its file operands; value-taking options
