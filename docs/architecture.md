@@ -27,6 +27,9 @@ the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
 and double quotes, simple escapes, named variables, concatenation, literal
 assignment prefixes, `<`, `>`, `>>`, `for name in …; do …; done`,
+`select name in …; do …; done` (desugared to the same `for_in`
+node, with the menu and prompt naming no file; a list taken from
+stdin stays opaque),
 `if …; then …; else …; fi`, including `if` without `else` (lowered to an
 inert `true` else branch) and `elif` chains (nested `ifElse` nodes),
 `while …; do …; done` and `until …; do …; done` (the latter lowers to a

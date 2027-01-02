@@ -2989,3 +2989,40 @@ fn tilde_expands_to_the_home_variable() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn select_desugars_to_for_in_over_its_literal_words() -> Result<()> {
+    let f = Fixture::new()?;
+    // A `select` over literal words is the `for` node: the body runs
+    // for each word, with the variable bound to that word.
+    let tree = f.ast("sh", "select f in a b; do cat $f; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["var"], "f");
+    assert_eq!(tree["items"], json!([{"lit": "a"}, {"lit": "b"}]));
+    assert_eq!(tree["body"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["body"]["args"][0], json!({"var": "f"}));
+    // Loop-variable defaults resolve inside a `select` body, as in
+    // a `for` body, and a `select` composes with a sequence.
+    let tree = f.ast("sh", "select f in data; do cat ${f:-other}; done")?;
+    assert_eq!(tree["body"]["args"][0], json!({"var": "f"}));
+    let tree = f.ast("sh", "select f in a; do cat $f; done; echo done")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "for_in");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "echo"}));
+    // A list taken from stdin, an empty list, and missing
+    // `do`/`done` stay opaque. A dynamic word parses like a `for`
+    // item and is left for the checker to refuse.
+    for code in [
+        "select f; do cat $f; done",
+        "select f in; do cat $f; done",
+        "select f in a; cat $f; done",
+        "select f in a; do cat $f",
+        "select f in a",
+        "select in a; do cat $f; done",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "select f in $x; do cat $f; done")?;
+    assert_eq!(tree["items"], json!([{"var": "x"}]));
+    Ok(())
+}
