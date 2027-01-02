@@ -38,6 +38,13 @@ modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
 redirection on a group stays opaque.
+Brace expansion fans a word out at lex time into one word per
+alternative, so the IR is a plain word list: comma groups
+(`{a,b}`), including nested and empty alternatives, and integer
+sequences (`{1..10}`, `{03..05}`, `{5..3}`, `{1..10..3}`) with
+prefixes and suffixes kept on each alternative. Character ranges,
+wrong-sign or zero steps, unterminated groups and expansions past
+64 words stay opaque; quoted braces stay literal.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 

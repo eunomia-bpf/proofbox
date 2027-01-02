@@ -1569,6 +1569,115 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
 }
 
 #[test]
+fn brace_expansions_fan_out_to_literal_words() -> Result<()> {
+    let f = Fixture::new()?;
+    // A comma group expands in order, with the prefix and suffix kept
+    // on every alternative; a numeric sequence counts inclusively,
+    // descending when the end is below the start.
+    for (code, args) in [
+        ("cat {a,b}", json!([{"lit": "a"}, {"lit": "b"}])),
+        (
+            "echo x{a,b}y",
+            json!([
+                {"concat": [{"lit": "x"}, {"lit": "a"}, {"lit": "y"}]},
+                {"concat": [{"lit": "x"}, {"lit": "b"}, {"lit": "y"}]},
+            ]),
+        ),
+        (
+            "cat pre{a,b}",
+            json!([
+                {"concat": [{"lit": "pre"}, {"lit": "a"}]},
+                {"concat": [{"lit": "pre"}, {"lit": "b"}]},
+            ]),
+        ),
+        (
+            "cat {a,b}{c,d}",
+            json!([
+                {"concat": [{"lit": "a"}, {"lit": "c"}]},
+                {"concat": [{"lit": "a"}, {"lit": "d"}]},
+                {"concat": [{"lit": "b"}, {"lit": "c"}]},
+                {"concat": [{"lit": "b"}, {"lit": "d"}]},
+            ]),
+        ),
+        (
+            "cat {1..3}",
+            json!([{"lit": "1"}, {"lit": "2"}, {"lit": "3"}]),
+        ),
+        (
+            "cat {03..05}",
+            json!([{"lit": "03"}, {"lit": "04"}, {"lit": "05"}]),
+        ),
+        (
+            "cat {5..3}",
+            json!([{"lit": "5"}, {"lit": "4"}, {"lit": "3"}]),
+        ),
+        (
+            "cat {1..10..3}",
+            json!([{"lit": "1"}, {"lit": "4"}, {"lit": "7"}, {"lit": "10"}]),
+        ),
+        (
+            "cat {3..1..-1}",
+            json!([{"lit": "3"}, {"lit": "2"}, {"lit": "1"}]),
+        ),
+        (
+            "cat {a,{b,c}}",
+            json!([{"lit": "a"}, {"lit": "b"}, {"lit": "c"}]),
+        ),
+        ("cat {a,}", json!([{"lit": "a"}, {"lit": ""}])),
+        ("cat {a,$b}", json!([{"lit": "a"}, {"var": "b"}])),
+        // A quoted group is one literal word, not an expansion.
+        ("cat \"{a,b}\"", json!([{"lit": "{a,b}"}])),
+        ("cat '{a,b}'", json!([{"lit": "{a,b}"}])),
+        // A group with no comma and no sequence is a literal too.
+        ("cat {a}", json!([{"lit": "{a}"}])),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // The expansion applies in `for` item lists, parameter
+    // replacements and redirection targets.
+    let tree = f.ast("sh", "for f in {a,b}; do cat $f; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["items"], json!([{"lit": "a"}, {"lit": "b"}]));
+    let tree = f.ast("sh", "cat ${f:-{a,b}}")?;
+    assert_eq!(
+        tree["args"][0]["default"]["replacement"],
+        json!({"lit": "a"})
+    );
+    assert_eq!(
+        tree["args"][1]["default"]["replacement"],
+        json!({"lit": "b"})
+    );
+    let tree = f.ast("sh", "cat {a,b} > out")?;
+    assert_eq!(tree["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    // Character ranges, wrong-sign steps, zero steps and expansions
+    // past the 64-word bound stay opaque.
+    for code in [
+        "cat {a..z}",
+        "cat {1..3..0}",
+        "cat {1..10..-1}",
+        "cat {1..100}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // An unterminated group is a literal word, as bash leaves it; a
+    // complete inner group still expands.
+    let tree = f.ast("sh", "cat {a,b")?;
+    assert_eq!(tree["args"], json!([{"lit": "{a,b"}]));
+    let tree = f.ast("sh", "cat {a,{b,c}")?;
+    assert_eq!(
+        tree["args"],
+        json!([
+            {"concat": [{"lit": "{a,"}, {"lit": "b"}]},
+            {"concat": [{"lit": "{a,"}, {"lit": "c"}]},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     // `time`, `command` and `builtin` only change how the wrapped
