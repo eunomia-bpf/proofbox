@@ -1182,6 +1182,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "Counter",
         "Path",
         "abs",
+        "format",
         "all",
         "any",
         "bin",
@@ -2117,8 +2118,13 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
+        // `format(value, spec)` renders a value with a format spec:
+        // both inputs decide through the generic `call_pure` rule,
+        // as for an f-string's parts. One argument (the bare
+        // `str(value)`) is decided by the rule above; a third
+        // argument stays opaque below.
+        ("format", [v, spec], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, v)?, value(bindings, spec)?],
         }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
@@ -2498,6 +2504,24 @@ fn method(
                 inputs.push(sep);
             }
             _ => bail!("unsupported split arguments"),
+        }
+        return Ok(Value::CallPure { args: inputs });
+    }
+    // A string `sep.join(items)`, `tmpl.format(...)` and
+    // `tmpl.format_map(mapping)` only assemble values: the separator,
+    // the template and every argument are decided through the generic
+    // `call_pure` rule, as for an f-string. A call on the `os.path`
+    // module is the path join below, not a string join. Keywords
+    // (`format`'s `**` unpacking is an argument, not a keyword) and
+    // an `os.path` receiver stay opaque or fall through below.
+    if ((matches!(method, "join" | "format_map") && args.len() == 1)
+        || (method == "format" && !args.is_empty()))
+        && keywords.is_empty()
+        && !matches!(&*attr.value, Expr::Attribute(module) if module.attr.as_str() == "path")
+    {
+        let mut inputs = vec![value(bindings, &attr.value)?];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
         }
         return Ok(Value::CallPure { args: inputs });
     }

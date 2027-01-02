@@ -2982,3 +2982,71 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_string_assembly_decides_receiver_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // `sep.join`, `str.format`, `str.format_map` and the builtin
+    // `format(value, spec)` only assemble values: the receiver and
+    // every argument reach the checker through the generic
+    // `call_pure` rule, as for an f-string. The shell-embedded
+    // form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(",".join(open("data").read().splitlines()))"#,
+            pure(vec![lit(","), pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(open("data").read().format("x"))"#,
+            pure(vec![file("data"), lit("x")]),
+        ),
+        (
+            r#"print("name={0}".format(open("data").read()))"#,
+            pure(vec![lit("name={0}"), file("data")]),
+        ),
+        (
+            r#"print("{k}".format_map(open("data").read()))"#,
+            pure(vec![lit("{k}"), file("data")]),
+        ),
+        (
+            r#"print(format(open("data").read(), ">8"))"#,
+            pure(vec![file("data"), lit(">8")]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure template in a guard stays decidable, but a read through
+    // an assembly in a guard, a keyword, a wrong arity, a rebinding
+    // and the `os.path.join` path join (which keeps its own lowering)
+    // stay out of the assembly rule.
+    let tree = f.ast("py", "x = \",\"\nif x.join(['a']):\n    pass")?;
+    assert_eq!(tree["stmts"][1]["op"], "if");
+    for code in [
+        "if open('a').read().format('x'):\n    pass",
+        r#"print(",".join(open("data").read().splitlines(), other))"#,
+        r#"print(",".join())"#,
+        r#"print("{k}".format_map())"#,
+        r#"print(format(open("data").read()))"#,
+        r#"print(format(open("data").read(), ">8", "extra"))"#,
+        r#"print("x".format(open("data").read(), y=1))"#,
+        r#"print("x".format())"#,
+        r#"format = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
