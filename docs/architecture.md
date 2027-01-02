@@ -718,8 +718,13 @@ print(sorted(open("counts"), key=int))
 The input can be a name, a direct text `open` in default or `"r"` mode,
 or a nested `map` or `list`. A map takes one iterable and a fixed
 function chosen from `int`, `len` and `json.loads`. The keyed forms of
-`min`, `max` and `sorted` accept `key=int` or `key=len`. For a named input,
-`min` and `max` also accept a [numeric field selector](#csv-and-tsv-reports).
+`min`, `max` and `sorted` accept `key=int` or `key=len`, or a
+`key=lambda` with one parameter and no default. A lambda key is
+decided through the generic `call_pure` rule over the input and the
+body, so a read in either reaches the checker; a body that loads a
+name other than the parameter, rebinds with `:=`, or uses a nested
+lambda stays opaque. For a named input, `min` and `max` also accept a
+[numeric field selector](#csv-and-tsv-reports).
 For `statistics.quantiles`, supply one input and the keyword `n` with
 a positive integer literal. Arbitrary callbacks and extra arguments are
 opaque.

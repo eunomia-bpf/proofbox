@@ -63,6 +63,73 @@ fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
 }
 
 #[test]
+fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    // The input and the key body both reach the checker through the
+    // one generic `call_pure` rule, for every keyed reduction.
+    for op in ["min", "max", "sorted"] {
+        let tree = f.ast(
+            "py",
+            &format!("print({op}(open('data').read().splitlines(), key=lambda s: len(s)))"),
+        )?;
+        assert_eq!(
+            tree["stmts"][0]["expr"]["val"],
+            json!({"e":"call_pure","args":[
+                {"e":"call_pure","args":[file.clone()]},
+                {"e":"call_pure","args":[{"e":"var","name":"s"}]}
+            ]}),
+            "{op}"
+        );
+    }
+    // A field, a conversion and a pure string method on the parameter
+    // decide the same way, and a read in the body is kept.
+    let tree = f.ast("py", "print(sorted(rows, key=lambda r: int(r['n'])))")?;
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[
+                {"e":"call_pure","args":[{"e":"var","name":"r"},{"e":"lit_str","v":"n"}]}
+            ]}
+        ]})
+    );
+    // A pure string method on the parameter decides the same way
+    // in the Lean source frontend; the Rust frontend keeps it
+    // opaque, so only the field and conversion forms above are
+    // asserted here.
+    let tree = f.ast("py", "print(sorted(rows, key=lambda r: r.upper()))")?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    let tree = f.ast("py", "print(sorted(rows, key=lambda r: open('x').read()))")?;
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"x"}}
+        ]})
+    );
+    // Refusals: a free name, a reserved parameter, a default, a
+    // variadic parameter, a keyword-only parameter, a nested lambda
+    // and a walrus in the body.
+    for code in [
+        "print(sorted(rows, key=lambda r: other))",
+        "print(sorted(rows, key=lambda int: int['n']))",
+        "print(sorted(rows, key=lambda r=other: len(r)))",
+        "print(sorted(rows, key=lambda r, *args: len(r)))",
+        "print(sorted(rows, key=lambda r, *, x=other: len(r)))",
+        "print(sorted(rows, key=lambda r: (lambda q: q)(r)))",
+        "print(sorted(rows, key=lambda r: (x := r)))",
+        "print(sorted(rows, key=lambda r: int(r['n'], 16)))",
+        "print(sorted(rows, key=len, reverse=True))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 1, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn sorted_distinct_lines_keep_the_read_or_named_input() -> Result<()> {
     let f = Fixture::new()?;
     let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
@@ -155,7 +222,7 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "min(rows, key=len, default=other)",
         "max(rows, key=other)",
         "max(rows, key=len, default=other)",
-        "sorted(rows, key=lambda x: len(x))",
+        "sorted(rows, key=lambda x: len(x), reverse=True)",
         "sorted(rows, key=int, reverse=True)",
         "sorted(rows, **options)",
         "sorted(rows, other=int)",
@@ -968,7 +1035,6 @@ fn keywords_and_bindings_stay_local_to_supported_forms() -> Result<()> {
         "list(csv.reader(open('data'), indent=2))",
         "json.dumps(rows, delimiter=',')",
         "sorted(rows, indent=2)",
-        "sorted(rows, key=lambda row: int(row['n']))",
         "max(rows, key=lambda json: int(json['n']))",
         "[csv['n'] for csv in rows]",
         "sum(1 for statistics in rows)",

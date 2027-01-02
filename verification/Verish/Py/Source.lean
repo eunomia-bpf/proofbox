@@ -160,6 +160,31 @@ def target (Γ : Scope) (n : Nat) (write : Bool) (e : Ast) : Option PyExpr :=
                  else some (.pathRead (.litStr p))
     else none
 
+/-- Does the tree contain an assignment expression? -/
+def hasNamedExpr : Nat → Ast → Bool
+  | 0, _ => false
+  | n + 1, .node .NamedExpr _ _ => true
+  | n + 1, .node _ xs _ | n + 1, .seq xs => xs.any (hasNamedExpr n)
+  | _, _ => false
+
+/-- Does the tree load a name other than `param`, other than a
+reserved builtin or module name? Such a load would read a stale
+value, since the body is decided against a scope with no bindings.
+A nested lambda's own parameters shadow, so their loads are not
+counted, and a nested lambda's body is refused outright by the
+caller through `hasNamedExpr`-style handling only when it carries
+a walrus; a nested lambda is therefore refused here too, since
+its parameter scope is not tracked. -/
+def bodyFreeName : Nat → Ast → String → Bool
+  | 0, _, _ => false
+  | n + 1, .node .Lambda _ _, _ => true
+  | n + 1, .node .Name [.ident x, _] _, param =>
+    let x := text x
+    x != param && !reserved x && !(["os", "sys", "pathlib", "csv", "json", "re", "statistics", "tomllib", "ast"].contains x)
+  | n + 1, .node _ xs _, param => xs.any (bodyFreeName n · param)
+  | n + 1, .seq xs, param => xs.any (bodyFreeName n · param)
+  | _, _, _ => false
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -170,6 +195,12 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     | .node .Name (.ident x :: _) _ =>
       match Γ.lookup (text x) with
       | some (.lit _) | some .data => some (.var (text x))
+      -- An unbound name is data of unknown contents, as the Rust
+      -- frontend's plain `Var` is: the checker decides no effect
+      -- for it. The `reserved` names are the builtins and modules
+      -- the frontends model, so an unbound one is refused here
+      -- instead of being read as data.
+      | none => if reserved (text x) then none else some (.var (text x))
       | _ => none
     | .node .BinOp [l, .node .Add _ _, r] _ =>
       match expr Γ n l, expr Γ n r with
@@ -217,7 +248,36 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
       else if args.length == 1 && ["len", "str", "int", "repr"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
+        (expr Γ n args.head!).map fun a => .callPure [a]
       else none
+    -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
+    -- applied to each item, so lowering the input and the body
+    -- through the one generic `callPure` rule decides every
+    -- effect either could carry, as the Rust frontend does. The
+    -- single parameter must be a fresh, non-reserved name with no
+    -- default; the body is decided against a scope with no
+    -- bindings, so a free name in it stays unbound. A
+    -- `NamedExpr` in the body rebinds, and a walrus-free body
+    -- with no `open`/`print` effect is required by `expr` itself.
+    -- The walrus check is a local scan: `names` is defined after
+    -- this function, so the body is refused by a direct match
+    -- on the tree below instead.
+    | .node .Call [.node .Name (.ident f :: _) _, .seq [input],
+        .seq [.node .keyword_ [.ident k, body] _]] _ =>
+      if !(["min", "max", "sorted"].contains (text f)) || text k != "key" then none
+      else match body with
+      | .node .Lambda [.node .arguments_ [.seq [], .seq [param], .null, .seq [], .seq [], .null, .seq []] _, b] _ =>
+        match param with
+        | .node .arg_ [.ident x, .null, .null] _ =>
+          if reserved (text x) || (text x).startsWith "__" then none
+          else if hasNamedExpr n b then none
+          else if bodyFreeName n b (text x) then none
+          else match expr Γ n input, expr [] n b with
+          | some a, some c => some (.callPure [a, c])
+          | _, _ => none
+        | _ => none
+      | _ => none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
       | "read", [] => target Γ n false recv
