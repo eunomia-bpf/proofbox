@@ -254,6 +254,7 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::Expr(_)
         | Stmt::Import(_)
         | Stmt::ImportFrom(_)
+        | Stmt::Global(_)
         | Stmt::Pass(_)
         | Stmt::Break(_)
         | Stmt::Continue(_)
@@ -1439,6 +1440,15 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                 names: vec![alias.name.to_string()],
             })
         }
+        // A module-level `global` declares module scope, which every
+        // accepted statement already lives in: it binds and effects
+        // nothing, and a binding made before or after it is untouched.
+        // `nonlocal` stays opaque: at module level CPython rejects it
+        // for lack of an enclosing function scope, and function bodies
+        // are not accepted.
+        Stmt::Global(_) => Ok(Statement::Expr {
+            expr: Value::LitOther,
+        }),
         // `pass` carries no effect. `break`/`continue` steer only the
         // loop the checker already decides once, over-approximately,
         // so they change no decided effect inside a loop body and

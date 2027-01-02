@@ -370,6 +370,21 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
     // `continue` steer only the one decided loop iteration, so the
     // surrounding reads stay decided in order.
     let inert = json!({"op":"expr","expr":{"e":"lit_other"}});
+    // A module-level `global` declares module scope, which every
+    // accepted statement already lives in, so it lowers like `pass`
+    // and a binding made before or after it is untouched. `nonlocal`
+    // has no enclosing function scope and stays opaque.
+    assert_eq!(
+        f.ast("py", "global x\nprint(open('a').read())")?["stmts"][0],
+        inert.clone()
+    );
+    let tree = f.ast("py", "p = 'x'\nglobal p, q\nprint(open('a').read())")?;
+    assert_eq!(tree["stmts"][1], inert.clone());
+    assert_eq!(tree["stmts"][2], json!({"op":"expr","expr":print_read("a")}));
+    assert_eq!(
+        f.ast("py", "nonlocal x\nprint(open('a').read())")?["stmts"][0]["op"],
+        "opaque"
+    );
     assert_eq!(f.ast("py", "pass")?["stmts"], json!([inert.clone()]));
     assert_eq!(
         f.ast("py", "for x in 'ab':\n    pass")?["stmts"],

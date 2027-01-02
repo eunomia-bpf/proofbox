@@ -455,7 +455,12 @@ opaque. A `try` lowers the same way: the body, every handler body, the
 `else` and the `finally` are decided against the entry bindings, in
 that order, so a part that assigns is opaque. A handler name binds
 nothing, a handler type carrying an effect is opaque, and `except*`
-is opaque. `pass`, `break` and `continue` lower to an inert expression:
+is opaque. A module-level `global` lowers to an inert expression: it declares
+module scope, which every accepted statement already lives in, so it
+binds and effects nothing and a binding made before or after it is
+untouched. `nonlocal` stays opaque: at module level CPython rejects it
+for lack of an enclosing function scope. `pass`, `break` and `continue`
+lower to an inert expression:
 they carry no effect, and a `break` or `continue` inside a loop body
 only steers the one iteration the checker decides. A `break` or
 `continue` outside a loop body, including in a loop `else`, is opaque.

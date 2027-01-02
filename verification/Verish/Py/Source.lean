@@ -425,6 +425,13 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         | some e, some d => some (Γ, [.expr (.callPure [e, .stdout d])])
         | _, _ => none
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
+      -- A module-level `global` declares module scope, which every
+      -- accepted statement already lives in: it binds and effects
+      -- nothing, and the scope is untouched. `nonlocal` falls through
+      -- to the refusal below: at module level CPython rejects it for
+      -- lack of an enclosing function scope, and function bodies are
+      -- not accepted.
+      | .node .Global [.seq _] _ => some (Γ, [])
       | .node .Pass _ _ => some (Γ, [])
       -- `break`/`continue` only steer the enclosing loop, which the
       -- checker decides once over-approximately, so they lower to

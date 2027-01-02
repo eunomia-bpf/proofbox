@@ -216,6 +216,14 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
+-- A module-level `global` declares the scope every accepted statement
+-- already lives in, so it binds and effects nothing, before or after
+-- a binding. `nonlocal` has no enclosing function scope and stays
+-- rejected.
+#guard accepts "global x\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "p = 'x'\nglobal p, q\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "nonlocal x\nprint(open('a').read())"
+
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("
