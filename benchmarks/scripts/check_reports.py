@@ -234,6 +234,31 @@ def check_variables(cli, checker, root):
     print("Words with unknown variables are opaque")
 
 
+def check_quote_operators(cli, checker, root):
+    """`${name@Q}` quotes the bound value in single quotes, so the
+    checker decides the quoted path from the loop binding. An
+    unbound name stays opaque, as do the other `@` operators."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [data]\n")
+    cases = {
+        # `data` quotes to `'data'`, which the policy does not allow.
+        "for f in data; do cat ${f@Q}; done": "VIOLATION",
+        # No binding: the caller's value is unknown.
+        "cat ${f@Q}": "OPAQUE",
+        # Other `@` operators are not quoting.
+        "for f in data; do cat ${f@E}; done": "OPAQUE",
+    }
+    for source, verdict in cases.items():
+        result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                 "-c", source], cwd=root, env=ENV,
+                                text=True, capture_output=True, timeout=15)
+        observed = json.loads(result.stdout)["verdict"]
+        if observed != verdict:
+            raise ValueError(f"unexpected verdict {observed} for {source!r}")
+    print("Quoting @Q operator decides from the binding")
+
+
 def check_bindings(cli, checker, root):
     """A bound path keeps the value its variables had when it was bound."""
     source = "from pathlib import Path\n{}".format
@@ -483,6 +508,7 @@ if __name__ == "__main__":
     check_tool_options(cli, checker, evidence / "tool-options")
     check_if_conditions(cli, checker, evidence / "if-conditions")
     check_variables(cli, checker, evidence / "variables")
+    check_quote_operators(cli, checker, evidence / "quote-operators")
     check_bindings(cli, checker, evidence / "bindings")
     check_find(cli, checker, evidence / "find")
     check_directories(cli, checker, evidence / "directories")

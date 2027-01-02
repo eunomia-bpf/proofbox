@@ -1865,6 +1865,7 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
         ("cat ${f^}", case_word("f", true, false)),
         ("cat ${f,,}", case_word("f", false, true)),
         ("cat ${f,}", case_word("f", false, false)),
+        ("cat ${f@Q}", json!({"quote": {"name": "f"}})),
         (
             "cat pre${f:1:2}post",
             json!({"concat": [
@@ -1877,6 +1878,10 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
             "for f in data; do cat ${f^^}; done",
             case_word("f", true, true),
         ),
+        (
+            "for f in data; do cat ${f@Q}; done",
+            json!({"quote": {"name": "f"}}),
+        ),
     ] {
         let tree = f.ast("sh", code)?;
         if tree["op"] == "for_in" {
@@ -1885,15 +1890,16 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
             assert_eq!(tree["args"][0], arg, "{code}");
         }
     }
-    // Substring and case words inside a function body pass through
-    // positional substitution unchanged: they name a plain variable
-    // and literal bounds, so a call's arguments never enter them.
-    // The loop-variable guard sees them too, so an argument that
-    // names the body's loop variable stays opaque.
-    let tree = f.ast("sh", "show() { cat ${f:1:2} ${f^^} ${#f}; }; show x")?;
+    // Substring, case and quote words inside a function body pass
+    // through positional substitution unchanged: they name a plain
+    // variable and literal bounds, so a call's arguments never
+    // enter them. The loop-variable guard sees them too, so an
+    // argument that names the body's loop variable stays opaque.
+    let tree = f.ast("sh", "show() { cat ${f:1:2} ${f^^} ${f@Q} ${#f}; }; show x")?;
     assert_eq!(tree["right"]["args"][0], sub_word("f", 1, Some(2)));
     assert_eq!(tree["right"]["args"][1], case_word("f", true, true));
-    assert_eq!(tree["right"]["args"][2], json!({"length": {"name": "f"}}));
+    assert_eq!(tree["right"]["args"][2], json!({"quote": {"name": "f"}}));
+    assert_eq!(tree["right"]["args"][3], json!({"length": {"name": "f"}}));
     assert_eq!(
         f.ast("sh", "show() { for f in x; do cat $1; done; }; show ${f^^}")?["op"],
         "opaque"
@@ -1912,6 +1918,19 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
         "cat ${f:1",
         "cat ${f^^x}",
         "cat ${f^#}",
+        // Only `@Q` is quoting; the other `@` operators are
+        // different operations, and a suffix after the operator
+        // is not a quoting form.
+        "cat ${f@U}",
+        "cat ${f@L}",
+        "cat ${f@E}",
+        "cat ${f@P}",
+        "cat ${f@K}",
+        "cat ${f@A}",
+        "cat ${f@V}",
+        "cat ${f@q}",
+        "cat ${f@}",
+        "cat ${f@Q#}",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

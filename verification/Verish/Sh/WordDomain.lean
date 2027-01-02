@@ -41,6 +41,35 @@ def caseMap (s : String) (upper all : Bool) : String :=
       let c' := if upper then c.toUpper else c.toLower
       String.mk [c'] ++ String.mk rest
 
+/-- Quote one character the way Bash prints it in `$'…'`: the
+named C escapes for the control characters it names, octal for
+any other character below `0x20` or above `0x7e`, and the
+character itself otherwise. -/
+def quoteChar (c : Char) : String :=
+  match c.val with
+  | 7 => "\\a"
+  | 8 => "\\b"
+  | 9 => "\\t"
+  | 10 => "\\n"
+  | 11 => "\\v"
+  | 12 => "\\f"
+  | 13 => "\\r"
+  | 27 => "\\E"
+  | _ => if c.val < 0x20 || c.val > 0x7e then
+      "\\" ++ (List.replicate (3 - (Nat.toDigits 8 c.val.toNat).length) '0' ++
+        Nat.toDigits 8 c.val.toNat).foldl (fun a d => a ++ String.ofList [d]) ""
+    else String.ofList [c]
+
+/-- Quote a value the way Bash prints it with `${name@Q}`: in
+single quotes, with each embedded single quote written as `'\''`,
+unless the value holds a control or non-ASCII character, in
+which case it is written in `$'…'` with C escapes. -/
+def quoteValue (s : String) : String :=
+  if s.any fun c => c.val < 0x20 || c.val > 0x7e then
+    "$'" ++ (s.toList.map quoteChar).foldl (· ++ ·) "" ++ "'"
+  else "'" ++ (s.toList.map fun c =>
+    if c == '\'' then "'\\''" else String.ofList [c]).foldl (· ++ ·) "" ++ "'"
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -79,6 +108,10 @@ def evalWord (env : List (String × String)) : Word → Option String
   | .case name upper all =>
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (caseMap kv.2 upper all)
+    | none => none
+  | .quote name =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => some (quoteValue kv.2)
     | none => none
   | .indirect name =>
     match env.find? (fun kv => kv.1 == name) with
@@ -156,6 +189,8 @@ def evalWordAbstract (env : Env) : Word → WordVal
     (Env.get env name).map fun xs => xs.map fun s => substr s offset length
   | .case name upper all =>
     (Env.get env name).map fun xs => xs.map fun s => caseMap s upper all
+  | .quote name =>
+    (Env.get env name).map fun xs => xs.map quoteValue
   | .indirect name =>
     -- Each candidate value of `name` names a target variable; the
     -- abstract value is the union of every target's candidates,
@@ -554,6 +589,22 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         simp only [List.mem_map]
         exact ⟨kv.2, hmem, by simpa using hc⟩
     | case name upper all =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        cases ha
+        simp only [List.mem_map]
+        exact ⟨kv.2, hmem, by simpa using hc⟩
+    | quote name =>
       intro xs ha s hc
       cases hf : env.find? (fun kv => kv.1 == name) with
       | none => simp [evalWord, hf] at hc

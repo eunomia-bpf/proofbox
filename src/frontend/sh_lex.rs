@@ -499,6 +499,17 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(chars.next() == Some('}'), "unsupported expansion");
         return Ok(Word::Case { name, upper, all });
     }
+    if chars.peek() == Some(&'@') {
+        // `${name@Q}` quotes the value the way Bash prints it. It
+        // is a pure function of the bound value, like the case
+        // forms. The other `@` operators (case conversion,
+        // prompt expansion, key binding, attribute listing)
+        // change the word in other ways and stay opaque.
+        chars.next();
+        ensure!(chars.next() == Some('Q'), "unsupported expansion");
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Quote { name });
+    }
     if matches!(chars.peek(), Some(':')) && is_substring(chars) {
         // A substring: `${name:offset}` or `${name:offset:length}`,
         // with integer-literal bounds only. A `:` followed by
