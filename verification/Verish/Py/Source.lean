@@ -287,6 +287,47 @@ def isAttribute : Ast → Bool
   | .node .Attribute _ _ => true
   | _ => false
 
+mutual
+/-- Lower the generators of a comprehension in order, shadowing each
+clause's target for its filters and for every later part. Returns the
+lowered iterables and filters, and the scope visible to the body.
+Each iterable lowers against the scope before its target, and a
+clause is refused when it is async or its target is not a usable
+`for` target — a plain name, tuple or list of names, fresh,
+unreserved and unrepeated. -/
+def comprehensionParts (Γ : Scope) : Nat → List Ast → Option (List PyExpr × Scope)
+  | 0, _ => none
+  | n + 1, [] => some ([], Γ)
+  | n + 1, (.node _ [target, iter, .seq ifs, .int 0] _ :: rest) =>
+    match forTargetNames target with
+    | some names =>
+      if !names.isEmpty && names.all (fun x => !reserved x && (Γ.lookup x).isNone)
+          && names.length == names.eraseDups.length then
+        match expr Γ n iter, (ifs.mapM (expr (Γ.filter fun p => !names.contains p.1) n)) with
+        | some i, some fs =>
+          match comprehensionParts (Γ.filter fun p => !names.contains p.1) n rest with
+          | some (later, Γ') => some ((i :: fs) ++ later, Γ')
+          | none => none
+        | _, _ => none
+      else none
+    | none => none
+  | _, _ => none
+
+/-- Lower a comprehension. A comprehension carries no effect of its
+own, so every part — each iterable, each filter, and the body (both
+parts of a dict comprehension) — decides through the one generic
+`callPure` rule, in order, exactly as a collection literal decides
+its elements. The targets bind nothing, as a `for` target does, so
+the body lowers against the outer scope with only the targets
+shadowed. -/
+def comprehension (Γ : Scope) : Nat → List Ast → List Ast → Option PyExpr
+  | 0, _, _ => none
+  | n + 1, gens, bodies =>
+    match comprehensionParts Γ n gens with
+    | some (parts, Γ') =>
+      (bodies.mapM (expr Γ' n)).map fun bs => .callPure (parts ++ bs)
+    | none => none
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -355,6 +396,22 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => match expr Γ n k, expr Γ n v with
           | some a, some b => some [a, b]
           | _, _ => none).map fun (parts : List (List PyExpr)) => .callPure parts.flatten
+    -- A comprehension carries no effect of its own, so every part
+    -- decides through the one generic `callPure` rule, as for a
+    -- collection literal: each iterable, each filter, and the body
+    -- (both parts of a dict comprehension), with the targets
+    -- shadowing only within the comprehension. The `pureTest` gate
+    -- at the `if`/`while`/`for` sites still rejects a guard or
+    -- iterable carrying a read through any part. The `value` field
+    -- of a dict comprehension is an optional ASDL field; a
+    -- `.null` value (only a malformed tree) stays refused.
+    | .node .ListComp [elt, .seq gens] _ => comprehension Γ n gens [elt]
+    | .node .SetComp [elt, .seq gens] _ => comprehension Γ n gens [elt]
+    | .node .GeneratorExp [elt, .seq gens] _ => comprehension Γ n gens [elt]
+    | .node .DictComp [key, value, .seq gens] _ =>
+      match value with
+      | Ast.null => none
+      | _ => comprehension Γ n gens [key, value]
     -- A starred element unpacks a value into its enclosing list,
     -- tuple, set or call: the unpacking carries no effect of its
     -- own, so only the unpacked value decides, through the one
@@ -515,6 +572,8 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
         else none
     | _ => none
+
+end
 
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=

@@ -498,6 +498,27 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if [open('a').read()]:\n    print(1)"
 #guard rejects "if (*open('a').read(),):\n    print(1)"
 #guard rejects "for x in [*open('a').read()]:\n    print(x)"
+-- Comprehensions decide every part through the one generic `callPure`
+-- rule: each iterable, each filter, and the body (both parts of a
+-- dict comprehension), with the targets shadowing only within the
+-- comprehension.
+#guard accepts "print([open('a').read() for x in 'ab' if x])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({k: open('a').read() for k in keys})"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({open('a').read() for x in 'ab'})"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print((open('a').read() for x in 'ab'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([y for x in rows for y in x if y])" []
+#guard accepts "print([x for x, y in pairs])" []
+#guard accepts "print([x for x in rows for x in rows])" []
+#guard rejects "if [open('a').read() for x in 'ab']:\n    print(1)"
+#guard rejects "print([open('a').read() for open in 'ab'])"
+#guard rejects "x = open('a').read()\nprint([x for x in 'ab'])"
+#guard rejects "print([x for x, x in pairs])"
+#guard rejects "print([x for *x in rows])"
+
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

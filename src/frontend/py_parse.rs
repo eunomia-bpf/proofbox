@@ -2045,14 +2045,30 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 name: id.to_owned(),
             })
         }
-        Expr::ListComp(list) => generators::projection(list),
+        Expr::ListComp(list) => {
+            // A closed projection keeps its narrow shape; any other
+            // comprehension decides every part through the one generic
+            // `call_pure` rule, exactly as a collection literal does.
+            generators::projection(list).or_else(|_| comprehension(bindings, &list.generators, &[&*list.elt]))
+        }
         Expr::SetComp(set) => {
-            let source = generators::prefix_source(&set.elt, &set.generators)?;
-            Ok(Value::CallPure {
-                args: vec![Value::Var {
-                    name: name(source)?.to_owned(),
-                }],
-            })
+            // A closed prefix projection keeps its narrow shape; any
+            // other comprehension decides every part through the one
+            // generic `call_pure` rule, as for a list comprehension.
+            match generators::prefix_source(&set.elt, &set.generators) {
+                Ok(source) => Ok(Value::CallPure {
+                    args: vec![Value::Var {
+                        name: name(source)?.to_owned(),
+                    }],
+                }),
+                Err(_) => comprehension(bindings, &set.generators, &[&*set.elt]),
+            }
+        }
+        Expr::DictComp(dict) => {
+            comprehension(bindings, &dict.generators, &[&*dict.key, &*dict.value])
+        }
+        Expr::GeneratorExp(gen_exp) => {
+            comprehension(bindings, &gen_exp.generators, &[&*gen_exp.elt])
         }
         // A dictionary literal is data: every key and value is decided
         // through the generic `call_pure` rule, exactly as a list,
@@ -2505,6 +2521,52 @@ fn is_set_call(expr: &Expr) -> bool {
 
 fn boxed(bindings: &Bindings, expr: &Expr) -> Result<Box<Value>> {
     Ok(Box::new(value(bindings, expr)?))
+}
+
+/// A comprehension carries no effect of its own, so every part — each
+/// iterable, each filter, and the body (both parts of a dict
+/// comprehension) — decides through the one generic `call_pure` rule,
+/// in order, exactly as a collection literal decides its elements.
+/// Each clause lowers its iterable against the bindings visible before
+/// its target, then its filters against the bindings shadowing that
+/// target; the target binds nothing, as a `for` target does. A clause
+/// is refused when it is async, its target is not a plain name, tuple
+/// or list of names, a name repeats or was already bound, or a name
+/// is reserved. The `pure` gates at the `if`/`while`/`for` sites
+/// still reject a guard or iterable carrying a read through any part.
+fn comprehension(
+    bindings: &Bindings,
+    generators: &[ast::Comprehension],
+    bodies: &[&Expr],
+) -> Result<Value> {
+    ensure!(!generators.is_empty(), "comprehension without a generator");
+    let mut args: Vec<Value> = Vec::new();
+    let mut scope = bindings.clone();
+    for clause in generators {
+        ensure!(!clause.is_async, "async comprehension clause");
+        let mut targets = Vec::new();
+        collect_loop_targets(&clause.target, &mut targets)?;
+        ensure!(!targets.is_empty(), "unsupported comprehension target");
+        ensure!(
+            targets.iter().all(|t| !scope.iter().any(|(n, _)| n == t)),
+            "comprehension target already bound"
+        );
+        ensure!(
+            targets
+                .iter()
+                .all(|t| targets.iter().filter(|u| *u == t).count() == 1),
+            "repeated comprehension target"
+        );
+        args.push(value(&scope, &clause.iter)?);
+        scope.retain(|(n, _)| !targets.contains(&n.as_str()));
+        for cond in &clause.ifs {
+            args.push(value(&scope, cond)?);
+        }
+    }
+    for body in bodies {
+        args.push(value(&scope, body)?);
+    }
+    Ok(Value::CallPure { args })
 }
 
 fn report_text(bindings: &Bindings, expr: &Expr) -> Result<Value> {

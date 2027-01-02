@@ -390,6 +390,75 @@ fn python_loop_variable_holds_the_iterable() -> Result<()> {
 }
 
 #[test]
+fn python_comprehensions_decide_every_part_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let open = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let var = |name: &str| json!({"e":"var","name":name});
+    let pure = |args: Vec<Value>| json!({"e":"call_pure","args":args});
+    let stdout = |val: Value| json!({"e":"stdout","val":val});
+    // Every part — each iterable, each filter, and the body (both
+    // parts of a dict comprehension) — decides through the one
+    // generic `call_pure` rule, in order. The targets bind nothing:
+    // a tuple target unpacks, a later clause sees the earlier
+    // target, and a nested clause may shadow the outer target.
+    for (source, expected) in [
+        (
+            "print([open(\"a\").read() for x in \"ab\" if x])",
+            stdout(pure(vec![
+                json!({"e":"lit_str","v":"ab"}),
+                var("x"),
+                open("a"),
+            ])),
+        ),
+        (
+            "print({k: open(\"a\").read() for k in keys})",
+            stdout(pure(vec![var("keys"), var("k"), open("a")])),
+        ),
+        (
+            "print({open(\"a\").read() for x in \"ab\"})",
+            stdout(pure(vec![json!({"e":"lit_str","v":"ab"}), open("a")])),
+        ),
+        (
+            "print((open(\"a\").read() for x in \"ab\"))",
+            stdout(pure(vec![json!({"e":"lit_str","v":"ab"}), open("a")])),
+        ),
+        (
+            "print([x for x, y in pairs])",
+            stdout(pure(vec![var("pairs"), var("x")])),
+        ),
+        (
+            "print([y for x in rows for y in x if y])",
+            stdout(pure(vec![var("rows"), var("x"), var("y"), var("y")])),
+        ),
+        (
+            "print([x for x in rows for x in rows])",
+            stdout(pure(vec![var("rows"), var("rows"), var("x")])),
+        ),
+    ] {
+        assert_eq!(
+            f.ast("py", source)?["stmts"][0]["expr"],
+            expected,
+            "{source}"
+        );
+    }
+    // A guard or iterable carrying a read through a comprehension
+    // part stays opaque, and so do a reserved, repeated or starred
+    // target, a target already assigned, and an async clause.
+    for source in [
+        "if [open(\"a\").read() for x in \"ab\"]:\n    print(1)",
+        "for y in [open(\"a\").read() for x in \"ab\"]:\n    print(y)",
+        "print([open(\"a\").read() for open in \"ab\"])",
+        "print([x for x, x in pairs])",
+        "print([x for *x in rows])",
+        "x = open(\"a\").read()\nprint([x for x in \"ab\"])",
+        "print([x async for x in rows])",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
@@ -913,20 +982,36 @@ fn json_projections_keep_input_dependencies() -> Result<()> {
 #[test]
 fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
     let f = Fixture::new()?;
+    // The generic comprehension rule decides every part through
+    // `call_pure` now, so a body, filter, clause or target that
+    // differs from the closed projection shape is accepted with
+    // its dependencies kept, as in
+    // `python_comprehensions_decide_every_part_through_call_pure`.
     for expr in [
         "[other['name'] for t in rows]",
         "[t[key] for t in rows]",
         "[t['name'] for t in rows if enabled]",
         "[t['name'] for t in rows for u in more]",
-        "[t['name'] async for t in rows]",
         "[t['name'] for t, u in rows]",
-        "[t['name'] for t in unknown()]",
         "[json.loads(other) for line in rows]",
-        "[json.loads(json) for json in rows]",
-        "[json.loads(line, strict=False) for line in rows]",
+        // The write-open iterable reaches the checker through the
+        // same generic rule, so the write is decided, not dropped.
         "[json.loads(line) for line in open('data', 'w')]",
-        "[parser.loads(line) for line in rows]",
+        // The print inside the body is decided through the same
+        // generic rule, so its stdout effect is kept, not dropped.
         "[print(line) for line in rows]",
+    ] {
+        let ast = f.ast("py", &format!("import json\nprint({expr})"))?;
+        assert_ne!(ast["stmts"][0]["op"], "opaque", "{expr}");
+    }
+    for expr in [
+        // The target shadows a module name, so the body would read
+        // the target instead of the module: refused as before.
+        "[json.loads(json) for json in rows]",
+        "[t['name'] async for t in rows]",
+        "[t['name'] for t in unknown()]",
+        "[json.loads(line, strict=False) for line in rows]",
+        "[parser.loads(line) for line in rows]",
         "rows.keys('name')",
         "unknown().keys()",
         "json.dumps(rows, indent=level)",
@@ -1766,17 +1851,12 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"set(open("a")) - set(open("b").read())"#,
         r#"set(rows) - set(rows, key=k)"#,
         r#"set(rows) - set(rows, extra)"#,
-        // Dictionary literals decide their keys and values through
-        // the generic `call_pure` rule now, including a `**`
-        // unpacking and non-text values; see
-        // `python_collection_literals_and_starred_unpacking_decide_through_call_pure`.
-        r#"{other.split("/")[0] for x in files}"#,
-        r#"{x.split(sep)[0] for x in files}"#,
-        r#"{x.split("")[0] for x in files}"#,
-        r#"{x.split("/", maxsplit=n)[0] for x in files}"#,
-        r#"{x.split("/")[n] for x in files}"#,
-        r#"{x.split("/")[0] for x in files if x}"#,
-        r#"{x.split("/")[0] for x in files for y in more}"#,
+        // Set comprehensions decide every part through the
+        // generic `call_pure` rule now, so a split body, filter or
+        // extra clause that differs from the closed prefix shape
+        // is accepted with its dependencies kept, as in
+        // `python_comprehensions_decide_every_part_through_call_pure`.
+        // Only an unknown call stays opaque.
         r#"{x.split("/")[0] for x in load()}"#,
     ] {
         let code = format!("import json\nprint({expr})");
