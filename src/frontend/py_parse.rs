@@ -1246,6 +1246,8 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" | "issubclass" => (2, 3),
         "hasattr" => (2, 2),
+        // The three-argument form carries a default value.
+        "getattr" => (2, 3),
         "ascii" => (1, 1),
         // `int()`, `float()` and `str()` are valid zero-argument
         // calls; `round`, `sum` and `next` raise with none.
@@ -1315,10 +1317,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
     ensure!(
         id.is_ascii()
             && !id.contains("__")
-            && !matches!(
-                id,
-                "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
-            ),
+            && !matches!(id, "eval" | "exec" | "compile" | "ctypes" | "setattr"),
         "expected simple Python name"
     );
     // Keep fixed calls unambiguous in every binding context, including
@@ -1373,6 +1372,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "enumerate",
         "reversed",
         "hasattr",
+        "getattr",
         "issubclass",
         "slice",
         "memoryview",

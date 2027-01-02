@@ -3566,6 +3566,22 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
             pure(vec![file("data"), file("b")]),
         ),
         (
+            r#"print(getattr(open("data").read(), "read"))"#,
+            pure(vec![file("data"), json!({"e": "lit_str", "v": "read"})]),
+        ),
+        (
+            r#"print(getattr(open("data").read(), open("b").read()))"#,
+            pure(vec![file("data"), file("b")]),
+        ),
+        (
+            r#"print(getattr(open("data").read(), "read", open("b").read()))"#,
+            pure(vec![
+                file("data"),
+                json!({"e": "lit_str", "v": "read"}),
+                file("b"),
+            ]),
+        ),
+        (
             r#"print(sum(open("data").read(), open("b").read()))"#,
             pure(vec![file("data"), file("b")]),
         ),
@@ -3609,6 +3625,11 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
             "{code}"
         );
     }
+    // A pure `getattr` on a plain name in a guard stays decidable,
+    // as for `isinstance`/`next`; a read through one stays opaque.
+    let code = "if getattr(x, 'read'):\n    print(1)";
+    let tree = f.ast("py", code)?;
+    assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
     // A pure `isinstance`/`next` in a guard stays decidable, but a
     // read through one in a guard or iterable, a non-type class
     // argument, a count outside the arity, a keyword, and a
@@ -3636,6 +3657,15 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
         r#"print(hasattr(open("a").read(), name="x"))"#,
         r#"hasattr = 1"#,
         r#"issubclass = 1"#,
+        r#"print(getattr(open("a").read()))"#,
+        r#"print(getattr(open("a").read(), "x", "y", "z"))"#,
+        r#"print(getattr(open("a").read(), name="x"))"#,
+        r#"print(getattr(open("a").read(), "x", default="y"))"#,
+        r#"getattr = 1"#,
+        r#"if getattr(open("a").read(), "read"):\n    print(1)"#,
+        r#"for c in getattr(open("a").read(), "read"):\n    print(c)"#,
+        r#"setattr(open("a").read(), "x", 1)"#,
+        r#"print(setattr(x, "y", 1))"#,
         r#"print(isinstance(open("a").read(), str, open("b").read().splitlines()))"#,
         r#"print(isinstance(open("a").read()))"#,
         r#"print(sum(open("a").read(), 0, 1))"#,

@@ -541,6 +541,11 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(issubclass(open('a').read(), str))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(issubclass(open('a').read(), (int, str)))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(hasattr(open('a').read(), 'read'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(getattr(open('a').read(), 'read'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(getattr(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(getattr(open('a').read(), 'read', open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(getattr(x, 'read', open('b').read()))" ["read w/b", "flow w/b __stdout__"]
+#guard accepts "if getattr(x, 'read'):\n    print(1)" []
 #guard accepts "print(hasattr(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard accepts "if issubclass(int, str):\n    print(1)" []
 #guard accepts "if hasattr(x, 'read'):\n    print(1)" []
@@ -558,6 +563,13 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(issubclass(open('a').read(), open('b').read()))"
 #guard rejects "print(issubclass(open('a').read(), str, len()))"
 #guard rejects "print(issubclass(open('a').read()))"
+#guard rejects "print(getattr(open('a').read()))"
+#guard rejects "print(getattr(open('a').read(), 'x', 'y', 'z'))"
+#guard rejects "print(getattr(open('a').read(), name='x'))"
+#guard rejects "getattr = 1"
+#guard rejects "if getattr(open('a').read(), 'read'):\n    print(1)"
+#guard rejects "for c in getattr(open('a').read(), 'read'):\n    print(c)"
+#guard rejects "setattr(open('a').read(), 'x', 1)"
 #guard rejects "print(hasattr(open('a').read()))"
 #guard rejects "print(hasattr(open('a').read(), 'x', 'y'))"
 #guard rejects "print(hasattr(open('a').read(), name='x'))"
