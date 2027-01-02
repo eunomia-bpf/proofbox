@@ -49,6 +49,10 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "p = open('a').read()\nopen(p)"
 #guard rejects "import os\nopen(os.environ['F'])"
 #guard rejects "open('d/../x')"
+-- `del name[key]` decides the key through the generic rule and keeps
+-- the container; a bound handle or path receiver stays rejected.
+#guard accepts "del d[open('a').read()]" ["read w/a"]
+#guard rejects "f = open('a')\ndel f[0]"
 #guard accepts "import os\nprint(open(os.path.join('a', 'b')))" ["read w/a/b", "flow w/a/b __stdout__"]
 #guard accepts "import os\nprint(os.path.exists('data'))" ["read w/data", "flow w/data __stdout__"]
 #guard accepts "import os\nprint(os.path.isdir('d'))" ["read w/d", "flow w/d __stdout__"]

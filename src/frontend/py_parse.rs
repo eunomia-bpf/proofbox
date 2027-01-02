@@ -1275,17 +1275,41 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         }
         // `del name` removes a name binding; it touches no file. Drop
         // the binding so a later use of the name does not resolve to a
-        // stale file handle or path. Deleting through a container is
-        // not a name binding and stays opaque.
+        // stale file handle or path. `del name[key]` removes an entry
+        // from a container held in a plain data binding: the key is
+        // evaluated, so it lowers through the one generic `call_pure`
+        // rule and any read it carries reaches the checker, while the
+        // container itself keeps its binding. A receiver that denotes
+        // a file handle, a `Path` or a closed handle, or a key that is
+        // not a plain value, stays opaque.
         Stmt::Delete(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple delete targets")
             };
-            let var = name(target)?.to_owned();
-            bindings.retain(|(name, _)| *name != var);
-            Ok(Statement::Expr {
-                expr: Value::LitOther,
-            })
+            match target {
+                Expr::Name(_) => {
+                    let var = name(target)?.to_owned();
+                    bindings.retain(|(name, _)| *name != var);
+                    Ok(Statement::Expr {
+                        expr: Value::LitOther,
+                    })
+                }
+                Expr::Subscript(sub) => {
+                    let Expr::Name(recv) = sub.value.as_ref() else {
+                        bail!("unsupported delete target")
+                    };
+                    ensure!(
+                        lookup(bindings, recv.id.as_str()).is_none(),
+                        "delete through a bound handle or path"
+                    );
+                    Ok(Statement::Expr {
+                        expr: Value::CallPure {
+                            args: vec![value(bindings, &sub.slice)?],
+                        },
+                    })
+                }
+                _ => bail!("unsupported delete target"),
+            }
         }
         Stmt::Expr(s) => Ok(Statement::Expr {
             expr: value(bindings, &s.value)?,

@@ -357,9 +357,24 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         | _, _ => none
       -- `del name` removes a name binding and touches no file. Drop the
       -- binding so a later use does not resolve to a stale file handle
-      -- or path. Deleting through a container is not a name binding.
+      -- or path. `del name[key]` removes an entry from a container
+      -- whose name holds no file, path or module binding: the key is
+      -- evaluated, so it lowers through the one generic `callPure`
+      -- rule and any read it carries reaches the checker, while the
+      -- container keeps its binding. A receiver bound to a file,
+      -- path, module or closed handle stays opaque.
       | .node .Delete [.seq [.node .Name (.ident x :: _) _]] _ =>
         some (Γ.filter fun p => p.1 != text x, [.expr .litOther])
+      | .node .Delete [.seq [.node .Subscript
+            [.node .Name (.ident x :: _) _, key, _] _]] _ =>
+        match Γ.lookup (text x) with
+        | some (.file _ _) => none
+        | some (.path _) => none
+        | some .osMod => none
+        | some .sysMod => none
+        | some .pathlibMod => none
+        | some .pathCls => none
+        | _ => (expr Γ n key).map fun k => (Γ, [.expr (.callPure [k])])
       -- `assert test` always evaluates the test; a message is evaluated
       -- only when the test fails. Decide both parts through the one
       -- generic `callPure` rule, the same over-approximation as the

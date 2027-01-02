@@ -463,8 +463,12 @@ right-hand side, for every operator, and invalidates the name's
 binding. An `assert` decides the test and, when present, the message
 through the same rule. `del name` drops the name's binding so a later
 use cannot resolve to a stale handle or path, and touches no file.
-Assignments, augmented assignments and `del` inside control flow, and
-`del` through a container, stay opaque.
+`del name[key]` removes an entry from a container held in a plain
+data binding: the key lowers through the generic `call_pure` rule, so
+a read in the key reaches the checker, and the container keeps its
+binding. Assignments, augmented assignments and `del` inside control
+flow, and `del` through a bound handle, path or nested receiver, stay
+opaque.
 
 An f-string without a format spec lowers to a `call_pure` over its
 parts, matching the Lean frontend, so a read inside an interpolation
