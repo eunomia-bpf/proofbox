@@ -2102,3 +2102,72 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn leading_redirections_join_the_command_redirects() -> Result<()> {
+    let f = Fixture::new()?;
+    // A redirection before the command word names the same file as
+    // the trailing form, in the same redirect list.
+    for (code, kind, target) in [
+        ("> out/log cat data", "out", "out/log"),
+        ("< data cat", "in", "data"),
+        (">> out/log cat data", "append", "out/log"),
+        ("2> err.log cat data", "err_out", "err.log"),
+        ("2>> err.log cat data", "err_append", "err.log"),
+        ("2>&1 cat data", "err_merge", "1"),
+        ("<<< hi cat data", "herestring", "hi"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "cat"}), "{code}");
+        assert!(
+            tree["redirects"].as_array().is_some_and(|r| r.len() == 1),
+            "{code}"
+        );
+        assert_eq!(tree["redirects"][0]["kind"], kind, "{code}");
+        assert_eq!(
+            tree["redirects"][0]["target"],
+            json!({"lit": target}),
+            "{code}"
+        );
+    }
+    // Leading and trailing redirections keep source order.
+    let tree = f.ast("sh", "> out/log 2> err.log cat data")?;
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["redirects"][1]["kind"], "err_out");
+    let tree = f.ast("sh", "cat data > out/log 2> err.log")?;
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["redirects"][1]["kind"], "err_out");
+    // Assignments interleave with leading redirections.
+    let tree = f.ast("sh", "FOO=bar > out/log cat data")?;
+    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["env_assigns"], json!([["FOO", {"lit": "bar"}]]));
+    let tree = f.ast("sh", "> out/log FOO=bar cat data")?;
+    assert_eq!(tree["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["env_assigns"], json!([["FOO", {"lit": "bar"}]]));
+    // A statement of only redirections or assignments lowers to the
+    // inert `true` carrying them, exactly as a bare assignment does.
+    let tree = f.ast("sh", "> out/log")?;
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    let tree = f.ast("sh", "FOO=bar > out/log")?;
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    assert_eq!(tree["env_assigns"], json!([["FOO", {"lit": "bar"}]]));
+    // Duplicate stderr, a missing target, a descriptor other than
+    // `2`, and a redirected `cd` stay opaque.
+    for code in [
+        "2> a cat data 2> b",
+        "2> a 2> b cat data",
+        ">",
+        "> out/log cat data 2> a 2> b",
+        "3> out/log cat data",
+        "> out/log cd sub",
+        "FOO=bar > out/log cd sub",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

@@ -56,6 +56,13 @@ argument that uses a loop variable which the body binds again.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 
+Redirections may precede the command word (`> out/log cat data`) and
+interleave with assignment prefixes (`FOO=bar > out/log cat data`);
+they join the trailing list in source order, so the checker records
+the same read or write either way. A statement of only redirections
+and assignments lowers to the inert `true` carrying them. A
+redirected `cd` stays opaque.
+
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
 each as a write of the named file (or a flow to stdout for `2>&1`);

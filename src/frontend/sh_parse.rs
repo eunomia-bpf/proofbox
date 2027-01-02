@@ -232,6 +232,28 @@ impl Parser {
         }
     }
 
+    /// Consume one redirection operator and its target word, in the
+    /// same kinds as the trailing list. `2>&1` takes no target word.
+    fn take_redirect(&mut self) -> Result<(&'static str, Word)> {
+        let kind = match self.tokens.front() {
+            Some(Token::Op("<")) => "in",
+            Some(Token::Op("herestring")) => "herestring",
+            Some(Token::Op(">")) => "out",
+            Some(Token::Op(">>")) => "append",
+            Some(Token::Op("2>")) => "err_out",
+            Some(Token::Op("2>>")) => "err_append",
+            Some(Token::Op("2>&1")) => "err_merge",
+            _ => bail!("expected redirection"),
+        };
+        self.tokens.pop_front();
+        let target = if kind == "err_merge" {
+            Word::Lit("1".to_owned())
+        } else {
+            self.word()?
+        };
+        Ok((kind, target))
+    }
+
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
         while let Some(token) = self.tokens.front() {
@@ -747,15 +769,59 @@ impl Parser {
             });
         }
 
-        let mut env_assigns = Vec::new();
-        let mut cmd = self.word()?;
-        while let Some((name, val)) = cmd.literal()?.split_once('=') {
-            ensure!(identifier(name), "invalid assignment");
-            env_assigns.push((name.to_owned(), Word::Lit(val.to_owned())));
-            cmd = self.word()?;
+        // Redirections may precede the command word (`> out cat data`),
+        // assignments and all: Bash sets each one up in the caller's
+        // directory before the command runs. They join the trailing
+        // list below, so one generic redirect rule covers both
+        // positions, including a statement with no command word at
+        // all, which becomes the inert `true` carrying the list.
+        let mut redirects: Vec<Redir> = Vec::new();
+        let mut env_assigns: Vec<(String, Word)> = Vec::new();
+        // Leading `name=value` words are assignments and redirections
+        // may interleave with them (`FOO=bar > out cat data`); the
+        // first non-assignment word is the command. A statement with
+        // only assignments or redirections becomes the inert `true`
+        // carrying them; with neither, there is no command at all.
+        let mut cmd = Word::Lit("true".to_owned());
+        let mut have_cmd = false;
+        while let Some(token) = self.tokens.front().cloned() {
+            match token {
+                Token::Op("<")
+                | Token::Op("herestring")
+                | Token::Op(">")
+                | Token::Op(">>")
+                | Token::Op("2>")
+                | Token::Op("2>>")
+                | Token::Op("2>&1") => {
+                    let (kind, target) = self.take_redirect()?;
+                    ensure!(
+                        !kind.starts_with("err_")
+                            || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                        "duplicate stderr redirection"
+                    );
+                    redirects.push(Redir { kind, target });
+                }
+                Token::Word(_) => {
+                    let word = self.word()?;
+                    if let Ok(lit) = word.literal()
+                        && let Some((name, val)) = lit.split_once('=')
+                    {
+                        ensure!(identifier(name), "invalid assignment");
+                        env_assigns.push((name.to_owned(), Word::Lit(val.to_owned())));
+                        continue;
+                    }
+                    cmd = word;
+                    have_cmd = true;
+                    break;
+                }
+                _ => break,
+            }
         }
+        ensure!(
+            have_cmd || !redirects.is_empty() || !env_assigns.is_empty(),
+            "expected shell word"
+        );
         let mut args = Vec::new();
-        let mut redirects = Vec::new();
         while let Some(token) = self.tokens.front() {
             let kind = match token {
                 Token::Op("<") => "in",
