@@ -1685,10 +1685,7 @@ fn bare_print_writes_only_a_newline() -> Result<()> {
     assert_eq!(py, f.ast("sh", "python3 -c 'print()'")?["embedded_py"]);
     // A bare separator or terminator with no column still decides:
     // the literal joins nothing, but it lowers as a column.
-    for (code, v) in [
-        ("print(end='')", ""),
-        ("print(sep=',')", ","),
-    ] {
+    for (code, v) in [("print(end='')", ""), ("print(sep=',')", ",")] {
         let py = f.ast("py", code)?;
         assert_eq!(
             py["stmts"][0]["expr"],
