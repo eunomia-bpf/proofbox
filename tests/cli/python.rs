@@ -227,6 +227,51 @@ fn python_search_queries_retain_text_dependencies() -> Result<()> {
 }
 
 #[test]
+fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
+    // Comparison guards, collection-literal iterables and `range`
+    // bounds all lower through the generic `call_pure` rule, so the
+    // loop node decides the body exactly as a `while flag:` loop does.
+    let expr_stmt = |file: &str| json!({"op":"expr","expr":print_read(file)});
+    for source in [
+        "while n < 3:\n    print(open(\"a\").read())",
+        "while 1 <= n < 3:\n    print(open(\"a\").read())",
+        "for item in [\"a\", \"b\"]:\n    print(open(\"a\").read())",
+        "for item in (\"a\", \"b\"):\n    print(open(\"a\").read())",
+        "for i in range(3):\n    print(open(\"a\").read())",
+        "for i in range(0, 10, 2):\n    print(open(\"a\").read())",
+    ] {
+        let body = json!([expr_stmt("a")]);
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"],
+            json!([{"op":"loop","body":body}]),
+            "{source}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            tree,
+            "{source}"
+        );
+    }
+    // A guard or iterable carrying a read is still refused by the
+    // purity gate, and `range` keywords or excess bounds stay opaque.
+    for source in [
+        "while open(\"a\").read():\n    print(\"x\")",
+        "while n < len(open(\"a\").read()):\n    print(\"x\")",
+        "for x in [open(\"a\").read()]:\n    print(\"x\")",
+        "for i in range(len(open(\"a\").read())):\n    print(i)",
+        "for i in range(start=1):\n    print(i)",
+        "for i in range(1, 2, 3, 4):\n    print(i)",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
@@ -1313,10 +1358,8 @@ fn prefix_sets_keep_the_sequence_as_the_only_dependency() -> Result<()> {
 fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
-        r#"open("a","rb").read() == open("b","rb").read() == extra"#,
         r#"open("a","rb").read() == open("b","rb").read(1)"#,
-        r#"open("a","rb").read() == open("b","wb").read()"#,
-        r#"open("a","rb") == open("b","rb").read()"#,
+        r#"open("a","rb").read() == open("b","rb").read() == 1.5"#,
         r#"open("a","rb").read() == other()"#,
         r#"set(open("a")) - set(open("b","w"))"#,
         r#"set(open("a")) - set(open("b").read())"#,

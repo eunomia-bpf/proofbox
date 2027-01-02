@@ -35,7 +35,7 @@ OPAQUE = {
         "python3 data",
         "python3 -c 'print(1.5)'",
         "echo sample | python3 -c 'import csv as tables'",
-        "python3 -c 'print([1, 2])' > out/log",
+        "python3 -c 'print([1.5, 2])' > out/log",
     ],
     "py": [
         "print(",
@@ -53,7 +53,7 @@ OPAQUE = {
         "print(1.5)",
         "print(sum([1, 2]))",
         "with open('data') as f: print(f.read())",
-        "for item in range(2): print(item)",
+        "for item in range(start=2): print(item)",
         "p = 'data'\nfor p in 'd': print(open(p).read())",
     ],
 }

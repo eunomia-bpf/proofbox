@@ -1297,11 +1297,31 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             })
         }
         Expr::Dict(dict) => reports::text_fields(dict),
-        Expr::Compare(cmp) if cmp.ops == [ast::CmpOp::Eq] => reports::byte_equality(cmp),
+        // A general comparison decides every operand through the generic
+        // `call_pure` rule, exactly as an `Eq` byte comparison and as
+        // boolean and ternary choices do: the checker does not need the
+        // comparison outcome, only that each operand's effects are
+        // decided. The `pure` gate at the `if`/`while`/`for` sites
+        // still rejects a guard or iterable carrying a read. Chained
+        // comparisons decide each side once, in order.
+        Expr::Compare(cmp) => {
+            let mut args = vec![value(bindings, &cmp.left)?];
+            for comparator in &cmp.comparators {
+                args.push(value(bindings, comparator)?);
+            }
+            Ok(Value::CallPure { args })
+        }
         Expr::BinOp(b) if b.op == ast::Operator::Sub => Ok(Value::CallPure {
             args: vec![reports::line_set(&b.left)?, reports::line_set(&b.right)?],
         }),
         Expr::Call(call) => function(bindings, call),
+        // A collection literal is data: every element is decided
+        // through the generic `call_pure` rule, so a literal carrying a
+        // file read in an iterable still names that read. An empty
+        // literal decides nothing.
+        Expr::List(list) => collection_literal(bindings, &list.elts),
+        Expr::Tuple(tuple) => collection_literal(bindings, &tuple.elts),
+        Expr::Set(set) => collection_literal(bindings, &set.elts),
         Expr::BinOp(b) if b.op == ast::Operator::Add => Ok(Value::Binop {
             left: boxed(bindings, &b.left)?,
             right: boxed(bindings, &b.right)?,
@@ -1418,6 +1438,18 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
+        // `range` bounds are values only: lowering each through the
+        // generic `call_pure` rule decides any read they carry, and the
+        // `pure` gate at the `for` site rejects one. Keywords and
+        // extra arguments stay opaque below.
+        ("range", bounds @ [..], []) if !bounds.is_empty() && bounds.len() <= 3 => {
+            Ok(Value::CallPure {
+                args: bounds
+                    .iter()
+                    .map(|bound| value(bindings, bound))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
         }
@@ -1505,6 +1537,18 @@ fn join_parts(bindings: &Bindings, left: &Expr, right: &Expr) -> Result<Value> {
     parts.reverse();
     parts.push(value(bindings, right)?);
     Ok(Value::JoinPath { parts })
+}
+
+/// A collection literal is data: every element is decided through the
+/// generic `call_pure` rule, so a literal carrying a file read in an
+/// iterable still names that read. An empty literal decides nothing.
+fn collection_literal(bindings: &Bindings, elts: &[Expr]) -> Result<Value> {
+    Ok(Value::CallPure {
+        args: elts
+            .iter()
+            .map(|elt| value(bindings, elt))
+            .collect::<Result<Vec<_>>>()?,
+    })
 }
 
 fn boxed(bindings: &Bindings, expr: &Expr) -> Result<Box<Value>> {
