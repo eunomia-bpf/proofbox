@@ -734,6 +734,9 @@ fn collect_heredoc(
             body.push('\n');
         }
         body.push_str(&stored);
+    }
+}
+
 /// Maximum number of words one brace expansion may fan a word into.
 /// Bash has no such cap; the bound keeps a huge range from turning
 /// one short source into an unbounded plan. An expansion past it is
