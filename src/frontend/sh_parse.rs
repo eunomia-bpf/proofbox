@@ -783,6 +783,36 @@ impl Parser {
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::ForIn { var, items, body });
         }
+        if self.keyword("select") {
+            // `select NAME in WORDS; do BODY; done` is a `for` over
+            // the listed words, plus one run with the name bound to
+            // the empty literal: a reply that names no word leaves
+            // the name empty, and the body still runs once. The
+            // trailing empty item makes the checker evaluate that
+            // run too, so no body effect hides behind a reply. A
+            // `select` with no `in`, or no words after `in`, lists
+            // the functions of the shell, which are not literal
+            // words, so it stays opaque.
+            let var = self.word()?.literal()?.to_owned();
+            ensure!(
+                identifier(&var) && self.keyword("in"),
+                "expected select name in"
+            );
+            let mut items = Vec::new();
+            while !self.take(";") {
+                items.push(self.word()?);
+            }
+            ensure!(!items.is_empty(), "expected select words");
+            items.push(Word::Lit(String::new()));
+            ensure!(self.keyword("do"), "expected do");
+            self.take(";");
+            self.loops.push(var.clone());
+            self.loop_names.push(var.clone());
+            let body = Box::new(self.sequence(&["done"])?);
+            self.loops.pop();
+            ensure!(self.keyword("done"), "expected done");
+            return Ok(Sh::ForIn { var, items, body });
+        }
         if self.keyword("case") {
             // A `case` item runs when one of its literal patterns matches
             // the subject. Desugar to nested `ifElse` nodes whose
@@ -1211,13 +1241,13 @@ impl Parser {
     }
 
     /// Parse a function body after its header. As in Bash, it is one
-    /// compound command: `{ …; }`, `( … )`, `if`, `for`, `while`,
-    /// `until` or `case`. A `|` after it does not belong to the body.
+    /// compound command: `{ …; }`, `( … )`, `if`, `for`, `select`,
+    /// `while`, `until` or `case`. A `|` after it does not belong to the body.
     fn function_body(&mut self) -> Result<Sh> {
         let compound = match self.tokens.front() {
             Some(Token::Op(op)) => *op == "{" || *op == "(",
             Some(Token::Word(Word::Lit(s))) => {
-                ["if", "for", "while", "until", "case"].contains(&s.as_str())
+                ["if", "for", "select", "while", "until", "case"].contains(&s.as_str())
             }
             _ => false,
         };
