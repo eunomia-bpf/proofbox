@@ -296,6 +296,82 @@ fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
 }
 
 #[test]
+fn double_bracket_conditions_desugar_to_test() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, args) in [
+        ("[[ -f data ]]", json!([{"lit": "-f"}, {"lit": "data"}])),
+        (
+            "[[ -f data && -d dir || ! -e missing ]]",
+            json!([
+                {"lit": "-f"},
+                {"lit": "data"},
+                {"lit": "-a"},
+                {"lit": "-d"},
+                {"lit": "dir"},
+                {"lit": "-o"},
+                {"lit": "!"},
+                {"lit": "-e"},
+                {"lit": "missing"}
+            ]),
+        ),
+        (
+            "[[ ! -e data ]]",
+            json!([{"lit": "!"}, {"lit": "-e"}, {"lit": "data"}]),
+        ),
+        (
+            "[[ $file = 'x' ]]",
+            json!([{"var": "file"}, {"lit": "="}, {"lit": "x"}]),
+        ),
+        (
+            "[[ -n x && 1 -eq 1 ]]",
+            json!([{"lit": "-n"}, {"lit": "x"}, {"lit": "-a"}, {"lit": "1"}, {"lit": "-eq"}, {"lit": "1"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "test"}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+        assert_eq!(tree["redirects"], json!([]), "{code}");
+    }
+    // The desugar composes with `&&`, `if` and pipelines as a plain
+    // `test` command does.
+    let tree = f.ast("sh", "[[ -f data ]] && cat data")?;
+    assert_eq!(tree["op"], "and", "[[ -f data ]] && cat data");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "test"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    let tree = f.ast(
+        "sh",
+        "if [[ -s out/meta.json ]]; then cat out/meta.json; fi",
+    )?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "test"}));
+    assert_eq!(
+        tree["cond"]["args"],
+        json!([{"lit": "-s"}, {"lit": "out/meta.json"}])
+    );
+    for code in [
+        "[[",
+        "[[ -f data",
+        "[[ -f data ]] extra",
+        "[[ ]]",
+        "[[ && -f data ]]",
+        "[[ -f data && ]]",
+        "[[ -Q data ]]",
+        "[[ 1 -eq x ]]",
+        "[[ -f [s]ecret ]]",
+        "[[ ( -f data ) ]]",
+        "[[ -f data > out ]]",
+        "[[ -f data | cat ]]",
+        "[[ -f data ]] > out",
+        "[[ -f data",
+        "[[ -f data]]",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

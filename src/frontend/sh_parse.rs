@@ -709,6 +709,60 @@ impl Parser {
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::WhileDo { cond, body });
         }
+        // `[[ expr ]]` desugars to the `test` node for the same
+        // expression, reusing the existing file-primary gate and
+        // checker read model: `&&`/`||` become `-a`/`-o`, and a
+        // leading `!` passes through as the `test` negation.
+        // Parenthesised sub-expressions, redirects, globs, dynamic
+        // words and a missing `]]` stay opaque, exactly as they do
+        // for `test`. A redirect before `[[` is not a word, so it
+        // never reaches here as a condition.
+        if self.take("[[") {
+            let mut args = Vec::new();
+            let mut negated = false;
+            loop {
+                match self.tokens.front() {
+                    Some(Token::Op("]]")) => {
+                        self.tokens.pop_front();
+                        break;
+                    }
+                    Some(Token::Op("&&")) => {
+                        self.tokens.pop_front();
+                        ensure!(!args.is_empty(), "expected expression before &&");
+                        args.push(Word::Lit("-a".to_owned()));
+                    }
+                    Some(Token::Op("||")) => {
+                        self.tokens.pop_front();
+                        ensure!(!args.is_empty(), "expected expression before ||");
+                        args.push(Word::Lit("-o".to_owned()));
+                    }
+                    Some(Token::Op("(")) | Some(Token::Op(")")) => {
+                        bail!("unsupported [[ grouping")
+                    }
+                    Some(Token::Word(Word::Lit(s))) if s == "!" && args.is_empty() && !negated => {
+                        self.tokens.pop_front();
+                        negated = true;
+                        args.push(Word::Lit("!".to_owned()));
+                    }
+                    Some(Token::Word(_)) => {
+                        args.push(self.word()?);
+                    }
+                    _ => bail!("expected ]]"),
+                }
+            }
+            ensure!(!args.is_empty(), "empty [[ ]]");
+            ensure!(
+                !matches!(args.last(), Some(Word::Lit(s)) if s == "-a" || s == "-o"),
+                "dangling [[ operator"
+            );
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("test".to_owned()),
+                args,
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
         // `(( expr ))` only updates shell variables, which the checker
         // does not track, and opens no files: lower it to the inert
         // `true` command, keeping any redirects so a redirected
