@@ -37,6 +37,109 @@ impl Word {
     }
 }
 
+/// Desugar a declaration builtin (`export`, `readonly`, `declare`,
+/// `local`, `typeset`) whose arguments are only flag bundles and
+/// assignments to the inert `true` carrying every assignment in
+/// `env_assigns`. The flags kept are the ones that change only how
+/// the binding is recorded, never what it names: arrays (`-a`, `-A`),
+/// integer (`-i`, only for a literal integer value), readonly
+/// (`-r`), export (`-x`), global (`-g`) and trace (`-t`). Namerefs
+/// (`-n`, `-P`), case folding (`-l`, `-u`), printing (`-p`) and
+/// function names (`-F`, `-f`) stay opaque, as do bare names, which
+/// bind nothing.
+fn declaration(redirects: Vec<Redir>, prefix: &[(String, Word)], args: Vec<Word>) -> Result<Sh> {
+    ensure!(redirects.is_empty(), "redirected declaration");
+    let mut integer = false;
+    let mut assigns: Vec<(String, Word)> = prefix.to_vec();
+    let mut seen_separator = false;
+    for arg in &args {
+        if !seen_separator {
+            if let Ok(flag) = arg.literal() {
+                if flag == "--" {
+                    seen_separator = true;
+                    continue;
+                }
+                if flag.starts_with('-') && flag.len() > 1 {
+                    for ch in flag[1..].chars() {
+                        match ch {
+                            'a' | 'A' | 'r' | 'x' | 'g' | 't' => {}
+                            'i' => integer = true,
+                            _ => bail!("unsupported declaration flag"),
+                        }
+                    }
+                    continue;
+                }
+            }
+            // A flag-like word after `--` is an argument, and a
+            // dynamic word names nothing the checker can evaluate.
+            if arg.literal().is_err() {
+                bail!("unsupported declaration argument");
+            }
+        }
+        let Some((name, val)) = split_assignment(arg) else {
+            bail!("unsupported declaration argument");
+        };
+        ensure!(identifier(&name), "invalid assignment");
+        if integer {
+            let Word::Lit(text) = &val else {
+                bail!("non-literal integer declaration");
+            };
+            let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+            ensure!(
+                !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()),
+                "non-integer declaration value"
+            );
+        }
+        assigns.push((name, val));
+    }
+    ensure!(!assigns.is_empty(), "declaration without assignment");
+    Ok(Sh::Simple {
+        cmd: Word::Lit("true".to_owned()),
+        args: Vec::new(),
+        redirects: Vec::new(),
+        env_assigns: assigns,
+        embedded_py: None,
+    })
+}
+
+/// Split a leading `name=value` word into its name and value. The `=`
+/// must sit in the first literal part, so `X=$HOME` and `X="a b"`
+/// split while a word whose first part is an expansion does not. A
+/// word without such an `=` is not an assignment.
+fn split_assignment(word: &Word) -> Option<(String, Word)> {
+    fn join(parts: Vec<Word>) -> Word {
+        let mut parts = parts.into_iter();
+        match (parts.next(), parts.next()) {
+            (None, None) => Word::Lit(String::new()),
+            (Some(first), None) => first,
+            (Some(first), Some(second)) => Word::Concat(
+                std::iter::once(first)
+                    .chain(std::iter::once(second))
+                    .chain(parts)
+                    .collect(),
+            ),
+            (None, Some(_)) => unreachable!(),
+        }
+    }
+    match word {
+        Word::Lit(text) => text
+            .split_once('=')
+            .map(|(name, val)| (name.to_owned(), Word::Lit(val.to_owned()))),
+        Word::Concat(parts) => {
+            let (first, rest) = parts.split_first()?;
+            let Word::Lit(text) = first else { return None };
+            let (name, head) = text.split_once('=')?;
+            let mut value: Vec<Word> = Vec::new();
+            if !head.is_empty() {
+                value.push(Word::Lit(head.to_owned()));
+            }
+            value.extend(rest.iter().cloned());
+            Some((name.to_owned(), join(value)))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Serialize)]
 pub struct Redir {
     pub kind: &'static str,
@@ -464,12 +567,25 @@ impl Parser {
             return Ok(Sh::WhileDo { cond, body });
         }
 
+        // Leading `name=value` words are prefix assignments. When no
+        // command word follows, the statement is an assignment only:
+        // it names no file, so it desugars to the inert `true` with
+        // the assignments in `env_assigns`, which the checker
+        // evaluates (a dynamic value stays opaque there). A
+        // declaration (`export`/`readonly`/`declare`/`local`/
+        // `typeset`) with assignment arguments desugars the same way.
         let mut env_assigns = Vec::new();
-        let mut cmd = self.word()?;
-        while let Some((name, val)) = cmd.literal()?.split_once('=') {
-            ensure!(identifier(name), "invalid assignment");
-            env_assigns.push((name.to_owned(), Word::Lit(val.to_owned())));
-            cmd = self.word()?;
+        let mut cmd: Option<Word> = Some(self.word()?);
+        while let Some(word) = &cmd {
+            let Some((name, val)) = split_assignment(word) else {
+                break;
+            };
+            ensure!(identifier(&name), "invalid assignment");
+            env_assigns.push((name, val));
+            cmd = match self.tokens.peek() {
+                Some(Token::Word(_)) => Some(self.word()?),
+                _ => None,
+            };
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
@@ -499,6 +615,28 @@ impl Parser {
                 self.word()?
             };
             redirects.push(Redir { kind, target });
+        }
+        let Some(cmd) = cmd else {
+            // Assignment only. A redirection would name a file the
+            // bare `true` would not record, so it stays opaque.
+            ensure!(redirects.is_empty(), "redirected assignment");
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects: Vec::new(),
+                env_assigns,
+                embedded_py: None,
+            });
+        };
+        if let Ok(name) = cmd.literal() {
+            if matches!(
+                name,
+                "export" | "readonly" | "declare" | "local" | "typeset"
+            ) {
+                return declaration(redirects, &env_assigns, args);
+            }
+        } else {
+            // A dynamic command word is not a declaration.
         }
         // The checker threads `cd`'s directory and drops its redirections,
         // so a redirected `cd` must never reach it.
