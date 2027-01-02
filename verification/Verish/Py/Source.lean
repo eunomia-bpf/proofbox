@@ -324,6 +324,32 @@ def pureType : Ast → Bool
   | .seq (a :: rest) => pureType a && pureType (.seq rest)
   | _ => false
 
+/-- Is a `match` pattern effect-free and binding-free? A pattern value,
+mapping key or class expression is evaluated when the statement runs,
+so it must pass the same `pureTest` gate as a condition; a sequence,
+mapping, class or alternation pattern qualifies when every nested
+pattern does. A capture, a starred binding, a mapping rest or a
+`as` name binds a name, which no body or later statement may observe,
+so those are rejected. -/
+def purePattern : Nat → Ast → Bool
+  | 0, _ => false
+  | n + 1, .node .MatchValue [v] _ => pureTest n v
+  | n + 1, .node .MatchSingleton _ _ => true
+  | n + 1, .node .MatchSequence [.seq ps] _ => purePatterns n ps
+  | n + 1, .node .MatchMapping [.seq ks, .seq ps, .null] _ =>
+      ks.all (pureTest n) && purePatterns n ps
+  | n + 1, .node .MatchClass [cls, .seq ps, .seq _, .seq kps] _ =>
+      pureTest n cls && purePatterns n ps && purePatterns n kps
+  | n + 1, .node .MatchStar [.null] _ => true
+  | n + 1, .node .MatchAs [.null, .null] _ => true
+  | n + 1, .node .MatchAs [p, .null] _ => purePattern n p
+  | n + 1, .node .MatchOr [.seq ps] _ => purePatterns n ps
+  | _, _ => false
+where
+  purePatterns : Nat → List Ast → Bool
+    | _, [] => true
+    | n, p :: rest => purePattern n p && purePatterns n rest
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -381,6 +407,24 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, tbOut) ← stmts n Γ tb depth
         let (_, ebOut) ← stmts n Γ eb depth
         pure (Γ, [.ifStmt tbOut ebOut])
+      | .node .Match [subject, .seq cases] _ =>
+        -- A `match` lowers to the same over-approximation as an `if`:
+        -- every case body is decided, nested as the `else` arm of the
+        -- preceding case, and an unmatched subject contributes nothing.
+        -- The subject and every pattern must be effect-free, and no
+        -- case may carry a guard or bind a name, so no binding made
+        -- by a pattern is ever visible to a body or a later statement.
+        if !pureTest n subject then none else
+        let rec go : List Ast → Option (List PyStmt)
+          | [] => some []
+          | c :: rest => match c with
+            | .node .match_case_ [pat, .null, .seq body] _ =>
+              if !purePattern n pat then none else do
+              let (_, bodyOut) ← stmts n Γ body depth
+              let elseOut ← go rest
+              pure [.ifStmt bodyOut elseOut]
+            | _ => none
+        go cases |>.map fun out => (Γ, out)
       | .node .While [test, .seq body, .seq orelse] _ =>
         if !pureTest n test then none else do
         -- The `else` runs after the loop, so `break`/`continue` in it

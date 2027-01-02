@@ -154,6 +154,36 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "assert True, open('a').read()" ["read w/a"]
 #guard accepts "assert open('a')" ["read w/a"]
 #guard accepts "x: int = 1\ny: int = x" []
+-- A `match` decides every case body as the else arm of the preceding
+-- case, like an `if`: an effect-free subject, effect-free pattern
+-- values and no guards or captures. Structural, class, mapping and
+-- alternation patterns decide the same way when nothing binds.
+#guard accepts "match kind:\n    case \"a\":\n        print(open('a').read())\n    case \"b\":\n        print(open('b').read())\n    case _:\n        print(open('c').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__"]
+#guard accepts "match kind:\n    case 1:\n        print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match flag:\n    case True:\n        print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case [1, _]:\n        print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case Point(x=1, y=2):\n        print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case {'k': 1}:\n        print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match kind:\n    case 'a' | 'b':\n        print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+-- Effects in the subject or a pattern, guards, and captures make the
+-- whole program opaque.
+#guard rejects "match open('a').read():\n    case 'x':\n        print('y')"
+#guard rejects "match kind:\n    case open('a').read():\n        print('y')"
+#guard rejects "match kind:\n    case 'a' if flag:\n        print('y')"
+#guard rejects "match kind:\n    case name:\n        print('y')"
+#guard rejects "match kind:\n    case [x, _]:\n        print('y')"
+#guard rejects "match kind:\n    case {'k': v}:\n        print('y')"
+#guard rejects "match kind:\n    case Point(x=1, y=name):\n        print('y')"
+#guard rejects "match kind:\n    case *rest:\n        print('y')"
+#guard rejects "match kind:\n    case {'k': 1, **rest}:\n        print('y')"
 #guard rejects "def f():\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
