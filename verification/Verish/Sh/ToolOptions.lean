@@ -319,6 +319,35 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["describe", "--always"], [OsEvent.read ["w", ".git"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
 
+-- The branch, remote and tag listing forms the frontend admits read
+-- only `.git`: `git branch` and `git tag` with only listing flags
+-- (including a `--list` pattern, which git matches against ref names
+-- inside `.git`), `git remote`, `git remote show` and `git remote
+-- get-url`. Creation, deletion, rename and other mutating forms are
+-- refused by the frontend, as are `--sort` keys outside the admitted
+-- set, since the checker does not interpret them.
+#guard [(["branch"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--list"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "-a", "--format=%(refname:short)"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--list", "feat/*"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--contains", "HEAD~1"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--sort=-committerdate"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "--sort", "refname"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "-v"], [OsEvent.read ["w", ".git"]]),
+    (["branch", "-vv"], [OsEvent.read ["w", ".git"]]),
+    (["remote"], [OsEvent.read ["w", ".git"]]),
+    (["remote", "-v"], [OsEvent.read ["w", ".git"]]),
+    (["remote", "show", "origin"], [OsEvent.read ["w", ".git"]]),
+    (["remote", "show", "origin", "HEAD~1"], [OsEvent.read ["w", ".git"]]),
+    (["remote", "get-url", "origin"], [OsEvent.read ["w", ".git"]]),
+    (["tag"], [OsEvent.read ["w", ".git"]]),
+    (["tag", "--list"], [OsEvent.read ["w", ".git"]]),
+    (["tag", "-l", "v1*"], [OsEvent.read ["w", ".git"]]),
+    (["tag", "--sort=-version:refname", "--column"], [OsEvent.read ["w", ".git"]]),
+    (["tag", "--points-at", "HEAD"], [OsEvent.read ["w", ".git"]]),
+    (["tag", "--format=%(refname:short)"], [OsEvent.read ["w", ".git"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "git" args) == reprStr evs
+
 -- Every `git` report form the frontend admits reads only `.git` (the
 -- `--dirty` describe form above is the one working-tree exception).
 -- Summary diffs, log walks and show dumps differ only in their report.

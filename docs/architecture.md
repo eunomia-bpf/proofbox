@@ -285,7 +285,16 @@ path, even when a checker approves the request.
   revision must be `HEAD`, an ancestry form of it, or a hex hash, so a
   plain word is never mistaken for a branch name. It also accepts
   `git --version`, `git show --name-only` / `--name-status` with a
-  revision, and the metadata queries below.
+  revision, and the metadata queries below. Branch, remote and tag
+  listings are read-only reports over `.git`: `git branch` and `git tag`
+  accept listing flags only (`-a`/`-r`/`-v`/`-q`, `--list`/`-l` with an
+  optional ref-name pattern, `--contains`/`--points-at` with a revision,
+  `--sort` with an admitted key, `--format=`, and `--column` for `git tag`);
+  a bare name creates a ref and `-d`/`-D`/`-a`/`-f`/`-m` forms write, so
+  they stay opaque. `git remote` lists remotes, and `git remote show` /
+  `git remote get-url` report one named remote, optionally with a
+  revision; `add`, `remove`, `rename`, `set-url`, `prune` and `update`
+  stay opaque.
 
   ```sh
   git rev-list --count HEAD

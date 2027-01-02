@@ -439,6 +439,29 @@ fn git_history_queries_preserve_literals() -> Result<()> {
         "git show -s HEAD",
         "git show HEAD:Cargo.toml",
         "git show --stat HEAD",
+        // Branch, remote and tag listings read only `.git`; the
+        // patterns are matched against ref names, not the tree.
+        "git branch",
+        "git branch --list",
+        "git branch -a",
+        "git branch --list 'feat/*'",
+        "git branch --contains HEAD~1",
+        "git branch --sort=-committerdate",
+        "git branch --sort refname",
+        "git branch -a --format='%(refname:short)'",
+        "git branch -v",
+        "git branch -vv",
+        "git remote",
+        "git remote -v",
+        "git remote show origin",
+        "git remote show origin HEAD~1",
+        "git remote get-url origin",
+        "git tag",
+        "git tag --list",
+        "git tag -l 'v1*'",
+        "git tag --sort=-version:refname --column",
+        "git tag --points-at HEAD",
+        "git tag --format='%(refname:short)'",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
     }
@@ -482,6 +505,32 @@ fn git_history_queries_preserve_literals() -> Result<()> {
         "git show HEAD:src/*.rs",
         "git show --stat HEAD extra",
         "git show HEAD -- src",
+        // Branch, remote and tag writes stay opaque: creating,
+        // deleting or renaming a ref, or adding a remote, would
+        // change `.git` state the checker does not model.
+        "git branch new-feature",
+        "git branch -D old-feature",
+        "git branch -d old-feature",
+        "git branch -m old new",
+        "git branch -v new-feature",
+        "git branch --list -x",
+        "git branch --contains",
+        "git branch --sort=unknown",
+        "git branch --format=",
+        "git branch --column",
+        "git remote add origin https://example.invalid/repo.git",
+        "git remote remove origin",
+        "git remote rename origin upstream",
+        "git remote set-url origin https://example.invalid/repo.git",
+        "git remote show",
+        "git remote show origin extra",
+        "git tag v1.0.0",
+        "git tag -d v1.0.0",
+        "git tag -a v1.0.0 -m 'release'",
+        "git tag -l -x",
+        "git config user.name 'x'",
+        "git config --local user.name 'x'",
+        "git config --get user.name",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
