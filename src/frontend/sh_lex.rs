@@ -165,6 +165,20 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(chars.next() == Some('}'), "unsupported expansion");
         return Ok(Word::Length { name });
     }
+    if chars.next_if_eq(&'!').is_some() {
+        // An indirect expansion: `${!name}` reads the variable
+        // whose name is the value of `name`. A second `!` is a
+        // digit-indirect form and `${!prefix*}` or `${!prefix@}`
+        // lists names, so both stay opaque; the closing brace
+        // is what ends the plain form.
+        let mut target = String::new();
+        while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+            target.push(c);
+        }
+        ensure!(identifier(&target), "unsupported expansion");
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Indirect { name: target });
+    }
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);

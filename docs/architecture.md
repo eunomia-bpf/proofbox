@@ -21,8 +21,7 @@
 ## Analysis syntax
 
 The shell grammar orders pipelines above left-associative `&&` and `||`,
-then sequences separated by semicolons or newlines. A leading whole-word
-`!` negates the following pipeline; it changes only the exit status, so
+then sequences separated by semicolons or newlines. A leading whole-word `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
 and double quotes, simple escapes, named variables, concatenation, literal
@@ -53,7 +52,7 @@ and a call carrying a redirect or assignment prefix stay opaque. So do
 a definition that Bash may skip or makes in a subshell, a program that
 also uses `command` or `builtin`, the names `test` and `true`, and an
 argument that uses a loop variable which the body binds again.
-Variables remain symbolic. There is no runtime
+Variables remain symbolic. `${!name}` indirect expansions decide from the two bindings the checker creates, like the other parameter expansions. There is no runtime
 word splitting or pathname expansion.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the

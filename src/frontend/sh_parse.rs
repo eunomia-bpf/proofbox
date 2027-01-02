@@ -59,6 +59,13 @@ pub enum Word {
         upper: bool,
         all: bool,
     },
+    /// A `${!name}` indirect expansion: the value of the variable
+    /// whose name is the value of `name`. The index is a variable
+    /// name, never a positional parameter, so the checker decides
+    /// the two lookups from the environment it binds.
+    Indirect {
+        name: String,
+    },
 }
 
 impl Word {
@@ -201,15 +208,18 @@ impl Parser {
 
 impl Parser {
     fn arith_token(&mut self) -> Option<String> {
-        match self.tokens.next_if(|t| matches!(t, Token::Arith(_))) {
-            Some(Token::Arith(expr)) => Some(expr),
+        match self.tokens.front().cloned() {
+            Some(Token::Arith(expr)) => {
+                self.tokens.pop_front();
+                Some(expr)
+            }
             _ => None,
         }
     }
 
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.tokens.front() {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -219,7 +229,7 @@ impl Parser {
                 Token::Op("2>&1") => "err_merge",
                 _ => break,
             };
-            self.tokens.next();
+            self.tokens.pop_front();
             ensure!(
                 !kind.starts_with("err_")
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
@@ -1071,7 +1081,13 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
         }
         Word::Var(_) => Ok(word.clone()),
         // A trim or a length takes a variable name, never a parameter.
-        Word::Lit(_) | Word::Glob(_) | Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
+        Word::Lit(_)
+        | Word::Glob(_)
+        | Word::Trim { .. }
+        | Word::Length { .. }
+        | Word::Sub { .. }
+        | Word::Case { .. }
+        | Word::Indirect { .. } => Ok(word.clone()),
         Word::Default {
             name,
             use_default,
@@ -1100,7 +1116,12 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
         Word::Lit(_) | Word::Glob(_) => false,
-        Word::Var(name) | Word::Trim { name, .. } | Word::Length { name } => name == var,
+        Word::Var(name)
+        | Word::Trim { name, .. }
+        | Word::Length { name }
+        | Word::Sub { name, .. }
+        | Word::Case { name, .. }
+        | Word::Indirect { name } => name == var,
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
         Word::Default {
             name, replacement, ..

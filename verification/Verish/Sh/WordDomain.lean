@@ -80,6 +80,13 @@ def evalWord (env : List (String × String)) : Word → Option String
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (caseMap kv.2 upper all)
     | none => none
+  | .indirect name =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      match env.find? (fun kv' => kv'.1 == kv.2) with
+      | some tv => some tv.2
+      | none => none
+    | none => none
   | .opaqueWord _ => none
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
@@ -149,6 +156,12 @@ def evalWordAbstract (env : Env) : Word → WordVal
     (Env.get env name).map fun xs => xs.map fun s => substr s offset length
   | .case name upper all =>
     (Env.get env name).map fun xs => xs.map fun s => caseMap s upper all
+  | .indirect name =>
+    match Env.get env name with
+    | none => none
+    | some idxs =>
+      if idxs.any fun t => (Env.get env t).isNone then none
+      else some (idxs.flatMap fun t => (Env.get env t).getD [])
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -462,9 +475,57 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         cases ha
         simp only [List.mem_map]
         exact ⟨kv.2, hmem, by simpa using hc⟩
+    | indirect name =>
+      intro xs ha s hc
+      cases hf : Env.get aenv name with
+      | none => simp [evalWordAbstract, hf] at ha
+      | some idxs =>
+        simp only [evalWordAbstract, hf] at ha
+        cases hguard : idxs.any (fun t => (Env.get aenv t).isNone) with
+        | true => simp [hguard] at ha
+        | false =>
+          simp only [hguard] at ha
+          cases hfc : env.find? (fun kv => kv.1 == name) with
+          | none => simp [evalWord, hfc] at hc
+          | some kv =>
+            have hp : kv.1 = name := by
+              have := List.find?_some hfc
+              simpa using this
+            have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+            have hsound := hs name kv.2 (by rw [hfc]; rw [← hkv])
+            obtain ⟨xs', hxs', hmem⟩ := hsound
+            have hidx : xs' = idxs := by
+              rw [hxs'] at hf
+              exact Option.some.inj hf
+            subst hidx
+            have haflat : xs'.flatMap (fun t => (Env.get aenv t).getD []) = xs := by
+              simpa [hguard] using ha
+            cases ht : env.find? (fun kv' => kv'.1 == kv.2) with
+            | none => simp [evalWord, hfc, ht] at hc
+            | some tv =>
+              have htp : tv.1 = kv.2 := by
+                have := List.find?_some ht
+                simpa using this
+              have htv : (kv.2, tv.2) = tv := Prod.ext htp.symm rfl
+              have htsound := hs kv.2 tv.2 (by rw [ht]; rw [← htv])
+              obtain ⟨ys, hys, hs_ys⟩ := htsound
+              have hs_eq : tv.2 = s := by simp only [evalWord, hfc, ht] at hc; simpa using hc
+              rw [← haflat]
+              apply List.mem_flatMap.mpr
+              refine ⟨kv.2, hmem, ?_⟩
+              rw [hys]
+              simpa [hs_eq] using hs_ys
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc
       cases hc
+
+#guard evalWord [("k", "f"), ("f", "data")] (.indirect "k") == some "data"
+#guard evalWord [("f", "data")] (.indirect "k") == none
+#guard evalWord [("k", "g"), ("f", "data")] (.indirect "k") == none
+#guard evalWordAbstract [("k", some ["f"]), ("f", some ["data"])] (.indirect "k") == some ["data"]
+#guard evalWordAbstract [("k", some ["f"]), ("f", some ["data", "other"])] (.indirect "k") == some ["data", "other"]
+#guard evalWordAbstract [("k", some ["f", "g"]), ("f", some ["data"])] (.indirect "k") == none
+#guard evalWordAbstract [("f", some ["data"])] (.indirect "k") == none
 
 end Verish.Sh
