@@ -674,6 +674,12 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
         seen.is_empty(),
         "function definition in process substitution"
     );
+    // A `shift` here drops the positional parameters the enclosing
+    // command sees, and the checker does not model them.
+    ensure!(
+        !matches!(&tree, Sh::Simple { cmd, .. } if matches!(cmd, Word::Lit(c) if c == "shift")),
+        "shift in process substitution"
+    );
     ensure!(
         !parser.skips_functions,
         "command, builtin or exec in process substitution"
@@ -1916,19 +1922,30 @@ impl Parser {
     /// the inert `true` command, and its body is recorded for the
     /// calls that follow. `expand` refuses a definition anywhere else.
     fn define(&self, sh: Sh, seen: &mut Vec<(String, Sh)>) -> Result<Sh> {
+        self.define_in(sh, seen, false)
+    }
+
+    /// As `define`, tracking whether the node is inside a function
+    /// body. A `shift` there drops positional parameters, so every
+    /// later `$1`..`$9` in the body would denote a different call
+    /// argument than the static substitution the expansion performs;
+    /// such a body stays opaque.
+    fn define_in(&self, sh: Sh, seen: &mut Vec<(String, Sh)>, in_body: bool) -> Result<Sh> {
         match sh {
             Sh::FuncDef { name, body } => {
                 ensure!(
                     !seen.iter().any(|(n, _)| *n == name),
                     "duplicate function definition"
                 );
-                // The parser generates the first two commands, and it
-                // replaces `let` before it looks for a function.
                 ensure!(
                     name != "test" && name != "true" && name != "let",
                     "unsupported function name"
                 );
-                seen.push((name, *body));
+                seen.push((name, *body.clone()));
+                // Check the body for a `shift` (or a nested definition
+                // holding one); the result is discarded, since the
+                // definition itself lowers to the inert `true`.
+                self.define_in(*body, seen, true)?;
                 Ok(Sh::Simple {
                     cmd: Word::Lit("true".to_owned()),
                     args: Vec::new(),
@@ -1937,16 +1954,19 @@ impl Parser {
                     embedded_py: None,
                 })
             }
+            Sh::Simple { cmd, .. } if in_body && matches!(&cmd, Word::Lit(c) if c == "shift") => {
+                bail!("shift in a function body")
+            }
             Sh::Seq { left, right } => Ok(Sh::Seq {
-                left: Box::new(self.define(*left, seen)?),
-                right: Box::new(self.define(*right, seen)?),
+                left: Box::new(self.define_in(*left, seen, in_body)?),
+                right: Box::new(self.define_in(*right, seen, in_body)?),
             }),
             Sh::And { left, right } => Ok(Sh::And {
-                left: Box::new(self.define(*left, seen)?),
+                left: Box::new(self.define_in(*left, seen, in_body)?),
                 right: Box::new(self.expand(*right, 0, seen)?),
             }),
             Sh::Or { left, right } => Ok(Sh::Or {
-                left: Box::new(self.define(*left, seen)?),
+                left: Box::new(self.define_in(*left, seen, in_body)?),
                 right: Box::new(self.expand(*right, 0, seen)?),
             }),
             other => self.expand(other, 0, seen),

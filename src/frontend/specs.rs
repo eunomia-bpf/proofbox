@@ -102,6 +102,27 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `shift` forms only: no argument, or one non-empty decimal
+/// count, exactly as Bash takes them. `shift` drops positional
+/// parameters and names no file, so it reports no effects. Any other
+/// word — a flag, a negative or non-decimal count, a dynamic word —
+/// stays opaque. The checker gates the same shape, and `shift` has no
+/// native lowering, so `run` still refuses it.
+fn shift_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [count] => {
+            let count = count.literal()?;
+            ensure!(
+                !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()),
+                "unsupported shift arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported shift arguments"),
+    }
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -183,6 +204,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // has no native lowering.
         "read" => {
             read_ok(args)?;
+            return Ok(None);
+        }
+        // `shift` drops positional parameters and names no file: no
+        // file effect of its own. It is analysis-only and has no
+        // native lowering.
+        "shift" => {
+            shift_ok(args)?;
             return Ok(None);
         }
         // `wait`, `jobs` and `disown` only inspect or detach the

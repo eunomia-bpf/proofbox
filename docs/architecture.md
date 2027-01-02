@@ -186,6 +186,14 @@ accept the queries described below.
 when they are joined with `&&`, since a failed `cd` leaves the directory
 unchanged. `cd` in a pipeline, loop or `if` is opaque. An inherited `CDPATH`
 is assumed unset, and paths are resolved without following symlinks.
+The `shift` builtin accepts no argument or one non-empty decimal
+count and reports no effects: dropping positional parameters names
+no file. A flag, a negative or non-decimal count, extra arguments,
+a `shift` in a function body (later parameters would denote
+different call arguments than the static call expansion) or in a
+process-substitution body stay opaque, and `shift` has no native
+execution plan.
+
 The `unset` builtin accepts literal variable names (with `-v`, the
 default, allowed anywhere) and reports no effects: dropping a shell
 binding names no file. Function (`-f`) and nameref (`-n`) unsets,

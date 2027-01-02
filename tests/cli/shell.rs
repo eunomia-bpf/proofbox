@@ -2804,6 +2804,48 @@ fn unset_names_are_analysis_only() -> Result<()> {
 }
 
 #[test]
+fn shift_is_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in ["shift", "shift 1", "shift 0", "shift 42", "shift; cat data"] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "shift 2")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "shift"}));
+    assert_eq!(tree["args"], json!([{"lit": "2"}]));
+    // Flags, negative or non-decimal counts, extra arguments and
+    // dynamic words stay opaque, as do a `shift` in a function body
+    // (later `$1`..`$9` would denote different call arguments) and
+    // in a process-substitution body.
+    for code in [
+        "shift -1",
+        "shift +1",
+        "shift 1x",
+        "shift 1 2",
+        "shift $n",
+        "shift ''",
+        "f() { shift; }; f a b",
+        "f() { shift 1; echo $1; }; f a b",
+        "cat <(shift) data",
+        "cat <(shift 1) data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // No native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["shift", "shift 1; echo done"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn set_options_and_colon_are_analysis_only() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
