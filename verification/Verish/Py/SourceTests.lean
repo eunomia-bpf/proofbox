@@ -121,6 +121,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "for x in 'ab':\n    continue\n    print(open('a').read())"
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "pass\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+-- A module-level `global` declares the scope every accepted
+-- statement already lives in: it binds and evaluates nothing and
+-- leaves bindings made before or after it untouched. `nonlocal`
+-- has no enclosing function scope and stays rejected.
+#guard accepts "global x\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "p = 'a'\nglobal p, q\nprint(open(p).read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "global p\np = 'a'\nprint(open(p).read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "nonlocal x\nprint(open('a').read())"
+#guard rejects "nonlocal x"
 #guard rejects "break"
 #guard rejects "if True:\n    continue"
 #guard accepts "for x in 'ab':\n    if True:\n        break" []

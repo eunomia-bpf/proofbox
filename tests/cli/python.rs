@@ -371,6 +371,18 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
     // surrounding reads stay decided in order.
     let inert = json!({"op":"expr","expr":{"e":"lit_other"}});
     assert_eq!(f.ast("py", "pass")?["stmts"], json!([inert.clone()]));
+    // A module-level `global` declares the scope every accepted
+    // statement already lives in: inert, and bindings made before
+    // or after it are untouched. `nonlocal` has no enclosing
+    // function scope and stays opaque.
+    assert_eq!(f.ast("py", "global x")?["stmts"], json!([inert.clone()]));
+    assert_eq!(
+        f.ast("py", "global p, q\nprint(open('a').read())")?["stmts"],
+        json!([inert.clone(), json!({"op": "expr", "expr": print_read("a")})])
+    );
+    for source in ["nonlocal x", "nonlocal x\nprint(open('a').read())"] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
     assert_eq!(
         f.ast("py", "for x in 'ab':\n    pass")?["stmts"],
         json!([{"op":"loop","body":[inert.clone()]}])
