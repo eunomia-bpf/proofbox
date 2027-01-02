@@ -2685,6 +2685,12 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     let tree = f.ast("sh", "cat data | grep needle &")?;
     assert_eq!(tree["op"], "subshell");
     assert_eq!(tree["child"]["op"], "pipe");
+    // A group runs in one child, so its functions end with it.
+    let tree = f.ast("sh", "{ cat a; cat b; } & echo")?;
+    assert_eq!(tree["left"]["op"], "subshell");
+    assert_eq!(tree["left"]["child"]["op"], "seq");
+    let tree = f.ast("sh", "{ cat() { echo; }; true; } & cat data")?;
+    assert_eq!(tree["op"], "opaque");
     // The both-streams redirect is not a background separator.
     let tree = f.ast("sh", "cat data &> out")?;
     assert_eq!(tree["op"], "simple");

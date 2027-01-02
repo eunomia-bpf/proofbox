@@ -416,4 +416,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("[", ["-f", "a"]), ("[", ["-f", "a", "x"]), ("[", ["-f", "a", "]", "extra"])].all
   fun (cmd, args) => !testExprOk cmd args
 
+-- The job builtins have no file effect, except for the forms that run a
+-- command or set a variable.
+#guard [("wait", []), ("wait", ["-n", "%1", "42"]), ("jobs", ["-l"]), ("disown", ["-h", "%+"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("jobs", ["-x", "cat", "a"]), ("wait", ["-p", "PATH", "1"]), ("wait", ["-np", "x"]),
+    ("jobs", ["cat"]), ("disown", ["%cat"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 end Verish.Sh

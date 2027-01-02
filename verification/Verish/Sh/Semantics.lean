@@ -377,7 +377,8 @@ def treeReads (cwd : NormPath) (paths : List String) : List OsEvent :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
+  | "wait" | "jobs" | "disown" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -743,12 +744,21 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- Arguments of `wait`, `jobs` and `disown`: job or process ids and the given
+options. `jobs -x` runs a command and `wait -p` sets a variable. -/
+def jobArgsOk (options : List String) (args : List String) : Bool :=
+  args.all fun a => options.contains a || isDigitsStr a ||
+    ["%%", "%+", "%-"].contains a || (a.startsWith "%" && isDigitsStr (a.drop 1).toString)
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "wait" => jobArgsOk ["-n", "-f"] args
+  | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
+  | "disown" => jobArgsOk ["-a", "-h", "-r"] args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -862,7 +872,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
