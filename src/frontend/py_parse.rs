@@ -247,7 +247,8 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         | Stmt::Pass(_)
         | Stmt::Break(_)
         | Stmt::Continue(_)
-        | Stmt::Assert(_) => {}
+        | Stmt::Assert(_)
+        | Stmt::Raise(_) => {}
         _ => ensure!(
             defs.is_empty(),
             "unsupported Python statement after a function definition"
@@ -333,6 +334,21 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
             body: expand_stmts(&s.body, defs, depth)?,
             orelse: expand_stmts(&s.orelse, defs, depth)?,
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::Raise(s) => Ok(Stmt::Raise(ast::StmtRaise {
+            range: s.range,
+            exc: s
+                .exc
+                .as_deref()
+                .map(|exc| expand_expr(exc, defs, depth, &[]))
+                .transpose()?
+                .map(Box::new),
+            cause: s
+                .cause
+                .as_deref()
+                .map(|cause| expand_expr(cause, defs, depth, &[]))
+                .transpose()?
+                .map(Box::new),
         })),
         Stmt::With(s) => Ok(Stmt::With(ast::StmtWith {
             range: s.range,
@@ -1273,6 +1289,27 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                 expr: Value::CallPure { args },
             })
         }
+        // A `raise` evaluates its exception and then its cause, in that
+        // order, before propagating. Both expressions lower through the
+        // same generic `call_pure` rule as every other effectful
+        // expression, so a read nested in either reaches the checker
+        // and a bare `raise` decides nothing. A bare-name call with no
+        // keywords is an exception constructor: only its arguments are
+        // evaluated, and the constructor name itself carries no effect.
+        // Attribute calls and keyword calls stay on the ordinary call
+        // path, where they are refused unless already modeled.
+        Stmt::Raise(s) => {
+            let mut args = Vec::new();
+            if let Some(exc) = s.exc.as_deref() {
+                args.push(raise_exception(bindings, exc)?);
+            }
+            if let Some(cause) = s.cause.as_deref() {
+                args.push(value(bindings, cause)?);
+            }
+            Ok(Statement::Expr {
+                expr: Value::CallPure { args },
+            })
+        }
         // `del name` removes a name binding; it touches no file. Drop
         // the binding so a later use of the name does not resolve to a
         // stale file handle or path. Deleting through a container is
@@ -1449,6 +1486,32 @@ fn pure(v: &Value) -> bool {
 
 fn positive_integer(expr: &Expr) -> bool {
     matches!(expr, Expr::Constant(c) if matches!(&c.value, Constant::Int(n) if *n > 0.into()))
+}
+
+/// Lower the exception expression of a `raise`. A call the ordinary
+/// lowering models keeps its full semantics. Only an unmodeled
+/// bare-name call with no keywords falls back to an exception
+/// constructor, whose arguments are decided and whose construction
+/// carries no file or network effect; attribute calls and keyword
+/// calls stay refused by the ordinary lowering.
+fn raise_exception(bindings: &Bindings, exc: &Expr) -> Result<Value> {
+    match value(bindings, exc) {
+        Ok(lower) => Ok(lower),
+        Err(_)
+            if let Expr::Call(call) = exc
+                && call.keywords.is_empty()
+                && matches!(call.func.as_ref(), Expr::Name(_)) =>
+        {
+            Ok(Value::CallPure {
+                args: call
+                    .args
+                    .iter()
+                    .map(|arg| value(bindings, arg))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
