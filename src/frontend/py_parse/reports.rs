@@ -115,79 +115,15 @@ pub(super) fn text_fields(dict: &ast::ExprDict) -> Result<Value> {
     Ok(Value::CallPure { args })
 }
 
-// The only use of the handle must be the operation on the opened file.
-// A literal path and a named or literal payload have no nested effects.
-pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result<(Value, String)> {
-    let ([item], [ast::Stmt::Expr(body)]) = (block.items.as_slice(), block.body.as_slice()) else {
-        bail!("expected one file and one operation")
-    };
-    let (Some(target), Expr::Call(file), Expr::Call(call)) =
-        (&item.optional_vars, &item.context_expr, body.value.as_ref())
-    else {
-        bail!("expected a named file and a call")
-    };
-    let handle = name(target)?;
-    ensure!(name(&file.func)? == "open", "expected a direct file open");
-    let Value::Open { path, mode } = super::function(bindings, file)? else {
-        bail!("expected a direct file open")
-    };
-    ensure!(
-        matches!(*path, Value::LitStr { .. }),
-        "expected a literal file path"
-    );
-    if mode == "r" {
-        let [read] = call.args.as_slice() else {
-            bail!("expected a single printed read")
-        };
-        let Some(source) = receiver(read, "readline") else {
-            bail!("expected a first-line read")
-        };
-        ensure!(
-            name(&call.func)? == "print" && call.keywords.is_empty() && name(source)? == handle,
-            "expected a printed read from the opened file"
-        );
-        return Ok((
-            Value::Stdout {
-                val: Box::new(Value::Open { path, mode }),
-            },
-            handle.to_owned(),
-        ));
-    }
-    ensure!(matches!(mode.as_str(), "w" | "a"), "expected a text output");
-    Ok((
-        Value::PathWrite {
-            path,
-            val: Box::new(written_value(bindings, handle, call)?),
-        },
-        handle.to_owned(),
-    ))
-}
-
-fn written_value(bindings: &Bindings, handle: &str, call: &ast::ExprCall) -> Result<Value> {
-    let Expr::Attribute(attr) = call.func.as_ref() else {
-        bail!("expected a file write")
-    };
-    match (attr.attr.as_str(), call.args.as_slice()) {
-        ("write", [text]) if name(&attr.value)? == handle && call.keywords.is_empty() => {
-            let text = value(bindings, text)?;
-            ensure!(
-                matches!(&text, Value::LitStr { .. })
-                    || matches!(&text, Value::Var { name } if name != handle),
-                "expected a text literal or name"
-            );
-            Ok(text)
-        }
-        ("dump", [data, dest])
-            if name(&attr.value)? == "json" && name(dest)? == handle && name(data)? != handle =>
-        {
-            json_format(data, &call.keywords)
-        }
-        _ => bail!("expected a write to the opened file"),
-    }
-}
-
-pub(super) fn json_format(data: &Expr, keywords: &[ast::Keyword]) -> Result<Value> {
-    let mut args = vec![value(&empty_bindings(), data)?];
+/// Serialize `data` through `json.dumps` or `json.dump`, deciding the
+/// data expression against the caller's bindings. The only optional
+/// keyword is an integer literal `indent`.
+pub(super) fn json_format(
+    bindings: &Bindings,
+    data: &Expr,
+    keywords: &[ast::Keyword],
+) -> Result<Value> {
+    let mut args = vec![value(bindings, data)?];
     match keywords {
         [] => (),
         [kw] if kw.arg.as_deref() == Some("indent")

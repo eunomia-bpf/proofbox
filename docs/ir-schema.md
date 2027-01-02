@@ -141,14 +141,15 @@ are identical.
 
 ### File contexts
 
-A [final file context](architecture.md#python-file-contexts) contributes
-one expression statement. Printing the first line emits
-`stdout(open(path, "r"))`. The read can taint stdout even when the
-rest of the file is unused.
+A [file context](architecture.md#python-file-contexts) contributes a
+`seq` of expression statements: each context expression, then each body
+statement, in order. Opening for reading emits `open(path, "r")`, and
+a `read` or `readline` on the bound handle emits `path_read(path)`.
+Printing the first line therefore emits `stdout(path_read(path))`.
 
 Both append and overwrite emit `path_write(path, val)`. The policy checks
 the same write permission for both. This effect does not encode how to
-modify the file. A text write retains the literal or variable directly.
+modify the file. A text write retains the lowered payload directly.
 For `json.dump(rows, report, indent=2)`, the value is
 `call_pure([var("rows"), lit_other])`. Without `indent`, the only argument
 is the variable. The checker must preserve the flow from the assigned

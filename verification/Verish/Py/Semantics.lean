@@ -203,8 +203,15 @@ def execStmts (cwd : NormPath) (env : PEnv) :
       | none => none
       | some (env', eb) =>
         match execStmts cwd env' rest with
-        | none => none
-        | some (env'', es) => some (env'', eb ++ es)
+      | none => none
+      | some (env'', es) => some (env'', eb ++ es)
+    | .seq body =>
+      match execStmts cwd env body with
+      | none => none
+      | some (env', eb) =>
+        match execStmts cwd env' rest with
+      | none => none
+      | some (env'', es) => some (env'', eb ++ es)
     | .opaque _ => none
 
 /-- Run a whole Python program; `none` means opaque. -/

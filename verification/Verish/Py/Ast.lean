@@ -26,6 +26,7 @@ inductive PyStmt : Type where
   | expr : PyExpr → PyStmt
   | ifStmt : List PyStmt → List PyStmt → PyStmt
   | loop : List PyStmt → PyStmt
+  | seq : List PyStmt → PyStmt
   | import : String → List String → PyStmt
   | opaque : String → PyStmt
   deriving Repr, Inhabited
