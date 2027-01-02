@@ -38,10 +38,27 @@ abbrev Scope := List (String × Bind)
 
 def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 
+/-- The number of elements in a `.seq` field. -/
+def assemblySeqLen : Ast → Nat
+  | .seq xs => xs.length
+  | _ => 0
+
+/-- A string assembly method of the given arity: `join` and
+`format_map` take exactly one argument, `format` at least one. -/
+def assemblyList (meth : String) (args : List Ast) : Bool :=
+  ((meth == "join" || meth == "format_map") && args.length == 1 ||
+    meth == "format" && !args.isEmpty)
+
+/-- `assemblyList` for a `.seq` argument field. -/
+def assemblySeq (meth : String) (args : Ast) : Bool :=
+  match args with
+  | .seq xs => assemblyList meth xs
+  | _ => false
+
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type"].contains x || x.startsWith "__"
+    "ord", "hex", "oct", "bin", "type", "format"].contains x || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -185,6 +202,11 @@ def bodyFreeName : Nat → Ast → String → Bool
   | n + 1, .node _ xs _, param => xs.any (bodyFreeName n · param)
   | n + 1, .seq xs, param => xs.any (bodyFreeName n · param)
   | _, _, _ => false
+/-- Is this an attribute chain, such as `os.path`? A string method
+called on one is a module call, not a string assembly. -/
+def isAttribute : Ast → Bool
+  | .node .Attribute _ _ => true
+  | _ => false
 
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
@@ -252,6 +274,11 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (expr Γ n args.head!).map fun a => .callPure [a]
       else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      else if text f == "format" && args.length == 2 then
+        -- `format(value, spec)` renders a value with a format spec:
+        -- both inputs decide through the one generic `callPure` rule,
+        -- as for an f-string's parts. A third argument stays refused.
+        (args.mapM (expr Γ n)).map fun as => .callPure as
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
@@ -337,7 +364,18 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => none
       | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
-      | _, _ => none
+      -- `sep.join(items)`, `tmpl.format(...)` and
+      -- `tmpl.format_map(mapping)` only assemble values: the
+      -- separator, the template and every argument decide through
+      -- the one generic `callPure` rule, as for an f-string. An
+      -- `os.path` receiver is the path join above, not a string
+      -- join; a keyword stays refused by the empty keyword list
+      -- in the caller. The `pureTest` gate at the control-flow
+      -- sites still rejects a guard or iterable carrying a read.
+      | meth, args =>
+        if assemblyList meth args && !isAttribute recv then
+          (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+        else none
     | _ => none
 
 /-- Lower an expression evaluated for its effect. -/
@@ -433,11 +471,13 @@ stay. An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
-    ["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
-      "bin", "type"].contains (text f) &&
+    (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
+      "bin", "type"].contains (text f) && assemblySeqLen args == 1 ||
+      text f == "format" && assemblySeqLen args == 2) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+    (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
+      (assemblySeq (text meth) args && !isAttribute recv)) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)

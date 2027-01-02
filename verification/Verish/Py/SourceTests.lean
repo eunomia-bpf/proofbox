@@ -303,6 +303,25 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(not open('a').read())" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "if open('a').read() or True:\n    print(1)"
 #guard rejects "for x in open('a').read() if True else []:\n    print(x)"
+-- String assembly decides the receiver and every argument through
+-- the generic `callPure` rule, as for an f-string: a read in the
+-- separator, the template or an argument reaches the checker, and
+-- a read in a guard still stays rejected. `join` and `format_map`
+-- take exactly one argument; a keyword or a wrong arity is refused.
+#guard accepts "print(','.join(open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print('{0}'.format(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print('{k}'.format_map(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(format(open('a').read(), '>8'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = ','\nif x.join(['a']):\n    pass" []
+#guard rejects "if open('a').read().format('x'):\n    pass"
+#guard rejects "print(','.join())"
+#guard rejects "print('{k}'.format_map())"
+#guard rejects "print('x'.format())"
+#guard rejects "print(format(open('a').read()))"
+#guard rejects "print(format(open('a').read(), '>8', 'x'))"
+#guard rejects "print('x'.format(open('a').read(), y=1))"
+#guard rejects "format = 1"
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"

@@ -565,6 +565,14 @@ the interpolated value. A format spec, which can select a representation
 the semantics does not model, makes the whole script opaque. So does an
 f-string with more than 1024 bytes from its first `{` to its last `}`.
 
+String assembly lowers the same way: `sep.join(items)` and
+`tmpl.format_map(mapping)` take exactly one argument, and
+`tmpl.format(...)` takes at least one, so the separator, template and
+every argument decide through the one generic `call_pure` rule in both
+frontends, and `format(value, spec)` decides both of its inputs the
+same way. A keyword or a wrong arity stays opaque, and an `os.path`
+receiver keeps the path-join lowering instead of the assembly rule.
+
 For interpreter metadata, a single-argument `print` can report either
 version field. Both describe the interpreter itself. Neither requires
 access to a workspace file or stream.
