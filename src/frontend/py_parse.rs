@@ -2475,6 +2475,37 @@ fn method(
             args: vec![mapping],
         });
     }
+    // Value-argument string methods change only the value, not the
+    // effects or taint of the receiver and arguments, so every input
+    // decides through the one generic `call_pure` rule, exactly as
+    // the zero-argument `strip`/`lower` forms already do. The table
+    // records only each method's arity; `split` with a separator and
+    // the `splitlines` flag forms keep their narrower literal gates
+    // above, and a call on a module attribute (`os.path.split`) is
+    // not a string method. Keywords and wrong arities stay opaque.
+    let value_args = match method {
+        "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => Some((0, 1)),
+        "replace" | "partition" | "rpartition" => Some((2, 2)),
+        "startswith" | "endswith" => Some((1, 1)),
+        "center" | "zfill" => Some((1, 1)),
+        "ljust" | "rjust" => Some((1, 2)),
+        "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
+        | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii" => {
+            Some((0, 0))
+        }
+        "title" | "capitalize" | "swapcase" | "casefold" => Some((0, 0)),
+        _ => None,
+    };
+    if let Some((lo, hi)) = value_args
+        && (lo..=hi).contains(&args.len())
+        && !matches!(&*attr.value, Expr::Attribute(_))
+    {
+        let mut inputs = vec![value(bindings, &attr.value)?];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        return Ok(Value::CallPure { args: inputs });
+    }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
     if method == "count" {

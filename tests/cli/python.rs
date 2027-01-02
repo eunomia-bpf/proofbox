@@ -991,6 +991,72 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
 }
 
 #[test]
+fn python_string_methods_with_values_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let open = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    // `open(...).read()` lowers to the open itself.
+    let read = open.clone();
+    let cases: &[(&str, Value)] = &[
+        (
+            r#"print(open("data").read().strip("x"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_str","v":"x"}]}),
+        ),
+        (
+            r#"print(open("data").read().replace("a", "b"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_str","v":"a"}, {"e":"lit_str","v":"b"}]}),
+        ),
+        (
+            r#"print(open("data").read().startswith("x"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_str","v":"x"}]}),
+        ),
+        (
+            r#"print(open("data").read().ljust(4))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_other"}]}),
+        ),
+        (
+            r#"print(open("data").read().ljust(4, "-"))"#,
+            json!({"e":"call_pure","args":[read.clone(), {"e":"lit_other"}, {"e":"lit_str","v":"-"}]}),
+        ),
+        (
+            r#"print(open("data").read().isdigit())"#,
+            json!({"e":"call_pure","args":[read.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().title())"#,
+            json!({"e":"call_pure","args":[read.clone()]}),
+        ),
+    ];
+    for (code, expected) in cases {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{code}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    for code in [
+        r#"print(open("data").read().replace("a"))"#,
+        r#"print(open("data").read().startswith())"#,
+        r#"print(open("data").read().startswith("x", 0))"#,
+        r#"print(open("data").read().ljust())"#,
+        r#"print(open("data").read().isdigit(1))"#,
+        r#"print(open("data").read().replace(a="x", b="y"))"#,
+        r#"print(open("data").read().split(",", 1))"#,
+        r#"print(open("data").read().splitlines(True))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].get(1), None, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn combined_reports_retain_inputs_across_keyword_calls() -> Result<()> {
     let f = Fixture::new()?;
     let source = r#"import csv; import json
