@@ -135,7 +135,10 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
     (hemb : embeddedEvents cwd (.simple (.lit cmd) (args.map .lit)
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs emb) rs = some pe)
     (hse : simpleEvents cwd cmd args rs = some se)
-    (hcd : cmd ≠ "cd") :
+    (hcd : cmd ≠ "cd")
+    (hdrop : dropProcSubst args = args)
+    (hok : procSubstOk (.lit cmd) (args.map .lit)
+      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs = true) :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs emb) = some (se ++ pe) := by
   have hc : evalWord [] (.lit cmd) = some cmd := by simp [evalWord]
@@ -146,6 +149,7 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
   have hcwd : evalShCwd [] cwd (.simple (.lit cmd) (args.map .lit)
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs emb) = some (cwd, se ++ pe) := by
     unfold evalShCwd
+    rw [if_pos hok]
     cases h1 : envs.mapM (fun kv => match evalWord [] kv.2 with
         | some v => some (kv.1, v) | none => none) with
     | none => rw [h1] at henv; simp at henv
@@ -157,7 +161,7 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
       | some evrs =>
         have hev : evrs = rs := Option.some.inj (h4.symm.trans hr)
         subst hev
-        simp only [hc, ha, hemb, hse]
+        simp only [hc, ha, hemb, hse, hdrop]
         have hbeq : (cmd == "cd") = false := by simp [hcd]
         rw [hbeq]
         rfl
@@ -213,22 +217,30 @@ theorem evalSh_simple_write {cmd : String} {args : List String} {cevs : List OsE
     (hc : cmdEvents cwd cmd args = some cevs)
     {k : RedirKind} {path : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
-    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd") :
+    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd")
+    (hdrop : dropProcSubst args = args)
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     ∃ τ, evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
         [⟨k, .lit path⟩] [] none) = some τ ∧ .write (joinPath cwd path) ∈ τ := by
   obtain ⟨τ, hτ, hmem⟩ := simpleEvents_write_mem hc hk hn
   refine ⟨τ ++ [], ?_, List.mem_append_left _ hmem⟩
-  exact evalSh_simple (by simp) rfl hτ hcd
+  exact evalSh_simple (by simp) rfl hτ hcd hdrop
+    (by
+      have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+      have h2 : path ≠ "__proofbox_procsubst__" := hpath
+      simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])
 
 /-- The write of a redirected literal command is in its summary. -/
 theorem analyzeSh_simple_write {cmd : String} {args : List String} {cevs : List OsEvent}
     (hc : cmdEvents cwd cmd args = some cevs)
     {k : RedirKind} {path : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
-    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd") :
+    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd")
+    (hdrop : dropProcSubst args = args)
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     EventMem (analyzeSh [] cwd (.simple (.lit cmd) (args.map .lit)
         [⟨k, .lit path⟩] [] none)) (.write (joinPath cwd path)) := by
-  obtain ⟨τ, hτ, hmem⟩ := evalSh_simple_write hc hk hn hcd
+  obtain ⟨τ, hτ, hmem⟩ := evalSh_simple_write hc hk hn hcd hdrop hcmd hpath
   exact analyzeSh_eventMem hτ hmem
 
 /-- A redirected write of a secret read is rejected by a policy that
@@ -239,6 +251,8 @@ theorem analyzeSh_simple_write_rejected {cmd : String} {args : List String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
     (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd")
     (hmem : .read (joinPath cwd src) ∈ cevs)
+    (hdrop : dropProcSubst args = args)
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
     (hs : P.secretReads.Mem (joinPath cwd src))
     (deny : P.allowSecretToStdout = false) :
     checkPolicy (analyzeSh [] cwd (.simple (.lit cmd) (args.map .lit)
@@ -250,7 +264,11 @@ theorem analyzeSh_simple_write_rejected {cmd : String} {args : List String}
     obtain ⟨τ, hτ, hflow⟩ := simpleEvents_flow_mem hc hk hn hmem
     have he := evalSh_simple (cmd := cmd) (args := args)
       (rs := [(k, path)]) (envs := []) (pe := []) (emb := none)
-      (by simp) rfl hτ hcd
+      (by simp) rfl hτ hcd hdrop
+        (by
+          have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
+          have h2 : path ≠ "__proofbox_procsubst__" := hpath
+          simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])
     have allow := analyzeSh_secret_stdout _ _ _ P _ _ hcp
       (analyzeSh_eventMem he (List.mem_append_left _ hflow)) hs
     exact Bool.noConfusion (deny.symm.trans allow)

@@ -41,7 +41,14 @@ opaque), and constant `$(( … ))` arithmetic expansions (folded to the
 decimal literal Bash computes, over the full C-like operator
 precedence, `**`, based literals including octal, `0x`, `0b` and
 `base#digits`, with wrapping overflow; variables, assignments,
-`++`/`--`, zero divisors and negative exponents stay opaque), and
+`++`/`--`, zero divisors and negative exponents stay opaque),
+process substitution `<( … )` and `>( … )` (desugared to a sequence:
+producers first, then the command with a placeholder argument, then
+consumers; the checker drops the placeholder and joins the traces, so
+producer reads flow to the command's writes and the command's reads
+flow to consumer writes. Only a single simple command may appear
+inside; nested substitutions, pipelines, compounds, function
+definitions and `cd` stay opaque), and
 `case` (desugared to nested `ifElse` nodes whose conditions are
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are

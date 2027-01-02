@@ -17,7 +17,8 @@ theorem cmdEvents_options (cwd : NormPath) {cmd : String} {args : List String}
 assignments and embedded program. -/
 theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
     {cmd : String} {args : List String} (rs : List Redir) (envs : List (String × Word))
-    (emb : Option Py.PyAst) (hcd : cmd ≠ "cd") (h : toolOptionsOk cmd args = false) :
+    (emb : Option Py.PyAst) (hcd : cmd ≠ "cd")
+    (h : toolOptionsOk cmd (dropProcSubst args) = false) :
     evalSh env cwd (.simple (.lit cmd) (args.map .lit) rs envs emb) = none := by
   have hargs (e : List (String × String)) :
       (args.map Word.lit).mapM (evalWord e) = some args := by
@@ -25,26 +26,29 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
     induction args with
     | nil => rfl
     | cons a as ih => simp [evalWord, ih]
-  have hs (r : List (RedirKind × String)) : simpleEvents cwd cmd args r = none := by
+  have hs (r : List (RedirKind × String)) : simpleEvents cwd cmd (dropProcSubst args) r = none := by
     simp [simpleEvents, cmdEvents_options cwd h]
   rw [evalSh_of_cdOk (by simp [cdOk, hcd]), Option.map_eq_none_iff]
   unfold evalShCwd
-  split
-  · rfl
-  · rw [hargs]
-    simp only [evalWord, beq_iff_eq]
+  by_cases hok : procSubstOk (.lit cmd) (args.map .lit) rs envs = true
+  · rw [if_pos hok]
     split
-    · obtain rfl := Option.some.inj ‹some cmd = some _›
-      obtain rfl := Option.some.inj ‹some args = some _›
-      rw [ite_eq_right hcd, hs]
-      split <;> rfl
     · rfl
+    · rw [hargs]
+      simp only [evalWord, beq_iff_eq]
+      split
+      · obtain rfl := Option.some.inj ‹some cmd = some _›
+        obtain rfl := Option.some.inj ‹some args = some _›
+        rw [ite_eq_right hcd, hs]
+        split <;> rfl
+      · rfl
+  · rw [if_neg hok]
 
 /-- No policy accepts it. -/
 theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPath)
     {cmd : String} {args : List String} (rs : List Redir) (envs : List (String × Word))
     (emb : Option Py.PyAst) (P : Policy) (hcd : cmd ≠ "cd")
-    (h : toolOptionsOk cmd args = false) :
+    (h : toolOptionsOk cmd (dropProcSubst args) = false) :
     checkPolicy (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit) rs envs emb)) P = false :=
   analyzeSh_stuck_rejected _ _ _ _ (evalSh_options env cwd rs envs emb hcd h)
 

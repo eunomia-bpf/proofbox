@@ -429,6 +429,95 @@ fn inert_true() -> Sh {
     }
 }
 
+/// The placeholder word a process substitution leaves behind in the
+/// enclosing command. It names no file: the checker refuses the
+/// sentinel as an operand, a redirect target, a loop item or a
+/// command word (see `proc_subst_ok`), and the native planner takes
+/// no `Seq`, so a desugared program never reaches a real pathname.
+const PROC_SUBST_SENTINEL: &str = "__proofbox_procsubst__";
+
+/// Parse one process-substitution body as a shell program through
+/// the same pipeline as a top-level program. The body must be one
+/// simple command: no nested substitution, function definition,
+/// pipeline, sequence or `cd`, since a `cd` in a `Seq` would move
+/// the enclosing command's directory. `input` records `<(...)`
+/// (a producer) against `>(...)` (a consumer); the caller orders
+/// producers before and consumers after the enclosing command.
+fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
+    let tokens = lex(body)?;
+    ensure!(
+        !tokens.iter().any(|t| matches!(t, Token::ProcSubst { .. })),
+        "nested process substitution"
+    );
+    let mut parser = Parser {
+        tokens: VecDeque::from(tokens),
+        depth: 0,
+        loops: Vec::new(),
+        skips_functions: false,
+        loop_names: vec!["IFS".to_owned()],
+        arith: String::new(),
+        functions: Vec::new(),
+    };
+    let tree = parser.sequence(&[])?;
+    ensure!(
+        parser.tokens.pop_front().is_none(),
+        "unexpected trailing syntax in process substitution"
+    );
+    ensure!(
+        !parser
+            .arith
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|word| parser.loop_names.iter().any(|name| name == word)),
+        "change of a loop variable or IFS in process substitution"
+    );
+    let mut seen: Vec<(String, Sh)> = Vec::new();
+    let tree = parser.define(tree, &mut seen)?;
+    ensure!(
+        seen.is_empty(),
+        "function definition in process substitution"
+    );
+    ensure!(
+        !parser.skips_functions,
+        "command, builtin or exec in process substitution"
+    );
+    match &tree {
+        Sh::Simple { cmd, .. } => {
+            ensure!(
+                !matches!(cmd, Word::Lit(c) if c == "cd"),
+                "cd in process substitution"
+            );
+        }
+        _ => bail!("process substitution is not a simple command"),
+    }
+    parser.validate(tree)
+}
+
+/// Wrap a simple command in its process substitutions. Producers
+/// sequence before the command and consumers after it, each group
+/// in the order the substitutions appeared, with the sentinel
+/// standing in for each placeholder. The checker's `Seq` rules
+/// join the traces in that order, so a producer's reads flow to
+/// the enclosing command's writes and the enclosing command's
+/// reads flow to a consumer's writes, exactly as the concurrent
+/// streams do. A substitution in the command word or in a
+/// redirection never reaches here: the parser refuses it.
+fn wrap_proc_subst(simple: Sh, subs: Vec<(bool, Sh)>) -> Sh {
+    let mut tree = simple;
+    for inner in subs.iter().filter(|(input, _)| *input).rev() {
+        tree = Sh::Seq {
+            left: Box::new(inner.1.clone()),
+            right: Box::new(tree),
+        };
+    }
+    for inner in subs.into_iter().filter(|(input, _)| !input) {
+        tree = Sh::Seq {
+            left: Box::new(tree),
+            right: Box::new(inner.1),
+        };
+    }
+    tree
+}
+
 /// Validate an arithmetic expression without evaluating it: names,
 /// numeric literals, operators and balanced parentheses only. The
 /// checker never sees the value, so every well-formed expression —
@@ -1171,6 +1260,10 @@ impl Parser {
         // all, which becomes the inert `true` carrying the list.
         let mut redirects: Vec<Redir> = Vec::new();
         let mut env_assigns: Vec<(String, Word)> = Vec::new();
+        // Process substitutions collected from the argument list:
+        // `(input, inner program)`, in order of appearance. The
+        // enclosing command is wrapped around them below.
+        let mut subs: Vec<(bool, Sh)> = Vec::new();
         // Leading `name=value` words are assignments and redirections
         // may interleave with them (`FOO=bar > out cat data`); the
         // first non-assignment word is the command. A statement with
@@ -1203,6 +1296,9 @@ impl Parser {
                         "duplicate stderr redirection"
                     );
                     redirects.push(Redir { kind, target });
+                }
+                Token::ProcSubst { .. } => {
+                    bail!("process substitution as command word")
                 }
                 Token::Word(_) => {
                     let word = self.word()?;
@@ -1279,6 +1375,17 @@ impl Parser {
                 Token::Op("2>>") => "err_append",
                 Token::Op("2>&1") => "err_merge",
                 Token::Op(_) | Token::Arith(_) => break,
+                // A process substitution is one argument whose
+                // placeholder the sentinel replaces. The inner
+                // program is parsed now and wrapped around the
+                // enclosing command below.
+                Token::ProcSubst { input, body } => {
+                    self.tokens.pop_front();
+                    let inner = proc_subst_program(input, &body)?;
+                    subs.push((input, inner));
+                    args.push(Word::Lit(PROC_SUBST_SENTINEL.to_owned()));
+                    continue;
+                }
                 Token::Word(_) => {
                     args.push(self.word()?);
                     continue;
@@ -1305,13 +1412,16 @@ impl Parser {
         );
         // `specs::inspect` runs in `validate`, after function calls
         // have been expanded and their arguments substituted.
-        Ok(Sh::Simple {
-            cmd,
-            args,
-            redirects,
-            env_assigns,
-            embedded_py: None,
-        })
+        Ok(wrap_proc_subst(
+            Sh::Simple {
+                cmd,
+                args,
+                redirects,
+                env_assigns,
+                embedded_py: None,
+            },
+            subs,
+        ))
     }
 
     /// Look at (without consuming) a function-definition header:
