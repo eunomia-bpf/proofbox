@@ -34,7 +34,11 @@ negated condition), and
 `case` (desugared to nested `ifElse` nodes whose conditions are
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
-modeled by the same nesting, and no arm is dropped), brace groups
+modeled by the same nesting, and no arm is dropped), `[[ … ]]`
+(desugared to the `test` node of the same primaries, with `&&` and
+`||` joining them as `-a` and `-o`; pattern matches, regular
+expressions, `<` / `>` ordering on dynamic words and globs stay
+opaque), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
 redirection on a group stays opaque.

@@ -213,6 +213,30 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             operators += 1;
             continue;
         }
+        // `[[` and `]]` are operators only when a delimiter follows, so
+        // `[[ -f data ]]` lexes as one expression while a `[[` inside a
+        // word stays for `word`, which rejects it.
+        let mut rest = chars.clone();
+        if c == '['
+            && rest.next() == Some('[')
+            && rest.next() == Some('[')
+            && rest.peek().is_none_or(|d| " \t\n;|&<>(){}".contains(*d))
+        {
+            chars = rest;
+            tokens.push(Token::Op("[["));
+            operators += 1;
+            continue;
+        }
+        if c == ']'
+            && rest.next() == Some(']')
+            && rest.next() == Some(']')
+            && rest.peek().is_none_or(|d| " \t\n;|&<>(){}".contains(*d))
+        {
+            chars = rest;
+            tokens.push(Token::Op("]]"));
+            operators += 1;
+            continue;
+        }
         // `[`, `]` and `!` are literal as whole words. Within a word they can
         // form a pattern that the shell expands, such as `[s]ecret`.
         let mut rest = chars.clone();

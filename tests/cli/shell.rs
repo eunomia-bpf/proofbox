@@ -1383,6 +1383,65 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
 }
 
 #[test]
+fn double_brackets_desugar_to_test_conditions() -> Result<()> {
+    let f = Fixture::new()?;
+    // `[[ expr ]]` lowers to the `test` node the checker already
+    // models: file primaries keep their operands, and `&&` / `||`
+    // become `-a` / `-o` between primaries.
+    let tree = f.ast("sh", "[[ -f data ]]")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "test"}));
+    assert_eq!(tree["args"], json!([{"lit": "-f"}, {"lit": "data"}]));
+    let tree = f.ast("sh", "[[ -f a && -d b || 1 -eq 1 ]]")?;
+    assert_eq!(
+        tree["args"],
+        json!([
+            {"lit": "-f"}, {"lit": "a"}, {"lit": "-a"}, {"lit": "-d"}, {"lit": "b"},
+            {"lit": "-o"}, {"lit": "1"}, {"lit": "-eq"}, {"lit": "1"}
+        ])
+    );
+    // A `[[ … ]]` condition composes with `if` and pipelines.
+    let tree = f.ast("sh", "if [[ -f data ]]; then cat data; fi")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["cond"]["cmd"], json!({"lit": "test"}));
+    let tree = f.ast("sh", "[[ ! -e data ]] && echo missing")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "test"}));
+    assert_eq!(
+        tree["left"]["args"],
+        json!([{"lit": "!"}, {"lit": "-e"}, {"lit": "data"}])
+    );
+    // A loop-variable default resolves inside the condition.
+    let tree = f.ast(
+        "sh",
+        "for f in data; do if [[ -f ${f:+other} ]]; then cat data; fi; done",
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["body"]["cond"]["args"],
+        json!([{"lit": "-f"}, {"lit": "other"}])
+    );
+    // A glob operand is a pathname pattern in `[[`, not a string
+    // operand, and every form `test` refuses stays opaque.
+    for code in [
+        "[[ -f *.rs ]]",
+        "[[ x == *.rs ]]",
+        "[[ -f data",
+        "[[ ]]",
+        "[[ -f ]]",
+        "[[ -Q data ]]",
+        "[[ 1 -eq x ]]",
+        "[[ -f data -f other ]]",
+        "[[ -f data && ]]",
+        "[[ -f data ]] > out/log",
+        "[[ $x == y ]] && [[ -f $f ]]",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
     let f = Fixture::new()?;
     // A `for` item is a literal the checker binds, so the `-`

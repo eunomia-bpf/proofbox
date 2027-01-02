@@ -440,6 +440,37 @@ impl Parser {
             }
             return parse_if(self, true);
         }
+        if self.take("[[") {
+            // `[[ expr ]]` is the same condition as `test expr`: only
+            // primaries the checker already models are accepted, so the
+            // body is validated by `specs::inspect` as a `test` command
+            // and the result is that `test` node. String operands are
+            // words, not glob patterns, so a `Word::Glob` operand stays
+            // opaque here rather than being treated as a pattern.
+            let mut args: Vec<Word> = Vec::new();
+            while !self.take("]]") {
+                if self.take("&&") {
+                    args.push(Word::Lit("-a".to_owned()));
+                } else if self.take("||") {
+                    args.push(Word::Lit("-o".to_owned()));
+                } else {
+                    match self.pattern_or_word()? {
+                        Word::Glob(_) => bail!("unsupported expansion"),
+                        word => args.push(self.resolve(word)?),
+                    }
+                }
+            }
+            ensure!(!args.is_empty(), "expected shell word");
+            specs::inspect("test", &args)?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("test".to_owned()),
+                args,
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
+        // `while`/`until` are both a condition followed by a body.
         // `while`/`until` are both a condition followed by a body.
         // `until` runs the body while the condition fails, so it is the
         // same node with the condition negated: `!` changes only the
