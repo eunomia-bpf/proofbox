@@ -635,14 +635,47 @@ impl Parser {
         // `-p` PATH override (which can resolve a different binary)
         // stays opaque. The wrappers repeat and compose with `!`,
         // and a bare wrapper falls through to `command`, which finds
-        // no word and fails. `exec` is not a wrapper in this sense: it
-        // replaces the shell process, so it stays opaque.
+        // no word and fails.
         if self.keyword("time") {
             while self.keyword("-p") || self.keyword("-v") {}
             return self.pipeline();
         }
         if self.keyword("command") || self.keyword("builtin") {
             self.skips_functions = true;
+            return self.pipeline();
+        }
+        // `exec CMD ...` replaces the shell process with `CMD`, so
+        // `CMD` runs in place of the shell and nothing after it can
+        // run: desugaring to the wrapped pipeline is an
+        // over-approximation that keeps every effect of `CMD` and
+        // drops no trailing command. A bare `exec` or one whose
+        // only words are flags still sets descriptors and then
+        // exits, which the wrapped pipeline does not model, so
+        // those stay opaque. `-a` names a different `argv[0]`, but
+        // the checker models no `argv[0]` effect, so it is
+        // accepted and dropped; `-c` clears the environment, which
+        // the checker models no effect of either, so it is also
+        // accepted and dropped. `-l` only prepends a dash to
+        // `argv[0]`, the same as `-a`. Any other flag, or a flag
+        // after the command word, stays opaque.
+        if self.keyword("exec") {
+            while let Some(token) = self.tokens.front().cloned() {
+                match token {
+                    Token::Word(Word::Lit(flag)) if matches!(flag.as_str(), "-a" | "-c" | "-l") => {
+                        self.tokens.pop_front();
+                        if flag == "-a" {
+                            let Some(Token::Word(_)) = self.tokens.front() else {
+                                bail!("unsupported exec arguments");
+                            };
+                            self.tokens.pop_front();
+                        }
+                    }
+                    Token::Word(Word::Lit(flag)) if flag.starts_with('-') => {
+                        bail!("unsupported exec arguments");
+                    }
+                    _ => break,
+                }
+            }
             return self.pipeline();
         }
         let mut tree = self.command()?;

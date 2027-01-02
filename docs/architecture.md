@@ -155,6 +155,23 @@ binding names no file. Function (`-f`) and nameref (`-n`) unsets,
 bad names, dynamic words and the names of `for` variables and functions
 in the program stay opaque, and `unset` has no native execution plan.
 
+The `read` builtin accepts the valueless flags `-r` and `-s` and literal
+variable names, and reports no effects of its own: it consumes stdin
+and binds variables, which the checker does not track. A `<` redirect
+records the input read through the redirect rules, and a herestring
+names no file. Value-taking flags (`-a`, `-d`, `-e`, `-n`, `-N`, `-p`,
+`-t`, `-u`), unknown flags, bad names and dynamic words stay opaque,
+and `read` has no native execution plan.
+
+`exec` with a command desugars to the wrapped pipeline, like `time`:
+the wrapped command runs in place of the shell, so keeping its effects
+and no trailing command is an over-approximation. The flags `-a`
+(which names a different `argv[0]`), `-c` and `-l` are accepted and
+dropped, since the checker models no `argv[0]` or environment effect.
+A bare `exec`, a flag without a command, an unknown flag and a flag
+after the command word stay opaque, and `exec` has no native execution
+plan of its own.
+
 These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.

@@ -2337,11 +2337,93 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
         "builtin -p echo hi",
         "time -x cat data",
         "cat a | time cat b",
-        "exec cat data",
-        "exec -a name cat data",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    Ok(())
+}
+
+#[test]
+fn read_and_exec_bindings_and_replacement_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    // `read` consumes stdin and binds variables, which the checker
+    // does not track; the `<` redirect records the input read.
+    let tree = f.ast("sh", "read x < data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "read"}));
+    assert_eq!(tree["args"], json!([{"lit": "x"}]));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "in", "target": {"lit": "data"}}])
+    );
+    for code in [
+        "read -r x",
+        "read -s -r x y_1",
+        "read x y z < data",
+        "read -r x <<< line",
+        "read x; echo done",
+        "while read -r line < data; do echo \"$line\"; done",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Value-taking flags, unknown flags, bad names and dynamic
+    // words stay opaque.
+    for code in [
+        "read",
+        "read -p prompt x",
+        "read -a arr",
+        "read -d '' x",
+        "read -t 5 x",
+        "read -n 1 x",
+        "read -u 3 x",
+        "read -e x",
+        "read -z x",
+        "read 1x",
+        "read $name",
+        "read *.txt",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `exec` replaces the shell with the wrapped command, so the IR
+    // is the wrapped pipeline itself.
+    for (code, cmd) in [
+        ("exec cat data", "cat"),
+        ("exec -a name cat data", "cat"),
+        ("exec -c cat data", "cat"),
+        ("exec -l cat data", "cat"),
+        ("exec -a name -l cat data", "cat"),
+        ("exec grep needle data", "grep"),
+        ("exec cat -x data", "cat"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+    }
+    let tree = f.ast("sh", "exec cat data | grep needle")?;
+    assert_eq!(tree["op"], "pipe");
+    // A bare `exec`, a flag without a command and an unknown flag
+    // stay opaque. A flag after the command word belongs to the
+    // wrapped command, not to `exec`.
+    for code in [
+        "exec",
+        "exec -c",
+        "exec -a",
+        "exec -a name",
+        "exec -x cat data",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `read` has no native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    let out = f.cli().args(["run", "-c", "read x < data"]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out.stderr)?.contains("unsupported native"),
+        "read x < data"
+    );
+    // `exec cat data` desugars to `cat data`, which the native
+    // planner accepts only through a checker decision; a bare
+    // `exec` never reaches it.
     Ok(())
 }
 
