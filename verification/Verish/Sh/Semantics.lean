@@ -378,7 +378,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" | "shift"
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "umask" | "ulimit" | "alias" | "unalias" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
@@ -834,6 +834,32 @@ def aliasOk : String → List String → Bool
   | "unalias", args => !args.isEmpty && args.all fun a =>
       a == "-a" || (!a.contains "=" && isName a)
   | _, _ => false
+/-- `type` only reports where a name would be found, so it opens no
+file. At least one name is required: a bare flag form lists aliases
+or functions, which the model does not track. Only the report forms
+(`-a`, `-t`, `-f`, `-p`, `-P` and their long names) are accepted;
+any other flag-like word stays refused. -/
+def typeArgsOk : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if a.startsWith "-" && a != "-" then
+      (["-a", "-t", "-f", "-p", "-P", "-all", "-type", "-force", "-path", "-allpaths"].contains a)
+        && typeArgsOk rest
+    else rest.isEmpty || typeArgsOk rest
+
+/-- `hash` with no arguments only prints the command table, and
+`hash -r` only forgets it: neither opens a file. `hash -d` deletes
+one table entry, which changes later resolution, and `hash -p`
+adds an entry, so both stay refused, as does any flag-like word
+and any argument with no effect on the table. A plain word is a
+name to hash, which resolves once and records the result; that
+record is shell state the checker does not track, and a name that
+resolves to a file is found through the PATH the shell already
+searched, so no event is added. -/
+def hashArgsOk : List String → Bool
+  | [] => true
+  | "-r" :: rest => hashArgsOk rest
+  | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
@@ -848,6 +874,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
   | "alias" | "unalias" => aliasOk cmd args
+  | "type" => typeArgsOk args
+  | "hash" => hashArgsOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -961,7 +989,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift"
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "umask" | "ulimit" | "alias" | "unalias" => true
   | "python3" | "python" =>
     match args with

@@ -452,4 +452,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("unalias", ["-d", "ll"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `type` and `hash` only report or forget command-table state, so
+-- they have no file effect, except for the forms that would list
+-- aliases or change later resolution.
+#guard [("type", ["cat"]), ("type", ["-t", "cat"]), ("type", ["-a", "-P", "cat"]),
+    ("hash", []), ("hash", ["-r"]), ("hash", ["cat"]), ("hash", ["cat", "ls"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("type", []), ("type", ["-a"]), ("type", ["-x", "cat"]), ("hash", ["-d", "cat"]),
+    ("hash", ["-p", "/usr/bin/cat", "cat"]), ("hash", ["-r", "-d", "cat"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 end Verish.Sh

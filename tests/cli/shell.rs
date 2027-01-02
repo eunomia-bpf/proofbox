@@ -2314,6 +2314,90 @@ fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
     Ok(())
 }
 
+fn subst_word(name: &str, all: bool, pattern: &str, replacement: Value) -> Value {
+    json!({"subst": {"name": name, "all": all, "pattern": pattern, "replacement": replacement}})
+}
+
+#[test]
+fn pattern_substitutions_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Literal patterns with general replacement words keep their
+    // shape in the IR for every name; the checker decides them
+    // from the environment it binds, as with the other parameter
+    // expansions. The doubled form selects every occurrence, and
+    // an omitted replacement deletes the matches.
+    for (code, arg) in [
+        (
+            "cat ${f/data/pre${f:-/x}}",
+            subst_word(
+                "f",
+                false,
+                "data",
+                json!({"concat": [
+                    {"lit": "pre"},
+                    default_word("f", true, true, json!({"lit": "/x"})),
+                ]}),
+            ),
+        ),
+        (
+            "for f in data; do cat ${f//a/b}; done",
+            subst_word("f", true, "a", json!({"lit": "b"})),
+        ),
+        (
+            "cat ${f/a}",
+            subst_word("f", false, "a", json!({"lit": ""})),
+        ),
+        (
+            "cat ${f//a}",
+            subst_word("f", true, "a", json!({"lit": ""})),
+        ),
+        (
+            "for f in data.txt; do cat ${f/.txt/.bak}; done",
+            subst_word("f", false, ".txt", json!({"lit": ".bak"})),
+        ),
+        (
+            "cat ${f//a/b/c}",
+            subst_word("f", true, "a", json!({"lit": "b/c"})),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["args"][0], json!({"split": arg}), "{code}");
+        } else {
+            assert_eq!(tree["args"][0], json!({"split": arg}), "{code}");
+        }
+    }
+    // A substitution inside a function body passes through
+    // positional substitution with its replacement expanded.
+    let tree = f.ast("sh", "show() { cat ${f/a/$1}; }; show b")?;
+    assert_eq!(
+        tree["right"]["args"][0],
+        json!({"split": subst_word("f", false, "a", json!({"lit": "b"}))})
+    );
+    assert_eq!(
+        f.ast(
+            "sh",
+            "show() { for f in x; do cat ${f/a/$1}; done; }; show ${f/a/b}"
+        )?["op"],
+        "opaque"
+    );
+    // Glob patterns, expansion patterns, empty patterns, anchors
+    // and unterminated expansions stay opaque.
+    for code in [
+        "cat ${f/*/b}",
+        "cat ${f//*/b}",
+        "cat ${f/${p}/b}",
+        "cat ${f//}",
+        "cat ${f/}",
+        "cat ${f//a/b",
+        "cat ${f/a/b; done",
+        "cat ${f/a/b",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
 #[test]
 fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
@@ -2788,6 +2872,24 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // `type` and `hash` only report or forget command-table state:
+    // they open no file, so they reach the checker as simple
+    // commands. A dynamic word stays opaque, as for the other
+    // analysis-only builtins.
+    for code in [
+        "type cat",
+        "type -t cat",
+        "type -a -P cat",
+        "hash",
+        "hash -r",
+        "hash cat ls",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    for code in ["type $x", "hash $x"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // A dynamic job id, a leading `&` and a missing redirect
     // target stay opaque, as does a dynamic `shift` count.

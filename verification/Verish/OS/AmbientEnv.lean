@@ -92,6 +92,20 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
         have hkv : e'.find? (fun kv => kv.1 == name) = some kv := h name kv hf
         simp only [evalWord, hf, hkv] at he ⊢
         exact he
+    | subst name all pat repl =>
+      have hsz : sizeOf repl < n := by
+        simp only [Word.subst.sizeOf_spec] at hw
+        omega
+      cases hf : e.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at he
+      | some kv =>
+        have hkv : e'.find? (fun kv => kv.1 == name) = some kv := h name kv hf
+        cases hre : evalWord e repl with
+        | none => simp [evalWord, hf, hre] at he
+        | some r =>
+          have hre' : evalWord e' repl = some r := ih repl r hsz hre
+          simp only [evalWord, hf, hkv, hre, hre'] at he ⊢
+          exact he
     | length name =>
       cases hf : e.find? (fun kv => kv.1 == name) with
       | none => simp [evalWord, hf] at he

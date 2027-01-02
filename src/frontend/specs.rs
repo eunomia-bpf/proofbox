@@ -369,6 +369,19 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             alias_ok(cmd, args)?;
             return Ok(None);
         }
+        // `type` only reports where a name would be found, and
+        // `hash` only prints or forgets the command table: neither
+        // opens a file. `type` without a name lists aliases, and
+        // `hash -d`/`-p` change later resolution, so the checker
+        // gates their options and operands; the frontend only
+        // requires literal arguments. Both are analysis-only and
+        // have no native lowering.
+        "type" | "hash" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
         // The checker threads the directory into later commands
         // (evalShCwd), so one nonempty literal argument is all it needs.
         // `cd` has no native lowering, so `run` still refuses it.

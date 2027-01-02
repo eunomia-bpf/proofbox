@@ -36,6 +36,18 @@ pub enum Word {
         longest: bool,
         pattern: String,
     },
+    /// A `${name/pat/repl}`, `${name//pat/repl}`, `${name/pat}` or
+    /// `${name//pat}` pattern substitution. The pattern is a
+    /// literal word only, so every occurrence sits at a unique
+    /// position; `all` selects every occurrence, otherwise only
+    /// the first. The replacement is a general word, decided by
+    /// the checker from the environment it binds.
+    Subst {
+        name: String,
+        all: bool,
+        pattern: String,
+        replacement: Box<Word>,
+    },
     /// A `${#name}` length expansion.
     Length {
         name: String,
@@ -2165,6 +2177,7 @@ fn contains_positional(w: &Word) -> bool {
         Word::Split(word) => contains_positional(word),
         Word::Concat(parts) => parts.iter().any(contains_positional),
         Word::Default { replacement, .. } => contains_positional(replacement),
+        Word::Subst { replacement, .. } => contains_positional(replacement),
         _ => false,
     }
 }
@@ -2238,6 +2251,17 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
             colon: *colon,
             replacement: Box::new(substitute(replacement, args)?),
         }),
+        Word::Subst {
+            name,
+            all,
+            pattern,
+            replacement,
+        } => Ok(Word::Subst {
+            name: name.clone(),
+            all: *all,
+            pattern: pattern.clone(),
+            replacement: Box::new(substitute(replacement, args)?),
+        }),
         Word::Concat(parts) => {
             let mut out: Vec<Word> = Vec::with_capacity(parts.len());
             for part in parts {
@@ -2277,6 +2301,9 @@ fn mentions(word: &Word, var: &str) -> bool {
         Word::Split(word) => mentions(word, var),
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),
         Word::Default {
+            name, replacement, ..
+        } => name == var || mentions(replacement, var),
+        Word::Subst {
             name, replacement, ..
         } => name == var || mentions(replacement, var),
     }

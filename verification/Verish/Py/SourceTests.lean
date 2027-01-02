@@ -85,14 +85,24 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a.txt", "read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "g = open('out.txt', 'w')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 -- Binary and append spellings normalise to the same write class as `w`,
--- and `x` creates like `w`; `rt` reads like `r`. A `+` mode can both
--- read and write and stays rejected.
+-- and `x` creates like `w`; `rt` reads like `r`. A `+` mode normalises
+-- to the one read-write class `rw`, in either spelling order and with
+-- either text or binary suffix: the opening emits both events, and a
+-- `rw` handle both reads and writes.
 #guard accepts "g = open('out.txt', 'wb')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 #guard accepts "g = open('out.txt', 'ab')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 #guard accepts "g = open('out.txt', 'xb')\ng.write('done')" ["write w/out.txt", "write w/out.txt"]
 #guard accepts "print(open('a.txt', 'rt').read())" ["read w/a.txt", "flow w/a.txt __stdout__"]
-#guard rejects "g = open('out.txt', 'r+')\ng.write('done')"
-#guard rejects "g = open('out.txt', 'w+')\ng.write('done')"
+#guard accepts "print(open('a.txt', 'r+').read())"
+  ["read w/a.txt", "write w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "g = open('out.txt', 'r+')\ng.write('done')"
+  ["read w/out.txt", "write w/out.txt", "write w/out.txt"]
+#guard accepts "g = open('out.txt', 'w+')\ng.write('done')"
+  ["read w/out.txt", "write w/out.txt", "write w/out.txt"]
+#guard accepts "with open('data', 'a+b') as f:\n    f.write('x')\n    d = f.readline()\n    print(d)"
+  ["read w/data", "write w/data", "write w/data", "read w/data", "flow w/data __stdout__"]
+#guard rejects "g = open('out.txt', 'rw')\ng.write('done')"
+#guard rejects "g = open('out.txt', 'r++')\ng.write('done')"
 -- A read handle never becomes a write, and a rebound handle loses its path.
 #guard rejects "f = open('a.txt')\nf.write('x')"
 #guard rejects "f = open('a.txt')\nf = 1\nprint(f.read())"

@@ -19,6 +19,12 @@ inductive Word : Type where
   `longest` distinguishes the doubled form; a literal matches at
   one length only, so both forms agree on the value. -/
   | trim : String → Bool → Bool → String → Word
+  /-- `${name/pat/repl}`, `${name//pat/repl}`, `${name/pat}` or
+  `${name//pat}` with a literal pattern. `all` is true for the
+  doubled form, which replaces every occurrence; otherwise only
+  the first occurrence is replaced. The replacement is a general
+  word evaluated from the environment. -/
+  | subst : String → Bool → String → Word → Word
   /-- `${#name}`: the length of the value. -/
   | length : String → Word
   /-- `${name:offset[:length]}` with integer-literal bounds, in
