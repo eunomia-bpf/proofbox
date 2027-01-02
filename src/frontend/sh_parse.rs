@@ -7,8 +7,7 @@ use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 use std::{iter::Peekable, vec::IntoIter};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Word {
     Lit(String),
     Var(String),
@@ -26,6 +25,82 @@ pub enum Word {
         colon: bool,
         replacement: Box<Word>,
     },
+    /// A `${name#pattern}` or `${name%pattern}` trim (the `##`/`%%`
+    /// forms set `longest`). The pattern is literal text, so the
+    /// trim has exactly one result for a given value.
+    Trim {
+        name: String,
+        pattern: String,
+        prefix: bool,
+        longest: bool,
+    },
+}
+
+#[derive(Serialize)]
+struct DefaultWord<'a> {
+    name: &'a str,
+    use_default: bool,
+    colon: bool,
+    replacement: &'a Word,
+}
+
+impl Serialize for Word {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self {
+            Word::Lit(text) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("lit", text)?;
+                map.end()
+            }
+            Word::Var(name) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("var", name)?;
+                map.end()
+            }
+            Word::Concat(parts) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("concat", parts)?;
+                map.end()
+            }
+            Word::Glob(text) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("glob", text)?;
+                map.end()
+            }
+            Word::Default {
+                name,
+                use_default,
+                colon,
+                replacement,
+            } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry(
+                    "default",
+                    &DefaultWord {
+                        name,
+                        use_default: *use_default,
+                        colon: *colon,
+                        replacement,
+                    },
+                )?;
+                map.end()
+            }
+            Word::Trim {
+                name,
+                pattern,
+                prefix,
+                longest,
+            } => {
+                let mut map = serializer.serialize_map(Some(4))?;
+                map.serialize_entry("trim", name)?;
+                map.serialize_entry("pattern", pattern)?;
+                map.serialize_entry("prefix", prefix)?;
+                map.serialize_entry("longest", longest)?;
+                map.end()
+            }
+        }
+    }
 }
 
 impl Word {
@@ -174,6 +249,22 @@ impl Parser {
                     .map(|part| self.resolve(part))
                     .collect::<Result<Vec<_>>>()?,
             )),
+            // A trim of a loop variable stays a `Trim` word: the
+            // checker evaluates it against the literal item bound for
+            // that iteration. Any other name may hold a caller value,
+            // so the expansion stays opaque.
+            Word::Trim {
+                name,
+                pattern,
+                prefix,
+                longest,
+            } if self.loops.iter().any(|n| n == &name) => Ok(Word::Trim {
+                name,
+                pattern,
+                prefix,
+                longest,
+            }),
+            Word::Trim { .. } => bail!("unsupported expansion"),
             other => Ok(other),
         }
     }

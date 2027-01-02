@@ -31,6 +31,18 @@ def evalWord (env : List (String × String)) : Word → Option String
     ws.foldl (fun acc w => match acc, evalWord env w with
       | some a, some b => some (a ++ b)
       | _, _ => none) (some "")
+  | .trim name pat isPrefix _ =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      if isPrefix then
+        if kv.2.startsWith pat then
+          some (kv.2.drop pat.length).toString
+        else some kv.2
+      else
+        if kv.2.endsWith pat then
+          some (kv.2.take (kv.2.length - pat.length)).toString
+        else some kv.2
+    | none => none
   | .opaqueWord _ => none
 
 /-- Variables in scope: variable name -> word value. -/
@@ -57,6 +69,15 @@ def evalWordAbstract (env : Env) : Word → WordVal
         match evalWordAbstract env w with
         | none => none
         | some ys => concatStep xs ys) (some [""])
+  | .trim name pat isPrefix _longest =>
+    match Env.get env name with
+    | some xs => some (xs.map fun v =>
+        if isPrefix then
+          if v.startsWith pat then (v.drop pat.length).toString else v
+        else if v.endsWith pat then
+          (v.take (v.length - pat.length)).toString
+        else v)
+    | none => none
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -240,6 +261,39 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         simp only [Word.concat.sizeOf_spec]
         omega
       exact ih w' (by omega)
+    | trim name pat isPrefix _longest =>
+      intro xs ha s hc
+      simp only [evalWord] at hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [hf] at hc
+      | some kv =>
+        rw [hf] at hc
+        have hp : kv.1 = name := by
+          have hsome := List.find?_some hf
+          simpa using hsome
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have h := hs name kv.2 (by rw [hf]; rw [← hkv])
+        rcases h with ⟨xs', hxs', hmem⟩
+        -- The abstract trim maps each candidate value through the same
+        -- prefix/suffix decision as the concrete trim, so `s` is the
+        -- image of `kv.2` under both.
+        have habs : evalWordAbstract aenv (.trim name pat isPrefix _longest) = some xs := ha
+        unfold evalWordAbstract at habs
+        rw [hxs'] at habs
+        rw [Option.some.injEq] at habs
+        subst habs
+        refine List.mem_map.mpr ⟨kv.2, hmem, ?_⟩
+        cases hpre : isPrefix with
+        | true =>
+          simp only [hpre] at hc ⊢
+          by_cases h1 : kv.2.startsWith pat
+          · simp only [h1] at hc ⊢; exact Option.some.inj hc
+          · simp only [h1] at hc ⊢; exact Option.some.inj hc
+        | false =>
+          simp only [hpre] at hc ⊢
+          by_cases h1 : kv.2.endsWith pat
+          · simp only [h1] at hc ⊢; exact Option.some.inj hc
+          · simp only [h1] at hc ⊢; exact Option.some.inj hc
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc

@@ -41,6 +41,11 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
     cases w with
     | lit => simpa [evalWord] using he
     | opaqueWord => simp [evalWord] at he
+    | trim name pat isPrefix _longest =>
+      simp only [evalWord] at he ⊢
+      cases hf : e.find? (fun p => p.1 == name) with
+      | none => simp [hf] at he
+      | some kv => rw [h name kv hf]; simpa [hf] using he
     | var x =>
       simp only [evalWord] at he ⊢
       cases hf : e.find? (fun p => p.1 == x) with

@@ -37,6 +37,23 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     if chars.next_if_eq(&'}').is_some() {
         return Ok(Word::Var(name));
     }
+    // `${name#pat}` / `${name%pat}` (and the `##` / `%%` forms) trim a
+    // literal prefix or suffix. The pattern is plain text here: glob
+    // characters and nested expansions stay opaque, so the checker
+    // only ever sees a literal trim.
+    if chars.peek() == Some(&'#') || chars.peek() == Some(&'%') {
+        let op = chars.next();
+        let prefix = op == Some('#');
+        let longest = chars.next_if(|c| Some(*c) == op).is_some();
+        let pattern = trim_pattern(chars)?;
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Trim {
+            name,
+            pattern,
+            prefix,
+            longest,
+        });
+    }
     // Parameter expansion with a default or alternate word:
     // `${name:-word}`, `${name-word}`, `${name:+word}` and
     // `${name+word}`. The replacement word is parsed with the same
@@ -55,6 +72,40 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         colon,
         replacement: Box::new(replacement),
     })
+}
+
+/// Read a `${name#pat}` / `${name%pat}` pattern up to the unquoted `}`,
+/// which is left unconsumed. Quotes and backslash escapes are removed
+/// like ordinary word text; glob characters and `$`/backtick expansions
+/// are rejected, since only a literal pattern has a single match.
+fn trim_pattern(chars: &mut Peekable<Chars<'_>>) -> Result<String> {
+    let mut out = String::new();
+    let mut quote = None;
+    while let Some(&c) = chars.peek() {
+        if quote.is_none() && c == '}' {
+            break;
+        }
+        chars.next();
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (Some('\''), _) => out.push(c),
+            (_, '\\') => {
+                let escaped = chars
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("unfinished escape"))?;
+                ensure!(escaped != '\n', "line continuation");
+                if quote.is_some() && !"\\\"$`".contains(escaped) {
+                    out.push('\\');
+                }
+                out.push(escaped);
+            }
+            (None, '$' | '`' | '*' | '?' | '[' | ']') => bail!("unsupported expansion"),
+            _ => out.push(c),
+        }
+    }
+    ensure!(quote.is_none(), "unterminated quote");
+    Ok(out)
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {

@@ -80,7 +80,15 @@ partial def parseWord : Json → Option Sh.Word
         | some (.arr ws) =>
           let ps := ws.toList.mapM parseWord
           ps.map fun ls => Sh.Word.concat ls
-        | _ => none
+        | _ =>
+          match J.str? j "trim" with
+          | some name =>
+            match J.str? j "pattern" with
+            | some pat =>
+              some (.trim name pat (J.bool? j "prefix" false)
+                (J.bool? j "longest" false))
+            | none => none
+          | none => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

@@ -10,6 +10,10 @@ inductive Word : Type where
   | lit : String → Word
   | var : String → Word
   | concat : List Word → Word
+  /-- `${name#pattern}` / `${name%pattern}` (the `##`/`%%` forms set
+  `longest`). The pattern is literal text, so the trim has exactly one
+  result for a given value. -/
+  | trim : String → String → Bool → Bool → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 

@@ -992,6 +992,19 @@ private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
 #guard reprStr (evalSh [] ["w"] (.and (.subshell (cd "sub")) catData)) == reprStr (evalSh [] ["w"] catData)
 #guard reprStr (evalSh [] ["w"] (.subshell (.and (cd "sub") catData))) == reprStr (evalSh [] ["w", "sub"] catData)
 #guard !cdOk (.subshell (.seq (cd "sub") catData))
+-- A literal trim of a loop variable resolves through the bound item:
+-- `${f%.txt}` strips the suffix and `${f#src/}` the prefix, while a
+-- non-matching pattern leaves the item unchanged.
+#guard reprStr (evalSh [] ["w"] (.forIn "f" [.lit "data.txt"]
+    (.simple (.lit "cat") [.trim "f" ".txt" false true] [] [] none)))
+  == reprStr (evalSh [] ["w"] (.simple (.lit "cat") [.lit "data"] [] [] none))
+#guard reprStr (evalSh [] ["w"] (.forIn "f" [.lit "src/data"]
+    (.simple (.lit "cat") [.trim "f" "src/" true true] [] [] none)))
+  == reprStr (evalSh [] ["w"] (.simple (.lit "cat") [.lit "data"] [] [] none))
+#guard reprStr (evalSh [] ["w"] (.forIn "f" [.lit "data"]
+    (.simple (.lit "cat") [.trim "f" ".txt" false false] [] [] none)))
+  == reprStr (evalSh [] ["w"] (.simple (.lit "cat") [.lit "data"] [] [] none))
+#guard evalSh [] ["w"] (.simple (.lit "cat") [.trim "f" ".txt" false false] [] [] none) = none
 -- A failed `cd`, a pipeline, another branch, `cd -`, `cd -P`, `CDPATH=/ cd sub`
 -- and a command name that may be `cd`.
 -- Repeated `-e` scripts: the checker validates every script and reads every

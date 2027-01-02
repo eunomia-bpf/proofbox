@@ -1433,8 +1433,6 @@ fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
     for code in [
         "cat ${f:-data}",
         "for f in data; do cat ${g:-data}; done",
-        "for f in data; do cat ${f#*.}; done",
-        "for f in data; do cat ${f%.*}; done",
         "for f in data; do cat ${#f}; done",
         "for f in data; do cat ${f:=data}; done",
         "for f in data; do cat ${f:?missing}; done",
@@ -1442,6 +1440,72 @@ fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
         "for f in data; do cat ${f:-data; done",
         "for f in data; do cat ${f:?}; done",
         "cat ${HOME:-/tmp}",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn literal_trims_of_loop_variables_preserve_the_pattern() -> Result<()> {
+    let f = Fixture::new()?;
+    // A literal `${f#pat}` / `${f%pat}` trim of a loop variable keeps
+    // its pattern; the checker evaluates it against the literal item
+    // bound for each iteration.
+    for (code, arg) in [
+        (
+            "for f in data.txt; do cat ${f%.txt}; done",
+            json!({"trim": "f", "pattern": ".txt", "prefix": false, "longest": false}),
+        ),
+        (
+            "for f in src/data; do cat ${f#src/}; done",
+            json!({"trim": "f", "pattern": "src/", "prefix": true, "longest": false}),
+        ),
+        (
+            "for f in data.txt; do cat ${f%%.txt}; done",
+            json!({"trim": "f", "pattern": ".txt", "prefix": false, "longest": true}),
+        ),
+        (
+            "for f in src/data; do cat ${f##src/}; done",
+            json!({"trim": "f", "pattern": "src/", "prefix": true, "longest": true}),
+        ),
+        // Trim words compose with literal surroundings and with
+        // nested loops.
+        (
+            "for f in data.txt; do cat pre-${f%.txt}; done",
+            json!({"concat": [{"lit": "pre-"}, {"trim": "f", "pattern": ".txt", "prefix": false, "longest": false}]}),
+        ),
+        (
+            "for f in src/data; do for g in x; do cat ${f#src/}; done; done",
+            json!({"trim": "f", "pattern": "src/", "prefix": true, "longest": false}),
+        ),
+        // Quotes and escapes are part of the literal pattern.
+        (
+            r#"for f in 'data.txt'; do cat ${f%.'txt'}; done"#,
+            json!({"trim": "f", "pattern": ".txt", "prefix": false, "longest": false}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "for_in", "{code}");
+        let mut node = &tree["body"];
+        if node["op"] == "for_in" {
+            node = &node["body"];
+        }
+        assert_eq!(node["args"][0], arg, "{code}");
+    }
+    // Outside a loop, or for a name the loop does not bind, the
+    // expansion may see a caller value, so it stays opaque. Glob
+    // patterns, nested expansions, command substitutions and other
+    // parameter operators stay opaque too.
+    for code in [
+        "cat ${f%.txt}",
+        "for f in data; do cat ${g%.txt}; done",
+        "for f in data; do cat ${f%.*}; done",
+        "for f in data; do cat ${f#*.}; done",
+        "for f in data; do cat ${f%$x}; done",
+        "for f in data; do cat ${f#$(echo x)}; done",
+        "for f in data; do cat ${f#; done",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "opaque", "{code}");
