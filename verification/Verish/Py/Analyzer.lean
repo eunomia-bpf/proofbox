@@ -154,6 +154,32 @@ theorem analyzePy_secret_flow (cwd : NormPath) (p : PyAst) (P : Policy)
     (hs : P.secretReads.Mem a) : P.allowSecretToStdout = true :=
   checkPolicy_secret_flow _ P a dst hc hm hs
 
+/-- A `call_pure` over a short-circuit choice and its fallback keeps the
+read of each branch: the `call_pure` rule decides every argument, so
+the summary carries both reads, not only the branch a test would pick. -/
+theorem runPy_choice_keeps_both_reads (cwd : NormPath) (a b : String) :
+    runPy cwd ⟨[.expr (.stdout (.callPure [.open (.litStr a) "r",
+      .open (.litStr b) "r", .litOther]))]⟩
+      = some [.read (joinPath cwd a), .read (joinPath cwd b),
+        .flow (joinPath cwd a) stdoutPath, .flow (joinPath cwd b) stdoutPath] := by
+  simp [runPy, execStmts, evalExpr]
+
+/-- A secret read inside an undecided choice is rejected by every
+policy that does not allow secret flows to stdout. -/
+theorem analyzePy_choice_secret_rejected (cwd : NormPath) (a b : String)
+    (P : Policy) (ha : P.secretReads.Mem (joinPath cwd a))
+    (deny : P.allowSecretToStdout = false) :
+    checkPolicy (analyzePy cwd ⟨[.expr (.stdout (.callPure [.open (.litStr a) "r",
+      .open (.litStr b) "r", .litOther]))]⟩) P = false := by
+  rw [analyzePy, runPy_choice_keeps_both_reads]
+  simp only [Sh.summaryOf]
+  apply Bool.eq_false_iff.mpr
+  intro hc
+  exact Bool.noConfusion (deny.symm.trans
+    (checkPolicy_secret_flow _ P _ _ hc
+      (eventMem_join_r (eventMem_join_r (eventMem_join_l
+        (Sh.eventMem_ofEvent _)))) ha))
+
 /-- A secret network flow from `a` in an accepted summary requires
 `allow_secret_to_net`. -/
 theorem analyzePy_secret_net (cwd : NormPath) (p : PyAst) (P : Policy)
