@@ -3160,7 +3160,7 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
     // a conversion name stay opaque. A second argument inside the
     // arity is decided by the multi-argument rule.
     for code in [
-        r#"print(bool(open("data"), True))"#,
+        r#"print(bool(open("data"), True, 1))"#,
         r#"abs = 1"#,
         r#"float = 1"#,
         r#"bool = 1"#,
@@ -3240,9 +3240,10 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     // inside the arity is decided by the multi-argument rule below.
     for code in [
         r#"print(int(open("data"), base=2))"#,
-        r#"print(bytes('data', 'utf-8'))"#,
+        r#"print(bytes(open("data"), 1, 2))"#,
         r#"print(dict(**rows))"#,
-        r#"print(complex(1, 2))"#,
+        r#"print(dict(open("data"), 1, 2))"#,
+        r#"print(complex(1, 2, 3))"#,
         r#"print(tuple(rows, other))"#,
         r#"print(list(rows, extra))"#,
         r#"print(set(rows, key=other))"#,
@@ -3511,6 +3512,82 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
         r#"any = 1"#,
         r#"all = 1"#,
         r#"iter = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_bool_complex_bytes_bytearray_dict_zero_and_two_arg_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `bool()` and the zero- and two-argument forms of `complex`,
+    // `bytes`, `bytearray` and `dict` carry no effect of their own:
+    // every argument decides through the one generic `call_pure`
+    // rule, exactly as the single-argument forms do, so a read in
+    // any argument reaches the checker. The shell-embedded form
+    // lowers identically.
+    for (code, expected) in [
+        (r#"print(bool())"#, pure(vec![])),
+        (
+            r#"print(complex(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(bytes(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(bytearray(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(dict(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (r#"print(complex())"#, pure(vec![])),
+        (r#"print(bytes())"#, pure(vec![])),
+        (r#"print(bytearray())"#, pure(vec![])),
+        (r#"print(dict())"#, pure(vec![])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Pure zero-argument forms in a guard stay decidable, but a
+    // read through one in a guard or iterable, a count outside the
+    // arity, a keyword, and a rebinding of a gated name stay opaque.
+    for code in ["if bool():\n    print(1)", "if dict():\n    print(1)"] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
+    }
+    for code in [
+        "if bool(open('a').read()):\n    print(1)",
+        "if dict(open('a').read()):\n    print(1)",
+        "for x in bytes(open('a').read()):\n    print(x)",
+        "for x in complex(open('a').read()):\n    print(x)",
+        r#"print(bool(open("a").read(), True, 1))"#,
+        r#"print(complex(1, 2, 3))"#,
+        r#"print(bytes(open("a").read(), encoding="utf-8"))"#,
+        r#"print(bytearray(open("a").read(), 1, 2))"#,
+        r#"print(dict(open("a").read(), fromkeys=[]))"#,
+        r#"print(dict(**rows))"#,
+        r#"bool = 1"#,
+        r#"complex = 1"#,
+        r#"bytes = 1"#,
+        r#"bytearray = 1"#,
+        r#"dict = 1"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");

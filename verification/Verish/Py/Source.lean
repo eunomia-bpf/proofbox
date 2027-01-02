@@ -99,6 +99,8 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "slice" => some (1, 3)
   | "dir" | "vars" => some (0, 1)
   | "tuple" => some (0, 1)
+  | "bool" => some (0, 1)
+  | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
   | _ => none
 
 /-- Whether a call matches `valueOnlyArity`, for the `.seq`
