@@ -1641,6 +1641,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "open",
         "ord",
         "print",
+        "range",
         "repr",
         "round",
         "set",
@@ -2689,6 +2690,11 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 val: Box::new(Value::CallPure { args: vec![] }),
             })
         }
+        // A lone column with no keyword keeps its bare value; every
+        // other print form joins its columns through `call_pure`.
+        ("print", [column], []) => Ok(Value::Stdout {
+            val: boxed(bindings, column)?,
+        }),
         ("print", _, _) => labelled_print(bindings, args, keywords),
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(bindings, path)?,
@@ -2770,6 +2776,11 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 lowered.push(
                     if matches!(name, "isinstance" | "issubclass") && index > 0 {
                         type_value(arg)?
+                    } else if name == "input" && !matches!(arg, Expr::Constant(_)) {
+                        // `input` prints its prompt.
+                        Value::Stdout {
+                            val: Box::new(value(bindings, arg)?),
+                        }
                     } else {
                         value(bindings, arg)?
                     },
@@ -3131,15 +3142,27 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
-    if method == "keys" && args.is_empty() {
+    // `keys`/`values`/`items` with no arguments and `get` with one
+    // or two arguments lower the receiver and every argument through
+    // the one generic `call_pure` rule, so a read in any input
+    // reaches the checker. A receiver that is not a plain name or a
+    // pure expression stays opaque, and keywords and wrong arities
+    // stay opaque too. Mutating methods (`setdefault`, `pop`,
+    // `update`, ...) never reach this arm.
+    if keywords.is_empty()
+        && ((matches!(method, "keys" | "values" | "items") && args.is_empty())
+            || (method == "get" && (1..=2).contains(&args.len())))
+    {
         let mapping = value(bindings, &attr.value)?;
         ensure!(
             matches!(mapping, Value::Var { .. } | Value::CallPure { .. }),
-            "unsupported keys receiver"
+            "unsupported mapping receiver"
         );
-        return Ok(Value::CallPure {
-            args: vec![mapping],
-        });
+        let mut inputs = vec![mapping];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        return Ok(Value::CallPure { args: inputs });
     }
     // Value-argument string methods change only the value, not the
     // effects or taint of the receiver and arguments, so every input
