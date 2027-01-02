@@ -414,7 +414,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "mapfile" | "readarray"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"   | "fg" | "bg" | "suspend" | "umask" | "ulimit"
-  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => []
+  | "caller" | "help" | "shopt" | "enable" | "trap" | "bind" | "fc" | "logout" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -848,26 +848,34 @@ def helpOk : List String → Bool
   | _ => false
 
 /-- A `shopt` query: no argument, `-p` (print every option in a
-re-sourceable form) or `-q name` (report only whether one
-option is set). `-s` and `-u` set options, `-o` names a
-different option namespace, and any extra operand or flag-like
-name stays refused. -/
+re-sourceable form), `-o` (print the `set -o` namespace) or
+`-q name` (report only whether one option is set). `-s` and
+`-u` set options, and any extra operand or flag-like name stays
+refused. -/
 def shoptOk : List String → Bool
   | [] => true
-  | ["-p"] => true
+  | ["-p"] | ["-o"] => true
   | ["-q", a] => !a.isEmpty && !a.startsWith "-"
   | _ => false
 
-/-- An `enable` report: no argument, or `-p` (list every
-builtin). The forms that enable, disable or delete a builtin
-(`enable NAME`, `-n`, `-a`, `-d`, `-f`) change which names
-resolve, and a `-f` form reads a file, so all stay refused, as
-do extra operands. -/
+/-- An `enable` report: no argument, `-p` (print every builtin
+in a re-sourceable form) or `-a` (list every builtin name). The
+forms that enable, disable or delete a builtin (`enable NAME`,
+`-n`, `-d`, `-f`) change which names resolve, and a `-f` form
+reads a file, so all stay refused, as do extra operands. -/
 def enableOk : List String → Bool
   | [] => true
-  | ["-p"] => true
+  | ["-p"] | ["-a"] => true
   | _ => false
 
+/-- A `trap` report: `-p` (print the installed traps) or `-l`
+(list the signal names). Installing a handler, including the
+empty-string form that deletes one, would run a command on a
+later signal, and a bare signal or handler word names one to
+install, so all stay refused, as do extra operands. -/
+def trapOk : List String → Bool
+  | ["-p"] | ["-l"] => true
+  | _ => false
 /-- A `bind` report: no argument (print the current bindings),
 `-l` (list variable names), `-p` (print bindings), `-q` (list
 keymap names), `-V` (print the readline version) or `-v name`
@@ -987,6 +995,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "help" => helpOk args
   | "shopt" => shoptOk args
   | "enable" => enableOk args
+  | "trap" => trapOk args
   | "bind" => bindOk args
   | "fc" => fcOk args
   | "logout" => logoutOk args
@@ -1108,7 +1117,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit"
-  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => true
+  | "caller" | "help" | "shopt" | "enable" | "trap" | "bind" | "fc" | "logout" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

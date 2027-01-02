@@ -269,7 +269,7 @@ fn help_ok(args: &[Word]) -> Result<()> {
 fn shopt_ok(args: &[Word]) -> Result<()> {
     match args {
         [] => Ok(()),
-        [flag] if flag.literal()? == "-p" => Ok(()),
+        [flag] if matches!(flag.literal()?, "-p" | "-o") => Ok(()),
         [flag, name] if flag.literal()? == "-q" => {
             ensure!(nonflag(name.literal()?), "unsupported shopt arguments");
             Ok(())
@@ -281,8 +281,15 @@ fn shopt_ok(args: &[Word]) -> Result<()> {
 fn enable_ok(args: &[Word]) -> Result<()> {
     match args {
         [] => Ok(()),
-        [flag] if flag.literal()? == "-p" => Ok(()),
+        [flag] if matches!(flag.literal()?, "-p" | "-a") => Ok(()),
         _ => bail!("unsupported enable arguments"),
+    }
+}
+
+fn trap_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [flag] if matches!(flag.literal()?, "-p" | "-l") => Ok(()),
+        _ => bail!("unsupported trap arguments"),
     }
 }
 
@@ -439,6 +446,10 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "enable" => {
             enable_ok(args)?;
+            return Ok(None);
+        }
+        "trap" => {
+            trap_ok(args)?;
             return Ok(None);
         }
         "bind" => {
