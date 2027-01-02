@@ -83,7 +83,8 @@ def stringValueAritySeq : String → Ast → Bool
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id"].contains x
+    "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
+    "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
@@ -371,7 +372,8 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
       else if args.length == 1 && ["len", "str", "int", "repr", "abs", "float", "bool", "round",
-          "chr", "ord", "hex", "oct", "bin", "type", "hash", "callable", "id"].contains (text f)
+          "chr", "ord", "hex", "oct", "bin", "type", "hash", "callable", "id", "list",
+          "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex"].contains (text f)
       then
         (expr Γ n args.head!).map fun a => .callPure [a]
       else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
@@ -579,7 +581,8 @@ def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
     (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
-      "bin", "type", "hash", "callable", "id"].contains (text f) && assemblySeqLen args == 1 ||
+      "bin", "type", "hash", "callable", "id", "list", "tuple", "set", "frozenset",
+      "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
       text f == "format" && assemblySeqLen args == 2) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
