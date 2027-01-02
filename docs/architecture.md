@@ -93,6 +93,16 @@ checker. Each reads exactly its file operands; value-taking options
 is stdin, which names no file. Long options and unknown short options
 stay opaque. None has a native execution plan.
 
+Path and name inspection tools take only literal arguments in the
+frontend and are gated by `toolOptionsOk` in the checker. `basename`
+and `dirname` are pure string operations and report no reads;
+`realpath` and `readlink` read each operand (the `-m`/`-s` forms that
+need no access are over-approximated by the same read); `stat` reads
+each file operand, with a `-c` format consumed; `file` reads each
+file operand. Options that name another file (`file -f`/`-m`,
+`realpath --relative-to`) and long options stay opaque. None has a
+native execution plan.
+
 For `python3 -m json.tool out/shell.json > out/request.txt`, the frontend
 records a read of `out/shell.json` and leaves the write to `out/request.txt`
 on the shell command. It builds the [embedded Python tree](ir-schema.md#shell)

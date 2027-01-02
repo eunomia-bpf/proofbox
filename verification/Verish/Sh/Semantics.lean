@@ -172,6 +172,16 @@ def testIntPrimaries : List String := ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]
 /-- String primaries of `test` / `[`: two arbitrary operands. -/
 def testStringPrimaries : List String := ["=", "!=", "<", ">", "=="]
 
+/-- `stat` file operands: skip the value of `-c` (separate or attached),
+keep a bare `-` as an operand, and drop every other flag. -/
+def statOperands : List String → List String
+  | [] => []
+  | "-c" :: _ :: rest => statOperands rest
+  | a :: rest =>
+    if a.startsWith "-c" && a != "-c" then statOperands rest
+    else if a.startsWith "-" && a != "-" then statOperands rest
+    else a :: statOperands rest
+
 def isDigitsStr (s : String) : Bool :=
   !s.isEmpty && s.toList.all Char.isDigit
 
@@ -439,6 +449,18 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
+  -- Path/name inspection. `basename` and `dirname` are pure string
+  -- operations: no file is opened. The others read exactly their path
+  -- operands. `realpath`/`readlink` keep the first operand even under
+  -- `-m`/`-s`, which need no access, so the read is an over-approximation
+  -- of what those flags do. `stat -c` takes a format, not a file; its
+  -- value is consumed by `statOperands`. `file` reads only its file
+  -- operands: `-f` names a list file and `-m` a magic file, so both
+  -- stay refused in `toolOptionsOk`.
+  | "basename" | "dirname" => []
+  | "realpath" | "readlink" => (filesOf args).map (fun a => .read (joinPath cwd a))
+  | "stat" => (statOperands args).map (fun a => .read (joinPath cwd a))
+  | "file" => (filesOf args).map (fun a => .read (joinPath cwd a))
   | "test" | "[" =>
     (testFiles cmd args).map (fun a => .read (joinPath cwd a))
   | "c_filter" =>
@@ -637,6 +659,25 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- shape, so it stays refused.
   | "sha256sum" | "md5sum" | "sha1sum" =>
     optionsOk "bzt" "" "" false args && !(filesOf args).isEmpty
+  -- `basename` takes one name and an optional positional suffix (or
+  -- `-s SUFFIX`); `dirname` takes names only. Neither reads a file.
+  | "basename" =>
+    optionsOk "az" "s" "s" false args &&
+      (operandsSkipping ["-s"] args).length ∈ [1, 2]
+  | "dirname" => optionsOk "z" "" "" false args && !(filesOf args).isEmpty
+  -- `realpath`/`readlink` resolve the named paths; `-m`/`-s` need no
+  -- access but are over-approximated by the read. Long options such
+  -- as `--relative-to` name another path and stay refused.
+  | "realpath" => optionsOk "qemszLP" "" "" false args && !(filesOf args).isEmpty
+  | "readlink" => optionsOk "fmnv" "" "" false args && !(filesOf args).isEmpty
+  -- `stat -c` takes a format, not a file. `--printf`/`--format` are
+  -- long options and stay refused.
+  | "stat" =>
+    optionsOk "fLtz" "c" "c" false args &&
+      !(statOperands args).isEmpty
+  -- `file -f`/`-m` name a list or magic file; long options stay
+  -- refused. `-` is stdin, which names no file.
+  | "file" => optionsOk "bcdhLiNsvzZ0" "" "" true args && !(filesOf args).isEmpty
   -- `rg` searches its file operands like `grep`; `--pre`/`--pre-glob`
   -- run a program, `--files-from` names a list file, and `--output`
   -- names a destination, so all stay refused.
@@ -658,7 +699,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
-  | "base64" | "od" | "xxd" | "nl" => true
+  | "base64" | "od" | "xxd" | "nl"
+  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1083,6 +1125,50 @@ theorem cmdEvents_nl_bad_option :
 theorem cmdEvents_awk_option_after_program :
     cmdEvents ["w"] "awk" ["{print $1}", "-F,", "data"] = none := by
   simp [cmdEvents, awkOptionsOk, awkBodyOk, toolOptionsOk]
+
+-- Path and name inspection: `basename`/`dirname` report no reads,
+-- `realpath`/`readlink` read each operand, and `stat` reads each
+-- file operand with its `-c` format consumed.
+theorem cmdEvents_basename_no_reads :
+    cmdEvents ["w"] "basename" ["-s", ".txt", "a/b.txt"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    filesOf, valueOk, clusterOk, operandsSkipping]
+
+theorem cmdEvents_realpath_reads_operand :
+    cmdEvents ["w"] "realpath" ["-m", "a/b"] =
+      some [OsEvent.read (joinPath ["w"] "a/b")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    filesOf, valueOk, clusterOk]
+
+theorem cmdEvents_stat_reads_file_operand :
+    cmdEvents ["w"] "stat" ["-c", "%s", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  have hstat : statOperands ["-c", "%s", "data"] = ["data"] := by
+    simp [statOperands]
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    valueOk, clusterOk, hstat]
+
+theorem cmdEvents_file_reads_file_operand :
+    cmdEvents ["w"] "file" ["-b", "data"] =
+      some [OsEvent.read (joinPath ["w"] "data")] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, optionsOk,
+    filesOf, valueOk, clusterOk]
+
+theorem cmdEvents_basename_no_operand :
+    cmdEvents ["w"] "basename" [] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, operandsSkipping]
+
+theorem cmdEvents_realpath_bad_option :
+    cmdEvents ["w"] "realpath" ["--relative-to=other", "a"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, filesOf, valueOk, clusterOk]
+
+theorem cmdEvents_stat_bad_format :
+    cmdEvents ["w"] "stat" ["-c"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, statOperands, valueOk, clusterOk]
+
+theorem cmdEvents_file_bad_option :
+    cmdEvents ["w"] "file" ["-m", "magic", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, optionsOk, filesOf, valueOk, clusterOk]
 
 -- A bare `python3`/`python` script file reads exactly the script path;
 -- the contents are never modeled, so options, extra operands and
