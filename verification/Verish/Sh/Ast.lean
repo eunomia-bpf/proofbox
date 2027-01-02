@@ -48,6 +48,17 @@ inductive RedirKind : Type where
   | errMerge : RedirKind
   /-- `<<<WORD` (herestring: the word plus a newline on stdin). -/
   | herestring : RedirKind
+  /-- `N<FILE` for a descriptor other than `0` (a read of the file). -/
+  | fdIn : RedirKind
+  /-- `N>FILE` or `N>>FILE` for a descriptor other than `1` (a write). -/
+  | fdOut : RedirKind
+  /-- `N<<<WORD` (herestring on descriptor `N`). -/
+  | fdHerestring : RedirKind
+  /-- `N>&M` or `N<&M` for `M` other than `1` on output, or any
+  close (`N>&-` / `N<&-`): a dup or close names no file. -/
+  | fdDup : RedirKind
+  /-- `N>&1` for a descriptor other than `2`: a dup into stdout. -/
+  | fdDupOut : RedirKind
   deriving Repr, Inhabited, DecidableEq
 
 structure Redir where

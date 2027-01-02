@@ -784,6 +784,12 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
         | .errAppend =>
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+        | .fdIn => [.read (joinPath cwd r.2)]
+        | .fdOut =>
+          if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+        | .fdHerestring => []
+        | .fdDup => []
+        | .fdDupOut => []
         | .errMerge => []) ++ cevs
     let reads := (base.filterMap fun ev => match ev with
       | .read p => some p
@@ -796,6 +802,11 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .inRedir => none
         | .herestring => none
+        | .fdIn => none
+        | .fdOut => none
+        | .fdHerestring => none
+        | .fdDup => none
+        | .fdDupOut => some stdoutPath
         | .errMerge => some stdoutPath
       let stdout :=
         if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
@@ -826,6 +837,11 @@ def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .inRedir => none
     | .herestring => none
+    | .fdIn => none
+    | .fdOut => none
+    | .fdHerestring => none
+    | .fdDup => none
+    | .fdDupOut => some stdoutPath
     | .errMerge => some stdoutPath
   let flows := evs.filterMap fun ev => match ev with
     | .flow src dst =>

@@ -470,27 +470,112 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
     }
 }
 
-/// Read a stderr redirection at the start of a token. The `2` is a descriptor
-/// only when it is unquoted and touches the operator, so this is decided here:
-/// the parser no longer sees quotes or spaces.
-fn stderr_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<&'static str>> {
+/// Read a descriptor-numbered redirection at the start of a token.
+/// The digits are a descriptor only when unquoted and touching the
+/// operator, so this is decided here: the parser no longer sees
+/// quotes or spaces. `1<`, `1>`, `1>>`, `1>&M` and `1<&M` keep the
+/// plain kinds of the unnumbered forms, since the shell treats the
+/// first descriptor as the default one. A leading `2>` keeps its
+/// historical spelling, as do `2>>` and `2>&1`. Every other
+/// descriptor lowers to one generic `fd` operator carrying `N`, the
+/// operator and the dup target; the parser maps a file form to a
+/// `fd_in` / `fd_out` kind and a dup form to `fd_dup`. `&>FILE`
+/// and `&>>FILE` are the both-streams forms of `1>` and `1>>` and
+/// keep the plain output kinds. An empty dup target, a non-digit
+/// dup target, or a dup that does not end on a delimiter stays
+/// opaque, as does a bare `&`.
+fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
+    // Both-streams forms: `&>` / `&>>` are `1>` / `1>>` in one
+    // operator, so they keep the plain output kinds.
+    if chars.peek() == Some(&'&') && chars.clone().nth(1) == Some('>') {
+        let mut rest = chars.clone();
+        rest.next();
+        rest.next();
+        if rest.next_if_eq(&'>').is_some() {
+            *chars = rest;
+            return Ok(Some(">>".to_owned()));
+        }
+        *chars = rest;
+        return Ok(Some(">".to_owned()));
+    }
     let mut rest = chars.clone();
-    if rest.next() != Some('2') || rest.next() != Some('>') {
+    let mut digits = String::new();
+    while let Some(d) = rest.next_if(|c| c.is_ascii_digit()) {
+        digits.push(d);
+    }
+    if digits.is_empty() {
         return Ok(None);
     }
-    let op = if rest.next_if_eq(&'>').is_some() {
-        "2>>"
-    } else if rest.next_if_eq(&'&').is_some() {
-        ensure!(
-            rest.next() == Some('1') && rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
-            "descriptor redirection"
-        );
-        "2>&1"
-    } else {
-        "2>"
+    let Some(op) = rest.peek().copied() else {
+        return Ok(None);
     };
+    if op != '<' && op != '>' {
+        return Ok(None);
+    }
+    rest.next();
+    let fd: i32 = digits
+        .parse()
+        .map_err(|_| anyhow::anyhow!("descriptor redirection"))?;
+    ensure!(fd <= 9, "descriptor redirection");
+    let mut tail = String::from(&digits);
+    tail.push(op);
+    if op == '>' && rest.next_if_eq(&'>').is_some() {
+        // `N>>&M` is not a form Bash accepts, so a `&` after the
+        // append marker is refused here rather than read as a dup.
+        ensure!(rest.peek() != Some(&'&'), "descriptor redirection");
+        tail.push('>');
+    } else if op == '<' && rest.next_if_eq(&'<').is_some() {
+        // `N<<<` is a herestring on descriptor `N`.
+        if rest.next_if_eq(&'<').is_some() {
+            tail.push('<');
+            tail.push('<');
+        } else {
+            return Err(anyhow::anyhow!("descriptor redirection"));
+        }
+    }
+    if rest.peek() == Some(&'&') {
+        rest.next();
+        match rest.next() {
+            Some('-') => {
+                ensure!(
+                    rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
+                    "descriptor redirection"
+                );
+                tail.push('&');
+                tail.push('-');
+            }
+            Some(d) if d.is_ascii_digit() => {
+                let mut target = String::from(d);
+                while let Some(d) = rest.next_if(|c| c.is_ascii_digit()) {
+                    target.push(d);
+                }
+                ensure!(
+                    target.parse::<i32>().is_ok_and(|n| n <= 9)
+                        && rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
+                    "descriptor redirection"
+                );
+                tail.push('&');
+                tail.push_str(&target);
+            }
+            _ => return Err(anyhow::anyhow!("descriptor redirection")),
+        }
+    }
     *chars = rest;
-    Ok(Some(op))
+    // The unnumbered-equivalent spellings stay byte-identical:
+    // descriptor 1 is the default for output and descriptor 0
+    // for input, so `1>`, `0<`, `1>>` and the `1>&M` / `1<&M`
+    // dups keep the plain kinds of their unnumbered forms.
+    if tail == "1>" || tail == "1>>" || tail == "0<" || tail == "2>" || tail == "2>>" {
+        return Ok(Some(
+            tail.replace("1>", ">")
+                .replace("1>>", ">>")
+                .replace("0<", "<"),
+        ));
+    }
+    if tail == "2>&1" {
+        return Ok(Some(tail));
+    }
+    Ok(Some(format!("fd:{tail}")))
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>> {
@@ -507,8 +592,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             chars.next();
             continue;
         }
-        if let Some(op) = stderr_operator(&mut chars)? {
-            tokens.push(Token::Op(op));
+        if let Some(op) = fd_operator(&mut chars)? {
+            // Leak the one heap string so the token set stays
+            // `'static` like the others; a command line has at most
+            // 32 operators, so the leak is bounded by the input.
+            tokens.push(Token::Op(op.leak()));
             operators += 1;
             continue;
         }
@@ -584,6 +672,18 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
                 operators += 1;
                 continue;
             }
+        }
+        // A fd operator was not matched above, so a digit word
+        // touching `<` or `>` is a descriptor form the fd reader
+        // refused (a descriptor over 9, a fourth `<`, a bad dup);
+        // never let it fall through to a plain word.
+        if c.is_ascii_digit()
+            && chars
+                .clone()
+                .find(|ch| !ch.is_ascii_digit())
+                .is_some_and(|ch| ch == '<' || ch == '>')
+        {
+            bail!("descriptor redirection");
         }
         if c == ')' || c == '(' {
             chars.next();
