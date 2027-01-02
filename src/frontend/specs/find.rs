@@ -1,9 +1,10 @@
 // Read or delete the root of each supported `find` invocation. The scan
 // mirrors the checker's `findValueFlags` / `findActionOk` split: predicates
-// consume one value, `-print` / `-ls` / `-prune` are inert, and only
-// `-delete` adds an effect. Anything else leaves the command opaque, as
-// does a predicate with no value or a second root, so the checker never
-// sees a shape its operands model cannot describe.
+// consume one value, `-print` / `-ls` / `-prune` and the stdout, flag and
+// permission actions are inert, and only `-delete` adds an effect. Anything
+// else leaves the command opaque, as does a predicate with no value or a
+// second root, so the checker never sees a shape its operands model cannot
+// describe.
 
 const VALUE_FLAGS: &[&str] = &[
     "-name",
@@ -26,11 +27,29 @@ const VALUE_FLAGS: &[&str] = &[
     "-uid",
     "-gid",
     "-links",
+    "-regextype",
+    "-fstype",
+    "-newermt",
+    "-flag",
     // `-printf` takes a format only; it writes to stdout, like `-print`.
     "-printf",
 ];
 
-const INERT_ACTIONS: &[&str] = &["-print", "-ls", "-prune"];
+// `-print0`, `-empty`, `-depth` and `-quit` write only to stdout or
+// steer the traversal, and `-readable` / `-writable` / `-executable`
+// only test permission bits: none opens a file of its own.
+const INERT_ACTIONS: &[&str] = &[
+    "-print",
+    "-ls",
+    "-prune",
+    "-print0",
+    "-empty",
+    "-depth",
+    "-quit",
+    "-readable",
+    "-writable",
+    "-executable",
+];
 
 // `!`, `(`, `)` and `,` start the expression, so find would search `.`.
 fn root(value: &str) -> bool {

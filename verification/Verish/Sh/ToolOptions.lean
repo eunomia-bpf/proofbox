@@ -127,6 +127,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("find", ["src", "-maxdepth", "2", "-type", "f", "-name", "*.rs"]),
     ("find", [".", "-iname", "*.txt", "-size", "+1k", "-mtime", "-7", "-print"]),
     ("find", [".", "-ls"]), ("find", [".", "-prune"]),
+    ("find", [".", "-type", "f", "-print0"]), ("find", [".", "-type", "f", "-empty"]),
+    ("find", [".", "-type", "f", "-depth"]), ("find", [".", "-type", "f", "-quit"]),
+    ("find", [".", "-readable", "-writable", "-executable", "-print"]),
+    ("find", [".", "-regextype", "posix-extended", "-regex", ".*"]),
+    ("find", [".", "-fstype", "ext4", "-type", "f"]),
+    ("find", [".", "-newermt", "2026-01-01", "-flag", "backup"]),
     ("find", [".", "-name", "x", "-delete"]),
     ("du", ["-sh", "src"]), ("du", ["-d", "2", "src"]), ("du", ["-h", "a", "b"]),
     ("du", ["-B", "1K", "src"]), ("diff", ["-u", "a", "b"]), ("diff", ["-u", "-", "a"]),
@@ -313,7 +319,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("find", [".", "-exec", "rm", "{}"]), ("find", [".", "-execdir", "rm", "{}"]),
     ("find", [".", "-ok", "rm", "{}"]), ("find", [".", "-fprintf", "out", "%p"]),
     ("find", [".", "-fls", "out"]), ("find", [".", "-fprint0", "out"]),
-    ("find", [".", "-name"]), ("find", [".", "-type"]), ("find", [".", "-printf"])].all
+    ("find", [".", "-name"]), ("find", [".", "-type"]), ("find", [".", "-printf"]),
+    ("find", [".", "-regextype"]), ("find", [".", "-fstype"]),
+    ("find", [".", "-newermt"]), ("find", [".", "-flag"])].all
   fun (cmd, args) => !toolOptionsOk cmd args
 
 -- `find` reads its starting directories and the files named by `-newer`.

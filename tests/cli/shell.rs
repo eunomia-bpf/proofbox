@@ -1120,6 +1120,40 @@ fn find_printf_preserves_roots_and_refuses_named_files() -> Result<()> {
 }
 
 #[test]
+fn find_output_actions_and_value_predicates() -> Result<()> {
+    let f = Fixture::new()?;
+    // Stdout, flag and permission actions keep their roots and args.
+    for code in [
+        "find . -type f -print0",
+        "find . -type f -empty",
+        "find . -type f -depth",
+        "find . -type f -quit",
+        "find . -readable -writable -executable -print",
+        "find . -regextype posix-extended -regex '.*'",
+        "find . -fstype ext4 -type f",
+        "find . -newermt '2026-01-01' -flag backup",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "find"}), "{code}");
+    }
+    // A value predicate with no value, and a value that names a
+    // command action, stay opaque.
+    for code in [
+        "find . -regextype",
+        "find . -fstype",
+        "find . -newermt",
+        "find . -flag",
+        "find . -regextype -exec rm {} ;",
+        "find . -print0 -exec rm {} ;",
+        "find . -depth -fprintf out '%p'",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
