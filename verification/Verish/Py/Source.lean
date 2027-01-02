@@ -106,6 +106,10 @@ def valueOnlyArity : String → Option (Nat × Nat)
   -- the call names none of them. `dir()` returns only names.
   | "dir" => some (0, 1)
   | "vars" => some (1, 1)
+  -- `input` reads one line from stdin, which names no file, so it
+  -- reports no event of its own; a prompt decides through the
+  -- generic `callPure` rule, as for the shell `read`.
+  | "input" => some (0, 1)
   | "tuple" => some (0, 1)
   | "bool" => some (0, 1)
   | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
@@ -126,7 +130,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "slice", "memoryview", "dir", "vars", "ascii"].contains x
+    "iter", "isinstance", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a

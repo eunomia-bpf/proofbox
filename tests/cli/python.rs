@@ -3800,6 +3800,59 @@ fn python_zero_argument_value_only_builtins_decide_through_call_pure() -> Result
 }
 
 #[test]
+fn python_input_decides_prompt_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `input` reads one line from stdin, which names no file, so it
+    // reports no event of its own; a prompt decides through the one
+    // generic `call_pure` rule, so a read inside it reaches the
+    // checker. The shell-embedded form lowers identically.
+    for (code, expected) in [
+        (r#"print(input())"#, pure(vec![])),
+        (
+            r#"print(input("name:"))"#,
+            pure(vec![json!({"e": "lit_str", "v": "name:"})]),
+        ),
+        (r#"print(input(open("a").read()))"#, pure(vec![file("a")])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure prompt in a guard stays decidable, but a read through
+    // one in a guard or iterable, a count outside the arity, a
+    // keyword, and a rebinding of the name stay opaque.
+    for code in [
+        "if input():\n    print(1)",
+        "if input('name:'):\n    print(1)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
+    }
+    for code in [
+        "if input(open('a').read()):\n    print(1)",
+        "for x in input(open('a').read()):\n    print(x)",
+        r#"print(input('a', 'b'))"#,
+        r#"print(input(prompt='a'))"#,
+        r#"input = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+
+#[test]
 fn python_string_assembly_decides_receiver_and_arguments() -> Result<()> {
     let f = Fixture::new()?;
     let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});

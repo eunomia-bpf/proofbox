@@ -1253,6 +1253,10 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "list" | "set" | "frozenset" => (0, 1),
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
+        // `input` reads one line from stdin, which names no file, so
+        // it reports no event of its own; a prompt decides through
+        // the generic `call_pure` rule, as for the shell `read`.
+        "input" => (0, 1),
         "slice" => (1, 3),
         // `vars()` returns the value of each variable, also of a secret one,
         // but the call names none of them. `dir()` returns only names.
@@ -1367,6 +1371,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "dir",
         "vars",
         "ascii",
+        "input",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
