@@ -141,7 +141,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       | some a, some b => some (.binop a b)
       | _, _ => none
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
+    -- A format spec is a `JoinedStr` of constants and nested
+    -- `FormattedValue`s. Deciding value and spec through the same
+    -- generic `callPure` rule keeps every read and taint in either
+    -- part visible, whatever representation the spec selects.
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
+    | .node .FormattedValue [v, _, spec] _ =>
+      match expr Γ n v, expr Γ n spec with
+      | some a, some b => some (.callPure [a, b])
+      | _, _ => none
     | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
         key :: _) _ =>
       match Γ.lookup (text m), text a with

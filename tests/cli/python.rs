@@ -1958,20 +1958,51 @@ fn python_f_strings_keep_each_parts_reads() -> Result<()> {
         tree["stmts"][0]["expr"],
         json!({"e": "stdout", "val": pure(vec![open("a.txt")])})
     );
-    // A format spec can select a representation the semantics does not
-    // model, so the whole script goes opaque. The shell form only
-    // reaches the embedded parser when the source itself is shell-safe,
-    // so check the plain cases through it.
-    for code in [
-        r#"print(f"{open('a.txt').read():>10}")"#,
-        r#"print(f"{name:>{w}}")"#,
-        r#"print(f"{name:.2f}")"#,
-    ] {
-        let tree = f.ast("py", code)?;
-        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
-    }
-    let tree = f.ast("sh", r#"python3 -c 'print(f"{name:.2f}")'"#)?;
-    assert_eq!(tree["op"], "opaque");
+    // A format spec lowers through the same generic rule as the value:
+    // the value and the spec (a `call_pure` over its parts) both reach
+    // the checker, whatever representation the spec selects.
+    let tree = f.ast("py", r#"print(f"{open('a.txt').read():>10}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            pure(vec![open("a.txt"), pure(vec![json!({"e": "lit_str", "v": ">10"})])]),
+        ])})
+    );
+    let tree = f.ast("py", r#"print(f"{name:>{w}}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            pure(vec![
+                json!({"e": "var", "name": "name"}),
+                pure(vec![
+                    json!({"e": "lit_str", "v": ">"}),
+                    json!({"e": "var", "name": "w"}),
+                ]),
+            ]),
+        ])})
+    );
+    // A read inside the spec reaches the checker too.
+    let tree = f.ast("py", r#"print(f"{name:{open('w.txt').read()}}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            pure(vec![
+                json!({"e": "var", "name": "name"}),
+                pure(vec![open("w.txt")]),
+            ]),
+        ])})
+    );
+    // A conversion with a spec keeps both parts.
+    let tree = f.ast("py", r#"print(f"{open('a.txt').read()!r:>10}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            pure(vec![open("a.txt"), pure(vec![json!({"e": "lit_str", "v": ">10"})])]),
+        ])})
+    );
+    // A spec whose part is not a decided value stays opaque.
+    let tree = f.ast("py", r#"print(f"{name:{eval('1')}}")"#)?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
     Ok(())
 }
 

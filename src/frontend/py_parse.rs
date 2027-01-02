@@ -1455,12 +1455,15 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
         // parts only when every one is determined, and rejects a part
         // that is absolute or undetermined, so chained joins stay sound.
         Expr::BinOp(b) if b.op == ast::Operator::Div => join_parts(bindings, &b.left, &b.right),
-        // An f-string with no format spec lowers to a `call_pure` over its
-        // parts, exactly as the Lean frontend lowers `JoinedStr`. A
-        // `FormattedValue` keeps only its value when it has no format
-        // spec; the `!s`/`!r`/`!a` conversions are plain stringification,
-        // which the semantics does not model. Only the parts carry reads
-        // and taint; the literal pieces have none.
+        // An f-string lowers to a `call_pure` over its parts, exactly
+        // as the Lean frontend lowers `JoinedStr`. A `FormattedValue`
+        // decides its value and, when present, its format spec through
+        // the same generic rule: a spec is a `JoinedStr` of constants
+        // and nested `FormattedValue`s, so every read or taint inside
+        // either part reaches the checker, whatever the spec selects.
+        // The `!s`/`!r`/`!a` conversions are plain stringification,
+        // which the semantics does not model. Only the parts carry
+        // reads and taint; the literal pieces have none.
         Expr::JoinedStr(joined) => Ok(Value::CallPure {
             args: joined
                 .values
@@ -1468,7 +1471,12 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 .map(|v| value(bindings, v))
                 .collect::<Result<Vec<_>>>()?,
         }),
-        Expr::FormattedValue(fv) if fv.format_spec.is_none() => Ok(value(bindings, &fv.value)?),
+        Expr::FormattedValue(fv) => match &fv.format_spec {
+            None => Ok(value(bindings, &fv.value)?),
+            Some(spec) => Ok(Value::CallPure {
+                args: vec![value(bindings, &fv.value)?, value(bindings, spec)?],
+            }),
+        },
         // Check the numerator before lowering erases the method name.
         Expr::BinOp(b)
             if b.op == ast::Operator::FloorDiv

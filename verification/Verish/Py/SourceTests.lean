@@ -128,6 +128,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
+-- Format specs decide through the same generic rule as the value:
+-- a read in the value or in a nested spec reaches the checker, and
+-- a spec part that is not a value stays rejected.
+#guard accepts "print(f'{open('a').read():>10}')"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(f'{open('a').read()!r:>10}')"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(f'{open('a').read():{open('w').read()}}')"
+  ["read w/a", "read w/w", "flow w/a __stdout__", "flow w/w __stdout__"]
+#guard rejects "print(f'{open('a').read():{eval('1')}}')"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("
