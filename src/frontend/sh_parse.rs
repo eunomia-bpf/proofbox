@@ -13,8 +13,11 @@ pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
-    /// An unquoted `*` or `?` in a literal. Only `case` patterns
-    /// accept this; every other position rejects it.
+    /// An unquoted `*`, `?` or `[` pattern. Carries the directory
+    /// containing every match (the text before the last `/`, or the
+    /// empty directory for a bare pattern); the checker reads that
+    /// directory instead of enumerating matches. `case` patterns keep
+    /// their own `Glob` form; every other position rejects it.
     Glob(String),
     /// A `${name:-word}`, `${name-word}`, `${name:+word}` or
     /// `${name+word}` parameter expansion. `use_default` is true
@@ -134,12 +137,38 @@ impl Parser {
             .is_some()
     }
 
-    /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
-    /// there to file names, which the checker does not model.
+    /// A word in a position that takes one value: a `case` subject,
+    /// a `for` item, a redirect target or an assignment prefix. A
+    /// glob there expands to an unknown set of files, so it stays
+    /// opaque; only a simple command's arguments take globs, as
+    /// directory reads.
     fn word(&mut self) -> Result<Word> {
         let word = self.pattern_or_word()?;
         ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
         self.resolve(word)
+    }
+
+    /// A simple command's argument. An unquoted glob becomes the
+    /// directory containing every match (the text before its last
+    /// `/`, or the empty directory for a bare pattern); a glob whose
+    /// directory part itself contains a metacharacter stays opaque.
+    /// A bracket pattern keeps its full text: its directory alone
+    /// would not cover every bracketed match.
+    fn arg(&mut self) -> Result<Word> {
+        match self.pattern_or_word()? {
+            Word::Glob(pattern) => {
+                if pattern.contains('[') {
+                    bail!("glob outside case pattern")
+                }
+                let dir = match pattern.rfind('/') {
+                    Some(idx) => &pattern[..idx],
+                    None => "",
+                };
+                ensure!(!dir.contains(['*', '?', '[']), "unsupported glob");
+                Ok(Word::Glob(dir.to_owned()))
+            }
+            word => self.resolve(word),
+        }
     }
 
     /// A `${name:-word}` and its siblings stay in the IR: the
@@ -357,9 +386,9 @@ impl Parser {
                     cond_args.push(Word::Lit("=".to_owned()));
                     cond_args.push(pat.clone());
                 }
-                // Convert a `Glob` pattern to its literal text for the
-                // `test` condition; the pattern is never matched by
-                // the checker, only its literal form is recorded.
+                // A `Glob` pattern that reached a `case` arm keeps
+                // its full text: the condition records it literally
+                // and the checker never matches the pattern.
                 let cond_args: Vec<Word> = cond_args
                     .into_iter()
                     .map(|w| match w {
@@ -462,7 +491,7 @@ impl Parser {
                 Token::Op("2>&1") => "err_merge",
                 Token::Op(_) => break,
                 Token::Word(_) => {
-                    args.push(self.word()?);
+                    args.push(self.arg()?);
                     continue;
                 }
             };

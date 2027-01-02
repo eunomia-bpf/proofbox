@@ -65,10 +65,18 @@ the snapshot. Their reports cannot authorize a subsequent launch. Each
 ## Shell
 
 A word has one key, `lit` for literal text, `var` for a name, `concat` for
-a list of words or `opaque_word` for a reason. A redirect has a `kind`
-of `in`, `out`, `append`, `err_out`, `err_append` or `err_merge` and a
-`target` word. `2>` and `2>>` name a stderr file; `2>&1` is `err_merge`
-with target `1`. A command takes at most one stderr redirection.
+a list of words, `glob` for an unquoted pathname expansion, or
+`opaque_word` for a reason. A `glob` word carries the directory
+containing every match — the pattern text before the last `/`, or the
+empty string for a pattern in the current directory — and evaluates to
+that directory; the checker records one directory read of it. Only file
+operands of read-only commands take `glob` words: a `grep` pattern,
+`sed` script, `awk` program, mutating command, command name, `for`
+item, `case` subject, or redirection target stays opaque. A redirect
+has a `kind` of `in`, `out`, `append`, `err_out`, `err_append` or
+`err_merge` and a `target` word. `2>` and `2>>` name a stderr file;
+`2>&1` is `err_merge` with target `1`. A command takes at most one
+stderr redirection.
 
 | Node tag in `op` | Other fields |
 | --- | --- |

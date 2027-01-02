@@ -39,7 +39,14 @@ modeled by the same nesting, and no arm is dropped), brace groups
 (a node that restores the directory after its commands). A
 redirection on a group stays opaque.
 Variables remain symbolic. There is no runtime
-word splitting or pathname expansion.
+word splitting. An unquoted `*` or `?` in a file operand of a
+read-only command (`cat`, `wc`, `grep`, `sed`, `awk`, `du`, `rg`,
+and similar) lowers to a `glob` word carrying the operand's
+directory, which the checker reads as a whole so every match is
+covered; a bracket pattern, a metacharacter in the directory part,
+a glob in a `grep` pattern, `sed` script, `awk` program, mutating
+command, command name, `for` item, `case` subject, or redirection
+target stays opaque.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models

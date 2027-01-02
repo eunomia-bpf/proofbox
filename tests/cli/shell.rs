@@ -1365,12 +1365,10 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // A glob anywhere else is pathname expansion, which the checker does
-    // not model.
+    // A glob in a `for` list, a `case` subject, or a redirection is
+    // pathname expansion the checker does not model; file operands
+    // lower to directory reads (see `unquoted_globs_lower_to_directory_reads`).
     for code in [
-        "cat *.rs",
-        "cat file?",
-        "grep -h 'x' docs/*.md",
         "cat < a*",
         "for f in s*; do cat $f; done",
         "for f in a s?cret; do cat $f; done",
@@ -1378,6 +1376,57 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
         "case x in x) for f in *; do cat $f; done ;; esac",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unquoted_globs_lower_to_directory_reads() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "wc -l src/*.rs")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"glob": "src"}]));
+    let tree = f.ast("sh", "wc -l *.rs")?;
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"glob": ""}]));
+    let tree = f.ast("sh", "grep -h pat docs/*.md")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-h"}, {"lit": "pat"}, {"glob": "docs"}])
+    );
+    let tree = f.ast("sh", "cat file?")?;
+    assert_eq!(tree["args"], json!([{"glob": ""}]));
+    // Quoted and escaped metacharacters stay literal.
+    let tree = f.ast("sh", r#"wc -l "src/*.rs""#)?;
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"lit": "src/*.rs"}]));
+    let tree = f.ast("sh", r#"cat src/\*.rs"#)?;
+    assert_eq!(tree["args"], json!([{"lit": "src/*.rs"}]));
+    // `sed`/`awk` scripts stay literal; only file operands take globs.
+    let tree = f.ast("sh", "sed -n 1p docs/*.md")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-n"}, {"lit": "1p"}, {"glob": "docs"}])
+    );
+    let tree = f.ast("sh", "awk '{print}' docs/*.txt")?;
+    assert_eq!(tree["args"], json!([{"lit": "{print}"}, {"glob": "docs"}]));
+    // Mutating tools, variables, nested globs, bracket patterns,
+    // glob redirection targets, `for` items and script/pattern
+    // positions stay opaque.
+    for code in [
+        "rm src/*.rs",
+        "cp src/*.rs out/",
+        r#"wc -l "$d"*.rs"#,
+        "wc -l src/*/*.rs",
+        "cat a > src/*.rs",
+        "cat [s]ecret",
+        "for f in *.rs; do cat $f; done",
+        "grep *.md docs/a",
+        "sed docs/*.md",
+        "awk docs/*.txt",
+        "sed -e docs/*.md",
+        "test -f docs/*",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
     }
     Ok(())
 }

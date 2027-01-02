@@ -69,6 +69,8 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
     let mut parts = Vec::new();
     let mut quote = None;
     let mut saw_glob = false;
+    let mut glob = false;
+    let mut case_pattern = false;
     while let Some(&c) = chars.peek() {
         if quote.is_none() && " \t\n;|&<>".contains(c) {
             break;
@@ -107,8 +109,19 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             // outside a `case` pattern list.
             (None, '*' | '?') => {
                 saw_glob = true;
+                glob = true;
                 lit.push(c);
             }
+            // An unquoted `[` starts a bracket pattern. `]` closes
+            // it, so it is literal inside a glob word; outside one,
+            // the word lexer keeps its previous handling.
+            (None, '[') => {
+                saw_glob = true;
+                glob = true;
+                case_pattern = true;
+                lit.push(c);
+            }
+            (None, ']') if glob => lit.push(c),
             // `~` and `^` are literal mid-word, as in `HEAD~1` and `v1^`.
             // Bash expands `~` at the start of a word and in an argument
             // that looks like an assignment, such as `a=~/f`.
@@ -131,12 +144,23 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 || !lit.bytes().all(|c| c.is_ascii_digit()),
             "descriptor redirection"
         );
+        // A glob word keeps its full text; the parser decides what
+        // the text means: a `case` pattern keeps it verbatim, while
+        // a simple-command argument becomes the directory containing
+        // every match. A bracket expression with no closing `]` is
+        // not a pattern; bash leaves it literal, so it stays a
+        // literal.
+        if case_pattern && lit.contains('[') && !lit.contains(']') {
+            return Ok(Word::Lit(lit));
+        }
         return if saw_glob {
             Ok(Word::Glob(lit))
         } else {
             Ok(Word::Lit(lit))
         };
     }
+    // A glob combined with a variable expands to an unknown set.
+    ensure!(!glob, "dynamic glob");
     flush(&mut lit, &mut parts);
     if parts.len() == 1 {
         let part = parts.remove(0);
