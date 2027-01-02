@@ -585,9 +585,128 @@ def sedScriptsOf (args : List String) : List String :=
   if args.contains "-e" then sedScripts args else (args.filter (!·.startsWith "-")).take 1
 
 
-/-- Options of the tools whose arguments the shell frontend passes on unchecked.
+/- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
 Recursive `grep`, and `rg`, search the working directory without an operand. -/
+
+/-- A plain name in a `git` listing filter: no flag leader, no empty
+or dot path part. -/
+def gitNameOk (s : String) : Bool :=
+  !s.isEmpty && !s.startsWith "-" &&
+    (s.splitOn "/").all fun part =>
+      !part.isEmpty && part != "." && part != ".." &&
+        part.toList.all fun c =>
+          c.isAlphanum || c == '_' || c == '-' || c == '.' || c == '~' || c == '^' ||
+            c == '+' || c == '@'
+
+/-- Read-only `git branch` listings: report flags, a revision-taking
+filter, and at most one trailing name pattern. -/
+def gitBranchOk : List String → Bool → Bool
+  | [], _ => true
+  | "--abbrev" :: v :: rest, seen => !v.isEmpty && v.toList.all Char.isDigit &&
+      gitBranchOk rest seen
+  | "--abbrev" :: _, _ => false
+  | "--format" :: v :: rest, seen => !v.isEmpty && gitBranchOk rest seen
+  | "--format" :: _, _ => false
+  | a :: rest, seen =>
+    if a.startsWith "--abbrev=" then
+      let v := (a.toSlice.drop 9).toString; !v.isEmpty && v.toList.all Char.isDigit &&
+        gitBranchOk rest seen
+    else if a.startsWith "--format=" then
+      let v := (a.toSlice.drop 9).toString; !v.isEmpty && gitBranchOk rest seen
+    else if a == "--show-current" then !seen && rest.isEmpty
+    else if a == "--merged" || a == "--no-merged" then
+      -- The revision is optional (HEAD by default); a glob
+      -- pattern after it is not a revision.
+      match rest with
+      | v :: rest' =>
+        if gitNameOk v then gitBranchOk rest' seen
+        else !seen && rest'.isEmpty && v.toList.any (fun c => c == '*' || c == '?')
+      | [] => true
+    else if a == "--contains" || a == "--points-at" then
+      match rest with
+      | v :: rest' => gitNameOk v && gitBranchOk rest' seen
+      | [] => false
+    else if a == "--all" || a == "--remotes" || a == "--verbose" || a == "--list"
+        || a == "--no-column" || a == "-q" || a == "--quiet" then gitBranchOk rest seen
+    else if a.startsWith "-" && a.length > 1 && !a.startsWith "--" then
+      (((a.toSlice.drop 1).toString).toList.all
+        fun c => c == 'a' || c == 'r' || c == 'v' || c == 'l' || c == 'q') &&
+        gitBranchOk rest seen
+    else if !a.startsWith "-" && !a.isEmpty && !seen && rest.isEmpty then
+      -- A bare word creates a branch, so only a glob filters it.
+      a.toList.any (fun c => c == '*' || c == '?')
+    else false
+  termination_by args _ => args.length
+
+/-- Read-only `git tag` listings: `-l`/`--list` with an optional
+pattern, `--sort`/`--format`, and revision-taking filters. -/
+def gitTagOk : List String → Bool → Bool
+  | [], _ => true
+  | "--sort" :: v :: rest, seen => !v.isEmpty && gitTagOk rest seen
+  | "--sort" :: _, _ => false
+  | "--format" :: v :: rest, seen => !v.isEmpty && gitTagOk rest seen
+  | "--format" :: _, _ => false
+  | a :: rest, seen =>
+    if a.startsWith "--sort=" then
+      let v := (a.toSlice.drop 7).toString; !v.isEmpty && gitTagOk rest seen
+    else if a.startsWith "--format=" then
+      let v := (a.toSlice.drop 9).toString; !v.isEmpty && gitTagOk rest seen
+    else if a == "--list" then
+      match rest with
+      | v :: rest' => !v.isEmpty && !v.startsWith "-" && rest'.isEmpty
+      | [] => true
+    else if a == "--contains" || a == "--merged" || a == "--points-at" then
+      match rest with
+      | v :: rest' => gitNameOk v && gitTagOk rest' seen
+      | [] => false
+    else if a.startsWith "-" && a.length > 1 && !a.startsWith "--" then
+      let flags := (a.toSlice.drop 1).toString
+      let flagsOk := flags.toList.all fun c => c == 'l' || c == 'n' ||
+        (flags.startsWith "n" && flags.length > 1 && c.isDigit)
+      if flags == "l" then
+        match rest with
+        | v :: rest' => !v.isEmpty && !v.startsWith "-" && rest'.isEmpty
+        | [] => true
+      else !flags.isEmpty && flagsOk && gitTagOk rest seen
+    else if !a.startsWith "-" && !a.isEmpty && !seen && rest.isEmpty then
+      -- A bare word creates a tag, so only a glob filters it.
+      a.toList.any (fun c => c == '*' || c == '?')
+    else false
+  termination_by args _ => args.length
+
+/-- Tail of a `git remote show`: report flags and at most one name. -/
+def gitRemoteShowOk : List String → Bool
+  | [] => true
+  | [n] => gitNameOk n
+  | "-t" :: rest | "--tags" :: rest | "-n" :: rest | "--no-fetch" :: rest =>
+      gitRemoteShowOk rest
+  | _ => false
+
+/-- Read-only `git remote` queries: bare listing, `show` and `get-url`. -/
+def gitRemoteOk : List String → Bool
+  | [] => true
+  | ["-v"] => true
+  | ["--verbose"] => true
+  | ["show"] => true
+  | ["show", a] =>
+      if a == "-t" || a == "--tags" || a == "-n" || a == "--no-fetch" then
+        gitRemoteShowOk []
+      else gitNameOk a
+  | ["show", a, b] =>
+      if a == "-t" || a == "--tags" || a == "-n" || a == "--no-fetch" then
+        gitRemoteShowOk [b]
+      else false
+  | ["show", a, b, c] =>
+      if (a == "-t" || a == "--tags" || a == "-n" || a == "--no-fetch") &&
+          (b == "-t" || b == "--tags" || b == "-n" || b == "--no-fetch") then
+        gitNameOk c
+      else false
+  | ["get-url", "--push", r] => gitNameOk r
+  | ["get-url", "--all", r] => gitNameOk r
+  | ["get-url", a] => gitNameOk a
+  | _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
@@ -689,6 +808,12 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
         optionsOk "cFilnosvwx" "eABCm" "ABCm" false (args.filter (· != "--files"))
     else !(grepFiles args).isEmpty &&
       optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
+  | "git" =>
+    match args with
+    | "branch" :: rest => gitBranchOk rest false
+    | "tag" :: rest => gitTagOk rest false
+    | "remote" :: rest => gitRemoteOk rest
+    | _ => true
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and

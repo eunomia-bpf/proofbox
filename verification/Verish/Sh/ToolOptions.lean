@@ -313,4 +313,23 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("[", ["-f", "a"]), ("[", ["-f", "a", "x"]), ("[", ["-f", "a", "]", "extra"])].all
   fun (cmd, args) => !testExprOk cmd args
 
+-- `git branch`/`tag`/`remote` listings are `.git` reads only; mutating
+-- and value-taking forms fail the checker gate even if the frontend
+-- widened, so the checker stays fail-closed for them.
+#guard [("git", ["branch"]), ("git", ["branch", "-avv"]), ("git", ["branch", "--merged", "HEAD"]),
+    ("git", ["branch", "ma*"]), ("git", ["tag", "-l", "v1"]), ("git", ["tag", "v1*"]),
+    ("git", ["tag", "-n5"]), ("git", ["remote"]),
+    ("git", ["remote", "show", "origin"]), ("git", ["remote", "get-url", "--push", "origin"])].all
+  fun (cmd, args) => toolOptionsOk cmd args
+#guard [(("git", ["branch"]), [OsEvent.read ["w", ".git"]]),
+    (("git", ["remote", "get-url", "--push", "origin"]), [OsEvent.read ["w", ".git"]])].all
+  fun ((cmd, args), evs) => reprStr (cmdEventsList ["w"] cmd args) == reprStr evs
+#guard [("git", ["branch", "-d", "old"]), ("git", ["branch", "--abbrev", "long"]),
+    ("git", ["branch", "--show-current", "extra"]), ("git", ["branch", "main"]),
+    ("git", ["tag", "-a", "v2"]), ("git", ["tag", "v2"]),
+    ("git", ["tag", "-d", "v1"]), ("git", ["remote", "add", "upstream", "https://x"]),
+    ("git", ["remote", "set-url", "origin", "https://x"]),
+    ("git", ["remote", "show", "origin", "extra"]), ("git", ["remote", "get-url", "--push"])].all
+  fun (cmd, args) => !toolOptionsOk cmd args
+
 end Verish.Sh

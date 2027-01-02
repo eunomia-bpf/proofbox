@@ -960,6 +960,97 @@ fn git_plain_report_forms_preserve_arguments() -> Result<()> {
 }
 
 #[test]
+fn git_branch_tag_remote_listings_preserve_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    // Read-only listings: the checker reports every `git` form as a
+    // `.git` read, so only the literal forms matter here.
+    for args in [
+        "branch",
+        "branch -a",
+        "branch -avv --format='%h %d'",
+        "branch --remotes --format=%h",
+        "branch --abbrev=7",
+        "branch --abbrev 7 --all",
+        "branch --merged",
+        "branch --merged HEAD",
+        "branch --no-merged HEAD~1",
+        "branch --contains HEAD",
+        "branch --points-at v1.0",
+        "branch 'ma*'",
+        "branch --show-current",
+        "tag",
+        "tag -l",
+        "tag -l 'v1.*'",
+        "tag --list v1",
+        "tag 'v1.*'",
+        "tag -n5",
+        "tag --sort=-taggerdate",
+        "tag --sort -taggerdate",
+        "tag --format=%h",
+        "tag --contains HEAD",
+        "tag --points-at HEAD",
+        "remote",
+        "remote -v",
+        "remote --verbose",
+        "remote show",
+        "remote show origin",
+        "remote show -t origin",
+        "remote show --no-fetch upstream",
+        "remote get-url origin",
+        "remote get-url --push origin",
+        "remote get-url --all upstream",
+    ] {
+        assert_eq!(
+            f.ast("sh", &format!("git {args}"))?["op"],
+            "simple",
+            "{args}"
+        );
+    }
+    // Mutating forms, value-taking report flags, and anything naming a
+    // value the checker would misread stay opaque.
+    for args in [
+        "branch main",
+        "branch new-name",
+        "branch -d old",
+        "branch -D old",
+        "branch -m old new",
+        "branch --edit",
+        "branch --abbrev",
+        "branch --abbrev=long",
+        "branch --contains",
+        "branch --contains $rev",
+        "branch --show-current extra",
+        "branch main other",
+        "branch -x",
+        "tag v2.0",
+        "tag -a v2.0 -m 'release'",
+        "tag -d v1.0",
+        "tag --delete v1.0",
+        "tag -f v1.0",
+        "tag --sort",
+        "tag --sort=",
+        "tag --contains",
+        "tag -x",
+        "tag -n x",
+        "tag one two",
+        "remote add upstream https://example.test/x.git",
+        "remote remove origin",
+        "remote rename origin upstream",
+        "remote set-url origin https://example.test/x.git",
+        "remote update",
+        "remote show origin extra",
+        "remote show -u origin",
+        "remote get-url",
+        "remote get-url --push",
+        "remote get-url origin extra",
+    ] {
+        let code = format!("git {args} | wc -l > out/report");
+        assert_eq!(f.ast("sh", &code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_reports_preserve_patterns_operands_and_redirects() -> Result<()> {
     let f = Fixture::new()?;
     let pattern = r"/^\[dependencies\]/,/^$/p";

@@ -337,6 +337,229 @@ fn diff(args: &[&str]) -> bool {
     }
 }
 
+// Read-only `git branch` listings. Report flags only change the
+// listing; `--merged`/`--no-merged`/`--contains`/`--points-at` take
+// a revision, and one trailing pattern filters names. Creation,
+// deletion (`-d`, `-D`, `-m`, `-c`) and edit flags stay opaque.
+fn branch(args: &[&str]) -> bool {
+    let mut rest = args;
+    let mut show_current = false;
+    while let Some(first) = rest.first() {
+        if *first == "--abbrev" {
+            let Some(value) = rest.get(1) else {
+                return false;
+            };
+            if !value.bytes().all(|b| b.is_ascii_digit()) || value.is_empty() {
+                return false;
+            }
+            rest = &rest[2..];
+            continue;
+        }
+        if let Some(value) = first.strip_prefix("--abbrev=") {
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            rest = &rest[1..];
+            continue;
+        }
+        if *first == "--format" {
+            let Some(value) = rest.get(1) else {
+                return false;
+            };
+            if value.is_empty() {
+                return false;
+            }
+            rest = &rest[2..];
+            continue;
+        }
+        if first
+            .strip_prefix("--format=")
+            .is_some_and(|v| !v.is_empty())
+        {
+            rest = &rest[1..];
+            continue;
+        }
+        if matches!(
+            *first,
+            "--all" | "--remotes" | "--verbose" | "--list" | "--no-column" | "-q" | "--quiet"
+        ) {
+            rest = &rest[1..];
+            continue;
+        }
+        if matches!(*first, "--merged" | "--no-merged") {
+            // The revision is optional (HEAD by default); a glob
+            // pattern after it is not a revision.
+            rest = &rest[1..];
+            if rest.first().is_some_and(|value| revision(value)) {
+                rest = &rest[1..];
+            }
+            continue;
+        }
+        if matches!(*first, "--contains" | "--points-at") {
+            let Some(value) = rest.get(1) else {
+                return false;
+            };
+            if !revision(value) {
+                return false;
+            }
+            rest = &rest[2..];
+            continue;
+        }
+        if *first == "--show-current" {
+            show_current = true;
+            rest = &rest[1..];
+            continue;
+        }
+        if first.starts_with('-')
+            && !first.starts_with("--")
+            && first.len() > 1
+            && first[1..]
+                .chars()
+                .all(|c| matches!(c, 'a' | 'r' | 'v' | 'l' | 'q'))
+        {
+            rest = &rest[1..];
+            continue;
+        }
+        break;
+    }
+    if show_current {
+        return rest.is_empty();
+    }
+    match rest {
+        [] => true,
+        // A bare word creates a branch when it names none, so a
+        // trailing pattern must be a glob filter.
+        [pattern] => {
+            !pattern.is_empty()
+                && !pattern.starts_with('-')
+                && (pattern.contains('*') || pattern.contains('?'))
+        }
+        _ => false,
+    }
+}
+
+// Read-only `git tag` listings. `-l`/`--list` with an optional
+// pattern, report-only `--sort`/`--format`, and the revision-taking
+// `--contains`/`--merged`/`--points-at` filters. Creation (`-a`,
+// `-s`, `-m`, `-F`, `-f`, `--edit`) and deletion (`-d`, `--delete`)
+// stay opaque.
+fn tag(args: &[&str]) -> bool {
+    let mut rest = args;
+    while let Some(first) = rest.first() {
+        if *first == "--sort" || *first == "--format" {
+            let Some(value) = rest.get(1) else {
+                return false;
+            };
+            if value.is_empty() {
+                return false;
+            }
+            rest = &rest[2..];
+            continue;
+        }
+        if first.strip_prefix("--sort=").is_some_and(|v| !v.is_empty())
+            || first
+                .strip_prefix("--format=")
+                .is_some_and(|v| !v.is_empty())
+        {
+            rest = &rest[1..];
+            continue;
+        }
+        if matches!(*first, "--contains" | "--merged" | "--points-at") {
+            let Some(value) = rest.get(1) else {
+                return false;
+            };
+            if !revision(value) {
+                return false;
+            }
+            rest = &rest[2..];
+            continue;
+        }
+        if *first == "--list" {
+            // `--list` takes one pattern; accept it here so a bare
+            // trailing word is not mistaken for a created tag.
+            let Some(pattern) = rest.get(1) else {
+                return true;
+            };
+            if pattern.is_empty() || pattern.starts_with('-') {
+                return false;
+            }
+            return rest.len() == 2;
+        }
+        if first.starts_with('-')
+            && !first.starts_with("--")
+            && first.len() > 1
+            && first[1..]
+                .chars()
+                .all(|c| matches!(c, 'l' | 'n') || c.is_ascii_digit())
+        {
+            // `-n` takes an attached count (`-n5`); a bare `-n` is
+            // allowed only as the whole flag, taking no separate value.
+            let flags = &first[1..];
+            if flags.starts_with(|c: char| c.is_ascii_digit()) {
+                return false;
+            }
+            if flags.starts_with('n') && flags.len() > 1 {
+                if !flags[1..].bytes().all(|b| b.is_ascii_digit()) {
+                    return false;
+                }
+                // Attached `-n5` is the whole flag; a separate
+                // value is taken only by the bare `-n` form.
+                rest = &rest[1..];
+                continue;
+            }
+            // `-l` takes one optional pattern, like `--list`.
+            if flags == "l" {
+                let Some(pattern) = rest.get(1) else {
+                    rest = &rest[1..];
+                    continue;
+                };
+                if pattern.is_empty() || pattern.starts_with('-') {
+                    return false;
+                }
+                return rest.len() == 2;
+            }
+            rest = &rest[1..];
+            continue;
+        }
+        break;
+    }
+    match rest {
+        [] => true,
+        // A bare word creates a tag, so a trailing pattern must be
+        // a glob filter; `-l`/`--list` patterns are handled above.
+        [pattern] => {
+            !pattern.is_empty()
+                && !pattern.starts_with('-')
+                && (pattern.contains('*') || pattern.contains('?'))
+        }
+        _ => false,
+    }
+}
+
+// Read-only `git remote` queries: bare listing, `show` of one named
+// remote, and `get-url`. Add, remove, rename, prune, set-url and
+// update write the configuration and stay opaque.
+fn remote(args: &[&str]) -> bool {
+    match args {
+        [] | ["-v"] | ["--verbose"] => true,
+        ["show"] => true,
+        ["show", remote] if name(remote) => true,
+        ["show", "-t" | "--tags" | "-n" | "--no-fetch", rest @ ..] => remote_show_tail(rest),
+        ["get-url", remote] if name(remote) => true,
+        ["get-url", "--push" | "--all", remote] if name(remote) => true,
+        _ => false,
+    }
+}
+
+fn remote_show_tail(args: &[&str]) -> bool {
+    match args {
+        [] => true,
+        [remote] if name(remote) => true,
+        ["-t" | "--tags" | "-n" | "--no-fetch", rest @ ..] => remote_show_tail(rest),
+        _ => false,
+    }
+}
+
 pub(super) fn query(args: &[&str]) -> bool {
     match args {
         ["--version"]
@@ -360,6 +583,9 @@ pub(super) fn query(args: &[&str]) -> bool {
         ["rev-parse", "--git-dir"] => true,
         ["rev-parse", "--show-prefix"] => true,
         ["log", rest @ ..] => log(rest),
+        ["branch", rest @ ..] => branch(rest),
+        ["tag", rest @ ..] => tag(rest),
+        ["remote", rest @ ..] => remote(rest),
         ["diff", rest @ ..] => diff(rest),
         ["grep", rest @ ..] => grep(rest),
         ["describe", rest @ ..] => describe(rest),
