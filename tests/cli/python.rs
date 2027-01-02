@@ -1436,7 +1436,6 @@ fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
         r#"ast.parse(open("data", "rb").read())"#,
         "ast.walk(tree)",
         "node.name",
-        "isinstance(node, ast.FunctionDef)",
         "[n.name for n in ast.walk(t)]",
         "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) if flag]",
         "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) for x in other]",
@@ -2980,5 +2979,130 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
+    Ok(())
+}
+
+#[test]
+fn python_multi_argument_value_builtins_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let other = json!({"e": "lit_other"});
+    // Multi-argument value-only builtins carry no effect of their
+    // own: every argument's read reaches the checker through the
+    // one generic `call_pure` rule. The shell-embedded form lowers
+    // identically.
+    for (code, expected) in [
+        (
+            r#"print(pow(open("data").read(), 2))"#,
+            pure(vec![file("data"), other.clone()]),
+        ),
+        (
+            r#"print(pow(open("data").read(), 2, 5))"#,
+            pure(vec![file("data"), other.clone(), other.clone()]),
+        ),
+        (
+            r#"print(divmod(open("data").read(), open("other").read()))"#,
+            pure(vec![file("data"), file("other")]),
+        ),
+        (
+            r#"print(zip(open("data").read(), open("other").read()))"#,
+            pure(vec![file("data"), file("other")]),
+        ),
+        (
+            r#"print(isinstance(open("data").read(), str))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(issubclass(open("data").read(), (int, str)))"#,
+            pure(vec![file("data")]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // One-argument and empty value-only wrappers decide the operand
+    // (or nothing) through the same gate.
+    for (code, expected) in [
+        (
+            r#"print(tuple(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(dict(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(bytes(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(bytearray(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"print(frozenset(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (r#"print(tuple())"#, pure(vec![])),
+        (r#"print(dict())"#, pure(vec![])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+    }
+    // Wrong arities, keywords, a call inside the type argument and
+    // rebinding a gated name stay opaque.
+    for code in [
+        r#"print(pow(open("data")))"#,
+        r#"print(pow(open("data"), 2, 3, 4))"#,
+        r#"print(divmod(open("data")))"#,
+        r#"print(zip(open("data")))"#,
+        r#"print(zip())"#,
+        r#"print(pow(open("data"), exponent=2))"#,
+        r#"print(isinstance(open("data"), int()))"#,
+        r#"print(isinstance(open("data")))"#,
+        r#"print(isinstance(open("data"), int, str))"#,
+        r#"print(tuple(open("data"), open("other")))"#,
+        r#"print(dict(open("data"), other))"#,
+        r#"pow = 1"#,
+        r#"divmod = 1"#,
+        r#"zip = 1"#,
+        r#"isinstance = 1"#,
+        r#"tuple = 1"#,
+        r#"bytes = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard through a value-only builtin still refuses,
+    // as the pure gate drops no effect behind a `call_pure`.
+    for code in [
+        "if pow(open('a').read(), 2):\n    print(1)",
+        "if isinstance(open('a').read(), int):\n    print(1)",
+        "for x in zip(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A bare `isinstance` over a plain name decides the name alone,
+    // with no effect of its own.
+    let tree = f.ast("py", "import ast\nisinstance(node, ast.FunctionDef)")?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op": "expr", "expr": pure(vec![json!({"e": "var", "name": "node"})])})
+    );
     Ok(())
 }

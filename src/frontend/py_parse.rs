@@ -1163,6 +1163,16 @@ pub(super) fn is_fixed_call_name(id: &str) -> bool {
             | "sorted"
             | "str"
             | "sum"
+            | "bytes"
+            | "bytearray"
+            | "dict"
+            | "divmod"
+            | "frozenset"
+            | "isinstance"
+            | "issubclass"
+            | "pow"
+            | "tuple"
+            | "zip"
     ) || MODULES.contains(&id)
 }
 
@@ -1191,6 +1201,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "hex",
         "int",
         "isinstance",
+        "issubclass",
         "len",
         "list",
         "map",
@@ -1207,6 +1218,14 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "str",
         "sum",
         "type",
+        "bytes",
+        "bytearray",
+        "dict",
+        "divmod",
+        "frozenset",
+        "pow",
+        "tuple",
+        "zip",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2117,9 +2136,44 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
+        // Multi-argument, value-only builtins carry no effect of
+        // their own: only each argument's effects reach the
+        // checker, through the one generic `call_pure` rule, as
+        // for the single-argument conversions above. `pow` and
+        // `divmod` need 2 or 3 value arguments; `zip` joins any
+        // number of iterables and `isinstance`/`issubclass` test
+        // a value against type expressions, whose shape `is_type`
+        // keeps call-free so no argument can hide a call behind
+        // the predicate. Keywords and empty argument lists stay
+        // opaque, as do other arities below.
+        ("pow" | "divmod", values @ [_, _, ..], []) if values.len() <= 3 => Ok(Value::CallPure {
+            args: values
+                .iter()
+                .map(|v| value(bindings, v))
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        ("zip", values @ [_, _, ..], []) => Ok(Value::CallPure {
+            args: values
+                .iter()
+                .map(|v| value(bindings, v))
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        ("isinstance" | "issubclass", [subject, types], []) if is_type(types) => {
+            Ok(Value::CallPure {
+                args: vec![value(bindings, subject)?],
+            })
+        }
+        // `tuple`, `dict`, `bytes`, `bytearray` and `frozenset`
+        // with one argument wrap a value, and with no argument
+        // build an empty value: each carries no effect of its
+        // own, so the same generic gate decides the operand,
+        // exactly as for `list` and `set`.
+        ("tuple" | "dict" | "bytes" | "bytearray" | "frozenset", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
+        ("tuple" | "dict" | "bytes" | "bytearray" | "frozenset", [], []) => {
+            Ok(Value::CallPure { args: vec![] })
+        }
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and

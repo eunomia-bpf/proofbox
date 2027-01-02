@@ -41,7 +41,8 @@ def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type"].contains x || x.startsWith "__"
+    "ord", "hex", "oct", "bin", "type", "bytes", "bytearray", "dict", "divmod", "frozenset",
+    "isinstance", "issubclass", "pow", "tuple", "zip"].contains x || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -186,6 +187,26 @@ def bodyFreeName : Nat → Ast → String → Bool
   | n + 1, .seq xs, param => xs.any (bodyFreeName n · param)
   | _, _, _ => false
 
+/-- Is an annotation a type expression? A name, literal, attribute or
+subscript chain, a list or tuple of types, or a union joined by `|`.
+Calls and other expressions are rejected, so an annotation cannot
+carry an effect when it is evaluated. -/
+def astSize : Ast → Nat
+  | .node _ fs _ => 1 + fs.foldr (fun f acc => astSize f + acc) 0
+  | .seq xs => 1 + xs.foldr (fun x acc => astSize x + acc) 0
+  | _ => 1
+
+def pureType : Nat → Ast → Bool
+  | 0, _ => false
+  | _ + 1, .node .Name _ _ | _ + 1, .node .Constant _ _ => true
+  | n + 1, .node .Attribute [v, _] _ => pureType n v
+  | n + 1, .node .Subscript [v, s, _] _ => pureType n v && pureType n s
+  | n + 1, .node .BinOp [l, .node .BitOr _ _, r] _ => pureType n l && pureType n r
+  | n + 1, .node .Tuple [.seq es, _] _ => (es.map (pureType (n + 1))).all id
+  | n + 1, .node .List [.seq es, _] _ => (es.map (pureType (n + 1))).all id
+  | n + 1, .seq (a :: rest) => pureType n a && pureType n (.seq rest)
+  | _, _ => false
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -252,6 +273,28 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (expr Γ n args.head!).map fun a => .callPure [a]
       else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      -- Multi-argument, value-only builtins carry no effect of
+      -- their own: each argument is decided through the same
+      -- generic `callPure` rule, as the Rust frontend does.
+      -- `pow`/`divmod` take two or three value arguments and
+      -- `zip` joins any number; `isinstance`/`issubclass` test a
+      -- subject against a call-free type expression, so only
+      -- the subject is decided. `tuple`, `dict`, `bytes`,
+      -- `bytearray` and `frozenset` wrap one value, or build
+      -- an empty value with no argument. Keyword calls, empty
+      -- `pow`/`divmod`/`zip` calls and other arities are refused.
+      else if args.length == 0 && ["tuple", "dict", "bytes", "bytearray", "frozenset"].contains (text f) then
+        some (.callPure [])
+      else if args.length == 1 && ["tuple", "dict", "bytes", "bytearray", "frozenset"].contains (text f) then
+        (expr Γ n args.head!).map fun a => .callPure [a]
+      else if args.length >= 2 && args.length <= 3 && ["pow", "divmod"].contains (text f) then
+        (args.mapM (expr Γ n)).map .callPure
+      else if args.length >= 2 && text f == "zip" then
+        (args.mapM (expr Γ n)).map .callPure
+      else if args.length == 2 && ["isinstance", "issubclass"].contains (text f) then
+        match args, args[1]? with
+        | _, some types => if pureType (n + 1) types then (expr Γ n args[0]!).map fun a => .callPure [a] else none
+        | _, _ => none
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
@@ -444,19 +487,6 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
 
-/-- Is an annotation a type expression? A name, literal, attribute or
-subscript chain, a list or tuple of types, or a union joined by `|`.
-Calls and other expressions are rejected, so an annotation cannot
-carry an effect when it is evaluated. -/
-def pureType : Ast → Bool
-  | .node .Name _ _ | .node .Constant _ _ => true
-  | .node .Attribute [v, _] _ => pureType v
-  | .node .Subscript [v, s, _] _ => pureType v && pureType s
-  | .node .BinOp [l, .node .BitOr _ _, r] _ => pureType l && pureType r
-  | .seq [] => true
-  | .seq (a :: rest) => pureType a && pureType (.seq rest)
-  | _ => false
-
 /-- Is a `match` pattern free of effects and captures? Value and
 singleton patterns, and nested structural patterns, qualify when
 every consulted value is effect-free. A capture, a wildcard binding,
@@ -527,9 +557,9 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       -- binds nothing. The operator is not recorded: the assignment
       -- rule above already decides the value.
       | .node .AnnAssign [.node .Name (.ident _x :: _) _, ann, .null, _] _ =>
-        if pureType ann then some (Γ, []) else none
+        if pureType (n + 1) ann then some (Γ, []) else none
       | .node .AnnAssign [.node .Name (.ident x :: _) _, ann, v, _] _ =>
-        if pureType ann then assign Γ n (text x) v else none
+        if pureType (n + 1) ann then assign Γ n (text x) v else none
       -- An augmented assignment reads the old value and stores the
       -- result. Every operator lowers through the one generic
       -- `callPure` rule over the old value and the right-hand side, so

@@ -342,6 +342,31 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "type = 1"
 #guard rejects "if round(open('a').read()):\n    print(1)"
 #guard rejects "for x in chr(open('a').read()):\n    print(x)"
+-- Multi-argument value-only builtins decide every argument through
+-- the same generic `call_pure` rule; `isinstance` decides only the
+-- subject against a call-free type expression.
+#guard accepts "print(pow(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2, 5))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(divmod(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(zip(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), str))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(issubclass(open('a').read(), (int, str)))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), [int, str]))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(tuple(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dict(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytes(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(tuple())" []
+#guard rejects "print(pow(open('a').read()))"
+#guard rejects "print(pow(open('a').read(), 2, 3, 4))"
+#guard rejects "print(zip(open('a').read()))"
+#guard rejects "print(pow(open('a').read(), exponent=2))"
+#guard rejects "print(isinstance(open('a').read(), int()))"
+#guard rejects "print(isinstance(open('a').read()))"
+#guard rejects "pow = 1"
+#guard rejects "zip = 1"
+#guard rejects "tuple = 1"
+#guard rejects "if pow(open('a').read(), 2):\n    print(1)"
+#guard rejects "if isinstance(open('a').read(), int):\n    print(1)"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("
