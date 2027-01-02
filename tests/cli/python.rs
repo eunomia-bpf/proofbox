@@ -2933,7 +2933,8 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     // already decided in the Lean frontend; the rest join the same
     // gate here. The shell-embedded form lowers identically.
     for op in [
-        "int", "repr", "round", "chr", "ord", "hex", "oct", "bin", "type", "len", "str",
+        "int", "repr", "round", "chr", "ord", "hex", "oct", "bin", "type", "len", "str", "hash",
+        "callable", "id",
     ] {
         let code = format!(r#"print({op}(open("data").read()))"#);
         let tree = f.ast("py", &code)?;
@@ -2956,6 +2957,13 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         r#"print(int(open("data"), base=2))"#,
         r#"print(round(open("data"), 2))"#,
         r#"print(type(open("data"), int))"#,
+        r#"print(hash(open("data"), 2))"#,
+        r#"print(hash(open("data"), value=1))"#,
+        r#"print(callable(open("data"), 1))"#,
+        r#"print(id(open("data"), 1))"#,
+        r#"hash = 1"#,
+        r#"callable = 1"#,
+        r#"id = 1"#,
         r#"int = 1"#,
         r#"repr = 1"#,
         r#"round = 1"#,
@@ -2974,8 +2982,12 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     for code in [
         "if round(open('a').read()):\n    print(1)",
         "if type(open('a').read()):\n    print(1)",
+        "if hash(open('a').read()):\n    print(1)",
+        "if callable(open('a').read()):\n    print(1)",
+        "if id(open('a').read()):\n    print(1)",
         "for x in chr(open('a').read()):\n    print(x)",
         "for x in hex(open('a').read()):\n    print(x)",
+        "for x in hash(open('a').read()):\n    print(x)",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
