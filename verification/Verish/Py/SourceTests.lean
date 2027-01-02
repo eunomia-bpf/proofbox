@@ -608,6 +608,34 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if [open('a').read()]:\n    print(1)"
 #guard rejects "if (*open('a').read(),):\n    print(1)"
 #guard rejects "for x in [*open('a').read()]:\n    print(x)"
+-- Search, reverse-split, codec and translation methods decide every
+-- input through the generic `callPure` rule in the Lean frontend, as
+-- the Rust frontend does: a read in the receiver or an argument
+-- reaches the checker, and a read in a guard or iterable stays
+-- rejected. Wrong arities, keywords and attribute receivers stay
+-- refused.
+#guard accepts "print(open('a').read().find('x'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().find('x', 0, 1))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().index('x'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().rfind('x'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().rindex('x'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().rsplit())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().rsplit(',', 1))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().encode())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().encode('utf-8', 'strict'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().decode())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().translate({}))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "if open('a').read().find('x') >= 0:\n    print(1)"
+#guard rejects "for x in open('a').read().rsplit():\n    print(x)"
+#guard rejects "print(open('a').read().find())"
+#guard rejects "print(open('a').read().find('x', 0, 1, 2))"
+#guard rejects "print(open('a').read().rsplit(',', 1, 2))"
+#guard rejects "print(open('a').read().encode('utf-8', 'strict', 1))"
+#guard rejects "print(open('a').read().translate())"
+#guard rejects "print(open('a').read().translate({}, {}))"
+#guard rejects "print(open('a').read().find('x', start=0))"
+#guard rejects "import os\nprint(os.path.find('x'))"
+
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

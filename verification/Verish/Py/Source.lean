@@ -70,6 +70,10 @@ def stringValueArity : String → Option (Nat × Nat)
   | "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => some (0, 1)
   | "replace" | "partition" | "rpartition" => some (2, 2)
   | "startswith" | "endswith" | "center" | "zfill" => some (1, 1)
+  | "find" | "index" | "rfind" | "rindex" => some (1, 3)
+  | "rsplit" => some (0, 2)
+  | "encode" | "decode" => some (0, 2)
+  | "translate" => some (1, 1)
   | "ljust" | "rjust" => some (1, 2)
   | "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
     | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii"
