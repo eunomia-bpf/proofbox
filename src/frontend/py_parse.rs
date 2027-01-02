@@ -1157,6 +1157,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     const RESERVED: &[&str] = &[
         "Counter",
         "Path",
+        "abs",
         "all",
         "any",
         "bool",
@@ -2071,6 +2072,15 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             })
         }
         ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, v)?],
+        }),
+        // Value conversions carry no effect of their own: only the
+        // operand's effects reach the checker, exactly as `len` and
+        // `str` above. `abs` takes one argument and `float`/`bool`
+        // parse or test a single value here; a second argument names
+        // a base or default that is not modeled, so those forms
+        // stay opaque below.
+        ("abs" | "float" | "bool", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // `range` bounds are values only: lowering each through the
