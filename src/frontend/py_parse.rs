@@ -1160,8 +1160,12 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "abs",
         "all",
         "any",
+        "bin",
         "bool",
+        "chr",
+        "divmod",
         "float",
+        "hex",
         "int",
         "isinstance",
         "len",
@@ -1169,8 +1173,12 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "map",
         "max",
         "min",
+        "oct",
         "open",
+        "ord",
+        "pow",
         "print",
+        "round",
         "set",
         "sorted",
         "str",
@@ -2075,14 +2083,36 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             args: vec![value(bindings, v)?],
         }),
         // Value conversions carry no effect of their own: only the
-        // operand's effects reach the checker, exactly as `len` and
-        // `str` above. `abs` takes one argument and `float`/`bool`
-        // parse or test a single value here; a second argument names
-        // a base or default that is not modeled, so those forms
-        // stay opaque below.
-        ("abs" | "float" | "bool", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
+        // operands' effects reach the checker, exactly as `len` and
+        // `str` above. The one-argument forms (`abs`, `float`, `bool`,
+        // `chr`, `ord`, `hex`, `oct`, `bin`) take a single value;
+        // `round` takes one or two, `pow` two or three, and `divmod`
+        // exactly two.
+        // Every argument is lowered through the same generic
+        // `call_pure` rule, so a read inside any operand still names
+        // itself. Forms outside those arities stay opaque below.
+        (
+            name @ ("abs" | "float" | "bool" | "chr" | "ord" | "hex" | "oct" | "bin"),
+            args @ [_, ..],
+            [],
+        )
+        | (name @ ("round" | "pow" | "divmod"), args, []) => {
+            ensure!(
+                match name {
+                    "round" => !args.is_empty() && args.len() <= 2,
+                    "pow" => (2..=3).contains(&args.len()),
+                    "divmod" => args.len() == 2,
+                    _ => args.len() == 1,
+                },
+                "unsupported conversion arity"
+            );
+            Ok(Value::CallPure {
+                args: args
+                    .iter()
+                    .map(|a| value(bindings, a))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
