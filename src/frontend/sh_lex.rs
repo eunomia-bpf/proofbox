@@ -898,16 +898,21 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
         return if saw_glob {
             match part {
                 Word::Lit(s) => Ok(Word::Glob(s)),
-                Word::Default { .. } => bail!("unsupported expansion"),
-                other => Ok(other),
+                // A glob character glued to an expansion, as in
+                // `$x*`, is part of the word in bash. Dropping it
+                // would decide a different word, so stay opaque.
+                _ => bail!("unsupported expansion"),
             }
         } else {
             Ok(part)
         };
     }
     if saw_glob {
+        // A glob character in a word with expansions, as in
+        // `foo$bar*`, belongs to the word. Joining only the literal
+        // parts would drop the expansion, so stay opaque.
         ensure!(
-            !parts.iter().any(|p| matches!(p, Word::Default { .. })),
+            parts.iter().all(|p| matches!(p, Word::Lit(_))),
             "unsupported expansion"
         );
         Ok(Word::Glob(
@@ -1121,6 +1126,18 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         {
             chars = rest;
             tokens.push(Token::Word(Word::Lit(c.to_string())));
+            continue;
+        }
+        // `!=` is the `[[ ]]` string primary, as a whole word only,
+        // like `=~` above; a `!` glued to other text stays a word.
+        let mut pair = chars.clone();
+        if c == '!'
+            && pair.next().is_some()
+            && pair.next_if_eq(&'=').is_some()
+            && pair.peek().is_none_or(|d| " \t\n;|&<>".contains(*d))
+        {
+            chars = pair;
+            tokens.push(Token::Word(Word::Lit("!=".to_owned())));
             continue;
         }
         // `(( ... ))` arithmetic: capture the raw expression so the

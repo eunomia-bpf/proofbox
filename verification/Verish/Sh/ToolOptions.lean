@@ -396,6 +396,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
   fun ((cmd, args), evs) => reprStr (cmdEventsList ["w"] cmd args) == reprStr evs
 #guard testExprOk "test" ["-f", "data"] && testExprOk "[" ["-s", "f", "]"] &&
   testExprOk "test" ["a", ">", "b"] && testExprOk "test" ["!"] = false
+-- An unquoted `*`/`?` operand inside `[[ ]]` reaches the checker as
+-- literal pattern text: `==`/`!=` string primaries report no file,
+-- and a file primary reads the literal name as written.
+#guard cmdEventsList ["w"] "test" ["x", "==", "*.rs"] == [] &&
+  cmdEventsList ["w"] "test" ["x", "!=", "a?c"] == [] &&
+  testFiles "test" ["-f", "*.rs"] == ["*.rs"] &&
+  testFiles "test" ["x", "==", "*.rs", "-a", "-f", "data"] == ["data"]
 #guard [("test", []), ("test", ["-f"]), ("test", ["-Q", "a"]), ("test", ["1", "-eq", "x"]),
     ("test", ["-t", "fd"]), ("test", ["-f", "a", "-f", "b"]), ("test", ["-f", "a", "-a"]),
     ("[", ["-f", "a"]), ("[", ["-f", "a", "x"]), ("[", ["-f", "a", "]", "extra"])].all

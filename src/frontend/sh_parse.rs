@@ -701,6 +701,21 @@ impl Parser {
         self.resolve(word)
     }
 
+    /// An operand inside `[[ ]]`: `[[ ]]` never pathname-expands, so
+    /// an unquoted `*` or `?` is pattern text on the right of
+    /// `==`/`!=` (and the pattern of `=~`), or a literal character of
+    /// a filename on the right of a file primary. The checker never
+    /// matches the pattern, so the word is kept as its literal text,
+    /// exactly as a quoted pattern is. A glob glued to an expansion
+    /// never reaches here: the lexer stays opaque on it.
+    fn bracket_word(&mut self) -> Result<Word> {
+        let word = match self.pattern_or_word()? {
+            Word::Glob(s) => Word::Lit(s),
+            other => other,
+        };
+        self.resolve(word)
+    }
+
     /// A `${name:-word}` and its siblings stay in the IR: the
     /// checker evaluates them from the environment it binds, so
     /// loop variables and caller values take the same rule.
@@ -1176,9 +1191,12 @@ impl Parser {
         // checker read model: `&&`/`||` become `-a`/`-o`, `!`
         // passes through as the `test` negation, grouping
         // parentheses pass through, and `<`/`>` pass through as
-        // the string primaries the checker already parses.
-        // Unbalanced groups, redirects, globs, dynamic words and a
-        // missing `]]` stay opaque, exactly as they do for `test`.
+        // the string primaries the checker already parses. An
+        // unquoted `*`/`?` operand keeps its literal text, as
+        // `bracket_word` records it: `[[ ]]` never pathname-expands,
+        // and the checker never matches a pattern. Unbalanced
+        // groups, redirects, dynamic words and a missing `]]`
+        // stay opaque, exactly as they do for `test`.
         // A redirect before `[[` is not a word, so it never reaches
         // here as a condition.
         if self.take("[[") {
@@ -1240,7 +1258,7 @@ impl Parser {
                         args.push(Word::Lit("!".to_owned()));
                     }
                     Some(Token::Word(_)) => {
-                        args.push(self.word()?);
+                        args.push(self.bracket_word()?);
                         at_primary_start = false;
                     }
                     _ => bail!("expected ]]"),

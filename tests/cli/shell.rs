@@ -612,7 +612,75 @@ fn double_bracket_regex_match_desugars_to_test() -> Result<()> {
         "[[ $x =~ ]]",
         "[[ $x =~",
         "[[ $x =~ '^a' =~ 'b' ]]",
-        "[[ $x =~ * ]]",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // An unquoted `*` on the right of `=~` is pattern text, like
+    // the `==` pattern above, not pathname expansion.
+    let tree = f.ast("sh", "[[ $x =~ * ]]")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(
+        tree["args"],
+        json!([{"var": "x"}, {"lit": "=~"}, {"lit": "*"}])
+    );
+    Ok(())
+}
+
+#[test]
+fn double_bracket_pattern_operands_keep_literal_text() -> Result<()> {
+    let f = Fixture::new()?;
+    // `[[ ]]` never pathname-expands, so an unquoted `*` or `?` is
+    // pattern text the checker never matches. It keeps its literal
+    // text in the `test` node, like a quoted pattern, for `==`, `!=`
+    // and the file primaries, and joins with `-a` / `-o` as before.
+    for (code, args) in [
+        (
+            "[[ $x == *.rs ]]",
+            json!([{"var": "x"}, {"lit": "=="}, {"lit": "*.rs"}]),
+        ),
+        (
+            "[[ $x != a?c ]]",
+            json!([{"var": "x"}, {"lit": "!="}, {"lit": "a?c"}]),
+        ),
+        (
+            "[[ $x == *.rs && -f data ]]",
+            json!([
+                {"var": "x"}, {"lit": "=="}, {"lit": "*.rs"},
+                {"lit": "-a"}, {"lit": "-f"}, {"lit": "data"}
+            ]),
+        ),
+        ("[[ -f *.rs ]]", json!([{"lit": "-f"}, {"lit": "*.rs"}])),
+        (
+            "[[ ! $x == * ]]",
+            json!([{"lit": "!"}, {"var": "x"}, {"lit": "=="}, {"lit": "*"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "test"}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // A pattern operand on a loop variable composes with `if` as a
+    // plain `test` condition does.
+    let tree = f.ast(
+        "sh",
+        "for x in data; do if [[ $x == d* ]]; then cat data; fi; done",
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["body"]["cond"]["args"],
+        json!([{"var": "x"}, {"lit": "=="}, {"lit": "d*"}])
+    );
+    // A glob glued to an expansion belongs to the word, and the
+    // lexer refuses it instead of dropping the expansion; a glob
+    // outside `[[ ]]` still stays opaque.
+    for code in [
+        "[[ $x == $y* ]]",
+        "[[ $x* == a ]]",
+        "[[ $x == foo$bar* ]]",
+        "[[ $x == ${y}* ]]",
+        "cat *.rs",
+        "cat $x*",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

@@ -159,9 +159,12 @@ non-numeric `-t` operands and `[` without a closing `]` stay opaque. Neither
 form has a native execution plan. Unquoted `[`, `]` and `!` are accepted only as
 whole words, because the shell expands a pattern such as `[s]ecret`.
 A `[[ ... ]]` condition desugars to the same `test` node, with `&&` and `||`
-becoming `-a` and `-o` and a leading `!` passing through; the same primaries,
-operands and refusals apply, and a parenthesised sub-expression, a redirect,
-a glob or a missing `]]` stays opaque. The `=~` regex-match primary desugars
+becoming `-a` and `-o` and a leading `!` passing through; the same primaries
+and refusals apply, and a parenthesised sub-expression, a redirect or a
+missing `]]` stays opaque. `[[ ]]` never pathname-expands, so an unquoted
+`*`/`?` operand keeps its literal text: on the right of `==`/`!=` it is
+pattern text the checker never matches, and on a file primary it is the
+literal name to stat. The `=~` regex-match primary desugars
 to a two-operand `test` primary like `=`: both operands are decided from the
 bound environment, the pattern is never matched by the checker, and neither
 operand names a file, so a match reports no read or write. A leading or
