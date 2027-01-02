@@ -2798,30 +2798,23 @@ fn python_bool_ternary_and_unary_decide_every_operand() -> Result<()> {
 }
 
 #[test]
-fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
+fn python_value_only_conversions_decide_the_operand() -> Result<()> {
     let f = Fixture::new()?;
     let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
     let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
-    // `abs`, `float` and `bool` with one argument carry no effect of
-    // their own: only the operand's read reaches the checker, exactly
-    // as for `len`, `str` and `int`. The shell-embedded form lowers
-    // identically.
-    for (op, code) in [
-        ("abs", r#"print(abs(open("data").read()))"#),
-        ("float", r#"print(float(open("data").read()))"#),
-        ("bool", r#"print(bool(open("data").read()))"#),
-        ("abs", r#"print(abs(-1))"#),
+    // Every single-argument, keyword-free value-only conversion
+    // carries no effect of its own: only the operand's read reaches
+    // the checker, through the one generic `call_pure` rule. The
+    // shell-embedded form lowers identically.
+    for op in [
+        "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
+        "bin", "type",
     ] {
-        let tree = f.ast("py", code)?;
-        let expected = if op == "abs" && code.contains("-1") {
-            // The unary operand lowers to its own `call_pure` first.
-            pure(vec![pure(vec![json!({"e": "lit_other"})])])
-        } else {
-            pure(vec![file("data")])
-        };
+        let code = format!(r#"print({op}(open("data").read()))"#);
+        let tree = f.ast("py", &code)?;
         assert_eq!(
             tree["stmts"][0]["expr"],
-            json!({"e": "stdout", "val": expected}),
+            json!({"e": "stdout", "val": pure(vec![file("data")])}),
             "{code}"
         );
         assert_eq!(
@@ -2830,25 +2823,48 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
-    // A second argument names a base or default that is not modeled,
+    // A literal operand lowers to a `call_pure` over its own value.
+    let tree = f.ast("py", r#"print(abs(-1))"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![pure(vec![json!({"e": "lit_other"})])])})
+    );
+    // A second argument names a base, digits count or extra type
+    // that is not modeled, keyword forms are not modeled either,
     // and rebinding a conversion name stays opaque.
     for code in [
         r#"print(int(open("data"), 2))"#,
         r#"print(float(open("data"), 2))"#,
         r#"print(bool(open("data"), True))"#,
+        r#"print(round(open("data"), 2))"#,
+        r#"print(type(open("data"), int))"#,
+        r#"print(int(open("data"), base=2))"#,
+        r#"print(round(open("data"), ndigits=2))"#,
+        r#"print(chr(open("data"), 1))"#,
         r#"abs = 1"#,
         r#"float = 1"#,
         r#"bool = 1"#,
+        r#"int = 1"#,
+        r#"repr = 1"#,
+        r#"round = 1"#,
+        r#"chr = 1"#,
+        r#"ord = 1"#,
+        r#"hex = 1"#,
+        r#"oct = 1"#,
+        r#"bin = 1"#,
+        r#"type = 1"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
-    // A read in a guard through a conversion still refuses, as the
-    // pure gate drops no effect behind a `call_pure`.
+    // A read in a guard or iterable through a conversion still
+    // refuses, as the pure gate drops no effect behind a `call_pure`.
     for code in [
         "if abs(open('a').read()):\n    print(1)",
         "if bool(open('a').read()):\n    print(1)",
+        "if round(open('a').read()):\n    print(1)",
         "for x in float(open('a').read()):\n    print(x)",
+        "for x in type(open('a').read()):\n    print(x)",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
