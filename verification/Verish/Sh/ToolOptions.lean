@@ -474,4 +474,19 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("hash", ["-p", "/usr/bin/cat", "cat"]), ("hash", ["-r", "-d", "cat"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `shopt`, `enable` and `trap` in their report forms only print shell
+-- state, so they have no file effect; setting an option, enabling or
+-- disabling a builtin and installing a trap all refuse.
+#guard [("shopt", ["-q", "nullglob"]), ("shopt", ["-q", "nullglob", "dotglob"]),
+    ("shopt", ["-p"]), ("shopt", ["-p", "nullglob"]), ("shopt", ["-o"]),
+    ("enable", ["-p"]), ("enable", ["-a"]), ("trap", ["-p"]), ("trap", ["-l"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("shopt", []), ("shopt", ["-q"]), ("shopt", ["-s", "nullglob"]),
+    ("shopt", ["-u", "nullglob"]), ("shopt", ["nullglob"]),
+    ("shopt", ["-q", "1bad"]), ("enable", []), ("enable", ["cd"]),
+    ("enable", ["-n", "cd"]), ("enable", ["-p", "cd"]),
+    ("trap", []), ("trap", ["echo hi", "EXIT"]), ("trap", ["", "EXIT"]),
+    ("trap", ["-p", "EXIT"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 end Verish.Sh

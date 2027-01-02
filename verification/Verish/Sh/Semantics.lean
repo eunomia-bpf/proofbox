@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "shopt" | "enable" | "trap" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -883,6 +883,36 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- `shopt` in its query forms only: `-q` with at least one option
+name, or `-p` / `-o` with no operands or option names. `-s` and
+`-u` change option state and a bare option name sets it, so all
+mutating forms stay refused, as do dynamic or non-name words. -/
+def shoptNamesOk : List String → Bool
+  | [] => true
+  | a :: rest => isName a && shoptNamesOk rest
+
+def shoptOk : List String → Bool
+  | "-q" :: rest => !rest.isEmpty && shoptNamesOk rest
+  | "-p" :: rest => shoptNamesOk rest
+  | "-o" :: rest => shoptNamesOk rest
+  | _ => false
+
+/-- `enable` in its report forms only: `-p` or `-a` alone. Enabling
+or disabling a builtin, including a loadable builtin by file name,
+changes later resolution, so every other form stays refused. -/
+def enableOk : List String → Bool
+  | ["-p"] => true
+  | ["-a"] => true
+  | _ => false
+
+/-- `trap` in its report forms only: `-p` or `-l` alone. Installing
+a handler, including an empty-string delete, would run arbitrary
+commands on later signals, so every other form stays refused. -/
+def trapOk : List String → Bool
+  | ["-p"] => true
+  | ["-l"] => true
+  | _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -896,6 +926,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "suspend" => suspendOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
+  | "shopt" => shoptOk args
+  | "enable" => enableOk args
+  | "trap" => trapOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -1013,7 +1046,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "shopt" | "enable" | "trap" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1672,6 +1705,40 @@ theorem cmdEvents_read_bad_name :
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_shopt_query :
+    cmdEvents ["w"] "shopt" ["-q", "nullglob"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk,
+    shoptNamesOk, isName]
+
+theorem cmdEvents_shopt_print_all :
+    cmdEvents ["w"] "shopt" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk,
+    shoptNamesOk]
+
+theorem cmdEvents_shopt_set :
+    cmdEvents ["w"] "shopt" ["-s", "nullglob"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_shopt_bare_name :
+    cmdEvents ["w"] "shopt" ["nullglob"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_enable_report :
+    cmdEvents ["w"] "enable" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, enableOk]
+
+theorem cmdEvents_enable_disable :
+    cmdEvents ["w"] "enable" ["-n", "cd"] = none := by
+  simp [cmdEvents, toolOptionsOk, enableOk]
+
+theorem cmdEvents_trap_report :
+    cmdEvents ["w"] "trap" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk]
+
+theorem cmdEvents_trap_install :
+    cmdEvents ["w"] "trap" ["echo hi", "EXIT"] = none := by
+  simp [cmdEvents, toolOptionsOk, trapOk]
 
 theorem cmdEvents_umask_octal :
     cmdEvents ["w"] "umask" ["022"] = some [] := by

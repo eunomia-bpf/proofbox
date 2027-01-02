@@ -160,6 +160,56 @@ fn ulimit_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `shopt` query forms: `-q name`, or `-p` / `-o` with no
+/// operands or plain option names. `-s`/`-u` change option state and
+/// a bare option name sets it, so those stay opaque, as do dynamic
+/// words.
+fn shopt_ok(args: &[Word]) -> Result<()> {
+    let Some((flag, names)) = args.split_first() else {
+        bail!("unsupported shopt arguments")
+    };
+    let flag = flag.literal()?;
+    ensure!(
+        matches!(flag, "-q" | "-p" | "-o"),
+        "unsupported shopt arguments"
+    );
+    for name in names {
+        ensure!(
+            super::sh_lex::identifier(name.literal()?),
+            "unsupported shopt arguments"
+        );
+    }
+    ensure!(
+        flag != "-q" || !names.is_empty(),
+        "unsupported shopt arguments"
+    );
+    Ok(())
+}
+
+/// Literal `enable` report forms only: `-p` or `-a` alone. Enabling
+/// or disabling a builtin, including a loadable one by file name,
+/// changes later resolution, so those stay opaque, as do dynamic
+/// words.
+fn enable_ok(args: &[Word]) -> Result<()> {
+    ensure!(
+        matches!(args, [flag] if matches!(flag.literal()?, "-p" | "-a")),
+        "unsupported enable arguments"
+    );
+    Ok(())
+}
+
+/// Literal `trap` report forms only: `-p` or `-l` alone. Installing
+/// a handler (including an empty-string delete) would run arbitrary
+/// commands on later signals, so those stay opaque, as do dynamic
+/// words.
+fn trap_ok(args: &[Word]) -> Result<()> {
+    ensure!(
+        matches!(args, [flag] if matches!(flag.literal()?, "-p" | "-l")),
+        "unsupported trap arguments"
+    );
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -275,6 +325,25 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "ulimit" => {
             ulimit_ok(args)?;
+            return Ok(None);
+        }
+        // `shopt`, `enable` and `trap` in their report-only forms
+        // only print shell state: they run nothing and open no
+        // file. The mutating forms (`shopt -s`/`-u` and bare
+        // names, `enable`/`enable -n`, `trap` with a handler)
+        // change later behaviour, so the option gates above
+        // refuse them. All are analysis-only and have no native
+        // lowering.
+        "shopt" => {
+            shopt_ok(args)?;
+            return Ok(None);
+        }
+        "enable" => {
+            enable_ok(args)?;
+            return Ok(None);
+        }
+        "trap" => {
+            trap_ok(args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and

@@ -2988,6 +2988,50 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     }
     // `umask` only prints or sets the file creation mask, and
     // `ulimit` only prints or sets process limits.
+    // Report-only `shopt`, `enable` and `trap` forms print shell
+    // state and open no file.
+    for code in [
+        "shopt -q nullglob",
+        "shopt -q nullglob dotglob",
+        "shopt -p",
+        "shopt -p nullglob",
+        "shopt -o",
+        "shopt -o braceexpand",
+        "enable -p",
+        "enable -a",
+        "trap -p",
+        "trap -l",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // Mutating forms change later behaviour, so they stay opaque.
+    // `shopt -p extra` with a bad name and `shopt -q` with no name
+    // parse as simple commands; the checker's `shoptOk` refuses
+    // them, as the ToolOptions guards assert.
+    for code in [
+        "shopt",
+        "shopt -s nullglob",
+        "shopt -u nullglob",
+        "shopt nullglob",
+        "shopt -q 1bad",
+        "shopt $x",
+        "enable",
+        "enable cd",
+        "enable -n cd",
+        "enable -p cd",
+        "enable $x",
+        "trap",
+        "trap 'echo hi' EXIT",
+        "trap '' EXIT",
+        "trap -p EXIT",
+        "trap $x",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    assert_eq!(f.ast("sh", "shopt -q")?["op"], "opaque");
+    assert_eq!(f.ast("sh", "shopt -p 1bad")?["op"], "opaque");
+
     for code in [
         "umask",
         "umask 022",
