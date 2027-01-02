@@ -1978,12 +1978,15 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
         // parts only when every one is determined, and rejects a part
         // that is absolute or undetermined, so chained joins stay sound.
         Expr::BinOp(b) if b.op == ast::Operator::Div => join_parts(bindings, &b.left, &b.right),
-        // An f-string with no format spec lowers to a `call_pure` over its
-        // parts, exactly as the Lean frontend lowers `JoinedStr`. A
-        // `FormattedValue` keeps only its value when it has no format
-        // spec; the `!s`/`!r`/`!a` conversions are plain stringification,
-        // which the semantics does not model. Only the parts carry reads
-        // and taint; the literal pieces have none.
+        // An f-string lowers to a `call_pure` over its parts, exactly as
+        // the Lean frontend lowers `JoinedStr`. A `FormattedValue` keeps
+        // only its value when it has no format spec; the `!s`/`!r`/`!a`
+        // conversions are plain stringification, which the semantics does
+        // not model. A format spec is an evaluated expression, so when
+        // one is present the value and the spec both decide through the
+        // one generic `call_pure` rule: a nested interpolation inside
+        // the spec can read, exactly like the value itself. Only the
+        // parts carry reads and taint; the literal pieces have none.
         Expr::JoinedStr(joined) => Ok(Value::CallPure {
             args: joined
                 .values
@@ -1992,6 +1995,14 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 .collect::<Result<Vec<_>>>()?,
         }),
         Expr::FormattedValue(fv) if fv.format_spec.is_none() => Ok(value(bindings, &fv.value)?),
+        Expr::FormattedValue(fv) => {
+            let Some(spec) = &fv.format_spec else {
+                bail!("unsupported Python expression")
+            };
+            Ok(Value::CallPure {
+                args: vec![value(bindings, &fv.value)?, value(bindings, spec)?],
+            })
+        }
         // A `count` floor division keeps its own gate: the divisor
         // must be a positive integer literal, and the count call
         // itself is lowered in its place.

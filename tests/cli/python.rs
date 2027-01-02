@@ -2272,20 +2272,37 @@ fn python_f_strings_keep_each_parts_reads() -> Result<()> {
         tree["stmts"][0]["expr"],
         json!({"e": "stdout", "val": pure(vec![open("a.txt")])})
     );
-    // A format spec can select a representation the semantics does not
-    // model, so the whole script goes opaque. The shell form only
-    // reaches the embedded parser when the source itself is shell-safe,
-    // so check the plain cases through it.
-    for code in [
-        r#"print(f"{open('a.txt').read():>10}")"#,
-        r#"print(f"{name:>{w}}")"#,
-        r#"print(f"{name:.2f}")"#,
-    ] {
-        let tree = f.ast("py", code)?;
-        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
-    }
+    // A format spec is an evaluated expression, so the value and the
+    // spec both decide through the generic `call_pure` rule: a read in
+    // the value or in a nested interpolation of the spec reaches the
+    // checker, and a plain literal spec stays literal.
+    let tree = f.ast("py", r#"print(f"{open('a.txt').read():>10}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![pure(vec![open("a.txt"), pure(vec![json!({"e": "lit_str", "v": ">10"})])])])})
+    );
+    let tree = f.ast("py", r#"print(f"{name:>{w}}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![pure(vec![json!({"e": "var", "name": "name"}), pure(vec![json!({"e": "lit_str", "v": ">"}), json!({"e": "var", "name": "w"})])])])})
+    );
+    let tree = f.ast("py", r#"print(f"{name:.2f}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![pure(vec![json!({"e": "var", "name": "name"}), pure(vec![json!({"e": "lit_str", "v": ".2f"})])])])})
+    );
+    // A read inside a format spec is decided too.
+    let tree = f.ast("py", r#"print(f"{name:>{open('b.txt').read()}}")"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![pure(vec![json!({"e": "var", "name": "name"}), pure(vec![json!({"e": "lit_str", "v": ">"}), open("b.txt")])])])})
+    );
+    // The shell form reaches the same lowering through the embedded parser.
     let tree = f.ast("sh", r#"python3 -c 'print(f"{name:.2f}")'"#)?;
-    assert_eq!(tree["op"], "opaque");
+    assert_eq!(
+        tree["embedded_py"]["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![pure(vec![json!({"e": "var", "name": "name"}), pure(vec![json!({"e": "lit_str", "v": ".2f"})])])])})
+    );
     Ok(())
 }
 

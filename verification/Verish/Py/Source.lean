@@ -256,6 +256,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       (expr Γ n v).map fun a => .callPure [a]
     | .node .JoinedStr [.seq parts] _ => (parts.mapM (expr Γ n)).map .callPure
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
+    -- A format spec is an evaluated expression: a nested interpolation
+    -- inside it can read, exactly like the value itself. Decide both
+    -- through the one generic `callPure` rule, as for an f-string's
+    -- parts. The `pureTest` gate at the `if`/`while`/`for` sites still
+    -- rejects a guard or iterable carrying a read in either.
+    | .node .FormattedValue [v, _, spec] _ =>
+      match expr Γ n v, expr Γ n spec with
+      | some a, some b => some (.callPure [a, b])
+      | _, _ => none
     -- An assignment expression decides its value through the one
     -- generic `callPure` rule, as `assert` and an augmented assignment
     -- do. The target binds nothing, so `targetsUnused` refuses any other
