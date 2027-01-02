@@ -324,6 +324,20 @@ def pureType : Ast → Bool
   | .seq (a :: rest) => pureType a && pureType (.seq rest)
   | _ => false
 
+/-- The exception expression of a `raise`: a value lowered as usual, or
+a bare-name call whose arguments are lowered as usual, the constructor
+name itself carrying no effect. -/
+def raiseExc (Γ : Scope) : Nat → Ast → Option PyExpr
+  | 0, _ => none
+  | n + 1, e =>
+    match expr Γ n e with
+    | some v => some v
+    | none =>
+      match e with
+      | .node .Call [.node .Name (.ident _ :: _) _, .seq args, .seq []] _ =>
+        (args.mapM (expr Γ n)).map .callPure
+      | _ => none
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -369,6 +383,20 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | .node .Assert [t, m] _ =>
         match expr Γ n t, expr Γ n m with
         | some e, some d => some (Γ, [.expr (.callPure [e, d])])
+        | _, _ => none
+      -- A `raise` decides its exception and cause, in that order, through
+      -- the one generic `callPure` rule, as `assert` does. A bare-name
+      -- call is an exception constructor, so only its arguments are
+      -- decided; a call with keywords, or an attribute call, is refused
+      -- as an ordinary unmodelled call. A bare `raise` decides nothing.
+      | .node .Raise [.null, .null] _ => some (Γ, [.expr (.callPure [])])
+      | .node .Raise [exc, .null] _ =>
+        match raiseExc Γ n exc with
+        | some e => some (Γ, [.expr (.callPure [e])])
+        | none => none
+      | .node .Raise [exc, cause] _ =>
+        match raiseExc Γ n exc, expr Γ n cause with
+        | some e, some c => some (Γ, [.expr (.callPure [e, c])])
         | _, _ => none
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])

@@ -154,6 +154,22 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "assert True, open('a').read()" ["read w/a"]
 #guard accepts "assert open('a')" ["read w/a"]
 #guard accepts "x: int = 1\ny: int = x" []
+-- A `raise` decides its exception and cause, in that order, through
+-- the generic `callPure` rule: a bare-name call is a constructor, so
+-- only its arguments are decided. A bare `raise` decides nothing.
+#guard accepts "raise ValueError(open('a').read())" ["read w/a"]
+#guard accepts "raise ValueError('bad') from open('a').read()" ["read w/a"]
+#guard accepts "raise open('a').read()" ["read w/a"]
+#guard accepts "raise open('a')" ["read w/a"]
+#guard accepts "raise ValueError()" []
+#guard accepts "raise" []
+#guard accepts "raise ValueError(open('a').read())\nprint(open('b').read())"
+  ["read w/a", "read w/b", "flow w/b __stdout__"]
+#guard rejects "raise errors.ValueError(open('a').read())"
+#guard rejects "raise ValueError(msg=open('a').read())"
+#guard rejects "raise from open('a').read()"
+#guard accepts "raise ValueError(open('a').read(), open('b').read())"
+  ["read w/a", "read w/b"]
 #guard rejects "def f():\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
