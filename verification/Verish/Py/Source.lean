@@ -466,6 +466,23 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         | _ => none
       | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
+      -- Container views and copies project the receiver without
+      -- touching the world: `values`, `items` and `copy` take no
+      -- argument and `index` takes one. The receiver and every
+      -- argument decide through the one generic `callPure` rule,
+      -- as for `keys`; the `pureTest` gate below keeps a read in
+      -- a guard refused. The receiver must project to a plain
+      -- name or a pure value, as for `keys`, so a file or `Path`
+      -- receiver keeps its dedicated handling.
+      | "index", [a] =>
+        match expr Γ n recv with
+        | some (.var _) | some (.callPure _) => (expr Γ n recv).bind fun v =>
+            (expr Γ n a).map fun x => .callPure [v, x]
+        | _ => none
+      | "values", [] | "items", [] | "copy", [] =>
+        match expr Γ n recv with
+        | some (.var _) | some (.callPure _) => (expr Γ n recv).map fun v => .callPure [v]
+        | _ => none
       -- `sep.join(items)`, `tmpl.format(...)` and
       -- `tmpl.format_map(mapping)` only assemble values: the
       -- separator, the template and every argument decide through
@@ -584,6 +601,8 @@ def pureTest : Nat → Ast → Bool
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
+      (["values", "items", "copy"].contains (text meth) && assemblySeqLen args == 0) ||
+      (text meth == "index" && assemblySeqLen args == 1) ||
       (assemblySeq (text meth) args && !isAttribute recv) ||
       (stringValueAritySeq (text meth) args && !isAttribute recv)) &&
       pureTest n recv && pureTest n args && pureTest n kws

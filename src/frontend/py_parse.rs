@@ -2630,6 +2630,28 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
+    // Container views and copies project the receiver without
+    // touching the world. A `dict` receiver that is a plain name or
+    // a pure value (such as a `json.load`) reaches the checker
+    // through the generic `call_pure` rule, exactly as `keys()`
+    // already does, and a file or `Path` binding keeps its
+    // dedicated handling above. A `list` or `set` receiver decides
+    // through the same rule for its single-argument lookups.
+    if keywords.is_empty()
+        && ((matches!(method, "values" | "items" | "copy") && args.is_empty())
+            || (matches!(method, "index") && args.len() == 1))
+    {
+        let receiver = value(bindings, &attr.value)?;
+        ensure!(
+            matches!(receiver, Value::Var { .. } | Value::CallPure { .. }),
+            "unsupported container receiver"
+        );
+        let mut inputs = vec![receiver];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        return Ok(Value::CallPure { args: inputs });
+    }
     if method == "keys" && args.is_empty() {
         let mapping = value(bindings, &attr.value)?;
         ensure!(

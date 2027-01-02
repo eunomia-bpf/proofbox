@@ -357,6 +357,26 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(format(open('a').read(), '>8', 'x'))"
 #guard rejects "print('x'.format(open('a').read(), y=1))"
 #guard rejects "format = 1"
+-- Container views and copies project the receiver and `index`
+-- looks one value up, through the generic `callPure` rule, as for
+-- `keys`: a read in the receiver or the argument reaches the
+-- checker, and a read in a guard still stays rejected. A keyword
+-- or a wrong arity is refused.
+#guard accepts "print(rows.values())" []
+#guard accepts "print(rows.items())" []
+#guard accepts "print(rows.copy())" []
+#guard accepts "print(rows.index('x'))" []
+#guard accepts "print(rows.index(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().splitlines().values())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = rows\nif x.values():\n    pass" []
+#guard rejects "if open('a').read().splitlines().values():\n    pass"
+#guard rejects "if rows.index(open('a').read()):\n    pass"
+#guard rejects "print(rows.values('x'))"
+#guard rejects "print(rows.index())"
+#guard rejects "print(rows.index('a', 'b'))"
+#guard rejects "print(rows.index(x='a'))"
+#guard rejects "print(open('a').read().values())"
+#guard rejects "print(unknown().values())"
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"

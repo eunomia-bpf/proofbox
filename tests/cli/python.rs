@@ -3390,6 +3390,78 @@ fn python_subscripts_decide_container_and_key_through_call_pure() -> Result<()> 
 }
 
 #[test]
+fn python_container_views_and_lookups_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // `values`/`items`/`copy` project a name or a pure value and
+    // `index` looks one value up; the receiver and every argument
+    // reach the checker through the generic `call_pure` rule, as
+    // for `keys()`. The shell-embedded form lowers identically.
+    for (code, expected) in [
+        (
+            "print(rows.values())",
+            pure(vec![json!({"e": "var", "name": "rows"})]),
+        ),
+        (
+            "print(rows.items())",
+            pure(vec![json!({"e": "var", "name": "rows"})]),
+        ),
+        (
+            "print(rows.copy())",
+            pure(vec![json!({"e": "var", "name": "rows"})]),
+        ),
+        (
+            r#"print(rows.index("x"))"#,
+            pure(vec![json!({"e": "var", "name": "rows"}), lit("x")]),
+        ),
+        (
+            r#"print(json.load(open("data")).values())"#,
+            pure(vec![pure(vec![file("data")])]),
+        ),
+        (
+            r#"print(rows.index(open("data").read()))"#,
+            pure(vec![json!({"e": "var", "name": "rows"}), file("data")]),
+        ),
+    ] {
+        let full = format!("import json\n{code}");
+        let tree = f.ast("py", &full)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{full}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    // A pure guard stays decidable, but a read through a view or a
+    // lookup in a guard, a keyword, a wrong arity or an effectful
+    // receiver stays opaque.
+    let tree = f.ast("py", "x = rows\nif x.values():\n    pass")?;
+    assert_eq!(tree["stmts"][1]["op"], "if");
+    for code in [
+        "if json.load(open('data')).values():\n    pass",
+        "if rows.index(open('data').read()):\n    pass",
+        "print(rows.values('x'))",
+        "print(rows.items('x'))",
+        "print(rows.copy('x'))",
+        "print(rows.index())",
+        "print(rows.index('a', 'b'))",
+        "print(rows.index(x='a'))",
+        "print(open('data').read().values())",
+        "print(unknown().values())",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_subscripts_keep_slices_and_undecided_forms_opaque() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
