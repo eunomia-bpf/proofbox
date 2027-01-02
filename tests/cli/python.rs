@@ -2374,6 +2374,76 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
 }
 
 #[test]
+fn python_try_decides_every_part_against_entry_bindings() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let expr_stmt = |file: &str| json!({"op":"expr","expr":{"e":"stdout","val":read(file)}});
+    // Body, handler, else and finally are all decided, in that order,
+    // through the one loop over-approximation.
+    let tree = f.ast(
+        "py",
+        "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[expr_stmt("a"), expr_stmt("b"), expr_stmt("c"), expr_stmt("d")]}])
+    );
+    assert_eq!(
+        f.ast(
+            "sh",
+            "python3 -c 'try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())'"
+        )?["embedded_py"],
+        tree
+    );
+    // A finally-only try decides the finally body.
+    let tree = f.ast(
+        "py",
+        "try:\n    pass\nfinally:\n    print(open(\"a\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[{"op":"expr","expr":{"e":"lit_other"}}, expr_stmt("a")]}])
+    );
+    // A bare except and a tuple handler type also decide.
+    let tree = f.ast(
+        "py",
+        "try:\n    print(open(\"a\").read())\nexcept (ValueError, TypeError):\n    print(open(\"b\").read())\nexcept:\n    print(open(\"c\").read())",
+    )?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"loop","body":[expr_stmt("a"), expr_stmt("b"), expr_stmt("c")]}])
+    );
+    // A `break` inside a try inside a loop steers that loop, but a
+    // `break` in a try outside any loop stays opaque.
+    let tree = f.ast(
+        "py",
+        "while True:\n    try:\n        break\n    except ValueError:\n        pass",
+    )?;
+    assert_eq!(tree["stmts"][0]["op"], "loop");
+    assert_eq!(
+        f.ast("py", "try:\n    break\nexcept ValueError:\n    pass")?["stmts"][0]["op"],
+        "opaque"
+    );
+    // Refusals: a binding handler name, an effectful handler type, an
+    // assignment in any part, except*, and a bare try with no handler
+    // or finally.
+    for code in [
+        "try:\n    pass\nexcept Exception as e:\n    pass",
+        "try:\n    pass\nexcept open(\"a\"):\n    pass",
+        "try:\n    p = 'x'\nexcept ValueError:\n    pass",
+        "try:\n    pass\nexcept ValueError:\n    p = 'x'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nelse:\n    p = 'x'",
+        "try:\n    pass\nexcept ValueError:\n    pass\nfinally:\n    p = 'x'",
+        "try:\n    pass\nexcept* ValueError:\n    pass",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1), "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});

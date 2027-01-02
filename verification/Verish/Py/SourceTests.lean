@@ -89,6 +89,23 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "f = open('a.txt')\nf = 1\nprint(f.read())"
 #guard rejects "import os\nos.path.join('a', '/etc/passwd')\nopen(os.path.join('a', '/etc/passwd'))"
 #guard rejects "import os\nprint(open(os.path.join('a', 'b')))\nprint(open(os.path.join('a', '/etc/passwd')))"
+-- A `try` decides the body, every handler body, the `else` and the
+-- `finally` against the entry scope, in that order, as one loop.
+#guard accepts "try:\n    print(open('a').read())\nexcept ValueError:\n    print(open('b').read())\nelse:\n    print(open('c').read())\nfinally:\n    print(open('d').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__", "read w/d", "flow w/d __stdout__"]
+#guard accepts "try:\n    pass\nfinally:\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "try:\n    print(open('a').read())\nexcept (ValueError, TypeError):\n    print(open('b').read())\nexcept:\n    print(open('c').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__"]
+-- An assignment in a part lowers, but the checker drops bindings
+-- across parts, so the run is rejected: the assignment must not leak.
+#guard (runSource ["w"] "try:\n    p = 'x'\nexcept ValueError:\n    pass") == none
+#guard rejects "try:\n    pass\nexcept Exception as e:\n    pass"
+#guard rejects "try:\n    pass\nexcept open('a'):\n    pass"
+#guard rejects "try:\n    pass\nexcept* ValueError:\n    pass"
+#guard rejects "try:\n    break\nexcept ValueError:\n    pass"
 -- `if` decides both branches, loops decide one iteration.
 #guard accepts "if True:\n    print(open('a').read())\nelse:\n    print(open('b').read())"
   ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
