@@ -95,6 +95,34 @@ def forTargetNames : Ast → Option (List String)
   | .node .List [.seq elts, _] _ => elts.foldrM (fun e acc => (forTargetNames e).bind fun ns => some (ns ++ acc)) ([] : List String)
   | _ => none
 
+/-- The targets of the `for` loops inside a branch or another loop. -/
+def nestedTargets : Nat → Bool → Ast → List String
+  | 0, _, _ => []
+  | n + 1, nested, .node .For (target :: rest) _ =>
+    (if nested then (forTargetNames target).getD [] else []) ++ rest.flatMap (nestedTargets n true)
+  | n + 1, _, .node .If xs _ | n + 1, _, .node .Match xs _ | n + 1, _, .node .While xs _ =>
+    xs.flatMap (nestedTargets n true)
+  | n + 1, nested, .node _ xs _ | n + 1, nested, .seq xs => xs.flatMap (nestedTargets n nested)
+  | _, _, _ => []
+
+/-- Does a tree have the name `x` outside the bodies of the loops with the
+target `x`? -/
+def usedOutsideLoop (x : String) : Nat → Ast → Bool
+  | 0, _ => true
+  | n + 1, .node .For [target, iter, body, orelse, _] _ =>
+    let own := ((forTargetNames target).getD []).contains x
+    (!own && (usedOutsideLoop x n target || usedOutsideLoop x n body)) ||
+      usedOutsideLoop x n iter || usedOutsideLoop x n orelse
+  | _, .node .Name (.ident y :: _) _ => text y == x
+  | n + 1, .node _ xs _ | n + 1, .seq xs => xs.any (usedOutsideLoop x n)
+  | _, _ => false
+
+/-- The checker drops the assignments of a branch after it and decides only one
+iteration of a loop. So the target of a nested loop must not be used outside its
+loop: the use would not get the value. -/
+def nestedTargetsLocal (n : Nat) (e : Ast) : Bool :=
+  (nestedTargets n false e).all fun x => !usedOutsideLoop x n e
+
 /-- A `for` target is usable when every unpacked name is fresh and
 unreserved, no name repeats, and at least one name is unpacked: the
 body is decided against the outer scope, so an already-bound name
@@ -728,17 +756,21 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
       | .node .For [target, iter, .seq body, .seq orelse, _] _ =>
-        -- The target(s) bind nothing: the body is decided against the
-        -- outer scope, so a use of any target inside stays unbound. An
-        -- earlier binding of the same name would be used instead. A
-        -- tuple or list target unpacks into plain names, checked the
-        -- same way as a single name; a starred or non-name element,
-        -- a repeated name or an already-bound name stays opaque.
-        -- As for `While`, the `else` keeps the enclosing `depth`.
+        -- Each target holds a part of the iterable, or its old value if
+        -- the iterable is empty, so the loop follows an assignment of both.
+        -- The body is decided against the outer scope; an earlier binding
+        -- of the same name would be used instead. A tuple or list target
+        -- unpacks into plain names, checked the same way as a single name;
+        -- a starred or non-name element, a repeated name or an
+        -- already-bound name stays opaque. As for `While`, the `else`
+        -- keeps the enclosing `depth`.
         if !pureTest n iter || !forTargetsOk Γ target then none else do
+        let item ← expr Γ n iter
+        let xs ← forTargetNames target
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
-        pure (Γ, [.loop (bodyOut ++ orelseOut)])
+        pure (Γ, [.seq (xs.map (fun x => .assign x (.callPure [.var x, item])) ++
+          [.loop (bodyOut ++ orelseOut)])])
       | .node .Match [subj, .seq cases] _ =>
         if !pureTest n subj then none else matchCases n Γ cases depth
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
@@ -780,6 +812,7 @@ def translate (src : String) : Option PyAst :=
   match Peg.parseStr {} cps .file with
   | .ok (.node .Module (.seq body :: _) _) =>
     if !targetsUnused (cps.length + 16) (.seq body) then none else
+    if !nestedTargetsLocal (cps.length + 16) (.seq body) then none else
     (stmts (cps.length + 16) [] body 0).map fun r => ⟨r.2⟩
   | _ => none
 
