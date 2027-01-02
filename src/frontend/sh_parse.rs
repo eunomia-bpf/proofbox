@@ -163,6 +163,7 @@ pub fn parse(source: &str) -> Sh {
             skips_functions: false,
             loop_names: Vec::new(),
             arith: String::new(),
+            functions: Vec::new(),
         };
         let tree = parser.sequence(&[])?;
         ensure!(
@@ -186,6 +187,7 @@ pub fn parse(source: &str) -> Sh {
             seen.is_empty() || !parser.skips_functions,
             "command or builtin with function definitions"
         );
+        parser.functions = seen.into_iter().map(|(name, _)| name).collect();
         // Parsing defers `specs::inspect` until every call has been
         // expanded and its arguments substituted, so a body that
         // used a modeled tool still needs literal, supported
@@ -212,6 +214,8 @@ struct Parser {
     loop_names: Vec<String>,
     /// The text of all arithmetic commands and `for ((…))` headers.
     arith: String,
+    /// Every function name of the program, known after `define`.
+    functions: Vec<String>,
 }
 
 impl Parser {
@@ -1045,6 +1049,29 @@ impl Parser {
                 embedded_py: _,
             } => {
                 let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+                // A statement of only assignments became `true`. It
+                // changes the loop variable for later commands, but
+                // the tree keeps the loop value.
+                ensure!(
+                    cmd.literal()? != "true"
+                        || !env_assigns
+                            .iter()
+                            .any(|(name, _)| self.loop_names.contains(name)),
+                    "assignment to a loop variable"
+                );
+                // `unset` removes a loop variable, or a function if
+                // there is no variable with the name. The tree keeps
+                // the loop value and the function body, so refuse both.
+                if cmd.literal()? == "unset" {
+                    for arg in &args {
+                        let name = arg.literal()?;
+                        ensure!(
+                            !self.loop_names.iter().any(|n| n == name)
+                                && !self.functions.iter().any(|n| n == name),
+                            "unset of a loop variable or function"
+                        );
+                    }
+                }
                 // A positional parameter that survives expansion was
                 // never bound: either it was a call argument (the
                 // call itself was not expanded, or the parameter was
