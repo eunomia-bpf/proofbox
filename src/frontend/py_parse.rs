@@ -1245,6 +1245,7 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
 fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" => (2, 3),
+        "ascii" => (1, 1),
         "round" | "int" | "float" | "str" | "sum" | "next" => (1, 2),
         "min" | "max" | "zip" => (1, usize::MAX),
         "enumerate" => (1, 2),
@@ -1357,6 +1358,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "memoryview",
         "dir",
         "vars",
+        "ascii",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),

@@ -3360,6 +3360,7 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         ),
         (r#"print(tuple(open("a").read()))"#, pure(vec![file("a")])),
         (r#"print(tuple())"#, pure(vec![])),
+        (r#"print(ascii(open("a").read()))"#, pure(vec![file("a")])),
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(
@@ -3396,6 +3397,10 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(reversed(open("a").read(), 1))"#,
         r#"print(tuple(open("a").read(), 1))"#,
         r#"print(min(open("a").read(), key=other))"#,
+        r#"print(ascii())"#,
+        r#"print(ascii(open("a").read(), 1))"#,
+        r#"print(ascii(open("a").read(), encoding="utf-8"))"#,
+        r#"ascii = 1"#,
         r#"print(max(open("a").read(), default=1))"#,
         r#"pow = 1"#,
         r#"divmod = 1"#,
