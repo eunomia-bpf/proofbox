@@ -472,17 +472,20 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
         };
     }
     if saw_glob {
+        // A glob joined with a variable or other expansion has no
+        // fixed directory: the expansion's value can name any
+        // directory, so the pattern must stay opaque rather than
+        // lower to a guess. Only literal parts join the pattern.
         ensure!(
-            !parts.iter().any(|p| matches!(p, Word::Default { .. })),
-            "unsupported expansion"
+            parts.iter().all(|p| matches!(p, Word::Lit(_))),
+            "glob joined with an expansion"
         );
         Ok(Word::Glob(
             parts
                 .iter()
                 .map(|p| match p {
                     Word::Lit(s) => s.clone(),
-                    Word::Glob(s) => s.clone(),
-                    _ => String::new(),
+                    _ => unreachable!(),
                 })
                 .collect::<Vec<_>>()
                 .join(""),

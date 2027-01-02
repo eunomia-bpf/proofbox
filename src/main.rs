@@ -75,6 +75,17 @@ impl Input {
         };
         Ok(Program::parse(self.lang, &text))
     }
+
+    /// The program as `check` sends it to the checker, with glob
+    /// file operands lowered to their directories.
+    fn parse_for_check(self) -> Result<Program> {
+        let text = match (self.code, self.file) {
+            (Some(code), None) => code,
+            (None, Some(path)) => fs::read_to_string(path)?,
+            _ => bail!("supply one of --code and --file"),
+        };
+        Ok(Program::for_check(self.lang, &text))
+    }
 }
 
 #[derive(Deserialize)]
@@ -110,7 +121,7 @@ impl ContextData {
         let mut code = ExitCode::SUCCESS;
         for (index, line) in BufReader::new(fs::File::open(path)?).lines().enumerate() {
             let trace: Trace = serde_json::from_str(&line?)?;
-            let program = Program::parse(trace.kind, &trace.source);
+            let program = Program::for_check(trace.kind, &trace.source);
             let report = if strict {
                 bridge::check(&self.checker, &self.request(&program))
                     .with_context(|| format!("checker error at record {}", index + 1))?
@@ -141,7 +152,7 @@ fn main() -> Result<ExitCode> {
     match cli.action {
         Action::Replay { file, strict } => ctx.replay(&file, strict),
         Action::Check { input, emit_ir } => {
-            let program = input.parse()?;
+            let program = input.parse_for_check()?;
             if emit_ir {
                 println!("{}", serde_json::to_string(&ctx.request(&program))?);
                 return Ok(ExitCode::SUCCESS);

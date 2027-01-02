@@ -37,4 +37,16 @@ impl Program {
             _ => None,
         }
     }
+
+    /// The program as `check` and `replay` send it to the checker:
+    /// glob file operands of read-only commands lower to the
+    /// directory their matches come from. `run` keeps `parse`, so
+    /// a native plan still rejects a glob instead of running on
+    /// the lowered directory.
+    pub fn for_check(kind: Kind, source: &str) -> Self {
+        match kind {
+            Kind::Sh => Self::Sh(sh_parse::lower_globs(sh_parse::parse(source))),
+            Kind::Py => Self::Py(py_parse::parse(source)),
+        }
+    }
 }

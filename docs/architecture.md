@@ -71,7 +71,20 @@ a definition that Bash may skip or makes in a subshell, a program that
 also uses `command` or `builtin`, the names `test` and `true`, and an
 argument that uses a loop variable which the body binds again.
 Variables remain symbolic. There is no runtime
-word splitting or pathname expansion. A `${!name}` indirect expansion
+word splitting or pathname expansion, with one static exception:
+an unquoted `*` or `?` in a file operand of a read-only command
+(`wc`, `grep`, `sed`, `awk`, `cat`, `head`, `tail`, `du`, `ls`,
+`sort`, `uniq`, `cut`, `tr`, `rg`, the checksum tools and the other
+file-report tools) lowers to a read of the pattern's directory,
+written as `.` when the pattern has no directory part, and the
+checker records exactly that read. A glob in a pattern position, a
+`sed` script, an `awk` program, an option value, a `for` item, a
+redirect target or a command name stays opaque, as do nested
+globs, `..` segments, bracket classes and globs joined with an
+expansion, since no single directory read covers every match.
+The lowering is static only: `run` keeps the parsed tree, so a
+native `wc`/`cat`/`grep` still rejects a glob operand instead of
+running on the directory. A `${!name}` indirect expansion
 is one generic word form: the checker follows the binding of `name`
 to the variable it names, so both bindings must be known; an unbound
 index or target, a digit name, and the `${!prefix*}` / `${!prefix@}`

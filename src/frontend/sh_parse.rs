@@ -199,6 +199,88 @@ pub fn parse(source: &str) -> Sh {
     })
 }
 
+/// Lower glob file operands for static checking only. `run` keeps
+/// the parsed tree, so a native `wc`/`cat`/`grep` still rejects a
+/// glob instead of running on the lowered directory. Every other
+/// word is unchanged, so a glob that `validate` already rejected
+/// (a command name, a redirect target, a `for` item) stays opaque.
+pub fn lower_globs(sh: Sh) -> Sh {
+    fn go(sh: Sh) -> Sh {
+        match sh {
+            Sh::Simple {
+                cmd,
+                args,
+                redirects,
+                env_assigns,
+                embedded_py,
+            } => {
+                let lowered = cmd
+                    .literal()
+                    .ok()
+                    .and_then(|name| specs::lower_globs_for(name, &args).ok());
+                match lowered {
+                    Some(args) => Sh::Simple {
+                        cmd,
+                        args,
+                        redirects,
+                        env_assigns,
+                        embedded_py,
+                    },
+                    None => Sh::Simple {
+                        cmd,
+                        args,
+                        redirects,
+                        env_assigns,
+                        embedded_py,
+                    },
+                }
+            }
+            Sh::Pipe { left, right } => Sh::Pipe {
+                left: Box::new(go(*left)),
+                right: Box::new(go(*right)),
+            },
+            Sh::Seq { left, right } => Sh::Seq {
+                left: Box::new(go(*left)),
+                right: Box::new(go(*right)),
+            },
+            Sh::And { left, right } => Sh::And {
+                left: Box::new(go(*left)),
+                right: Box::new(go(*right)),
+            },
+            Sh::Or { left, right } => Sh::Or {
+                left: Box::new(go(*left)),
+                right: Box::new(go(*right)),
+            },
+            Sh::Neg { child } => Sh::Neg {
+                child: Box::new(go(*child)),
+            },
+            Sh::Subshell { child } => Sh::Subshell {
+                child: Box::new(go(*child)),
+            },
+            Sh::ForIn { var, items, body } => Sh::ForIn {
+                var,
+                items,
+                body: Box::new(go(*body)),
+            },
+            Sh::IfElse {
+                cond,
+                then_branch,
+                else_branch,
+            } => Sh::IfElse {
+                cond: Box::new(go(*cond)),
+                then_branch: Box::new(go(*then_branch)),
+                else_branch: Box::new(go(*else_branch)),
+            },
+            Sh::WhileDo { cond, body } => Sh::WhileDo {
+                cond: Box::new(go(*cond)),
+                body: Box::new(go(*body)),
+            },
+            other => other,
+        }
+    }
+    go(sh)
+}
+
 struct Parser {
     tokens: VecDeque<Token>,
     depth: usize,
@@ -547,11 +629,12 @@ fn valid_arith(expr: &str) -> bool {
 }
 
 impl Parser {
-    /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
-    /// there to file names, which the checker does not model.
+    /// A word outside a `case` pattern. An unquoted `*` or `?` stays
+    /// a `Glob` word until `validate`: a read-only command's file
+    /// operand lowers to its directory there, and any other position
+    /// rejects it, so no glob reaches the checker as a file read.
     fn word(&mut self) -> Result<Word> {
         let word = self.pattern_or_word()?;
-        ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
         self.resolve(word)
     }
 
@@ -1314,7 +1397,17 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
-                let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+                let (args, embedded_py) = specs::inspect_args(cmd.literal()?, &args)?;
+                // A glob that survived the gate is not a file
+                // operand: a command name, a pattern, a script, a
+                // redirect target or an assignment value.
+                ensure!(
+                    !matches!(cmd, Word::Glob(_))
+                        && !args.iter().any(|a| matches!(a, Word::Glob(_)))
+                        && !redirects.iter().any(|r| matches!(r.target, Word::Glob(_)))
+                        && !env_assigns.iter().any(|(_, v)| matches!(v, Word::Glob(_))),
+                    "glob outside file operand"
+                );
                 // A statement of only assignments became `true`. It
                 // changes the loop variable for later commands, but
                 // the tree keeps the loop value.
@@ -1378,11 +1471,17 @@ impl Parser {
                 left: Box::new(self.validate(*left)?),
                 right: Box::new(self.validate(*right)?),
             }),
-            Sh::ForIn { var, items, body } => Ok(Sh::ForIn {
-                var,
-                items,
-                body: Box::new(self.validate(*body)?),
-            }),
+            Sh::ForIn { var, items, body } => {
+                ensure!(
+                    !items.iter().any(|i| matches!(i, Word::Glob(_))),
+                    "glob outside file operand"
+                );
+                Ok(Sh::ForIn {
+                    var,
+                    items,
+                    body: Box::new(self.validate(*body)?),
+                })
+            }
             Sh::IfElse {
                 cond,
                 then_branch,

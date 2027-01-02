@@ -1618,6 +1618,135 @@ fn line_metrics_require_complete_operands() -> Result<()> {
 }
 
 #[test]
+fn glob_file_operands_lower_to_their_directory_for_check() -> Result<()> {
+    let f = Fixture::new()?;
+    // A glob file operand of a read-only command expands to matches
+    // in its directory, so the checked tree records the directory
+    // as a literal read. The pattern without a directory reads the
+    // working directory, written as `.`.
+    for (code, args) in [
+        ("wc -l src/*.rs", json!([{"lit": "-l"}, {"lit": "src"}])),
+        (
+            "wc -l src/*.rs extra",
+            json!([{"lit": "-l"}, {"lit": "src"}, {"lit": "extra"}]),
+        ),
+        ("wc -l *.rs", json!([{"lit": "-l"}, {"lit": "."}])),
+        ("wc -l src/*", json!([{"lit": "-l"}, {"lit": "src"}])),
+        (
+            "grep -h pat docs/*.md",
+            json!([{"lit": "-h"}, {"lit": "pat"}, {"lit": "docs"}]),
+        ),
+        (
+            "grep pat docs/*.md",
+            json!([{"lit": "pat"}, {"lit": "docs"}]),
+        ),
+        (
+            "grep -e pat src/*.rs",
+            json!([{"lit": "-e"}, {"lit": "pat"}, {"lit": "src"}]),
+        ),
+        (
+            "grep -A 1 pat docs/*.md",
+            json!([{"lit": "-A"}, {"lit": "1"}, {"lit": "pat"}, {"lit": "docs"}]),
+        ),
+        (
+            "grep -e '*.rs' docs/*.md",
+            json!([{"lit": "-e"}, {"lit": "*.rs"}, {"lit": "docs"}]),
+        ),
+        ("cat *.txt", json!([{"lit": "."}])),
+        ("ls *.rs", json!([{"lit": "."}])),
+        ("du -sh src/*.rs", json!([{"lit": "-sh"}, {"lit": "src"}])),
+        ("sha256sum *.rs", json!([{"lit": "."}])),
+        (
+            "head -n 1 docs/*.md",
+            json!([{"lit": "-n"}, {"lit": "1"}, {"lit": "docs"}]),
+        ),
+        (
+            "sed -n 1p docs/*.md",
+            json!([{"lit": "-n"}, {"lit": "1p"}, {"lit": "docs"}]),
+        ),
+        (
+            "sed -n '1p' *.md",
+            json!([{"lit": "-n"}, {"lit": "1p"}, {"lit": "."}]),
+        ),
+        (
+            "sed -e '1p' -e '4p' docs/*.md",
+            json!([
+                {"lit": "-e"}, {"lit": "1p"}, {"lit": "-e"}, {"lit": "4p"}, {"lit": "docs"}
+            ]),
+        ),
+        (
+            "awk '{print}' docs/*.txt",
+            json!([{"lit": "{print}"}, {"lit": "docs"}]),
+        ),
+        (
+            "awk -F, '{print}' data/*.csv",
+            json!([{"lit": "-F,"}, {"lit": "{print}"}, {"lit": "data"}]),
+        ),
+        (
+            "awk -F, '{print $1}' *.csv",
+            json!([{"lit": "-F,"}, {"lit": "{print $1}"}, {"lit": "."}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // A glob in a pipe stage, and behind a redirect, lowers the same
+    // way, and the redirect target stays a plain literal.
+    let tree = f.ast("sh", "grep pat docs/*.md | wc -l")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(
+        tree["left"]["args"],
+        json!([{"lit": "pat"}, {"lit": "docs"}])
+    );
+    let tree = f.ast("sh", "wc -l src/*.rs > out/count")?;
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"lit": "src"}]));
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "out/count"}));
+    // A quoted `*` is a literal name, not a glob.
+    let tree = f.ast("sh", r#"wc -l "src/*.rs""#)?;
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"lit": "src/*.rs"}]));
+    Ok(())
+}
+
+#[test]
+fn glob_operands_outside_file_positions_stay_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        // A glob as the `grep` pattern, or as an option value, names
+        // no file.
+        "grep *.rs data",
+        "grep -A *.rs data",
+        "grep -A 1 *.rs data",
+        // A glob in a `sed` script or an `awk` program.
+        "sed -n '*p' data",
+        "awk '{print *.txt}'",
+        "awk '{print}' -F*",
+        // A glob in a `for` item, a redirect target or an assignment.
+        "for f in *.rs; do echo \"$f\"; done",
+        "cat < src/*.rs",
+        "FOO=*.rs cat data",
+        // A glob joined with an expansion has no fixed directory.
+        "wc -l $x/*.rs",
+        "wc -l ${x}/*.rs",
+        "wc -l $x*.rs",
+        "cat ${dir}/*.txt",
+        // Nested globs, `..` segments and bracket classes have no
+        // single directory read that covers every match.
+        "wc -l src/*/*.rs",
+        "wc -l ../*.rs",
+        "grep pat ../*.md",
+        // Mutating commands never take glob lowering.
+        "rm *.rs",
+        "cp *.rs out",
+        "mv *.rs out",
+        "mkdir *.rs",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn sed_multi_e_preserves_each_script_and_refuses_other_shapes() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast("sh", "sed -n -e '1,2p' -e '4p' data")?;
@@ -1741,20 +1870,37 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // A glob anywhere else is pathname expansion, which the checker does
-    // not model.
+    // A glob file operand of a read-only command lowers to its
+    // directory for checking, so `cat *.rs` is a read of the
+    // working directory, not a pathname expansion the checker
+    // cannot model.
+    let tree = f.ast("sh", "cat *.rs")?;
+    assert_eq!(tree["args"], json!([{"lit": "."}]));
+    let tree = f.ast("sh", "cat file?")?;
+    assert_eq!(tree["args"], json!([{"lit": "."}]));
+    let tree = f.ast("sh", "grep -h 'x' docs/*.md")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-h"}, {"lit": "x"}, {"lit": "docs"}])
+    );
+    // A glob anywhere else stays opaque: a redirect target, a
+    // `for` item, or a `case` subject. A `case` subject keeps its
+    // glob as a literal `test` operand, so `case a*` is still a
+    // `case`, and only its file operands lower.
     for code in [
-        "cat *.rs",
-        "cat file?",
-        "grep -h 'x' docs/*.md",
         "cat < a*",
         "for f in s*; do cat $f; done",
         "for f in a s?cret; do cat $f; done",
-        "case a* in a) cat a ;; esac",
         "case x in x) for f in *; do cat $f; done ;; esac",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    let tree = f.ast("sh", "case a* in a) cat a ;; esac")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(
+        tree["cond"]["args"],
+        json!([{"lit": "a*"}, {"lit": "="}, {"lit": "a"}])
+    );
     Ok(())
 }
 
@@ -2432,8 +2578,11 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
     assert_eq!(tree["cmd"], json!({"lit": "true"}));
     // Refusals: a call before its definition, recursion, a duplicate
     // definition, a missing argument, `$0`, an unbound positional
-    // parameter, a glob argument, a redirect or assignment on the
-    // call, and an unknown command all stay opaque.
+    // parameter, a redirect or assignment on the call, and an
+    // unknown command all stay opaque. A glob argument into a file
+    // operand lowers to the directory, as `cat *.rs` does.
+    let tree = f.ast("sh", "greet() { cat $1; }; greet *.rs")?;
+    assert_eq!(tree["right"]["args"], json!([{"lit": "."}]));
     for code in [
         "greet data; greet() { cat $1; }",
         "greet() { greet data; }; greet data",
@@ -2443,7 +2592,6 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "greet() { cat $0; }; greet data",
         "greet() { echo $1; }; greet $1",
         "echo $1",
-        "greet() { cat $1; }; greet *.rs",
         "greet() { cat $1; }; greet data > out",
         "greet() { cat $1; }; FOO=bar greet data",
         "greet world",
