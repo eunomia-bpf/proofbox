@@ -1248,7 +1248,9 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "round" | "int" | "float" | "str" | "sum" | "next" => (1, 2),
         "min" | "max" | "zip" => (1, usize::MAX),
         "enumerate" => (1, 2),
-        "reversed" | "any" | "all" | "iter" => (1, 1),
+        "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
+        "slice" => (1, 3),
+        "dir" | "vars" => (0, 1),
         "tuple" => (0, 1),
         _ => return None,
     })
@@ -1351,6 +1353,10 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "zip",
         "enumerate",
         "reversed",
+        "slice",
+        "memoryview",
+        "dir",
+        "vars",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),

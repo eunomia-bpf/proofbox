@@ -3519,6 +3519,80 @@ fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Resul
 }
 
 #[test]
+fn python_slice_memoryview_dir_vars_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `slice`, `memoryview`, `dir` and `vars` carry no effect of
+    // their own: every argument decides through the one generic
+    // `call_pure` rule, exactly as the multi-argument forms do, so
+    // a read in any argument reaches the checker. The shell-embedded
+    // form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(slice(open("a").read(), 2))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(slice(1, open("a").read(), open("b").read()))"#,
+            pure(vec![json!({"e": "lit_other"}), file("a"), file("b")]),
+        ),
+        (r#"print(slice(open("a").read()))"#, pure(vec![file("a")])),
+        (
+            r#"print(memoryview(open("a").read()))"#,
+            pure(vec![file("a")]),
+        ),
+        (r#"print(dir())"#, pure(vec![])),
+        (r#"print(dir(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(vars())"#, pure(vec![])),
+        (r#"print(vars(open("a").read()))"#, pure(vec![file("a")])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure `slice`/`dir` in a guard stays decidable, but a read
+    // through one in a guard or iterable, a count outside the
+    // arity, a keyword, and a rebinding of a gated name stay opaque.
+    for code in ["if slice(1, 2):\n    print(1)", "if dir():\n    print(1)"] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "if", "{code}");
+    }
+    for code in [
+        "if slice(open('a').read(), 2):\n    print(1)",
+        "if dir(open('a').read()):\n    print(1)",
+        "for x in dir(open('a').read()):\n    print(x)",
+        "for x in vars(open('a').read()):\n    print(x)",
+        r#"print(slice())"#,
+        r#"print(slice(open("a").read(), 2, 3, 4))"#,
+        r#"print(slice(open("a").read(), stop=2))"#,
+        r#"print(memoryview())"#,
+        r#"print(memoryview(open("a").read(), 1))"#,
+        r#"print(memoryview(open("a").read(), format='x'))"#,
+        r#"print(dir(open("a").read(), 1))"#,
+        r#"print(dir(obj=open("a").read()))"#,
+        r#"print(vars(open("a").read(), 1))"#,
+        r#"print(vars(obj=open("a").read()))"#,
+        r#"slice = 1"#,
+        r#"memoryview = 1"#,
+        r#"dir = 1"#,
+        r#"vars = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_string_assembly_decides_receiver_and_arguments() -> Result<()> {
     let f = Fixture::new()?;
     let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});

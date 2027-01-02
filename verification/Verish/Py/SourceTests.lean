@@ -498,6 +498,39 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if sum(open('a').read(), 0):\n    print(1)"
 #guard rejects "for x in iter(open('a').read()):\n    print(x)"
 #guard rejects "for x in next(open('a').read()):\n    print(x)"
+-- `slice`, `memoryview`, `dir` and `vars` decide every argument
+-- through the one generic `callPure` rule, exactly as the
+-- multi-argument forms do: a read in any argument reaches the
+-- checker. A count outside the arity, a keyword, a read in a
+-- guard or iterable, and a rebinding stay refused.
+#guard accepts "print(slice(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(slice(1, open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(slice(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(memoryview(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dir())" []
+#guard accepts "print(dir(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(vars())" []
+#guard accepts "print(vars(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "if slice(1, 2):\n    print(1)" []
+#guard accepts "if dir():\n    print(1)" []
+#guard rejects "print(slice())"
+#guard rejects "print(slice(open('a').read(), 2, 3, 4))"
+#guard rejects "print(slice(open('a').read(), stop=2))"
+#guard rejects "print(memoryview())"
+#guard rejects "print(memoryview(open('a').read(), 1))"
+#guard rejects "print(memoryview(open('a').read(), format='x'))"
+#guard rejects "print(dir(open('a').read(), 1))"
+#guard rejects "print(dir(obj=open('a').read()))"
+#guard rejects "print(vars(open('a').read(), 1))"
+#guard rejects "print(vars(obj=open('a').read()))"
+#guard rejects "if slice(open('a').read(), 2):\n    print(1)"
+#guard rejects "if dir(open('a').read()):\n    print(1)"
+#guard rejects "for x in dir(open('a').read()):\n    print(x)"
+#guard rejects "for x in vars(open('a').read()):\n    print(x)"
+#guard rejects "slice = 1"
+#guard rejects "memoryview = 1"
+#guard rejects "dir = 1"
+#guard rejects "vars = 1"
 #guard rejects "isinstance = 1"
 #guard rejects "sum = 1"
 #guard rejects "any = 1"
