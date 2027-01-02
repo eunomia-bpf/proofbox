@@ -1671,6 +1671,99 @@ fn herestring_preserves_word_and_refuses_other_forms() -> Result<()> {
 }
 
 #[test]
+fn heredocs_preserve_bodies_and_refuse_expanding_forms() -> Result<()> {
+    let f = Fixture::new()?;
+    // `<<EOF` feeds its body lines on stdin; it names no file, so it is
+    // a heredoc redirection, not an input file.
+    let tree = f.ast("sh", "grep needle <<EOF\ndata\nEOF")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "grep"}));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "heredoc", "target": {"lit": "data"}}])
+    );
+    // A multi-line body joins with newlines and keeps its text.
+    let tree = f.ast("sh", "cat <<EOF\none\ntwo\nEOF")?;
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "one\ntwo"}));
+    // `<<-` strips leading tabs from the body and the delimiter line.
+    let tree = f.ast("sh", "cat <<-EOF\n\tone\n\tEOF")?;
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "one"}));
+    // A quoted delimiter keeps `$`, backticks and backslashes literal.
+    let tree = f.ast("sh", "cat <<'EOF'\n$HOME `id` \\n\nEOF")?;
+    assert_eq!(
+        tree["redirects"][0]["target"],
+        json!({"lit": "$HOME `id` \\n"})
+    );
+    let tree = f.ast("sh", "cat <<\"EOF\"\n$HOME\nEOF")?;
+    assert_eq!(tree["redirects"][0]["target"], json!({"lit": "$HOME"}));
+    // The body follows the command line, so a following command and
+    // a pipeline stage parse after the delimiter line.
+    let tree = f.ast("sh", "cat <<EOF\none\nEOF\nwc -l")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["redirects"][0]["kind"], "heredoc");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "wc"}));
+    let tree = f.ast("sh", "cat <<EOF | wc -l\none\nEOF")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(
+        tree["left"]["redirects"][0]["target"],
+        json!({"lit": "one"})
+    );
+    // Two heredocs on one line collect in order.
+    let tree = f.ast("sh", "cat <<A <<B\nfirst\nA\nsecond\nB")?;
+    assert_eq!(
+        tree["redirects"],
+        json!([
+            {"kind": "heredoc", "target": {"lit": "first"}},
+            {"kind": "heredoc", "target": {"lit": "second"}}
+        ])
+    );
+    // A leading heredoc and a compound command keep the same kind.
+    let tree = f.ast("sh", "<<EOF cat\ndata\nEOF")?;
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "heredoc", "target": {"lit": "data"}}])
+    );
+    // A bare heredoc with no command is an inert statement carrying
+    // the redirect, as for a bare `> out`.
+    let tree = f.ast("sh", "<<EOF\none\nEOF")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "heredoc", "target": {"lit": "one"}}])
+    );
+    let tree = f.ast("sh", "if cat data; then echo ok; fi <<EOF\nbody\nEOF")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "heredoc");
+    // `python3 -` reads its program from stdin, so the body is
+    // embedded Python checked by the Python frontend.
+    let tree = f.ast("sh", "python3 - <<'PY'\nprint(\"ready\")\nPY")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "python3"}));
+    assert_eq!(
+        tree["embedded_py"]["stmts"][0]["expr"]["val"],
+        json!({"e": "lit_str", "v": "ready"})
+    );
+    // Refusals: an expanding body, a missing delimiter, an
+    // unterminated body, an empty delimiter, a heredoc without a
+    // command line, a `python3 -` body that is not Python, and a
+    // `python3 -` heredoc with a second stdin source.
+    for code in [
+        "cat <<EOF\n$HOME\nEOF",
+        "cat <<EOF\n`id`\nEOF",
+        "cat <<EOF\none",
+        "cat <<\none\nEOF",
+        "python3 - <<'PY'\nprint(\nPY",
+        "python3 - <<'PY'\nimport subprocess\nPY",
+        "python3 - < data <<'PY'\nprint(1)\nPY",
+        "python3 - <<'A' <<'B'\nprint(1)\nA\nprint(2)\nB",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn stderr_file_runs_through_native_pipeline() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;

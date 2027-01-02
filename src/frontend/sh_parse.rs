@@ -271,6 +271,7 @@ impl Parser {
         let (kind, no_word) = match op {
             "<" => ("in", false),
             "herestring" => ("herestring", false),
+            "heredoc" => ("heredoc", false),
             ">" => ("out", false),
             ">>" => ("append", false),
             "2>" => ("err_out", false),
@@ -282,6 +283,8 @@ impl Parser {
         self.tokens.pop_front();
         let target = if no_word {
             Word::Lit("1".to_owned())
+        } else if kind == "heredoc" {
+            self.heredoc_target()?
         } else if kind == "in" || kind == "out" || kind == "append" {
             // A plain redirect's target is glued to the operator
             // in `>out`, so the lexer may have kept it in the same
@@ -379,6 +382,22 @@ impl Parser {
         }
     }
 
+    /// The body of a heredoc, as the next token. The lexer collects
+    /// the body at the newline ending the command line; a quoted
+    /// delimiter keeps it literal. An unquoted body containing `$`,
+    /// a backtick or a backslash would be expanded by bash, so it
+    /// stays opaque rather than being read as data.
+    fn heredoc_target(&mut self) -> Result<Word> {
+        match self.tokens.pop_front() {
+            Some(Token::Heredoc(_, quoted, body))
+                if quoted || !body.chars().any(|c| matches!(c, '$' | '`' | '\\')) =>
+            {
+                Ok(Word::Lit(body))
+            }
+            _ => bail!("unsupported heredoc body"),
+        }
+    }
+
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
         while let Some(token) = self.tokens.front().cloned() {
@@ -389,6 +408,7 @@ impl Parser {
                 Token::Op("2>") => "err_out",
                 Token::Op("2>>") => "err_append",
                 Token::Op("2>&1") => "err_merge",
+                Token::Op("heredoc") => "heredoc",
                 Token::Op(op) if op.starts_with("fd:") => {
                     let (kind, target) = self.fd_redirect()?;
                     ensure!(
@@ -409,6 +429,8 @@ impl Parser {
             );
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
+            } else if kind == "heredoc" {
+                self.heredoc_target()?
             } else {
                 self.word()?
             };
@@ -857,6 +879,7 @@ impl Parser {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op("herestring") => "herestring",
+                Token::Op("heredoc") => "heredoc",
                 Token::Op(">") => "out",
                 Token::Op(">>") => "append",
                 Token::Op("2>") => "err_out",
@@ -872,6 +895,8 @@ impl Parser {
             );
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
+            } else if kind == "heredoc" {
+                self.heredoc_target()?
             } else {
                 self.word()?
             };
@@ -1310,6 +1335,7 @@ impl Parser {
             match token {
                 Token::Op("<")
                 | Token::Op("herestring")
+                | Token::Op("heredoc")
                 | Token::Op(">")
                 | Token::Op(">>")
                 | Token::Op("2>")
@@ -1404,12 +1430,13 @@ impl Parser {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op("herestring") => "herestring",
+                Token::Op("heredoc") => "heredoc",
                 Token::Op(">") => "out",
                 Token::Op(">>") => "append",
                 Token::Op("2>") => "err_out",
                 Token::Op("2>>") => "err_append",
                 Token::Op("2>&1") => "err_merge",
-                Token::Op(_) | Token::Arith(_) => break,
+                Token::Op(_) | Token::Arith(_) | Token::Heredoc(..) => break,
                 // A process substitution is one argument whose
                 // placeholder the sentinel replaces. The inner
                 // program is parsed now and wrapped around the
@@ -1434,6 +1461,8 @@ impl Parser {
             );
             let target = if kind == "err_merge" {
                 Word::Lit("1".to_owned())
+            } else if kind == "heredoc" {
+                self.heredoc_target()?
             } else {
                 self.word()?
             };
@@ -1533,6 +1562,35 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
+                // `python3 -` reads its program from stdin, so a
+                // heredoc on the command is the program: parse its
+                // body with the Python frontend, exactly as a
+                // `python3 -c` source. Any other stdin source, or a
+                // heredoc on another command, falls through to the
+                // ordinary gate below.
+                if cmd.literal()? == "python3" && args.len() == 1 && args[0].literal()? == "-" {
+                    let heredocs: Vec<&Redir> =
+                        redirects.iter().filter(|r| r.kind == "heredoc").collect();
+                    let stdin_conflict = redirects
+                        .iter()
+                        .any(|r| r.kind == "in" || r.kind == "herestring");
+                    if heredocs.len() == 1 && !stdin_conflict {
+                        let Word::Lit(body) = &heredocs[0].target else {
+                            bail!("unsupported heredoc body")
+                        };
+                        let py = super::py_parse::parse(body);
+                        if let Some(reason) = py.rejection() {
+                            bail!("embedded Python: {reason}")
+                        }
+                        return Ok(Sh::Simple {
+                            cmd,
+                            args,
+                            redirects,
+                            env_assigns,
+                            embedded_py: Some(py),
+                        });
+                    }
+                }
                 let embedded_py = specs::inspect(cmd.literal()?, &args)?;
                 // A statement of only assignments became `true`. It
                 // changes the loop variable for later commands, but

@@ -187,10 +187,15 @@ The `read` builtin accepts the valueless flags `-r` and `-s` and literal
 variable names, and reports no effects of its own: it consumes stdin
 and binds variables, which the checker does not track. A `<` redirect
 records the input read through the redirect rules, and a herestring
-names no file. Value-taking flags (`-a`, `-d`, `-e`, `-n`, `-N`, `-p`,
-`-t`, `-u`), unknown flags, bad names, dynamic words, `IFS` and the
-names of `for` variables in the program stay opaque, and `read` has no
-native execution plan.
+names no file. A `<<DELIM` or `<<-DELIM` heredoc feeds its body
+lines on stdin, so its `heredoc` redirect names no file either;
+an unquoted body containing `$`, a backtick or a backslash is
+refused, since bash would expand it, and `<<-` strips leading tabs.
+`python3 -` with exactly one heredoc parses the body as embedded
+Python, as with `python3 -c`; heredocs stay checker-only. Value-taking
+flags (`-a`, `-d`, `-e`, `-n`, `-N`, `-p`, `-t`, `-u`), unknown flags,
+bad names, dynamic words, `IFS` and the names of `for` variables in
+the program stay opaque, and `read` has no native execution plan.
 
 `exec` with a command desugars to the wrapped pipeline, like `time`:
 the wrapped command runs in place of the shell, so keeping its effects

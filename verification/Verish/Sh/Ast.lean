@@ -48,6 +48,8 @@ inductive RedirKind : Type where
   | errMerge : RedirKind
   /-- `<<<WORD` (herestring: the word plus a newline on stdin). -/
   | herestring : RedirKind
+  /-- `<<DELIM` / `<<-DELIM` (heredoc: the body lines on stdin). -/
+  | heredoc : RedirKind
   /-- `N<FILE` for a descriptor other than `0` (a read of the file). -/
   | fdIn : RedirKind
   /-- `N>FILE` or `N>>FILE` for a descriptor other than `1` (a write). -/
