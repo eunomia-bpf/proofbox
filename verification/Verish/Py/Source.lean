@@ -846,6 +846,38 @@ def printArgs (Γ : Scope) (n : Nat) (seenSep seenEnd seenFlush : Bool) :
     else none
   | _, _ => none
 
+/-- The accepted argument-count range of a bare in-place mutator call
+on a plain name, or `false` for any other method. Every form lowers
+through the one generic `callPure` rule over the receiver and the
+arguments, exactly as an augmented assignment does; the range is the
+only per-name fact, as for `stringValueArity`. -/
+def inPlaceMutatorArity (meth : String) (args : List Ast) : Bool :=
+  match meth with
+  | "append" | "add" | "discard" | "remove" | "extend" => args.length == 1
+  | "insert" => args.length == 2
+  | "update" => true
+  | "pop" => args.length ≤ 2
+  | "setdefault" => args.length == 1 || args.length == 2
+  | "clear" | "sort" | "reverse" => args.isEmpty
+  | _ => false
+
+/-- Lower a bare in-place mutator call on a plain name to the
+assignment an augmented assignment produces, or `none` for any
+other expression. The keyword list of a call is the third field
+of its `.seq` arguments; only an empty one qualifies, as in the
+Rust frontend. -/
+def inPlaceMutator (Γ : Scope) (n : Nat) :
+    Ast → Option (String × Scope × List PyStmt)
+  | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
+    if !inPlaceMutatorArity (text meth) args then none
+    else match recv with
+      | .node .Name (.ident x :: _) _ =>
+        (args.mapM (expr Γ n)).map fun as =>
+          (text x, ((text x, .data) :: Γ.filter fun p => p.1 != text x),
+            [.assign (text x) (.callPure (.var (text x) :: as))])
+      | _ => none
+  | _ => none
+
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   match e with
@@ -1028,19 +1060,34 @@ def matchCases : Nat → Scope → List Ast → Nat → Option (Scope × List Py
     match c with
     | .node .match_case_ [pat, .null, .seq body] _ =>
       if !purePattern n pat then none else do
-      let (_, bodyOut) ← stmts n Γ body depth
+      let (_, bodyOut) ← stmts n Γ body depth true
       let (_, elseOut) ← matchCases n Γ rest depth
       pure (Γ, [.ifStmt bodyOut elseOut])
     | _ => none
+
+/-- Whether a statement in a nested statement list lowers as an
+assignment: a bare in-place mutator on a plain name. The checker's
+`isAssign` gate drops such assignments in a branch or a loop, so
+`stmts` refuses them before dispatch, as the Rust frontend's
+`branch` gate does. -/
+def isNestedMutator (Γ : Scope) (n : Nat) (nested : Bool) (s : Ast) : Bool :=
+  nested && match s with
+  | .node .Expr [e] _ => (inPlaceMutator Γ n e).isSome
+  | _ => false
 
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
 that, so the depth gates them. -/
-def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
-  | _, Γ, [], _ => some (Γ, [])
-  | 0, _, _, _ => none
-  | n + 1, Γ, s :: rest, depth => do
+def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × List PyStmt)
+  | _, Γ, [], _, _ => some (Γ, [])
+  | 0, _, _, _, _ => none
+  | n + 1, Γ, s :: rest, depth, nested => do
+    -- A mutator inside a branch or a loop lowers as an assignment,
+    -- which the checker's `isAssign` gate drops there. Refuse it
+    -- before dispatch, as the Rust frontend's `branch` gate does.
+    -- Only a top-level statement list assigns.
+    guard !isNestedMutator Γ n nested s
     let (Γ, out) ← match s with
       | .node .Import [.seq names, .int 0] _ => imports false Γ names
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
@@ -1094,7 +1141,20 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         match raiseExc Γ n exc, expr Γ n cause with
         | some e, some c => some (Γ, [.expr (.callPure [e, c])])
         | _, _ => none
-      | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
+      -- A bare in-place mutator on a plain name (`rows.append(v)`)
+      -- changes the object the name refers to. Lower it as an
+      -- assignment of the one generic `callPure` rule over the old
+      -- value and every argument, exactly as an augmented assignment
+      -- does, so the checker's `updateShared` pass propagates the
+      -- update to every name sharing the object and a later use of
+      -- the name keeps the argument's taint. The binding is
+      -- invalidated afterwards, and a mutator inside a branch or a
+      -- loop stays refused by the `isAssign` gate, as an assignment
+      -- there does.
+      | .node .Expr [e] _ =>
+        match inPlaceMutator Γ n e with
+        | some (x, Γ', out) => some (Γ', out)
+        | none => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
       -- A `global` declaration names module-scope variables, which
       -- is already the scope of every accepted statement: it binds
@@ -1109,8 +1169,8 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | .node .Break _ _ | .node .Continue _ _ => if depth = 0 then none else some (Γ, [])
       | .node .If [test, .seq tb, .seq eb] _ =>
         if !pureTest n test then none else do
-        let (_, tbOut) ← stmts n Γ tb depth
-        let (_, ebOut) ← stmts n Γ eb depth
+        let (_, tbOut) ← stmts n Γ tb depth true
+        let (_, ebOut) ← stmts n Γ eb depth true
         pure (Γ, [.ifStmt tbOut ebOut])
       | .node .Try [.seq body, .seq handlers, .seq orelse, .seq finalbody] _ =>
         -- A `try` decides every part against the entry scope, like the
@@ -1121,13 +1181,13 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         -- statement runs, so one carrying an effect is rejected, and
         -- a handler name binds nothing. `except*` stays opaque.
         if handlers.isEmpty && finalbody.isEmpty then none else do
-        let (_, bodyOut) ← stmts n Γ body depth
+        let (_, bodyOut) ← stmts n Γ body depth true
         let all ← handlers.foldlM (fun all h => match h with
           | .node .ExceptHandler [ty, .null, .seq hbody] _ =>
-            if pureTest n ty then (stmts n Γ hbody depth).map fun r => all ++ r.2 else none
+            if pureTest n ty then (stmts n Γ hbody depth true).map fun r => all ++ r.2 else none
           | _ => none) bodyOut
-        let (_, orelseOut) ← stmts n Γ orelse depth
-        let (_, finalOut) ← stmts n Γ finalbody depth
+        let (_, orelseOut) ← stmts n Γ orelse depth true
+        let (_, finalOut) ← stmts n Γ finalbody depth true
         pure (Γ, [.loop (all ++ orelseOut ++ finalOut)])
       | .node .While [test, .seq body, .seq orelse] _ =>
         if !pureTest n test then none else do
@@ -1135,8 +1195,8 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         -- steer an enclosing loop, not this one: it keeps `depth`
         -- while the body gets `depth + 1`. Both parts are decided as
         -- one loop body, over-approximating the else.
-        let (_, bodyOut) ← stmts n Γ body (depth + 1)
-        let (_, orelseOut) ← stmts n Γ orelse depth
+        let (_, bodyOut) ← stmts n Γ body (depth + 1) true
+        let (_, orelseOut) ← stmts n Γ orelse depth true
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
       | .node .For [target, iter, .seq body, .seq orelse, _] _ =>
         -- Each target holds a part of the iterable, or its old value if
@@ -1150,8 +1210,8 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         if !pureTest n iter || !forTargetsOk Γ target then none else do
         let item ← expr Γ n iter
         let xs ← forTargetNames target
-        let (_, bodyOut) ← stmts n Γ body (depth + 1)
-        let (_, orelseOut) ← stmts n Γ orelse depth
+        let (_, bodyOut) ← stmts n Γ body (depth + 1) true
+        let (_, orelseOut) ← stmts n Γ orelse depth true
         pure (Γ, [.seq (xs.map (fun x => .assign x (.callPure [.var x, item])) ++
           [.loop (bodyOut ++ orelseOut)])])
       | .node .Match [subj, .seq cases] _ =>
@@ -1160,11 +1220,11 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
         let inner ← bind Γ (text f) (.file p m)
-        let (after, out) ← stmts n inner body depth
+        let (after, out) ← stmts n inner body depth true
         let after ← bind after (text f) .closed
         pure (after, .expr (.open (.litStr p) m) :: out)
       | _ => none
-    let (Γ, tail) ← stmts n Γ rest depth
+    let (Γ, tail) ← stmts n Γ rest depth nested
     return (Γ, out ++ tail)
 end
 
@@ -1307,7 +1367,7 @@ def translate (src : String) : Option PyAst :=
   | .ok (.node .Module (.seq body :: _) _) =>
     if !targetsUnused (cps.length + 16) (.seq body) then none else
     if !nestedTargetsLocal (cps.length + 16) (.seq body) then none else
-    (stmts (cps.length + 16) [] body 0).map fun r => ⟨updateShared (cps.length + 16) body r.2⟩
+    (stmts (cps.length + 16) [] body 0 false).map fun r => ⟨updateShared (cps.length + 16) body r.2⟩
   | _ => none
 
 /-- Events of a source program; `none` when it is outside the accepted subset. -/

@@ -934,6 +934,27 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(open('a').read().translate({}, {}))"
 #guard rejects "print(open('a').read().find('x', start=0))"
 #guard rejects "import os\nprint(os.path.find('x'))"
+-- Bare in-place mutators on a plain name decide the receiver and
+-- every argument through the generic `callPure` rule in the Lean
+-- frontend, as the Rust frontend does: a read in an argument reaches
+-- the checker. A mutator in value position, a keyword form, a wrong
+-- arity or an attribute-chain receiver stays refused.
+#guard accepts "rows = []\nrows.append(open('a').read())\nprint(rows)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "rows = []\nrows.extend(open('a').read())\nprint(rows)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "d = {}\nd.setdefault('k', open('a').read())\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "d = {}\nd.update(open('a').read())\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "rows = []\nrows.insert(0, open('a').read())\nprint(rows)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "rows = []\nrows.pop(0)\nprint(rows)" []
+#guard rejects "rows = []\nprint(rows.append(1))"
+#guard rejects "rows = []\nrows.append(1, 2)"
+#guard rejects "rows = []\nrows.clear(1)"
+#guard rejects "d = {}\nd.update(k=1)"
+#guard rejects "import os\nos.path.append('x')"
 
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
