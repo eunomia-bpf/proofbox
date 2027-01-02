@@ -299,7 +299,7 @@ def testFiles (cmd : String) (args : List String) : List String :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" => []
+  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -614,6 +614,19 @@ def isName (s : String) : Bool :=
   | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlpha || c.isDigit || c == '_'
   | [] => false
 
+/-- `read` option shape: `-r` and `-s` take no value, and the
+remaining words are plain identifiers. A value-taking flag (`-a`,
+`-d`, `-e`, `-n`, `-N`, `-p`, `-t`, `-u`) or an unknown flag stays
+refused: those name state the model does not track. `read` binds
+variables from stdin only, so it reports no events of its own. -/
+def readOk : List String → Bool
+  | [] => false
+  | "-r" :: rest => !rest.isEmpty && readOk rest
+  | "-s" :: rest => !rest.isEmpty && readOk rest
+  | a :: rest =>
+    if a.startsWith "-" then false
+    else isName a && (rest.isEmpty || readOk rest)
+
 /-- An `unset` invocation: at least one argument, each a literal variable
 name, with `-v` (the default variable form) allowed anywhere. `-f`
 (functions) and `-n` (namerefs) name state the checker does not model,
@@ -629,6 +642,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | ":" => true
   | "set" => setOk args
   | "unset" => unsetOk args
+  | "read" => readOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -740,7 +754,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" => true
+  | ":" | "set" | "unset" | "read" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1276,6 +1290,38 @@ theorem cmdEvents_set_positional :
 theorem cmdEvents_unset_no_events :
     cmdEvents ["w"] "unset" ["FOO", "-v", "x_1"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, unsetOk, isName]
+
+theorem cmdEvents_read_no_events :
+    cmdEvents ["w"] "read" ["-r", "x"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName]
+
+theorem cmdEvents_read_two_names :
+    cmdEvents ["w"] "read" ["-s", "-r", "x", "y_1"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName]
+
+theorem cmdEvents_read_value_flag :
+    cmdEvents ["w"] "read" ["-p", "prompt", "x"] = none := by
+  simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_read_timeout_flag :
+    cmdEvents ["w"] "read" ["-t", "5", "x"] = none := by
+  simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_read_array_flag :
+    cmdEvents ["w"] "read" ["-a", "arr"] = none := by
+  simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_read_unknown_flag :
+    cmdEvents ["w"] "read" ["-z", "x"] = none := by
+  simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_read_bad_name :
+    cmdEvents ["w"] "read" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, readOk, isName]
+
+theorem cmdEvents_read_no_args :
+    cmdEvents ["w"] "read" [] = none := by
+  simp [cmdEvents, toolOptionsOk, readOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
