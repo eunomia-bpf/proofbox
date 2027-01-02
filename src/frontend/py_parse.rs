@@ -2393,14 +2393,21 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 name: id.to_owned(),
             })
         }
-        Expr::ListComp(list) => generators::projection(list),
+        Expr::ListComp(list) => generators::projection(list)
+            .or_else(|_| comprehension(&list.generators, &[&*list.elt])),
         Expr::SetComp(set) => {
-            let source = generators::prefix_source(&set.elt, &set.generators)?;
-            Ok(Value::CallPure {
-                args: vec![Value::Var {
-                    name: name(source)?.to_owned(),
-                }],
-            })
+            // The fixed first-field prefix projection keeps its narrow
+            // shape; every other set comprehension decides its
+            // generators and element through the generic rule.
+            generators::prefix_source(&set.elt, &set.generators)
+                .and_then(|source| {
+                    Ok(Value::CallPure {
+                        args: vec![Value::Var {
+                            name: name(source)?.to_owned(),
+                        }],
+                    })
+                })
+                .or_else(|_| comprehension(&set.generators, &[&*set.elt]))
         }
         // A dictionary literal is data: every key and value is decided
         // through the generic `call_pure` rule, exactly as a list,
@@ -2501,6 +2508,14 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
         Expr::UnaryOp(unary) => Ok(Value::CallPure {
             args: vec![value(bindings, &unary.operand)?],
         }),
+        Expr::DictComp(dict) => comprehension(
+            &dict.generators,
+            &[&*dict.key, &*dict.value],
+        ),
+        Expr::GeneratorExp(gen_exp) => comprehension(
+            &gen_exp.generators,
+            &[&*gen_exp.elt],
+        ),
         Expr::Call(call) => function(bindings, call),
         // A collection literal is data: every element is decided
         // through the generic `call_pure` rule, so a literal carrying a
@@ -2603,6 +2618,200 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
         }
         _ => bail!("unsupported Python expression"),
     }
+}
+
+/// Decide a comprehension through the one generic `call_pure` rule,
+/// when every free name in its iterables, filters and output parts
+/// is a target bound by an earlier generator. A name read from the
+/// enclosing scope would be decided against a stale or unknown
+/// value, so such a comprehension stays opaque, as do the
+/// specialised `projection` and `prefix_source` gates, which run
+/// first. Each generator lowers in turn against the bindings
+/// accumulated from the earlier targets, so a read in any part
+/// reaches the checker and a target shadows the outer binding
+/// only inside the comprehension.
+fn comprehension(generators: &[ast::Comprehension], parts: &[&Expr]) -> Result<Value> {
+    let mut local: Bindings = Vec::new();
+    let mut args = Vec::new();
+    for clause in generators {
+        ensure!(!clause.is_async, "async comprehension");
+        let mut targets = Vec::new();
+        target_names(&clause.target, &mut targets);
+        ensure!(
+            !targets.is_empty()
+                && targets
+                    .iter()
+                    .all(|target| identifier(target, true).is_ok())
+                && targets
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    == targets.len(),
+            "unsupported comprehension target"
+        );
+        args.push(closed_value(&local, &clause.iter)?);
+        for cond in &clause.ifs {
+            args.push(closed_value(&local, cond)?);
+        }
+        for target in targets {
+            local.insert(0, (target, Binding::Data));
+        }
+    }
+    for part in parts {
+        args.push(closed_value(&local, part)?);
+    }
+    Ok(Value::CallPure { args })
+}
+
+/// Lower an expression that may mention only the names bound by
+/// earlier comprehension targets (plus constants and builtins).
+/// An unbound name, or one bound by the enclosing scope, stays
+/// opaque: the comprehension rule decides no stale outer value.
+fn closed_value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
+    fn closed(expr: &Expr, bound: &[&str]) -> Result<()> {
+        match expr {
+            Expr::Name(n) if n.ctx == ast::ExprContext::Load => {
+                ensure!(
+                    bound.contains(&n.id.as_str())
+                        || MODULES.contains(&n.id.as_str())
+                        || is_fixed_call_name(&n.id)
+                        || value_only_arity(&n.id).is_some()
+                        || matches!(
+                            n.id.as_str(),
+                            "abs"
+                                | "repr"
+                                | "chr"
+                                | "ord"
+                                | "hex"
+                                | "oct"
+                                | "bin"
+                                | "type"
+                                | "hash"
+                                | "callable"
+                                | "id"
+                                | "open"
+                        ),
+                    "free name in comprehension"
+                );
+                Ok(())
+            }
+            Expr::Name(_) | Expr::Constant(_) => Ok(()),
+            Expr::Lambda(_) => bail!("lambda in comprehension"),
+            Expr::ListComp(o) => comp(o.generators.iter(), &[&*o.elt]),
+            Expr::SetComp(o) => comp(o.generators.iter(), &[&*o.elt]),
+            Expr::GeneratorExp(o) => comp(o.generators.iter(), &[&*o.elt]),
+            Expr::DictComp(o) => comp(o.generators.iter(), &[&*o.key, &*o.value]),
+            Expr::Call(o) if matches!(o.func.as_ref(), Expr::Attribute(attr) if attr.attr.as_str() == "read") =>
+            {
+                // A `.read()` call in a comprehension is a read
+                // in its own right, which the specialised gates
+                // keep refusing in iterables and filters.
+                bail!("read in comprehension")
+            }
+            Expr::Call(o) => {
+                // `open` reads a file only in read mode; a
+                // writable open inside a comprehension decides
+                // nothing, so the specialised gates keep
+                // refusing it.
+                if name(&o.func).is_ok_and(|n| n == "open")
+                    && (o
+                        .keywords
+                        .iter()
+                        .any(|kw| kw.arg.as_deref() == Some("mode"))
+                        || matches!(
+                            o.args.get(1),
+                            Some(Expr::Constant(c))
+                                if !matches!(&c.value, Constant::Str(s) if s == "r")
+                        ))
+                {
+                    bail!("non-read open in comprehension");
+                }
+                children(expr)
+                    .into_iter()
+                    .try_for_each(|child| closed(child, bound))
+            }
+            _ => children(expr)
+                .into_iter()
+                .try_for_each(|child| closed(child, bound)),
+        }
+    }
+    fn comp<'a>(
+        generators: impl Iterator<Item = &'a ast::Comprehension>,
+        parts: &[&Expr],
+    ) -> Result<()> {
+        let mut bound: Vec<String> = Vec::new();
+        for clause in generators {
+            if clause.is_async {
+                bail!("async comprehension");
+            }
+            let names: Vec<&str> = bound.iter().map(String::as_str).collect();
+            closed(&clause.iter, &names)?;
+            for cond in &clause.ifs {
+                closed(cond, &names)?;
+            }
+            let mut targets: Vec<String> = Vec::new();
+            target_names(&clause.target, &mut targets);
+            if targets.is_empty()
+                || !targets.iter().all(|t| identifier(t, true).is_ok())
+                || targets
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != targets.len()
+            {
+                bail!("unsupported comprehension target");
+            }
+            bound.extend(targets);
+        }
+        let names: Vec<&str> = bound.iter().map(String::as_str).collect();
+        parts.iter().try_for_each(|part| closed(part, &names))
+    }
+    fn children(expr: &Expr) -> Vec<&Expr> {
+        use ast::*;
+        match expr {
+            Expr::BoolOp(o) => o.values.iter().collect(),
+            Expr::BinOp(o) => vec![&*o.left, &*o.right],
+            Expr::UnaryOp(o) => vec![&*o.operand],
+            Expr::IfExp(o) => vec![&*o.test, &*o.body, &*o.orelse],
+            Expr::Dict(o) => o.keys.iter().flatten().chain(o.values.iter()).collect(),
+            Expr::Set(o) => o.elts.iter().collect(),
+            Expr::List(o) => o.elts.iter().collect(),
+            Expr::Tuple(o) => o.elts.iter().collect(),
+            Expr::Starred(o) => vec![&*o.value],
+            Expr::Subscript(o) => vec![&*o.value, &*o.slice],
+            Expr::Slice(o) => [&o.lower, &o.upper, &o.step]
+                .into_iter()
+                .flatten()
+                .map(|b| &**b)
+                .collect(),
+            Expr::Attribute(o) => vec![&*o.value],
+            Expr::Call(o) => o
+                .args
+                .iter()
+                .chain(o.keywords.iter().map(|kw| &kw.value))
+                .chain(std::iter::once(&*o.func))
+                .collect::<Vec<_>>(),
+            Expr::JoinedStr(o) => o.values.iter().collect(),
+            Expr::FormattedValue(o) => {
+                let mut v = vec![&*o.value];
+                if let Some(spec) = &o.format_spec {
+                    v.push(&**spec);
+                }
+                v
+            }
+            Expr::Compare(o) => std::iter::once(&*o.left)
+                .chain(o.comparators.iter())
+                .collect(),
+            Expr::NamedExpr(o) => vec![&*o.value],
+            Expr::Await(o) => vec![&*o.value],
+            Expr::Yield(o) => o.value.as_deref().into_iter().collect(),
+            Expr::YieldFrom(o) => vec![&*o.value],
+            _ => Vec::new(),
+        }
+    }
+    let bound: Vec<&str> = bindings.iter().map(|(name, _)| name.as_str()).collect();
+    closed(expr, &bound)?;
+    value(bindings, expr)
 }
 
 fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
@@ -2738,6 +2947,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         }
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
+                .or_else(|_| comprehension(&generator.generators, &[&*generator.elt]))
         }
         // Multi-argument, value-only builtins carry no effect of
         // their own: every argument decides through the one generic

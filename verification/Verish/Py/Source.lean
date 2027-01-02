@@ -376,6 +376,85 @@ def fixedCallback : Ast → Bool
       text m == "json" && text a == "loads"
   | _ => false
 
+mutual
+/-- Whether an `open` call in a comprehension is a read-only open.
+A writable or mode-keyword open decides nothing, so the
+specialised gates keep refusing it. -/
+def openIsRead : Ast → Bool
+  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq []] _ =>
+    if text o != "open" then true
+    else match args with
+    | [_] => true
+    | [_, .node .Constant (.const (.str m) :: _) _] => text m == "r" || text m == "rb"
+    | _ => false
+  | _ => true
+
+/-- Whether every name load in `e` is a target bound by an earlier
+generator (or a module), so a comprehension decides no stale
+enclosing-scope value. Nested comprehensions start their own
+target scope. -/
+def compClosed : Nat → List String → Ast → Bool
+  | 0, _, _ => false
+  | n + 1, bound, .node .Call args _ => openIsRead (.node .Call args none) && args.all (compClosed n bound)
+  | n + 1, bound, .node .Name (.ident x :: ctx :: _) _ =>
+    match ctx with
+    | .node .Store _ _ => true
+    | _ => bound.contains (text x) || reserved (text x) || ["os", "sys", "pathlib", "csv", "json", "re", "statistics", "tomllib", "ast", "min", "max", "sorted", "open"].contains (text x)
+  | n + 1, _, .node .Lambda _ _ => false
+  | n + 1, _, .node .ListComp [elt, .seq gens] _ | n + 1, _, .node .SetComp [elt, .seq gens] _ |
+      n + 1, _, .node .GeneratorExp [elt, .seq gens] _ =>
+    compGens n [] gens [elt]
+  | n + 1, _, .node .DictComp [key, value, .seq gens] _ => compGens n [] gens [key, value]
+  | n + 1, bound, .node _ fields _ => fields.all (compClosed n bound)
+  | n + 1, bound, .seq xs => xs.all (compClosed n bound)
+  | _, _, _ => true
+
+/-- `compClosed` over a generator list, accumulating its targets
+as each generator is checked. -/
+def compGens : Nat → List String → List Ast → List Ast → Bool
+  | 0, _, _, _ => false
+  | n + 1, bound, [], parts => parts.all (compClosed n bound)
+  | n + 1, bound, (.node .comprehension_ [target, iter, .seq ifs, .int async] _ :: rest), parts =>
+    async == 0 && match forTargetNames target with
+    | some names => names.all (fun x => !reserved x) && compClosed n bound iter &&
+        ifs.all (compClosed n bound) && compGens n (bound ++ names) rest parts
+    | none => false
+  | _, _, _, _ => false
+
+/-- Lower a comprehension through the one generic `callPure` rule,
+when every free name in its iterables, filters and output parts
+is a target bound by an earlier generator. Each generator lowers
+in turn against the scope accumulated from the earlier targets,
+so a read in any part reaches the checker and a target shadows
+the outer scope only inside the comprehension. A non-plain
+target, an async generator, or a part that does not lower stays
+refused. -/
+def comprehension (Γ : Scope) : Nat → List Ast → List Ast → Option PyExpr
+  | 0, _, _ => none
+  | n + 1, gens, parts =>
+    if !compGens n [] gens parts then none
+    else comprehension' Γ n gens parts
+
+/-- The `comprehension` lowering once `compGens` has accepted it. -/
+def comprehension' (Γ : Scope) : Nat → List Ast → List Ast → Option PyExpr
+  | 0, _, _ => none
+  | n + 1, [], parts => (parts.mapM (expr Γ n)).map .callPure
+  | n + 1, (.node .comprehension_ [target, iter, .seq ifs, .int async] _ :: rest), parts =>
+    if async != 0 then none
+    else match forTargetNames target with
+    | some names => if names.isEmpty || !names.all (fun x => !reserved x) ||
+        names.length != names.eraseDups.length then none
+      else
+      let Γ' := names.foldl (fun s x => (x, .data) :: s) Γ
+      match (expr Γ n iter) with
+      | some it =>
+        (ifs.mapM (expr Γ n)).bind fun fs =>
+          (comprehension' Γ' n rest parts).bind fun rest' =>
+            some (.callPure (it :: fs ++ [rest']))
+      | none => none
+    | none => none
+  | _, _, _ => none
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -451,6 +530,14 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- `pureTest` gate at the `if`/`while`/`for` sites still rejects
     -- a guard or iterable carrying a read through a starred value.
     | .node .Starred [v, _] _ => (expr Γ n v).map fun e => .callPure [e]
+    | .node .ListComp [elt, .seq generators] _ =>
+      comprehension Γ n generators [elt]
+    | .node .SetComp [elt, .seq generators] _ =>
+      comprehension Γ n generators [elt]
+    | .node .DictComp [key, value, .seq generators] _ =>
+      comprehension Γ n generators [key, value]
+    | .node .GeneratorExp [elt, .seq generators] _ =>
+      comprehension Γ n generators [elt]
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     -- A format spec is an evaluated expression: a nested interpolation
     -- inside it can read, exactly like the value itself. Decide both
@@ -707,6 +794,7 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
         else none
     | _ => none
+end
 
 /-- A literal string value, or `none` for any other shape. Only a
 literal decides here: a bound name or a concatenation is a value
