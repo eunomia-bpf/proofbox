@@ -1684,12 +1684,12 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // A glob anywhere else is pathname expansion, which the checker does
-    // not model.
+    // A glob in a position the directory rule does not cover stays
+    // opaque: no directory before the first magic character, a
+    // redirect target, a loop item, or a `case` subject.
     for code in [
         "cat *.rs",
         "cat file?",
-        "grep -h 'x' docs/*.md",
         "cat < a*",
         "for f in s*; do cat $f; done",
         "for f in a s?cret; do cat $f; done",
@@ -1698,6 +1698,117 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    Ok(())
+}
+
+#[test]
+fn glob_file_operands_lower_to_their_directory() -> Result<()> {
+    let f = Fixture::new()?;
+    // A file operand with a directory before the first magic
+    // character becomes a read of that directory: every match sits
+    // in it, so the directory read covers every file the expansion
+    // could name. The word keeps its position, so each tool's own
+    // operand rules still decide what is a file operand.
+    for (code, args) in [
+        ("wc -l src/*.rs", json!([{"lit": "-l"}, {"lit": "src"}])),
+        (
+            "grep -h '^# ' docs/*.md",
+            json!([{"lit": "-h"}, {"lit": "^# "}, {"lit": "docs"}]),
+        ),
+        (
+            "grep -e pat docs/*.md",
+            json!([{"lit": "-e"}, {"lit": "pat"}, {"lit": "docs"}]),
+        ),
+        (
+            "grep -m 2 pat docs/*.md",
+            json!([{"lit": "-m"}, {"lit": "2"}, {"lit": "pat"}, {"lit": "docs"}]),
+        ),
+        ("grep -h docs/*.md", json!([{"lit": "-h"}, {"lit": "docs"}])),
+        (
+            "grep -A 2 pat docs/*.md",
+            json!([{"lit": "-A"}, {"lit": "2"}, {"lit": "pat"}, {"lit": "docs"}]),
+        ),
+        ("cat docs/sub/*.md", json!([{"lit": "docs/sub"}])),
+        ("cat ./docs/*.md", json!([{"lit": "./docs"}])),
+        ("cat docs/file?.md", json!([{"lit": "docs"}])),
+        (
+            "sed -n 1p docs/*.md",
+            json!([{"lit": "-n"}, {"lit": "1p"}, {"lit": "docs"}]),
+        ),
+        (
+            "sed -e 's/a/b/' docs/*.md",
+            json!([{"lit": "-e"}, {"lit": "s/a/b/"}, {"lit": "docs"}]),
+        ),
+        (
+            "awk '{print}' docs/*.txt",
+            json!([{"lit": "{print}"}, {"lit": "docs"}]),
+        ),
+        (
+            "head -n 5 src/*.rs",
+            json!([{"lit": "-n"}, {"lit": "5"}, {"lit": "src"}]),
+        ),
+        ("ls src/*.rs", json!([{"lit": "src"}])),
+        ("du -h docs/*.md", json!([{"lit": "-h"}, {"lit": "docs"}])),
+        (
+            "diff docs/*.md docs/other.md",
+            json!([{"lit": "docs"}, {"lit": "docs/other.md"}]),
+        ),
+        ("sha256sum docs/*.md", json!([{"lit": "docs"}])),
+        (
+            "find docs/*.md -type f",
+            json!([{"lit": "docs"}, {"lit": "-type"}, {"lit": "f"}]),
+        ),
+        (
+            "grep -h pat ./*.md",
+            json!([{"lit": "-h"}, {"lit": "pat"}, {"lit": "."}]),
+        ),
+        (
+            "grep -F docs/*.md data",
+            json!([{"lit": "-F"}, {"lit": "docs"}, {"lit": "data"}]),
+        ),
+        (
+            "find . -name docs/*.md",
+            json!([{"lit": "."}, {"lit": "-name"}, {"lit": "docs"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // A glob in the script position of a read-only tool, or an
+    // operand of a mutating or unmodelled tool, stays opaque: only
+    // a file operand of a read-only tool lowers.
+    for code in [
+        "sed 'docs/*.md' data",
+        "sed -e 'docs/*.md' data",
+        "awk 'docs/*.md' data",
+        "cp src/*.rs out/",
+        "rm src/*.rs",
+        "mv src/*.rs out/",
+        "mkdir src/*.rs",
+        "tee src/*.rs",
+        "touch src/*.rs",
+        "git grep -n pat src/*.rs",
+        "git ls-files src/*.rs",
+        "echo src/*.rs",
+        "test -e src/*.rs",
+        "test src/*.rs = data",
+        "cat > src/*.rs",
+        "FOO=src/*.rs cat data",
+        "grep -h pat docs/*.md > src/*.rs",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Function-call expansion reaches the same rule: a glob argument
+    // becomes a directory operand of the read-only tool in the body.
+    let tree = f.ast("sh", "show() { wc -l \"$1\"; }; show docs/*.md")?;
+    assert_eq!(tree["op"], "seq", "function expansion of a glob argument");
+    assert_eq!(tree["right"]["op"], "simple");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "wc"}));
+    assert_eq!(
+        tree["right"]["args"],
+        json!([{"lit": "-l"}, {"lit": "docs"}])
+    );
     Ok(())
 }
 

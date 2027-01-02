@@ -64,13 +64,26 @@ never splits, so a whole-word `$@` there joins like `$*`. `$@` inside
 a concatenation, as a command word or redirect target, or outside a
 function body stays opaque. A call before
 its definition, recursion, a duplicate definition, a missing
-argument, `$0`, an unbound positional parameter, a glob argument,
+argument, `$0`, an unbound positional parameter, a glob argument
+that is not a file operand of a read-only tool,
 and a call carrying a redirect or assignment prefix stay opaque. So do
 a definition that Bash may skip or makes in a subshell, a program that
 also uses `command` or `builtin`, the names `test` and `true`, and an
 argument that uses a loop variable which the body binds again.
 Variables remain symbolic. There is no runtime
-word splitting or pathname expansion. A `${!name}` indirect expansion
+word splitting or pathname expansion. An unquoted glob file operand
+of a read-only tool (a read, list, search, hash or filter command
+whose operands the checker already reads) lowers to a read of the
+fixed text before the first `*` or `?`, cut at the last slash: every
+match sits in that directory, so the directory read covers every
+file the expansion could name. The word keeps its position, so each
+tool's own operand rules still decide what is a file operand, and
+a glob in a pattern, script, flag value, predicate value, command,
+redirect target, assignment, loop item or `case` subject, or of a
+mutating tool, stays opaque. A glob has no native execution plan
+either.
+
+A `${!name}` indirect expansion
 is one generic word form: the checker follows the binding of `name`
 to the variable it names, so both bindings must be known; an unbound
 index or target, a digit name, and the `${!prefix*}` / `${!prefix@}`

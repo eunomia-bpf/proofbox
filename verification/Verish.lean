@@ -16,6 +16,7 @@ import Verish.Sh.ToolOptions
 import Verish.Sh.IfElse
 import Verish.Sh.WhileDo
 import Verish.Sh.Select
+import Verish.Sh.GlobDir
 import Verish.Sh.Neg
 import Verish.Sh.RedirectAssign
 import Verish.Sh.CompoundRedirect

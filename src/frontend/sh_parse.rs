@@ -13,8 +13,10 @@ pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
-    /// An unquoted `*` or `?` in a literal. Only `case` patterns
-    /// accept this; every other position rejects it.
+    /// An unquoted `*` or `?` in a literal. `case` patterns accept
+    /// this directly; elsewhere `validate` lowers a file operand of
+    /// a read-only tool to its directory, and every other position
+    /// rejects it.
     Glob(String),
     /// A `${name:-word}`, `${name-word}`, `${name:+word}` or
     /// `${name+word}` parameter expansion. `use_default` is true
@@ -86,6 +88,69 @@ impl Word {
             _ => bail!("dynamic word"),
         }
     }
+}
+
+/// The fixed text of an unquoted glob pattern before the first magic
+/// character, cut at the last slash: the directory every match must
+/// sit in. `src/*.rs` gives `src`, `docs/sub/*.md` gives `docs/sub`
+/// and an absolute pattern keeps its root. A pattern whose first
+/// magic character precedes every slash names a file of the caller's
+/// directory, which this returns as the empty directory; the caller
+/// decides whether that read is allowed.
+fn glob_dir(pattern: &str) -> Option<String> {
+    let mut fixed = String::new();
+    for c in pattern.chars() {
+        if c == '*' || c == '?' {
+            break;
+        }
+        fixed.push(c);
+    }
+    match fixed.rfind('/') {
+        Some(i) if i > 0 => Some(fixed[..i].to_owned()),
+        Some(_) => Some(String::new()),
+        None => None,
+    }
+}
+
+/// Whether `cmd` is a read-only tool whose file operands the checker
+/// reads through the existing per-tool operand rules. Only these
+/// commands may carry a glob file operand; a mutating tool, a
+/// command that names its own data, or an unknown command stays
+/// opaque. The gate is on the command alone, so it applies the same
+/// way to every expansion site.
+fn glob_read_only(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "cat"
+            | "wc"
+            | "cut"
+            | "sort"
+            | "uniq"
+            | "head"
+            | "tail"
+            | "grep"
+            | "rg"
+            | "ls"
+            | "du"
+            | "diff"
+            | "cmp"
+            | "comm"
+            | "sha256sum"
+            | "md5sum"
+            | "sha1sum"
+            | "base64"
+            | "od"
+            | "xxd"
+            | "nl"
+            | "realpath"
+            | "readlink"
+            | "stat"
+            | "file"
+            | "tr"
+            | "sed"
+            | "awk"
+            | "find"
+    )
 }
 
 #[derive(Clone, Serialize)]
@@ -546,6 +611,15 @@ impl Parser {
     fn word(&mut self) -> Result<Word> {
         let word = self.pattern_or_word()?;
         ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
+        self.resolve(word)
+    }
+
+    /// A simple-command argument. A glob stays a `Glob` here:
+    /// `validate` lowers it to its directory for a read-only tool
+    /// and refuses it for every other command, so only a file
+    /// operand of such a tool can survive.
+    fn arg_word(&mut self) -> Result<Word> {
+        let word = self.pattern_or_word()?;
         self.resolve(word)
     }
 
@@ -1193,7 +1267,7 @@ impl Parser {
                 Token::Op("2>&1") => "err_merge",
                 Token::Op(_) | Token::Arith(_) => break,
                 Token::Word(_) => {
-                    args.push(self.word()?);
+                    args.push(self.arg_word()?);
                     continue;
                 }
             };
@@ -1301,7 +1375,36 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
-                let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+                // A glob file operand of a read-only tool becomes a
+                // read of its directory prefix: every match sits in
+                // that directory, so the directory read covers every
+                // file the expansion could name. The word keeps its
+                // position, so the checker's existing per-tool
+                // operand rules decide whether it is a file operand
+                // at all — a pattern, a script, a flag value, a
+                // predicate value or a root is never reached as a
+                // file operand, and stays opaque instead. A glob in
+                // the command word, a redirect target, an assignment
+                // or a loop item is not rewritten here.
+                let cmd_name = cmd.literal()?.to_owned();
+                let args = if glob_read_only(&cmd_name) {
+                    args.into_iter()
+                        .map(|word| match word {
+                            Word::Glob(pattern) => match glob_dir(&pattern) {
+                                Some(dir) => Ok(Word::Lit(dir)),
+                                None => bail!("glob outside file operand"),
+                            },
+                            other => Ok(other),
+                        })
+                        .collect::<Result<Vec<_>>>()?
+                } else {
+                    ensure!(
+                        !args.iter().any(|w| matches!(w, Word::Glob(_))),
+                        "glob outside case pattern"
+                    );
+                    args
+                };
+                let embedded_py = specs::inspect(&cmd_name, &args)?;
                 // A statement of only assignments became `true`. It
                 // changes the loop variable for later commands, but
                 // the tree keeps the loop value.

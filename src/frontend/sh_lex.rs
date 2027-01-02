@@ -389,8 +389,9 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             // stops before it, so it never reaches this match.
             // `*` and `?` are glob characters in ordinary words, but
             // they are the only pattern syntax a `case` arm accepts
-            // here. The lexer flags them so the parser rejects them
-            // outside a `case` pattern list.
+            // here. The lexer flags them so `validate` can lower a
+            // file operand of a read-only tool to its directory and
+            // reject every other position.
             (None, '*' | '?') => {
                 saw_glob = true;
                 lit.push(c);
