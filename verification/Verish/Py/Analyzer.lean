@@ -102,6 +102,14 @@ theorem runPy_loop_read (cwd : NormPath) (a : String) :
       = some [.read (joinPath cwd a), .flow (joinPath cwd a) stdoutPath] := by
   simp [runPy, execStmts, evalExpr, PyStmt.isAssign]
 
+/-- A `seq` decides its members in order: the read of the first member
+and the write of the second are both reported, in sequence. -/
+theorem runPy_seq_order (cwd : NormPath) (a b : String) :
+    runPy cwd ⟨[.seq [.expr (.open (.litStr a) "r"),
+      .expr (.pathWrite (.litStr b) (.litStr "x"))]]⟩
+      = some [.read (joinPath cwd a), .write (joinPath cwd b)] := by
+  simp [runPy, execStmts, evalExpr]
+
 /-- Concatenated literals are audited as the concatenated path. -/
 theorem runPy_concat_read (cwd : NormPath) (a b : String) :
     runPy cwd ⟨[.expr (.pathRead (.binop (.litStr a) (.litStr b)))]⟩

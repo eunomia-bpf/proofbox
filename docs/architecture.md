@@ -716,15 +716,21 @@ of repeated keys. These forms support analysis only.
 
 ### Python file contexts
 
-A final `with open(...)` can print the first line of a text file.
+A `with` block decides each context expression through the same rules
+as a bare statement, binds each target for the body, and decides the
+body against those bindings, in order. An `open(...)` target becomes a
+file binding, so `read`, `readline` and `write` calls on it decide
+against the opened path and mode; any other context expression leaves
+its target unbound for file purposes. The openings and the body are
+emitted as a `seq`, so every effect they carry reaches the checker.
 
 ```python
 with open("data") as f:
     print(f.readline())
 ```
 
-For output, the block can write a string literal or a named value,
-or serialize a named value with `json.dump`. These are separate examples.
+For output, the block can write a value, read nested in a payload, or
+serialize a named value with `json.dump`. These are separate examples.
 
 ```python
 with open("out/report.log", "a") as log:
@@ -739,14 +745,12 @@ with open("out/report", "w") as report:
     json.dump(rows, report, indent=2)
 ```
 
-The path must be a string literal. Reading uses the default mode or
-`"r"`. Writing uses `"w"` or `"a"`. The only optional formatting argument
-is an integer literal for `indent`. Each block must bind one simple name
-and contain one call using that handle. The handle cannot be the payload.
-The binding survives the block in Python, so the frontend accepts the
-block only at the end of the program. Whole-file `f.read()` inside the
-block, extra calls and other context managers remain opaque. There is
-no native execution plan for these [file effects](ir-schema.md#file-contexts).
+Reading uses the default mode or `"r"`; writing uses `"w"` or `"a"`.
+The only optional formatting argument is an integer literal for
+`indent`. Several openings share one body, and a later opening may use
+an earlier handle. A handle is closed after the block, so a later use
+of it stays opaque. There is no native execution plan for these
+[file effects](ir-schema.md#file-contexts).
 
 ### Python frequency reports
 

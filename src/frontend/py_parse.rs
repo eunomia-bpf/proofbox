@@ -39,6 +39,9 @@ pub enum Statement {
     Loop {
         body: Vec<Statement>,
     },
+    Seq {
+        stmts: Vec<Statement>,
+    },
     Opaque {
         line: usize,
         reason: String,
@@ -1099,6 +1102,60 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     Ok(id)
 }
 
+/// Lower a `with` block: decide each context expression, bind its
+/// target for the body, decide the body, then close every target.
+/// Context expressions are lowered in order against the bindings
+/// accumulated so far, so a later opening may use an earlier handle.
+/// The caller has already expanded any registered `def` calls.
+fn with_block(bindings: &mut Bindings, block: &ast::StmtWith, in_loop: bool) -> Result<Statement> {
+    let mut local = bindings.clone();
+    let mut opening = Vec::new();
+    let mut targets = Vec::new();
+    for item in &block.items {
+        let expr = value(&local, &item.context_expr)?;
+        if let Some(target) = &item.optional_vars {
+            let handle = name(target)?.to_owned();
+            match &expr {
+                Value::Open { path, mode } => {
+                    local.insert(
+                        0,
+                        (
+                            handle.clone(),
+                            Binding::File {
+                                path: (**path).clone(),
+                                mode: mode.clone(),
+                            },
+                        ),
+                    );
+                }
+                _ => local.insert(0, (handle.clone(), Binding::Data)),
+            }
+            targets.push(handle);
+        }
+        opening.push(Statement::Expr { expr });
+    }
+    let mut body = branch(&local, &block.body, in_loop)?;
+    opening.append(&mut body);
+    // The targets stay bound in Python after the block, but the
+    // handle is closed, so drop bindings that depended on a target
+    // and shadow each target as closed, as the old single-handle
+    // lowering did.
+    for target in &targets {
+        for (_, binding) in bindings.iter_mut() {
+            if binding.depends_on(target) {
+                *binding = Binding::Data;
+            }
+        }
+        bindings.retain(|(n, _)| n != target);
+        bindings.insert(0, (target.clone(), Binding::Closed));
+    }
+    if let [single] = opening.as_slice() {
+        Ok(single.clone())
+    } else {
+        Ok(Statement::Seq { stmts: opening })
+    }
+}
+
 fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Statement> {
     match stmt {
         // `if` and the loops lower to the checker's over-approximation:
@@ -1153,20 +1210,19 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             body.extend(branch(bindings, &s.orelse, false)?);
             Ok(Statement::Loop { body })
         }
-        // The block's own effect is lowered against the bindings before
-        // the handle exists. Shadow the target as closed afterwards, so
-        // a later statement cannot resolve it as a still-open file; a
-        // method call or bare use on the closed handle stays opaque.
-        Stmt::With(block) => {
-            let (expr, handle) = reports::file_context(bindings, block)?;
-            for (_, binding) in bindings.iter_mut() {
-                if binding.depends_on(&handle) {
-                    *binding = Binding::Data;
-                }
-            }
-            bindings.insert(0, (handle, Binding::Closed));
-            Ok(Statement::Expr { expr })
-        }
+        // Each context expression is lowered against the bindings before
+        // its target exists, so an opening is decided by the same rules
+        // as a bare statement, and the body is lowered against the
+        // handles the block binds, through the same branch rule as an
+        // `if` body. A bound `open` handle becomes a `File` binding, so
+        // its `read`, `readline` and `write` calls decide against the
+        // opened path and mode; any other context expression leaves its
+        // target as `Data`. The openings and the body are emitted as
+        // statements in order, so every effect they carry reaches the
+        // checker. Afterwards each target shadows as closed, so a later
+        // statement cannot resolve it as a still-open file; a method
+        // call or bare use on a closed handle stays opaque.
+        Stmt::With(block) => with_block(bindings, block, in_loop),
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
@@ -1830,7 +1886,28 @@ fn method(
             });
         }
         ("dumps", [input], _) if name(&attr.value)? == "json" => {
-            return reports::json_format(input, keywords);
+            return reports::json_format(bindings, input, keywords);
+        }
+        ("dump", [data, dest], _) if name(&attr.value)? == "json" => {
+            // `json.dump(data, handle)` writes the serialized data to
+            // the bound handle. Only a `File` binding opened for
+            // writing accepts it.
+            let Expr::Name(dest_name) = dest else {
+                bail!("unsupported json.dump destination")
+            };
+            ensure!(
+                !matches!(data, Expr::Name(n) if n.id == dest_name.id),
+                "json.dump data is the destination handle"
+            );
+            if let Some(Binding::File { path, mode }) = lookup(bindings, dest_name.id.as_str())
+                && (mode == "w" || mode == "a")
+            {
+                return Ok(Value::PathWrite {
+                    path: Box::new(path.clone()),
+                    val: Box::new(reports::json_format(bindings, data, keywords)?),
+                });
+            }
+            bail!("unsupported json.dump destination")
         }
         ("getsize" | "exists" | "isfile" | "isdir" | "lexists" | "islink", [path], [])
             if let Expr::Attribute(module) = attr.value.as_ref()

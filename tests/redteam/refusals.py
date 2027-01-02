@@ -50,7 +50,6 @@ OPAQUE = {
         "x = {'item': 1}",
         "print(1.5)",
         "print(sum([1, 2]))",
-        "with open('data') as f: print(f.read())",
         "for item in range(start=2): print(item)",
         "p = 'data'\nfor p in 'd': print(open(p).read())",
     ],
