@@ -918,12 +918,15 @@ substitution argument. It names no file: a whole-word sentinel in
 an argument list is dropped before the operand scan, so a
 desugared program never reports a read or a write for the
 placeholder itself; the inner program's own effects are sequenced
-around the enclosing command by the frontend. The sentinel in
+around the enclosing command by the frontend. The frontend emits it
+only for commands that read each operand, where dropping one does not
+change the role of the others, and refuses scripts with the NUL
+character, so no other word is equal to it. The sentinel in
 any other position — a command word, a redirect target, a loop
 item, an assignment value or inside a concatenation — is
 refused, so a real file of that name cannot be mistaken for a
 descriptor. -/
-def procSubstSentinel : String := "__proofbox_procsubst__"
+def procSubstSentinel : String := "\x00procsubst"
 
 /-- Whether `w` is exactly the placeholder word. -/
 def isProcSubstWord : Word → Bool

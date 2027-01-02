@@ -226,9 +226,9 @@ theorem evalSh_simple_write {cmd : String} {args : List String} {cevs : List OsE
   refine ⟨τ ++ [], ?_, List.mem_append_left _ hmem⟩
   exact evalSh_simple (by simp) rfl hτ hcd hdrop
     (by
-      have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-      have h2 : path ≠ "__proofbox_procsubst__" := hpath
-      simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])
+      have h1 : cmd ≠ procSubstSentinel := hcmd
+      have h2 : path ≠ procSubstSentinel := hpath
+      simp [procSubstOk, isProcSubstWord, h1, h2])
 
 /-- The write of a redirected literal command is in its summary. -/
 theorem analyzeSh_simple_write {cmd : String} {args : List String} {cevs : List OsEvent}
@@ -266,9 +266,9 @@ theorem analyzeSh_simple_write_rejected {cmd : String} {args : List String}
       (rs := [(k, path)]) (envs := []) (pe := []) (emb := none)
       (by simp) rfl hτ hcd hdrop
         (by
-          have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-          have h2 : path ≠ "__proofbox_procsubst__" := hpath
-          simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])
+          have h1 : cmd ≠ procSubstSentinel := hcmd
+          have h2 : path ≠ procSubstSentinel := hpath
+          simp [procSubstOk, isProcSubstWord, h1, h2])
     have allow := analyzeSh_secret_stdout _ _ _ P _ _ hcp
       (analyzeSh_eventMem he (List.mem_append_left _ hflow)) hs
     exact Bool.noConfusion (deny.symm.trans allow)

@@ -289,9 +289,9 @@ theorem analyzeSh_errOut_write {cwd : NormPath} {cmd : String} {args : List Stri
   analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_errOut hc hn) hdrop
       (by
-        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-        have h2 : path ≠ "__proofbox_procsubst__" := hpath
-        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2]))
+        have h1 : cmd ≠ procSubstSentinel := hcmd
+        have h2 : path ≠ procSubstSentinel := hpath
+        simp [procSubstOk, isProcSubstWord, h1, h2]))
     List.mem_cons_self
 
 /-- A command read flows to the `2>FILE` target in the summary. -/
@@ -305,9 +305,9 @@ theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List Strin
   apply analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_errOut hc hn) hdrop
       (by
-        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-        have h2 : path ≠ "__proofbox_procsubst__" := hpath
-        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])) _
+        have h1 : cmd ≠ procSubstSentinel := hcmd
+        have h2 : path ≠ procSubstSentinel := hpath
+        simp [procSubstOk, isProcSubstWord, h1, h2])) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩
@@ -386,9 +386,9 @@ theorem analyzeSh_herestring_no_events {cwd : NormPath} {cmd : String}
           [.flow src stdoutPath]) ++ []) :=
   evalSh_simple (by simp) rfl (simpleEvents_herestring hc) hcd hdrop
     (by
-      have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-      have h2 : word ≠ "__proofbox_procsubst__" := hword'
-      simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2])
+      have h1 : cmd ≠ procSubstSentinel := hcmd
+      have h2 : word ≠ procSubstSentinel := hword'
+      simp [procSubstOk, isProcSubstWord, h1, h2])
 
 /-- A command read flows to stdout under `2>&1`. -/
 theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
@@ -400,8 +400,8 @@ theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List Str
   apply analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_errMerge hc) hdrop
       (by
-        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1])) _
+        have h1 : cmd ≠ procSubstSentinel := hcmd
+        simp [procSubstOk, isProcSubstWord, h1, show ("1" : String) ≠ procSubstSentinel by decide])) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩
@@ -419,9 +419,9 @@ theorem analyzeSh_fdOut_write {cwd : NormPath} {cmd : String} {args : List Strin
   analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_fdOut hc hn) hdrop
       (by
-        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-        have h2 : path ≠ "__proofbox_procsubst__" := hpath
-        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1, h2]))
+        have h1 : cmd ≠ procSubstSentinel := hcmd
+        have h2 : path ≠ procSubstSentinel := hpath
+        simp [procSubstOk, isProcSubstWord, h1, h2]))
     List.mem_cons_self
 
 /-- A `3>&1` dup flows every command read to stdout. -/
@@ -434,8 +434,8 @@ theorem analyzeSh_fdDupOut_flow {cwd : NormPath} {cmd : String} {args : List Str
   apply analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_fdDupOut hc) hdrop
       (by
-        have h1 : cmd ≠ "__proofbox_procsubst__" := hcmd
-        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1])) _
+        have h1 : cmd ≠ procSubstSentinel := hcmd
+        simp [procSubstOk, isProcSubstWord, h1, show ("1" : String) ≠ procSubstSentinel by decide])) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩

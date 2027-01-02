@@ -2360,21 +2360,18 @@ fn process_substitution_desugars_to_sequenced_programs() -> Result<()> {
     assert_eq!(tree["right"]["left"]["cmd"], json!({"lit": "cat"}));
     assert_eq!(
         tree["right"]["right"]["args"],
-        json!([{"lit": "__proofbox_procsubst__"}, {"lit": "__proofbox_procsubst__"}])
+        json!([{"lit": "\0procsubst"}, {"lit": "\0procsubst"}])
     );
-    let tree = f.ast("sh", "grep -f <(cut -d: -f1 hosts) data")?;
+    let tree = f.ast("sh", "sort -k 2 -r <(cut -d: -f1 hosts) data")?;
     assert_eq!(tree["left"]["cmd"], json!({"lit": "cut"}));
-    assert_eq!(
-        tree["right"]["args"][1],
-        json!({"lit": "__proofbox_procsubst__"})
-    );
+    assert_eq!(tree["right"]["args"][3], json!({"lit": "\0procsubst"}));
     let tree = f.ast("sh", "cat data | tee >(sort -o out)")?;
     assert_eq!(tree["op"], "pipe");
     assert_eq!(tree["right"]["op"], "seq");
     assert_eq!(tree["right"]["left"]["cmd"], json!({"lit": "tee"}));
     assert_eq!(
         tree["right"]["left"]["args"],
-        json!([{"lit": "__proofbox_procsubst__"}])
+        json!([{"lit": "\0procsubst"}])
     );
     assert_eq!(tree["right"]["right"]["cmd"], json!({"lit": "sort"}));
     // A quoted body stays raw until the parser re-lexes it.
@@ -2391,6 +2388,16 @@ fn process_substitution_desugars_to_sequenced_programs() -> Result<()> {
         "cat data > >(sort)",
         "diff <(cd sub) b",
         "diff <(cat a) >(cd sub)",
+        // Without the placeholder, the next words get another role:
+        // a pattern becomes a file, or an output an input.
+        "grep <(echo x) data",
+        "grep -f <(echo x) data",
+        "uniq <(cat a) out",
+        "xxd <(cat a) out",
+        "sort -o <(cat a) out",
+        "head -n <(cat a) data",
+        "cut -s -d <(cat a) data",
+        "f() { uniq $1 out; }; f <(cat a)",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

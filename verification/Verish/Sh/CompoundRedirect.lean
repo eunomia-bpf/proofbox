@@ -89,8 +89,8 @@ theorem analyzeSh_compound_redirect_write (ok : cdOk (.seq l
   apply analyzeSh_eventMem
     (evalSh_compound_redirect ok hl hτ
       (by
-        have h1 : path ≠ "__proofbox_procsubst__" := hpath
-        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1])) _
+        have h1 : path ≠ procSubstSentinel := hpath
+        simp [procSubstOk, isProcSubstWord, h1, show ("true" : String) ≠ procSubstSentinel by decide])) _
   exact List.mem_append_left _ (List.mem_append_right _ hmem)
 
 /-- A read inside the compound flows to the redirect's write in
@@ -113,8 +113,8 @@ theorem analyzeSh_compound_redirect_flow (ok : cdOk (.seq l
   apply analyzeSh_eventMem
     (evalSh_compound_redirect ok hl hτ
       (by
-        have h1 : path ≠ "__proofbox_procsubst__" := hpath
-        simp [procSubstOk, isProcSubstWord, procSubstSentinel, h1])) _
+        have h1 : path ≠ procSubstSentinel := hpath
+        simp [procSubstOk, isProcSubstWord, h1, show ("true" : String) ≠ procSubstSentinel by decide])) _
   exact joinTraces_flow hread hmem
 
 /-- A secret read inside a compound that is redirected to a file
