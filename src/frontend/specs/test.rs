@@ -18,7 +18,9 @@ const FILE_PRIMS: &[&str] = &[
 ];
 const FILE_BINARY_PRIMS: &[&str] = &["-nt", "-ot", "-ef"];
 const INT_PRIMS: &[&str] = &["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
-const STRING_PRIMS: &[&str] = &["=", "!=", "<", ">", "=="];
+// `=~` is the `[[ ]]` regex-match primary: two operands, the pattern
+// never matched by the checker, and neither operand names a file.
+const STRING_PRIMS: &[&str] = &["=", "!=", "<", ">", "==", "=~"];
 
 fn is_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -44,6 +46,11 @@ fn primary(args: &[&str], i: &mut usize) -> bool {
     let Some(p) = args.get(*i).copied() else {
         return false;
     };
+    // A leading `=~` has no left operand; the bare-operand branch
+    // below would accept it as a primary, so refuse it here.
+    if p == "=~" {
+        return false;
+    }
     if p == "!" {
         *i += 1;
         return primary(args, i);

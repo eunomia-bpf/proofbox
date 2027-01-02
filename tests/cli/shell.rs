@@ -448,6 +448,60 @@ fn double_bracket_conditions_desugar_to_test() -> Result<()> {
 }
 
 #[test]
+fn double_bracket_regex_match_desugars_to_test() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, args) in [
+        (
+            "[[ $x =~ '^a+$' ]]",
+            json!([{"var": "x"}, {"lit": "=~"}, {"lit": "^a+$"}]),
+        ),
+        (
+            "[[ data =~ '^d.*a$' && -n x ]]",
+            json!([
+                {"lit": "data"},
+                {"lit": "=~"},
+                {"lit": "^d.*a$"},
+                {"lit": "-a"},
+                {"lit": "-n"},
+                {"lit": "x"}
+            ]),
+        ),
+        (
+            "[[ ! $x =~ 'foo|bar' ]]",
+            json!([{"lit": "!"}, {"var": "x"}, {"lit": "=~"}, {"lit": "foo|bar"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "test"}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+        assert_eq!(tree["redirects"], json!([]), "{code}");
+    }
+    // A `=~` primary on a loop variable passes through like `=`,
+    // and composes with `if` as a plain `test` condition does.
+    let tree = f.ast(
+        "sh",
+        "for x in data; do if [[ $x =~ '^d' ]]; then cat data; fi; done",
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["body"]["cond"]["args"],
+        json!([{"var": "x"}, {"lit": "=~"}, {"lit": "^d"}])
+    );
+    // A `=~` without an operand on either side stays opaque.
+    for code in [
+        "[[ =~ '^a' ]]",
+        "[[ $x =~ ]]",
+        "[[ $x =~",
+        "[[ $x =~ '^a' =~ 'b' ]]",
+        "[[ $x =~ * ]]",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn copy_move_remove_and_mkdir_preserve_literal_operands() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

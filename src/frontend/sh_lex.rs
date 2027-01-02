@@ -600,6 +600,19 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             operators += 1;
             continue;
         }
+        // `=~` is the `[[ ]]` regex-match operator only as a whole
+        // token, so a `=~` glued to a word stays part of the word.
+        let mut pair = chars.clone();
+        if c == '='
+            && pair.next().is_some()
+            && pair.next_if_eq(&'~').is_some()
+            && pair.peek().is_none_or(|d| " \t\n;|&<>".contains(*d))
+        {
+            chars = pair;
+            tokens.push(Token::Op("=~"));
+            operators += 1;
+            continue;
+        }
         // `[[` and `]]` are condition operators only as whole tokens,
         // so a bracket pair glued to a word stays part of the word.
         let mut pair = chars.clone();
