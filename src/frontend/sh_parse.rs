@@ -859,36 +859,6 @@ impl Parser {
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::ForIn { var, items, body });
         }
-        if self.keyword("select") {
-            // `select name in words…; do …; done` presents the literal
-            // words as a menu and runs the body once per choice, binding
-            // `name` to the chosen word. The menu is printed to stderr
-            // and the prompt read from stdin, neither of which names a
-            // file, so the only effects are the body's, with `name`
-            // bound exactly as a `for` item binds it. Desugar to the
-            // existing `for_in` node: the checker evaluates the body
-            // for each literal item, which over-approximates the single
-            // chosen item. A `select` without `in` takes its words
-            // from stdin, and an empty list has no choice to bind, so
-            // both stay opaque, as does a missing `do`/`done`.
-            let var = self.word()?.literal()?.to_owned();
-            ensure!(
-                identifier(&var) && self.keyword("in"),
-                "expected select name in"
-            );
-            let mut items = Vec::new();
-            while !self.take(";") {
-                items.push(self.word()?);
-            }
-            ensure!(!items.is_empty(), "empty select list");
-            ensure!(self.keyword("do"), "expected do");
-            self.take(";");
-            self.loops.push(var.clone());
-            let body = Box::new(self.sequence(&["done"])?);
-            self.loops.pop();
-            ensure!(self.keyword("done"), "expected done");
-            return Ok(Sh::ForIn { var, items, body });
-        }
         if self.keyword("case") {
             // A `case` item runs when one of its literal patterns matches
             // the subject. Desugar to nested `ifElse` nodes whose
