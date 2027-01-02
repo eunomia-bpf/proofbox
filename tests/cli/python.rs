@@ -454,10 +454,33 @@ fn python_function_definitions_refuse_non_single_return_shapes() -> Result<()> {
         // Async definitions and reserved names.
         "async def read(p): return open(p).read()\nprint(read(\"data\"))",
         "def len(p): return open(p).read()\nprint(len(\"data\"))",
+        // Python evaluates an argument that the body does not use.
+        "def one(p): return 1\none(print(open(\"data\").read()))",
+        "def one(p): return 1\nprint(one(open(\"data\", \"w\").write(\"x\")))",
+        "def one(p): return 1\none(one(open(\"data\", \"w\").write(\"x\")))",
+        "def one(p): return [open(p).read() for p in [\"a\"]]\none(print(open(\"data\").read()))",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
+    // A later statement gives the function name a new value.
+    for code in [
+        "def one(p): return 1\none = print\none(open(\"data\").read())",
+        "def one(p): return 1\nfor one in [\"a\"]:\n    print(one)",
+        "def one(p): return 1\nwith open(\"data\") as one:\n    print(one.read())",
+        "def one(p): return 1\nmatch 1:\n    case 1:\n        for one in [\"a\"]:\n            print(one)",
+    ] {
+        let reason = f.ast("py", code)?["stmts"][0]["reason"].clone();
+        assert!(
+            reason
+                .to_string()
+                .contains("rebinding a Python function name"),
+            "{code}: {reason}"
+        );
+    }
+    // An unused constant has no effect.
+    let tree = f.ast("py", "def one(p): return 1\nprint(one(\"data\"))")?;
+    assert_eq!(tree["stmts"][0]["op"], "expr");
     Ok(())
 }
 

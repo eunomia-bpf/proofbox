@@ -1,3 +1,5 @@
+use std::cell::{Cell, RefCell};
+
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::{
     Mode, Parse, Tok,
@@ -149,7 +151,8 @@ pub fn parse(source: &str) -> Python {
     for stmt in suite.iter() {
         match register_def(&defs, stmt) {
             Ok(Some(def)) => defs.push(def),
-            Ok(None) => match expand_stmt(stmt, &defs, 0)
+            Ok(None) => match keep_defs(stmt, &defs)
+                .and_then(|()| expand_stmt(stmt, &defs, 0))
                 .and_then(|expanded| statement(&mut bindings, &expanded))
             {
                 Ok(s) => stmts.push(s),
@@ -209,6 +212,45 @@ fn register_def(
         "duplicate Python function definition"
     );
     Ok(Some((def.name.to_string(), params, value.clone())))
+}
+
+/// Refuse a statement that binds the name of a registered `def` again:
+/// later calls would use the new value. A statement that is not listed
+/// here could bind a name, so it is refused too.
+fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
+    let mut names = Vec::new();
+    let mut nested: Vec<&[Stmt]> = Vec::new();
+    match stmt {
+        Stmt::Assign(s) => s.targets.iter().for_each(|t| target_names(t, &mut names)),
+        Stmt::For(s) => {
+            target_names(&s.target, &mut names);
+            nested.extend([&s.body[..], &s.orelse]);
+        }
+        Stmt::With(s) => {
+            for target in s.items.iter().filter_map(|i| i.optional_vars.as_deref()) {
+                target_names(target, &mut names);
+            }
+            nested.push(&s.body);
+        }
+        Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
+        Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
+        Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
+        Stmt::Expr(_) | Stmt::Import(_) | Stmt::ImportFrom(_) => {}
+        _ => ensure!(
+            defs.is_empty(),
+            "unsupported Python statement after a function definition"
+        ),
+    }
+    ensure!(
+        !names
+            .iter()
+            .any(|name| defs.iter().any(|(def, _, _)| def == name)),
+        "rebinding a Python function name"
+    );
+    nested
+        .into_iter()
+        .flatten()
+        .try_for_each(|stmt| keep_defs(stmt, defs))
 }
 
 /// Expand calls to registered `def`s in a statement, before lowering.
@@ -303,8 +345,25 @@ fn expand_expr(
                     depth < 8 && call.keywords.is_empty() && call.args.len() == params.len(),
                     "unsupported Python function call"
                 );
-                let args: Vec<Expr> = call.args.clone();
+                let args = Arguments {
+                    values: &call.args,
+                    used: RefCell::new(vec![false; params.len()]),
+                    captured: Cell::new(false),
+                };
                 let expanded = substitute(body, params, &args);
+                ensure!(
+                    !args.captured.get(),
+                    "Python function argument under a comprehension target"
+                );
+                // Python evaluates an argument even if the body does
+                // not use it, so its effects must stay in the tree.
+                let used = args.used.borrow();
+                ensure!(
+                    call.args.iter().zip(used.iter()).all(
+                        |(arg, used)| *used || matches!(arg, Expr::Constant(_) | Expr::Name(_))
+                    ),
+                    "unused Python function argument"
+                );
                 return expand_expr(&expanded, defs, depth + 1, blocked);
             }
             Ok(Expr::Call(ast::ExprCall {
@@ -553,13 +612,23 @@ fn substitute_children(
     })
 }
 
+/// The arguments of one call, and what the substitution did with them.
+struct Arguments<'a> {
+    values: &'a [Expr],
+    /// Whether each argument occurs in the result.
+    used: RefCell<Vec<bool>>,
+    /// Whether an argument that is not a constant went under a
+    /// comprehension target.
+    captured: Cell<bool>,
+}
+
 /// Replace each parameter name in `expr` by the corresponding call
 /// argument, so a parameter never survives as a free variable. A
 /// parameter shadowed by a comprehension target or a lambda parameter
 /// is left alone in the shadowed scope, since the nested form binds
 /// its own name.
-fn substitute(expr: &Expr, params: &[String], args: &[Expr]) -> Expr {
-    fn replace(expr: &Expr, params: &[String], args: &[Expr], shadowed: &[String]) -> Expr {
+fn substitute(expr: &Expr, params: &[String], args: &Arguments) -> Expr {
+    fn replace(expr: &Expr, params: &[String], args: &Arguments, shadowed: &[String]) -> Expr {
         let children = |children: &[Expr]| {
             children
                 .iter()
@@ -572,7 +641,15 @@ fn substitute(expr: &Expr, params: &[String], args: &[Expr]) -> Expr {
                     .iter()
                     .position(|param| param == name.id.as_str() && !shadowed.contains(param))
                 {
-                    Some(i) => args[i].clone(),
+                    Some(i) => {
+                        args.used.borrow_mut()[i] = true;
+                        // A target of an enclosing comprehension could
+                        // have the same name as one in the argument.
+                        if !shadowed.is_empty() && !matches!(args.values[i], Expr::Constant(_)) {
+                            args.captured.set(true);
+                        }
+                        args.values[i].clone()
+                    }
                     None => expr.clone(),
                 }
             }
