@@ -696,17 +696,19 @@ print(open("README.md").read().count("~~~") // 2)
 - `tomllib.load` requires a direct `open` in binary read mode.
   A plain `sorted` takes one positional argument. See
   [data reductions](#python-data-reductions) for the supported sort keys.
-- `tomllib.loads`, `re.findall` and `count` accept text from a string
-  literal, a name, `os.getenv(...)`, `Path(...).read_text()` or
-  `open(...).read()` with default or `"r"` mode.
+- `tomllib.loads` and `re.findall` accept text from a string literal, a
+  name, `os.getenv(...)`, `Path(...).read_text()` or `open(...).read()`
+  with default or `"r"` mode.
 - The `re.findall` pattern must be a string literal. The only optional argument
   is a positional `re.M` or `re.MULTILINE`. Flags outside this position,
   aliases and rebinding `re`, `tomllib` or `sorted` are opaque.
-- `text.count("~~~")` counts nonoverlapping occurrences of a nonempty
-  literal substring. The count can be divided into groups with `//` and
-  a positive integer literal. The example counts pairs of markers without
-  checking whether they delimit Markdown blocks. Bounds on the search,
-  computed divisors and floor division of other expressions are opaque.
+- `text.count(sub[, start[, end]])` decides the receiver and every bound
+  through the one generic `call_pure` rule, like the other value-argument
+  string methods, so a read in any of them reaches the checker. The
+  example counts pairs of markers without checking whether they
+  delimit Markdown blocks. The count can be divided into groups with
+  `//` and a positive integer literal. Computed divisors and floor
+  division of other expressions are opaque.
 
 ### Python text and JSON reports
 

@@ -3133,7 +3133,7 @@ fn method(
         "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => Some((0, 1)),
         "replace" | "partition" | "rpartition" => Some((2, 2)),
         "startswith" | "endswith" => Some((1, 1)),
-        "find" | "index" | "rfind" | "rindex" => Some((1, 3)),
+        "find" | "index" | "rfind" | "rindex" | "count" => Some((1, 3)),
         "rsplit" => Some((0, 2)),
         "encode" | "decode" => Some((0, 2)),
         "translate" => Some((1, 1)),
@@ -3159,20 +3159,6 @@ fn method(
     }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
-    if method == "count" {
-        let [needle] = args else {
-            bail!("expected one substring")
-        };
-        let text = report_text(bindings, &attr.value)?;
-        let needle = value(bindings, needle)?;
-        ensure!(
-            matches!(&needle, Value::LitStr { v } if !v.is_empty()),
-            "expected a nonempty literal substring"
-        );
-        return Ok(Value::CallPure {
-            args: vec![text, needle],
-        });
-    }
     if matches!(method, "split" | "splitlines") {
         let mut inputs = vec![value(bindings, &attr.value)?];
         match (method, args) {
