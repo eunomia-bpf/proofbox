@@ -413,8 +413,8 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "mapfile" | "readarray"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"   | "fg" | "bg" | "suspend" | "umask" | "ulimit"
+  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -831,6 +831,77 @@ def suspendOk : List String → Bool
       | _ => isName a
   | _ => false
 
+/-- A `caller` report: no argument, or one decimal frame level.
+It only names the call frame that invoked the current function;
+the frame number is shell state the model does not track. -/
+def callerOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a
+  | _ => false
+
+/-- A `help` report: no argument, or one literal name. It prints
+help text for a builtin; the name selects which text, never a
+file. -/
+def helpOk : List String → Bool
+  | [] => true
+  | [a] => !a.isEmpty && !a.startsWith "-"
+  | _ => false
+
+/-- A `shopt` query: no argument, `-p` (print every option in a
+re-sourceable form) or `-q name` (report only whether one
+option is set). `-s` and `-u` set options, `-o` names a
+different option namespace, and any extra operand or flag-like
+name stays refused. -/
+def shoptOk : List String → Bool
+  | [] => true
+  | ["-p"] => true
+  | ["-q", a] => !a.isEmpty && !a.startsWith "-"
+  | _ => false
+
+/-- An `enable` report: no argument, or `-p` (list every
+builtin). The forms that enable, disable or delete a builtin
+(`enable NAME`, `-n`, `-a`, `-d`, `-f`) change which names
+resolve, and a `-f` form reads a file, so all stay refused, as
+do extra operands. -/
+def enableOk : List String → Bool
+  | [] => true
+  | ["-p"] => true
+  | _ => false
+
+/-- A `bind` report: no argument (print the current bindings),
+`-l` (list variable names), `-p` (print bindings), `-q` (list
+keymap names), `-V` (print the readline version) or `-v name`
+(print one readline variable's value). The forms that install
+bindings, prompts, suffixes, macros, keymaps or commands, or
+that read or write a file (`-P`, `-S`, `-U`, `-W`, `-X`, `-m`,
+`-f`, `-F`, `-r`, `-s`, `-w`, `-x`) change readline state the
+model does not track and stay refused, as do flag-like values
+and extra operands. -/
+def bindOk : List String → Bool
+  | [] => true
+  | ["-l"] | ["-p"] | ["-q"] | ["-V"] => true
+  | ["-v", a] => !a.isEmpty && !a.startsWith "-"
+  | _ => false
+
+/-- An `fc` report: `-l` alone, or `-l` with one or two decimal
+line numbers, lists history entries from the in-memory list. A
+bare `fc` and a single decimal operand edit a history entry in
+an editor, and the forms that read or write the history file
+(`-e`, `-r`, `-w`) run a program or open a file, so all stay
+refused, as do flag-like operands and extra words. -/
+def fcOk : List String → Bool
+  | ["-l"] => true
+  | ["-l", a] => isDigitsStr a
+  | ["-l", a, b] => isDigitsStr a && isDigitsStr b
+  | _ => false
+
+/-- A `logout` form: no argument, or one decimal status. It only
+ends the current login shell; any other word stays refused. -/
+def logoutOk : List String → Bool
+  | [] => true
+  | [a] => isDigitsStr a
+  | _ => false
+
 /-- A `ulimit` resource flag: `-` followed by one letter naming a
 limit the shell reports. A clustered form stays refused. -/
 def ulimitResourceOk (a : String) : Bool :=
@@ -912,6 +983,13 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "suspend" => suspendOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
+  | "caller" => callerOk args
+  | "help" => helpOk args
+  | "shopt" => shoptOk args
+  | "enable" => enableOk args
+  | "bind" => bindOk args
+  | "fc" => fcOk args
+  | "logout" => logoutOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
@@ -1029,7 +1107,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit"
+  | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

@@ -439,6 +439,39 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
 
+-- Report-only shell-state queries: `caller`, `help`, `shopt`, `enable`,
+-- `bind`, `fc` and `logout` name only call frames, help text, shell
+-- options, builtin listings, readline bindings, in-memory history
+-- entries and the login-shell exit status. None opens a file; the
+-- mutating forms (setting options, enabling builtins, installing
+-- bindings, editing history, reading or writing the history file)
+-- stay refused.
+#guard [("caller", []), ("caller", ["0"]), ("caller", ["12"]),
+    ("help", []), ("help", ["cd"]), ("help", ["if"]),
+    ("shopt", []), ("shopt", ["-p"]), ("shopt", ["-q", "histappend"]),
+    ("enable", []), ("enable", ["-p"]),
+    ("bind", []), ("bind", ["-l"]), ("bind", ["-p"]), ("bind", ["-q"]),
+    ("bind", ["-V"]), ("bind", ["-v", "bell-style"]),
+    ("fc", ["-l"]), ("fc", ["-l", "10"]), ("fc", ["-l", "1", "10"]),
+    ("logout", []), ("logout", ["0"]), ("logout", ["3"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("caller", ["-1"]), ("caller", ["x"]), ("caller", ["1", "2"]),
+    ("help", ["-x"]), ("help", ["cd", "pwd"]), ("help", [""]),
+    ("shopt", ["-s", "histappend"]), ("shopt", ["-u", "histappend"]),
+    ("shopt", ["-o"]), ("shopt", ["-q"]), ("shopt", ["-q", "-x"]),
+    ("shopt", ["histappend"]), ("shopt", ["-p", "x"]),
+    ("enable", ["cd"]), ("enable", ["-n", "cd"]), ("enable", ["-f", "x.sh"]),
+    ("enable", ["-p", "cd"]),
+    ("bind", ["-x"]), ("bind", ["-s", "x"]), ("bind", ["-w", "cd"]),
+    ("bind", ["-P", "prompt"]), ("bind", ["-m", "emacs"]),
+    ("bind", ["-f", "bindings"]), ("bind", ["-v"]), ("bind", ["-v", "-x"]),
+    ("bind", ["-v", "a", "b"]),
+    ("fc", []), ("fc", ["3"]), ("fc", ["-e", "vi"]), ("fc", ["-l", "x"]),
+    ("fc", ["-l", "1", "x"]), ("fc", ["-l", "1", "2", "3"]),
+    ("fc", ["-r", "hist"]), ("fc", ["-w", "hist"]),
+    ("logout", ["x"]), ("logout", ["-1"]), ("logout", ["0", "1"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- `umask` prints or sets the file creation mask only, so it reports no
 -- events; symbolic modes, non-octal words and extra operands refuse.
 #guard [("umask", []), ("umask", ["022"]), ("umask", ["077"]), ("umask", ["0"])].all

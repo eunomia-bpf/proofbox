@@ -37,7 +37,14 @@ resolves, so they desugar to the inert `true` command (a leading
 `-p` changes only the search path). `umask` takes no argument or one octal word, and `ulimit` takes
 `-H`/`-S`/`-h` flags, at most one known resource letter and a
 numeric, `unlimited`, `hard` or `soft` value: both touch
-only shell state and report no effects. A leading whole-word
+only shell state and report no effects. The report-only
+shell-state queries `caller` (no argument or one decimal frame
+level), `help` (no argument or one name), `shopt` (no argument,
+`-p` or `-q name`), `enable` (no argument or `-p`), `bind`
+(no argument, `-l`/`-p`/`-q`/`-V` or `-v name`), `fc` (`-l`
+with zero, one or two decimal line numbers) and `logout` (no
+argument or one decimal status) likewise only report shell
+state and open no file; the mutating forms stay opaque. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single
