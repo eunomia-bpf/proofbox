@@ -235,6 +235,13 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
+        Stmt::Try(s) => {
+            nested.extend([&s.body[..], &s.orelse[..], &s.finalbody[..]]);
+            nested.extend(s.handlers.iter().map(|handler| {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                &handler.body[..]
+            }));
+        }
         Stmt::Expr(_)
         | Stmt::Import(_)
         | Stmt::ImportFrom(_)
@@ -310,6 +317,32 @@ fn expand_stmt(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)], depth: usize) 
                 .collect::<Result<Vec<_>>>()?,
             body: expand_stmts(&s.body, defs, depth)?,
             type_comment: s.type_comment.clone(),
+        })),
+        Stmt::Try(s) => Ok(Stmt::Try(ast::StmtTry {
+            range: s.range,
+            body: expand_stmts(&s.body, defs, depth)?,
+            handlers: s
+                .handlers
+                .iter()
+                .map(|handler| {
+                    let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                    Ok(ast::ExceptHandler::ExceptHandler(
+                        ast::ExceptHandlerExceptHandler {
+                            range: handler.range,
+                            type_: handler
+                                .type_
+                                .as_deref()
+                                .map(|expr| expand_expr(expr, defs, depth, &[]))
+                                .transpose()?
+                                .map(Box::new),
+                            name: handler.name.clone(),
+                            body: expand_stmts(&handler.body, defs, depth)?,
+                        },
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?,
+            orelse: expand_stmts(&s.orelse, defs, depth)?,
+            finalbody: expand_stmts(&s.finalbody, defs, depth)?,
         })),
         _ => Ok(stmt.clone()),
     }
@@ -1101,6 +1134,44 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             let mut body = branch(bindings, &s.body, true)?;
             body.extend(branch(bindings, &s.orelse, false)?);
             Ok(Statement::Loop { body })
+        }
+        // A `try` lowers to the same over-approximation as an `if`: the
+        // body, every handler body, the `else` body and the `finally`
+        // body are all decided against the entry bindings, nested as
+        // `else` arms of preceding parts. Handler type expressions and
+        // bound names carry no effect and are never resolved, so a name
+        // bound by `except E as e` stays unbound afterwards, matching
+        // the checker's branch handling. An assignment in any part is
+        // rejected by `branch`, as in an `if` arm. `TryStar` stays
+        // opaque: exception groups have no handler-by-handler split.
+        Stmt::Try(s) => {
+            let mut parts = Vec::with_capacity(s.handlers.len() + 2);
+            parts.push(branch(bindings, &s.body, in_loop)?);
+            for handler in &s.handlers {
+                let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                parts.push(branch(bindings, &handler.body, in_loop)?);
+            }
+            if !s.orelse.is_empty() {
+                parts.push(branch(bindings, &s.orelse, in_loop)?);
+            }
+            // `finally` runs on every path, so its effects join after
+            // every part rather than nesting as another arm.
+            let finally = branch(bindings, &s.finalbody, in_loop)?;
+            let mut nested = parts.pop().unwrap_or_default();
+            for part in parts.into_iter().rev() {
+                nested = vec![Statement::If {
+                    then_body: part,
+                    else_body: nested,
+                }];
+            }
+            nested.extend(finally);
+            // One statement: an `if` whose empty then-arm contributes
+            // nothing and whose else-arm is the decided parts, with the
+            // `finally` effects sequenced after them.
+            Ok(Statement::If {
+                then_body: Vec::new(),
+                else_body: nested,
+            })
         }
         // The block's own effect is lowered against the bindings before
         // the handle exists. Shadow the target as closed afterwards, so

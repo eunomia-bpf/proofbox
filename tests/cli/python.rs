@@ -227,6 +227,73 @@ fn python_search_queries_retain_text_dependencies() -> Result<()> {
 }
 
 #[test]
+fn python_try_decides_every_part_and_joins_finally_after() -> Result<()> {
+    let f = Fixture::new()?;
+    // Body, one handler, `else` and `finally` all decide against the
+    // entry bindings; `finally` sequences after every other part.
+    let source = "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nelse:\n    print(open(\"c\").read())\nfinally:\n    print(open(\"d\").read())";
+    let tree = f.ast("py", source)?;
+    assert_eq!(
+        tree["stmts"][0]["op"], "if",
+        "try lowers to nested ifs: {tree}"
+    );
+    let first = &tree["stmts"][0]["else_body"][0]["then_body"][0]["expr"]["val"]["path"]["v"];
+    let second = &tree["stmts"][0]["else_body"][0]["else_body"][0]["then_body"][0]["expr"]["val"]["path"]
+        ["v"];
+    let third = &tree["stmts"][0]["else_body"][0]["else_body"][0]["else_body"][0]["expr"]["val"]["path"]
+        ["v"];
+    let fourth = &tree["stmts"][0]["else_body"][1]["expr"]["val"]["path"]["v"];
+    assert_eq!(
+        (
+            first.as_str(),
+            second.as_str(),
+            third.as_str(),
+            fourth.as_str()
+        ),
+        (Some("a"), Some("b"), Some("c"), Some("d"))
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree,
+        "embedded python3 -c agrees with the py frontend"
+    );
+    // A handler-only try, a bare except, and an except that binds a
+    // name all decide; the bound name stays unbound afterwards.
+    let bare = f.ast(
+        "py",
+        "try:\n    print(open(\"a\").read())\nexcept:\n    print(open(\"b\").read())",
+    )?;
+    assert_eq!(
+        bare["stmts"][0]["else_body"][0]["else_body"][0]["expr"]["val"]["path"]["v"],
+        json!("b")
+    );
+    // The name bound by `except ... as e` never reaches the entry
+    // bindings, so a later `open(e)` is an undetermined path and the
+    // checker rejects the program as opaque.
+    let output = f
+        .cli()
+        .args([
+            "check",
+            "--lang",
+            "py",
+            "-c",
+            "try:\n    print(open(\"a\").read())\nexcept ValueError as e:\n    print(open(\"b\").read())\nprint(open(e).read())",
+        ])
+        .output()?;
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["verdict"], "OPAQUE");
+    // An assignment in any part, or an exception-group `try`, stays opaque.
+    for source in [
+        "try:\n    p = 'secret'\nexcept ValueError:\n    print(open('b').read())",
+        "try:\n    print(open('a').read())\nexcept ValueError:\n    print(open('b').read())\nfinally:\n    p = 'secret'",
+        "try:\n    print(open('a').read())\nexcept* ValueError:\n    print(open('b').read())",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});

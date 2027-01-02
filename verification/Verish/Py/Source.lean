@@ -339,6 +339,20 @@ def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
         if !pureTest n iter || reserved (text x) || (Γ.lookup (text x)).isSome then none else do
         let (_, bodyOut) ← stmts n Γ (body ++ orelse)
         pure (Γ, [.loop bodyOut])
+      | .node .Try [.seq body, .seq handlers, .seq orelse, .seq finalbody] _ =>
+        -- A `try` decides every part against the entry scope, nested as
+        -- `else` arms of preceding parts, exactly as an `if`; the
+        -- `finally` effects join after all parts. Handler type
+        -- expressions and bound names are never resolved, so a name
+        -- bound by `except E as e` stays unbound afterwards.
+        let parts ← handlers.mapM fun h => match h with
+          | .node .ExceptHandler [_, _, .seq hb] _ => (stmts n Γ hb).map Prod.snd
+          | _ => none
+        let bodyOut ← (stmts n Γ body).map Prod.snd
+        let orelseOut ← (stmts n Γ orelse).map Prod.snd
+        let finalOut ← (stmts n Γ finalbody).map Prod.snd
+        let nested := parts.foldr (fun p acc => [.ifStmt p acc]) orelseOut
+        pure (Γ, [.ifStmt bodyOut (nested ++ finalOut)])
       | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
           .seq body, _] _ => do
         let (p, m) ← openCall Γ n ctx
