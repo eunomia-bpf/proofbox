@@ -185,16 +185,24 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             read_ok(args)?;
             return Ok(None);
         }
-        // `wait`, `jobs` and `disown` only inspect or detach the
-        // shell's own job table: they spawn nothing and open no
-        // file. `jobs -x` runs a command and `wait -p` sets a
-        // variable, so the checker accepts only job ids and the
-        // other options. A dynamic word stays opaque, as for the
-        // other analysis-only builtins.
-        "wait" | "jobs" | "disown" => {
+        // `wait`, `jobs`, `disown`, `fg` and `bg` only inspect,
+        // detach or bring forward the shell's own job table: they
+        // spawn nothing and open no file. `jobs -x` runs a command
+        // and `wait -p` sets a variable, so the checker accepts
+        // only job ids and the other options. `suspend` only stops
+        // the current shell. A dynamic word stays opaque, as for
+        // the other analysis-only builtins.
+        "wait" | "jobs" | "disown" | "fg" | "bg" => {
             for a in args {
                 a.literal()?;
             }
+            return Ok(None);
+        }
+        "suspend" => {
+            ensure!(
+                args.len() <= 1 && args.iter().all(|a| a.literal().is_ok()),
+                "unsupported suspend arguments"
+            );
             return Ok(None);
         }
         // The checker threads the directory into later commands

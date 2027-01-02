@@ -2695,14 +2695,38 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     let tree = f.ast("sh", "cat data &> out")?;
     assert_eq!(tree["op"], "simple");
     assert_eq!(tree["redirects"][0]["kind"], "out");
-    // `wait`, `jobs` and `disown` only touch the job table.
-    for code in ["wait", "wait 1", "jobs", "jobs -l", "disown -h %1"] {
+    // `wait`, `jobs`, `disown`, `fg`, `bg` and `suspend` only touch
+    // the job table (or stop the current shell).
+    for code in [
+        "wait",
+        "wait 1",
+        "jobs",
+        "jobs -l",
+        "disown -h %1",
+        "fg",
+        "fg %1",
+        "fg 42",
+        "bg %-",
+        "suspend",
+        "suspend TERM",
+        "suspend -9",
+    ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
     }
     // A dynamic job id, a leading `&` and a missing redirect
-    // target stay opaque.
-    for code in ["wait $x", "& echo hi", "cat data &>", "cat data & &"] {
+    // target stay opaque, as do extra `suspend` arguments.
+    // `fg -n` and `bg %cat` stay literal ASTs here; the checker
+    // refuses them, as the ToolOptions guards assert.
+    for code in [
+        "wait $x",
+        "& echo hi",
+        "cat data &>",
+        "cat data & &",
+        "fg $x",
+        "suspend TERM INT",
+        "suspend $x",
+    ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     Ok(())
