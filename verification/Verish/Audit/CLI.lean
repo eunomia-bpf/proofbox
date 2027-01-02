@@ -143,6 +143,7 @@ def parseRedirKind : String → Sh.RedirKind
   | "err_append" => .errAppend
   | "err_merge" => .errMerge
   | "herestring" => .herestring
+  | "heredoc" => .heredoc
   | "fd_in" => .fdIn
   | "fd_out" => .fdOut
   | "fd_append" => .fdOut

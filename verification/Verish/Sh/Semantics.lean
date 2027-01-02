@@ -864,6 +864,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         match r.1 with
         | .inRedir => [.read (joinPath cwd r.2)]
         | .herestring => []
+        | .heredoc => []
         | .outRedir =>
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
         | .append =>
@@ -890,6 +891,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .inRedir => none
         | .herestring => none
+        | .heredoc => none
         | .fdIn => none
         | .fdOut => none
         | .fdHerestring => none
@@ -954,6 +956,17 @@ theorem simpleEvents_herestring {cwd : NormPath} {cmd : String}
           [.flow src stdoutPath]) := by
   simp [simpleEvents, hc]
 
+/-- A heredoc names no file: the body lines are inline data on stdin, so it
+adds no read and no flow source, exactly as with a herestring. -/
+theorem simpleEvents_heredoc {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {body : String}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.heredoc, body)] =
+      some (cevs ++ (cevs.filterMap fun ev => match ev with
+        | .read p => some p | _ => none).flatMap fun src =>
+          [.flow src stdoutPath]) := by
+  simp [simpleEvents, hc]
+
 /-- Retarget embedded-Python stdout flows to the command's output redirections. -/
 def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     (evs : List OsEvent) : List OsEvent :=
@@ -964,6 +977,7 @@ def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .inRedir => none
     | .herestring => none
+    | .heredoc => none
     | .fdIn => none
     | .fdOut => none
     | .fdHerestring => none
