@@ -54,10 +54,11 @@ inductive RedirKind : Type where
   | fdOut : RedirKind
   /-- `N<<<WORD` (herestring on descriptor `N`). -/
   | fdHerestring : RedirKind
-  /-- `N>&M` or `N<&M` for `M` other than `1` on output, or any
+  /-- `N>&M` or `N<&M` for other `N` and `M`, or any
   close (`N>&-` / `N<&-`): a dup or close names no file. -/
   | fdDup : RedirKind
-  /-- `N>&1` for a descriptor other than `2`: a dup into stdout. -/
+  /-- `N>&1` for a descriptor other than `2`, or `1>&M`: the output can
+  reach the caller, so it counts as a flow to stdout. -/
   | fdDupOut : RedirKind
   deriving Repr, Inhabited, DecidableEq
 

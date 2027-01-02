@@ -1371,7 +1371,7 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
         ("cat 1> out/log data", "out"),
         ("cat 1>> out/log data", "append"),
         ("cat 0< data", "in"),
-        ("echo hi 1>&2", "fd_dup"),
+        ("echo hi 1>&2", "fd_dup_out"),
     ] {
         assert_eq!(f.ast("sh", code)?["redirects"][0]["kind"], kind, "{code}");
     }
@@ -1379,6 +1379,9 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
     for (code, kind, target) in [
         ("echo hi 3>&1", "fd_dup_out", "1"),
         ("echo hi 3>&2", "fd_dup", "2"),
+        ("echo hi 1>&3", "fd_dup_out", "3"),
+        ("echo hi 1<&3", "fd_dup_out", "3"),
+        ("echo hi 1>&-", "fd_dup", "-"),
         ("echo hi 3>&-", "fd_dup", "-"),
         ("echo hi 0<&-", "fd_dup", "-"),
         ("cat 2>&2 data", "fd_dup", "2"),
