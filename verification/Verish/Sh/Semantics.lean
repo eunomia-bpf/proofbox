@@ -412,7 +412,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "mapfile" | "readarray"
+  | "mapfile" | "readarray" | "export" | "declare" | "local" | "readonly" | "typeset"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
   | "umask" | "ulimit" => []
   | "cat" | "wc" =>
@@ -898,6 +898,31 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- Declaration shape shared by `export`, `declare`, `local`,
+`readonly` and `typeset`: valueless attribute flags as single
+`-`/`+` clusters over `a`, `i`, `n`, `r`, `x` and `g`, then at
+least one operand that is a plain identifier or a literal
+`name=value` word. `-f`/`-F` and `-p`/`-P` list functions or
+variables, `-u` names a nameref target and `-L`/`-R` take a
+length, so all stay refused, as do array subscripts and unknown
+flags. The builtin binds shell variables only, which the checker
+does not track, so it reports no events of its own. -/
+def declOk : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if a.startsWith "-" || a.startsWith "+" then
+      let letters := a.toList.drop 1
+      !letters.isEmpty && letters.all (fun c => "ainrxg".toList.contains c)
+        && declOk rest
+    else
+      -- The operand's name is the text before the first `=`
+      -- (the whole word when there is none). A subscript
+      -- (`arr[0]`) then fails `isName`.
+      match a.toList with
+      | _ :: _ => isName (String.ofList (a.toList.takeWhile (· != '='))) &&
+          (rest.isEmpty || declOk rest)
+      | [] => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -905,6 +930,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "unset" => unsetOk args
   | "read" => readOk args
   | "mapfile" | "readarray" => mapfileOk args
+  | "export" | "declare" | "local" | "readonly" | "typeset" => declOk args
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
@@ -1028,7 +1054,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
+  | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "export" | "declare" | "local" | "readonly" | "typeset"
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
   | "python3" | "python" =>
     match args with
@@ -1684,6 +1711,58 @@ theorem cmdEvents_read_unknown_flag :
 theorem cmdEvents_read_bad_name :
     cmdEvents ["w"] "read" ["1x"] = none := by
   simp [cmdEvents, toolOptionsOk, readOk, isName]
+
+theorem cmdEvents_decl_no_events :
+    cmdEvents ["w"] "declare" ["-i", "count=3"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_decl_bare_name :
+    cmdEvents ["w"] "export" ["EDITOR"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_decl_cluster :
+    cmdEvents ["w"] "readonly" ["-r", "FLAG"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_decl_local_no_events :
+    cmdEvents ["w"] "local" ["-a", "items"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_decl_typeset_no_events :
+    cmdEvents ["w"] "typeset" ["-x", "name=value"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_decl_listing_flag :
+    cmdEvents ["w"] "declare" ["-p", "count"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_function_flag :
+    cmdEvents ["w"] "declare" ["-f", "f"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_nameref_flag :
+    cmdEvents ["w"] "declare" ["-u", "other", "count"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_unknown_flag :
+    cmdEvents ["w"] "declare" ["-z", "count"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_subscript :
+    cmdEvents ["w"] "declare" ["arr[0]=1"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, isName]
+
+theorem cmdEvents_decl_bad_name :
+    cmdEvents ["w"] "declare" ["1x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, isName]
+
+theorem cmdEvents_decl_no_args :
+    cmdEvents ["w"] "declare" [] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_flag_only :
+    cmdEvents ["w"] "export" ["-r"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
 
 theorem cmdEvents_mapfile_no_events :
     cmdEvents ["w"] "mapfile" ["-t", "lines"] = some [] := by

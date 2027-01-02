@@ -4099,3 +4099,75 @@ fn brace_expansions_fan_out_to_literal_words() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn declaration_builtins_bind_shell_variables_only() -> Result<()> {
+    let f = Fixture::new()?;
+    // The declaration family binds shell variables only, which the
+    // checker does not track: no file effect. One generic rule
+    // covers all five builtins, flags before operands.
+    let tree = f.ast("sh", "declare -i count=3")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "declare"}));
+    assert_eq!(tree["args"], json!([{"lit": "-i"}, {"lit": "count=3"}]));
+    for code in [
+        "export MY_FLAG=vi",
+        "export MY_FLAG",
+        "declare count",
+        "declare -i -r count",
+        "declare +i count",
+        "declare -a items",
+        "readonly LIMIT=3",
+        "readonly -r FLAG",
+        "typeset -x name=value",
+        "typeset -g name",
+        "declare -i count=3; echo done",
+        "f() { local -a items; echo done; }; f",
+        "f() { local x; }; f",
+        "export -x MY_FLAG=vi; echo done",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Listings, value-taking flags, subscripts, bad names, dynamic
+    // words, loop and special variables, function names, `local`
+    // outside a function and bare invocations stay opaque.
+    for code in [
+        "export",
+        "declare",
+        "declare -p",
+        "declare -P",
+        "declare -f",
+        "declare -F",
+        "declare -u other count",
+        "declare -L 5 count",
+        "declare -R 5 count",
+        "declare -z count",
+        "declare count -i",
+        "declare -i count extra -r",
+        "declare arr[0]=1",
+        "declare 1x",
+        "declare $name",
+        "declare count=$value",
+        "declare count=$(cat data)",
+        "export PATH=/usr/bin",
+        "export IFS=x",
+        "declare -i HOME=3",
+        "for x in a; do declare x=1; done",
+        "for x in a; do export x=1; done",
+        "local x",
+        "local -a items",
+        "f() { local f=1; }; f",
+        "export -r",
+        "declare -- count",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Declarations have no native lowering.
+    let out = f.cli().args(["run", "-c", "declare -i count=3"]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out.stderr)?.contains("unsupported native"),
+        "declare -i count=3"
+    );
+    Ok(())
+}
