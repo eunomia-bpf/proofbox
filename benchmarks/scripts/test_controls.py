@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check_reports import EQUALITY, QUERY, FILE_REPORTS, check_reports, run_example
+from check_reports import (EQUALITY, QUERY, FILE_REPORTS, check_parameter_defaults,
+                           check_reports, run_example)
 from controls import CASES, POLICIES, Control
 from report import control_table
 from run_benchmark import ROOT, checker_controls
@@ -213,6 +214,17 @@ class Controls(unittest.TestCase):
             self.assertEqual(results["readable"][name], "PROVED")
             self.assertEqual(results["classified"][name], "VIOLATION")
             self.assertEqual(results["classified"][f"embedded-{name}"], "OPAQUE")
+
+    def test_parameter_defaults_reject_a_constant_verdict(self):
+        # The control must catch a checker that decides every loop
+        # default from a non-empty item: empty items, mixed items and
+        # shadowed loops have to reach the expected verdicts.
+        constant = subprocess.CompletedProcess(
+            [], 0, json.dumps(report("PROVED")).encode() + b"\n", b"")
+        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", return_value=constant):
+            with self.assertRaisesRegex(ValueError, r"unexpected verdict PROVED for \"for f in"):
+                check_parameter_defaults("proofbox", "checker", Path(tmp) / "parameter-defaults")
+
 
     def test_unconditional_approval_stops_the_run(self):
         approved = report("PROVED", reads=["data"], writes=["out/report"])

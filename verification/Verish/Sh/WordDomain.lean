@@ -65,6 +65,33 @@ theorem evalWord_default_unset (env : List (String × String)) (name : String)
   simp only [evalWord, hf]
   exact ⟨trivial, trivial, trivial, trivial⟩
 
+/-- A bound name decides every parameter form from the bound value alone:
+the non-colon forms test only for presence, so an empty value still
+selects the variable (or suppresses the replacement), while the colon
+forms test for an empty value too. The replacement is evaluated in the
+same environment, so nested expansions keep their own decisions. -/
+theorem evalWord_default_bound (env : List (String × String)) (name val : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.default name true false (.lit "repl")) = some val ∧
+    evalWord env (.default name false false (.lit "repl")) = some "repl" ∧
+    evalWord env (.default name true true (.lit "repl")) =
+      (if val == "" then some "repl" else some val) ∧
+    evalWord env (.default name false true (.lit "repl")) =
+      (if val == "" then some "" else some "repl") := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
+
+/-- A bound `:-` expansion inside a concatenated path selects the
+replacement exactly when the bound value is empty, so a loop over an
+empty item escapes a literal prefix such as `sub/`. -/
+theorem evalWord_default_concat (env : List (String × String)) (name val pre suf : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.concat [.lit pre, .default name true true (.lit suf)]) =
+      (if val == "" then some (pre ++ suf) else some (pre ++ val)) := by
+  by_cases hv : val = ""
+  · simp [evalWord, hf, hv]
+  · simp [evalWord, hf, hv]
+
 /-- Variables in scope: variable name -> word value. -/
 abbrev Env := List (String × WordVal)
 

@@ -234,6 +234,55 @@ def check_variables(cli, checker, root):
     print("Words with unknown variables are opaque")
 
 
+def check_parameter_defaults(cli, checker, root):
+    """A loop variable's parameter expansion is decided from the bound
+    item, including empty items, so a default cannot smuggle a path
+    outside a literal prefix past the checker."""
+    root.mkdir()
+    policy = root / "policy.yaml"
+    policy.write_text("read_allow: [sub]\nwrite_allow: [out]\n")
+    cases = {
+        "VIOLATION": [
+            # An empty item makes `:-` (and `:+`) take the replacement.
+            "for f in ''; do cat sub/${f:-../secret}; done",
+            # Non-colon `+` tests presence only: an empty value is set.
+            "for f in ''; do cat sub/${f+../secret}; done",
+            # A non-empty value makes `:+` take the replacement.
+            "for f in data; do cat sub/${f:+../secret}; done",
+            # A single empty item among non-empty ones still escapes.
+            "for f in data ''; do cat sub/${f:-../secret}; done",
+            # The innermost binding wins when the loop variable shadows.
+            "for f in data; do for f in ''; do cat sub/${f:-../secret}; done; done",
+            # The default escapes through an inner loop over the outer value.
+            "for g in ''; do for f in $g; do cat sub/${f:-../secret}; done; done",
+        ],
+        "PROVED": [
+            # Non-empty items take the variable, not the replacement.
+            "for f in data; do cat sub/${f:-../secret}; done",
+            # Without a colon an empty value is still set, so `-` keeps it.
+            "for f in ''; do cat sub/${f-../secret}; done",
+            # A colon `+` with an empty value yields empty, not the replacement.
+            "for f in ''; do cat sub/${f:+../secret}; done",
+            # A nested default in the replacement decides from the same binding.
+            "for f in ''; do cat sub/${f:-pre${f:+/x}}; done",
+            "for f in data; do cat sub/${f:-pre${f:+/x}}; done",
+        ],
+        "OPAQUE": [
+            # An unbound name may be set by the caller, so no decision.
+            "cat sub/${f:-../secret}",
+        ],
+    }
+    for verdict, sources in cases.items():
+        for source in sources:
+            result = subprocess.run([cli, "check", "--policy", policy, "--checker", checker,
+                                     "-c", source], cwd=root, text=True, capture_output=True,
+                                     timeout=15)
+            observed = json.loads(result.stdout)["verdict"]
+            if observed != verdict:
+                raise ValueError(f"unexpected verdict {observed} for {source!r}")
+    print("Parameter defaults decide from the bound loop item")
+
+
 def check_bindings(cli, checker, root):
     """A bound path keeps the value its variables had when it was bound."""
     source = "from pathlib import Path\n{}".format
@@ -483,6 +532,7 @@ if __name__ == "__main__":
     check_tool_options(cli, checker, evidence / "tool-options")
     check_if_conditions(cli, checker, evidence / "if-conditions")
     check_variables(cli, checker, evidence / "variables")
+    check_parameter_defaults(cli, checker, evidence / "parameter-defaults")
     check_bindings(cli, checker, evidence / "bindings")
     check_find(cli, checker, evidence / "find")
     check_directories(cli, checker, evidence / "directories")
