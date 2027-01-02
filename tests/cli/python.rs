@@ -2855,3 +2855,85 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_iterable_repackers_decide_every_input() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `enumerate`, `reversed` and `zip` only repackage their inputs:
+    // over bound variables the loop lowers, and the shell-embedded
+    // form lowers identically.
+    for code in [
+        "rows = \"ab\"\nfor i, x in enumerate(rows): print(x)",
+        "rows = \"ab\"\nfor i, x in enumerate(rows, 1): print(x)",
+        "rows = \"ab\"\nfor x in reversed(rows): print(x)",
+        "rows = \"ab\"\ncols = \"cd\"\nfor a, b in zip(rows, cols): print(a)",
+        "rows = \"ab\"\nfor x in zip(rows): print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"]
+                .as_array()
+                .and_then(|s| s.last())
+                .map(|s| &s["op"]),
+            Some(&json!("loop")),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // In value position the inputs lower through one `call_pure`.
+    assert_eq!(
+        f.ast("py", r#"print(enumerate(open("data").read()))"#)?["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![file("data")])})
+    );
+    assert_eq!(
+        f.ast("py", r#"print(enumerate(open("data").read(), 1))"#)?["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![file("data"), json!({"e": "lit_other"})])})
+    );
+    assert_eq!(
+        f.ast(
+            "py",
+            r#"print(zip(open("a").read(), open("b").read(), open("c").read()))"#
+        )?["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![file("a"), file("b"), file("c")])})
+    );
+    assert_eq!(
+        f.ast("py", r#"print(reversed(open("data").read()))"#)?["stmts"][0]["expr"],
+        json!({"e": "stdout", "val": pure(vec![file("data")])})
+    );
+    // A no-argument form, an extra argument, a keyword, or a
+    // rebinding of one of the names stays opaque.
+    for code in [
+        r#"print(zip())"#,
+        r#"print(enumerate())"#,
+        r#"print(reversed())"#,
+        r#"print(reversed(open("data").read(), 1))"#,
+        r#"print(enumerate(open("data").read(), 1, 2))"#,
+        r#"print(enumerate(open("data").read(), start=1))"#,
+        r#"print(zip(open("a").read(), strict=True))"#,
+        "enumerate = 1",
+        "reversed = 1",
+        "zip = 1",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard or iterable through a repacker still
+    // refuses, as the pure gate drops no effect behind a `call_pure`.
+    for code in [
+        "if reversed(open('a').read()):\n    print(1)",
+        "if enumerate(open('a').read()):\n    print(1)",
+        "for x in zip(open('a').read()):\n    print(x)",
+        "for x in enumerate(open('a').read(), 1):\n    print(x)",
+        "for i, x in enumerate(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

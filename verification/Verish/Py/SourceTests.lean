@@ -308,6 +308,31 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
+-- `enumerate`, `reversed` and `zip` only repackage their inputs,
+-- so every input's read reaches the checker through the generic
+-- `callPure` rule; a no-argument or keyword form, an extra argument,
+-- or a rebinding stays rejected, and a read in a guard or iterable
+-- through one of them is refused by `pureTest`.
+#guard accepts "print(enumerate(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(enumerate(open('a').read(), 1))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(reversed(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(zip(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(zip(open('a').read(), open('b').read(), open('c').read()))" ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
+#guard rejects "print(zip())"
+#guard rejects "print(enumerate())"
+#guard rejects "print(reversed())"
+#guard rejects "print(reversed(open('a').read(), 1))"
+#guard rejects "print(enumerate(open('a').read(), 1, 2))"
+#guard rejects "print(enumerate(open('a').read(), start=1))"
+#guard rejects "print(zip(open('a').read(), strict=True))"
+#guard rejects "enumerate = 1"
+#guard rejects "reversed = 1"
+#guard rejects "zip = 1"
+#guard rejects "if reversed(open('a').read()):\n    print(1)"
+#guard rejects "if enumerate(open('a').read()):\n    print(1)"
+#guard rejects "for x in zip(open('a').read()):\n    print(x)"
+#guard rejects "for i, x in enumerate(open('a').read()):\n    print(x)"
+#guard rejects "for x in enumerate(open('a').read(), 1):\n    print(x)"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

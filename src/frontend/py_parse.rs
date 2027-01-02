@@ -1161,6 +1161,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "all",
         "any",
         "bool",
+        "enumerate",
         "float",
         "int",
         "isinstance",
@@ -1171,10 +1172,12 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "min",
         "open",
         "print",
+        "reversed",
         "set",
         "sorted",
         "str",
         "sum",
+        "zip",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2095,6 +2098,30 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                     .collect::<Result<Vec<_>>>()?,
             })
         }
+        // `enumerate`, `reversed` and `zip` only repackage their
+        // inputs: they carry no effect of their own beyond the
+        // effects of every input, exactly as `len` and `range`
+        // above. `zip` takes any non-empty input list, `enumerate`
+        // one input with an optional start, and `reversed` one
+        // input. Keywords stay opaque below: a `start=` or
+        // `strict=` value is not modeled.
+        ("enumerate", inputs @ [..], []) if !inputs.is_empty() && inputs.len() <= 2 => {
+            Ok(Value::CallPure {
+                args: inputs
+                    .iter()
+                    .map(|input| value(bindings, input))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
+        ("reversed", [input], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, input)?],
+        }),
+        ("zip", inputs @ [..], []) if !inputs.is_empty() => Ok(Value::CallPure {
+            args: inputs
+                .iter()
+                .map(|input| value(bindings, input))
+                .collect::<Result<Vec<_>>>()?,
+        }),
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
             generators::reduction(op, generator)
         }

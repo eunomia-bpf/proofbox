@@ -40,7 +40,8 @@ def text (cps : List Nat) : String := String.ofList (cps.map Char.ofNat)
 
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
-  ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool"].contains x || x.startsWith "__"
+  ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool",
+   "enumerate", "reversed", "zip"].contains x || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -217,6 +218,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
       else if args.length == 1 && ["len", "str", "int", "repr", "abs", "float", "bool"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      -- `enumerate`, `reversed` and `zip` only repackage their
+      -- inputs, so every input is decided through the same generic
+      -- `callPure` rule as the single-argument conversions above.
+      -- `enumerate` takes one input with an optional start and
+      -- `reversed` one input; `zip` takes any non-empty input list.
+      else if (text f == "enumerate" && !args.isEmpty && args.length <= 2) ||
+          (text f == "reversed" && args.length == 1) ||
+          (text f == "zip" && !args.isEmpty) then
+        (args.mapM (expr Γ n)).map .callPure
       else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
@@ -370,9 +380,12 @@ read) is rejected; pure builtins and string methods with pure arguments
 stay. An assignment expression is rejected, since it rebinds a name. -/
 def pureTest : Nat → Ast → Bool
   | 0, _ => false
-  | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
-    ["len", "str", "int", "repr", "abs", "float", "bool"].contains (text f) &&
-      pureTest n args && pureTest n kws
+  | n + 1, .node .Call [.node .Name (.ident f :: _) _, .seq args, kws] _ =>
+    (["len", "str", "int", "repr", "abs", "float", "bool"].contains (text f) ||
+      (text f == "enumerate" && args.length <= 2) ||
+      (text f == "reversed" && args.length == 1) ||
+      text f == "zip") &&
+      pureTest n (.seq args) && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
