@@ -1424,7 +1424,6 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "statistics.median(xs[True:])",
         "statistics.median(xs[-1:])",
         "statistics.stdev(load()[1:])",
-        "sum(xs[n:])",
         "statistics.median(float(other[0]) for r in rows)",
         "statistics.median(float(r[key]) for r in rows)",
         "statistics.median(float(r[0]) for r in rows if flag)",
@@ -1448,6 +1447,18 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         let shell = f.ast("sh", &format!("python3 -c '{source}' > out/log"))?;
         assert_eq!(shell["op"], "opaque", "{expr}");
     }
+    // A general slice inside another call now decides through the
+    // generic `call_pure` rule, even where the statistics gate
+    // above still refuses the slice as a sample suffix.
+    let py = f.ast("py", "import statistics\nprint(sum(xs[n:]))")?;
+    assert_ne!(py["stmts"][1]["op"], "opaque");
+    assert_eq!(
+        f.ast(
+            "sh",
+            "python3 -c 'import statistics\nprint(sum(xs[n:]))' > out/log"
+        )?["embedded_py"],
+        py
+    );
     Ok(())
 }
 
@@ -2310,18 +2321,6 @@ fn python_report_summaries_preserve_data_before_literal_limits() -> Result<()> {
     let pure = |arg: Value| json!({"e":"call_pure","args":[arg]});
     for (expr, data) in [
         (
-            r#"open("data").read().splitlines()[:5]"#,
-            pure(read.clone()),
-        ),
-        (
-            r#"Path("data").read_text().splitlines()[:1]"#,
-            pure(json!({"e":"path_read","path":{"e":"lit_str","v":"data"}})),
-        ),
-        (
-            "text.splitlines()[:2]",
-            pure(json!({"e":"var","name":"text"})),
-        ),
-        (
             "statistics.quantiles(counts, n=10)",
             json!({"e":"var","name":"counts"}),
         ),
@@ -2343,6 +2342,81 @@ fn python_report_summaries_preserve_data_before_literal_limits() -> Result<()> {
             tree,
             f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"]
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_slices_decide_container_and_present_bounds() -> Result<()> {
+    let f = Fixture::new()?;
+    let open = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let lit = json!({"e": "lit_other"});
+    let var = |name: &str| json!({"e": "var", "name": name});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // A slice only selects a value: the container and every present
+    // bound decide through the generic `call_pure` rule, in order,
+    // and an absent bound contributes nothing. A read in any input
+    // reaches the checker, including a `splitlines()[:N]` prefix.
+    for (code, expected) in [
+        (
+            r#"print(open("data").read()[:5])"#,
+            pure(vec![open("data"), lit.clone()]),
+        ),
+        (
+            r#"print(Path("data").read_text().splitlines()[:1])"#,
+            pure(vec![
+                pure(vec![
+                    json!({"e":"path_read","path":{"e":"lit_str","v":"data"}}),
+                ]),
+                lit.clone(),
+            ]),
+        ),
+        (
+            "print(text.splitlines()[:2])",
+            pure(vec![pure(vec![var("text")]), lit.clone()]),
+        ),
+        (
+            r#"print(rows[1:3])"#,
+            pure(vec![var("rows"), lit.clone(), lit.clone()]),
+        ),
+        ("print(rows[:])", pure(vec![var("rows")])),
+        ("print(text[1:])", pure(vec![var("text"), lit.clone()])),
+        (
+            r#"print(rows[1:3:2])"#,
+            pure(vec![var("rows"), lit.clone(), lit.clone(), lit.clone()]),
+        ),
+        (r#"print(rows[::2])"#, pure(vec![var("rows"), lit.clone()])),
+        (
+            r#"print(rows[open("a").read():open("b").read():open("c").read()])"#,
+            pure(vec![var("rows"), open("a"), open("b"), open("c")]),
+        ),
+        (
+            r#"print(rows[1:limit])"#,
+            pure(vec![var("rows"), lit.clone(), var("limit")]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A slice of `os.environ` is not a constant key: it stays
+    // opaque, and a read in a guard or iterable still refuses.
+    for code in [
+        "import os\nprint(os.environ[1:3])",
+        "if rows[open('a').read():2]:\n    print(1)",
+        "for x in rows[open('a').read():2]:\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].get(1), None, "{code}");
     }
     Ok(())
 }
@@ -2372,16 +2446,10 @@ fn python_version_reports_have_no_file_or_stream_input() -> Result<()> {
 fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result<()> {
     let f = Fixture::new()?;
     for stmt in [
-        "print(lines[:5])",
-        "print(text.split()[:5])",
+        // A slice now decides generically, so only the
+        // `splitlines(True)` flag form below stays refused: its
+        // call itself is unsupported, not its slice.
         "print(text.splitlines(True)[:5])",
-        "print(text.splitlines()[:limit])",
-        "print(text.splitlines()[:True])",
-        "print(text.splitlines()[:0])",
-        "print(text.splitlines()[1:5])",
-        "print(text.splitlines()[:5:2])",
-        r#"print(text.splitlines()[:open("limit").read()])"#,
-        r#"print(open("data", "wb").read().splitlines()[:5])"#,
         "print(statistics.quantiles(counts))",
         "print(statistics.quantiles(counts, 10))",
         "print(statistics.quantiles(counts, n=-1))",
@@ -4142,37 +4210,17 @@ fn python_search_split_and_codec_methods_decide_through_call_pure() -> Result<()
 }
 
 #[test]
-fn python_subscripts_keep_slices_and_undecided_forms_opaque() -> Result<()> {
+fn python_subscripts_decide_tuple_keys_like_other_keys() -> Result<()> {
     let f = Fixture::new()?;
-    for code in [
-        // A slice keeps its own gate, which only the `splitlines()[:N]`
-        // prefix accepts; a general slice stays opaque.
-        r#"print(rows[1:3])"#,
-        r#"print(rows[:])"#,
-        r#"print(text[1:])"#,
-        r#"print(open("data").read()[:5])"#,
-        // A tuple key is a single key value, not a slice: it decides
-        // through the generic rule like any other key.
-        r#"print(rows[1, 2])"#,
-    ] {
-        let tree = f.ast("py", code)?;
-        let expected = if code == r#"print(rows[1, 2])"# {
-            json!({"e":"call_pure","args":[
-                {"e":"var","name":"rows"},
-                {"e":"call_pure","args":[{"e":"lit_other"},{"e":"lit_other"}]}
-            ]})
-        } else {
-            json!("opaque")
-        };
-        if expected == json!("opaque") {
-            assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
-        } else {
-            assert_eq!(
-                tree["stmts"][0]["expr"],
-                json!({"e":"stdout","val":expected}),
-                "{code}"
-            );
-        }
-    }
+    // A tuple key is a single key value, not a slice: it decides
+    // through the generic rule like any other key.
+    let tree = f.ast("py", r#"print(rows[1, 2])"#)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[{"e":"lit_other"},{"e":"lit_other"}]}
+        ]}})
+    );
     Ok(())
 }

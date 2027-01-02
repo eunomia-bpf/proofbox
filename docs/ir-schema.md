@@ -188,7 +188,7 @@ The table lists arguments in evaluation order for the
 | --- | --- |
 | Labelled `print` | Label, remaining positional values, then the optional literal separator |
 | Split, index, `keys()` | Receiver, then the separator or index if present |
-| `splitlines()[:N]` | Nested split expression, then `lit_other` for the line limit |
+| Subscript slice `x[a:b:c]` | Container, then each present bound in order; an absent bound contributes nothing |
 | `statistics.quantiles(data, n=N)` | Data expression, then `lit_other` for the number of intervals |
 | Direct print of `sys.version` or `sys.version_info` | Empty list for public interpreter metadata, inside `stdout` |
 | `json.load`, `tomllib.load` | The direct `open` expression, retaining the read mode |

@@ -444,16 +444,24 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     | .node .NamedExpr [_target, v] _ => (expr Γ n v).map fun e => .callPure [e]
     -- Indexing only selects a value: the container and the key
     -- decide through the generic `callPure` rule, as for a
-    -- comparison, so a read in either reaches the checker. A
-    -- slice is a `.node .Slice` in the key, which `expr` does not
-    -- lower, so slices stay refused. `os.environ` keeps its
-    -- environment-read gate.
+    -- comparison, so a read in either reaches the checker. A slice
+    -- selects the same way: the container and every present bound
+    -- decide through the same rule, in order, and an absent bound
+    -- contributes nothing. The `os.environ` gate never applies to
+    -- a slice: a slice is not a constant key.
+    | .node .Subscript [recv, .node .Slice [lower, upper, step] _, _] _ =>
+      let present : List Ast := [lower, upper, step].filter (fun b => b != Ast.null)
+      match expr Γ n recv, present.mapM (expr Γ n) with
+      | some v, some ks => some (.callPure (v :: ks))
+      | _, _ => none
     | .node .Subscript [recv, key, _] _ =>
       match recv with
       | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ =>
         match Γ.lookup (text m), text a with
         | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
-        | _, _ => (expr Γ n recv).bind fun v => (expr Γ n key).map fun k => .callPure [v, k]
+        | _, _ => match expr Γ n recv, expr Γ n key with
+          | some v, some k => some (.callPure [v, k])
+          | _, _ => none
       | _ => match expr Γ n recv, expr Γ n key with
         | some v, some k => some (.callPure [v, k])
         | _, _ => none

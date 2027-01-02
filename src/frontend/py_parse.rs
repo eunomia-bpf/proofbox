@@ -2283,16 +2283,16 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             args: vec![value(bindings, &b.left)?, value(bindings, &b.right)?],
         }),
         Expr::Subscript(s) => {
-            if let Expr::Slice(slice) = s.slice.as_ref() {
-                return reports::line_prefix(&s.value, slice);
-            }
-            // `os.environ[key]` reads one environment entry, exactly
-            // as `os.getenv(key)` does: the checker needs the
-            // constant name, and a key it cannot determine stays
-            // opaque. Every other subscript only selects a value:
-            // the container and the key decide through the generic
-            // `call_pure` rule, as for a comparison, so a read in
-            // either reaches the checker.
+            // A slice only selects a value, exactly as a key does:
+            // the container and every present bound decide through
+            // the generic `call_pure` rule, in order, and an absent
+            // bound contributes nothing, so a read in any input
+            // reaches the checker. The `pure` gate at the
+            // `if`/`while`/`for` sites still refuses a read in a
+            // guard or iterable. `os.environ[key]` reads one
+            // environment entry, exactly as `os.getenv(key)` does:
+            // the checker needs the constant name, and a key it
+            // cannot determine (including a slice) stays opaque.
             if let Expr::Attribute(attr) = s.value.as_ref()
                 && attr.attr.as_str() == "environ"
                 && let Expr::Name(module) = attr.value.as_ref()
@@ -2302,6 +2302,13 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 return Ok(Value::EnvRead {
                     key: Box::new(Value::LitStr { v: key }),
                 });
+            }
+            if let Expr::Slice(slice) = s.slice.as_ref() {
+                let mut args = vec![value(bindings, &s.value)?];
+                for bound in [&slice.lower, &slice.upper, &slice.step].into_iter().flatten() {
+                    args.push(value(bindings, bound)?);
+                }
+                return Ok(Value::CallPure { args });
             }
             Ok(Value::CallPure {
                 args: vec![value(bindings, &s.value)?, value(bindings, &s.slice)?],
