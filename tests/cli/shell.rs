@@ -2274,6 +2274,87 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
 }
 
 #[test]
+fn brace_expansion_fans_words_out_before_tokenizing() -> Result<()> {
+    let f = Fixture::new()?;
+    // Comma groups, nested groups and empty alternatives keep the
+    // prefix and suffix on each word.
+    let tree = f.ast("sh", "cat {a,b}")?;
+    assert_eq!(tree["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    let tree = f.ast("sh", "cat x{a,{b,c}}y")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "xay"}, {"lit": "xby"}, {"lit": "xcy"}])
+    );
+    let tree = f.ast("sh", "cat {a,}")?;
+    assert_eq!(tree["args"], json!([{"lit": "a"}, {"lit": ""}]));
+    let tree = f.ast("sh", "cat {a,b} {c,d}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "a"}, {"lit": "b"}, {"lit": "c"}, {"lit": "d"}])
+    );
+    // Integer sequences: ascending, descending, stepped, signed,
+    // and zero-padded from a leading zero in either bound.
+    let tree = f.ast("sh", "cat {1..3}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "1"}, {"lit": "2"}, {"lit": "3"}])
+    );
+    let tree = f.ast("sh", "cat {3..1}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "3"}, {"lit": "2"}, {"lit": "1"}])
+    );
+    let tree = f.ast("sh", "cat {1..5..2}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "1"}, {"lit": "3"}, {"lit": "5"}])
+    );
+    let tree = f.ast("sh", "cat {01..3}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "01"}, {"lit": "02"}, {"lit": "03"}])
+    );
+    let tree = f.ast("sh", "cat {-01..1}")?;
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-01"}, {"lit": "00"}, {"lit": "01"}])
+    );
+    // Expanded words join the lists and arguments of a command,
+    // including a `for` list and a pipeline operand.
+    let tree = f.ast("sh", "for f in {1..3}; do cat \"$f\"; done")?;
+    assert_eq!(
+        tree["items"],
+        json!([{"lit": "1"}, {"lit": "2"}, {"lit": "3"}])
+    );
+    let tree = f.ast("sh", "cat {a,b} | grep x")?;
+    assert_eq!(tree["left"]["args"], json!([{"lit": "a"}, {"lit": "b"}]));
+    // A single group, an unterminated group, quoted braces stay
+    // literal, as in Bash.
+    let tree = f.ast("sh", "cat {a}b")?;
+    assert_eq!(tree["args"], json!([{"lit": "{a}b"}]));
+    let tree = f.ast("sh", "cat {a")?;
+    assert_eq!(tree["args"], json!([{"lit": "{a"}]));
+    let tree = f.ast("sh", "cat \"{a,b}\"")?;
+    assert_eq!(tree["args"], json!([{"lit": "{a,b}"}]));
+    // Refusals: character ranges, a zero or negative step, a
+    // fan-out past 64, and a group as a redirect target.
+    for code in [
+        "cat {a..z}",
+        "cat {1..5..0}",
+        "cat {1..03..-1}",
+        "cat {1..65}",
+        "cat data > {a,b}",
+        "cat {a,b} > {c,d}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // A `case` pattern keeps its braces as a literal pattern.
+    let tree = f.ast("sh", "case \"$x\" in {a,b}) cat data;; esac")?;
+    assert_eq!(tree["op"], "if_else");
+    Ok(())
+}
+
+#[test]
 fn grep_include_exclude_patterns_are_literal_arguments() -> Result<()> {
     let f = Fixture::new()?;
     // The checker gates `--include`/`--exclude` itself: the frontend

@@ -20,6 +20,17 @@
 
 ## Analysis syntax
 
+Unquoted brace expansion is applied to a word before tokenizing, as
+Bash applies it before parameter and pathname expansion: `{a,b}` and
+`{1..n}` fan a word out into one word token per alternative, prefix
+and suffix kept on each, including nested and empty alternatives and
+integer sequences (zero-padded, descending, stepped). A single group,
+an unterminated group, quoted and escaped braces stay literal. A
+group directly before `)` stays a `case` pattern. Character ranges,
+a zero or negative step, a fan-out past 64 words, and a group as a
+redirect target stay opaque. No IR, checker or native-executor
+change: the expanded words are ordinary words.
+
 The shell grammar orders pipelines above left-associative `&&` and `||`,
 then sequences separated by semicolons or newlines. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so

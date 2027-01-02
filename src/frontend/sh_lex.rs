@@ -731,6 +731,11 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             (None, ')') if parts.is_empty() && lit.ends_with('(') => {
                 lit.push(c);
             }
+            // Braces that reach a word are literal: `lex` fans out
+            // every valid unquoted group first, so a `{` here is
+            // unterminated or a single group, and a `}` is a stray
+            // closing brace. Both stay literal as in Bash.
+            (None, '{' | '}') => lit.push(c),
             (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
@@ -893,11 +898,286 @@ fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
     Ok(Some(format!("fd:{tail}")))
 }
 
+/// Brace expansion, applied before tokenizing, as Bash applies it
+/// before parameter and pathname expansion: an unquoted `{a,b}` or
+/// `{1..n}` fans the word out into one invocation per alternative,
+/// prefix and suffix kept on each, including nested and empty
+/// alternatives and integer sequences (zero-padded, descending,
+/// stepped). A group directly before `)` is a `case` pattern and
+/// stays a literal pattern, and a group as a redirect target stays
+/// opaque. Quoted, escaped or `${...}` braces stay literal, and an
+/// unterminated group stays literal. Character ranges, a zero or
+/// negative step, and a fan-out past 64 words stay opaque.
+fn brace_expansions(source: &str) -> Result<Vec<String>> {
+    brace_expansions_depth(source, 0)
+}
+
+fn brace_expansions_depth(source: &str, depth: usize) -> Result<Vec<String>> {
+    ensure!(depth < 16, "brace expansion too deep");
+    // Find the first unquoted `{` outside a `${...}` expansion.
+    let mut start = None;
+    let mut quote = None;
+    let mut param_depth = 0usize;
+    let mut escaped = false;
+    let mut chars = source.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '$' if chars.peek().is_some_and(|&(_, n)| n == '{') => {
+                    param_depth += 1;
+                    chars.next();
+                }
+                '}' if param_depth > 0 => param_depth -= 1,
+                '{' if param_depth == 0 => {
+                    start = Some(i);
+                    break;
+                }
+                _ => {}
+            },
+        }
+    }
+    let Some(start) = start else {
+        return Ok(vec![source.to_owned()]);
+    };
+    let Some(close) = find_brace_close(source, start + 1) else {
+        // Unterminated: the `{` is literal text. Expand the rest
+        // and keep this brace.
+        return brace_expansions_depth(&source[start + 1..], depth + 1).map(|rest| {
+            rest.into_iter()
+                .map(|r| format!("{}{}", &source[..=start], r))
+                .collect()
+        });
+    };
+    let Some(alternatives) = parse_brace_group(&source[start + 1..close])? else {
+        return brace_expansions_depth(&source[start + 1..], depth + 1).map(|rest| {
+            rest.into_iter()
+                .map(|r| format!("{}{}", &source[..=start], r))
+                .collect()
+        });
+    };
+    let mut expanded = Vec::new();
+    for alt in alternatives {
+        let joined = format!("{}{}{}", &source[..start], alt, &source[close + 1..]);
+        for each in brace_expansions_depth(&joined, depth + 1)? {
+            expanded.push(each);
+            ensure!(expanded.len() <= 64, "brace expansion too large");
+        }
+    }
+    Ok(expanded)
+}
+
+/// Byte index of the `}` closing a brace group opened just before
+/// `from`, skipping quotes, escapes and `${...}` expansions.
+fn find_brace_close(source: &str, from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut param_depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut chars = source.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if i < from {
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '$' if chars.peek().is_some_and(|&(_, n)| n == '{') => {
+                    param_depth += 1;
+                    chars.next();
+                }
+                '{' => depth += 1,
+                '}' if param_depth > 0 => param_depth -= 1,
+                '}' if depth == 0 => return Some(i),
+                '}' => depth -= 1,
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
+/// Split a brace group body on commas that are not nested in
+/// braces, quotes, escapes or `${...}` expansions.
+fn split_top_level_commas(inner: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut param_depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if escaped {
+            current.push('\\');
+            current.push(c);
+            escaped = false;
+            continue;
+        }
+        if c == '\\' && quote != Some('\'') {
+            escaped = true;
+            current.push(c);
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                current.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    current.push(c);
+                }
+                '$' if chars.peek() == Some(&'{') => {
+                    param_depth += 1;
+                    current.push(c);
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                '{' => {
+                    depth += 1;
+                    current.push(c);
+                }
+                '}' if param_depth > 0 => {
+                    param_depth -= 1;
+                    current.push(c);
+                }
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    current.push(c);
+                }
+                ',' if depth == 0 && param_depth == 0 => {
+                    parts.push(std::mem::take(&mut current));
+                }
+                _ => current.push(c),
+            },
+        }
+    }
+    parts.push(current);
+    parts
+}
+
+/// Decide a brace group body. `Ok(None)` means the group is a
+/// single word with no comma or integer sequence, so it stays
+/// literal as in Bash. A body with `..` that is not an integer
+/// sequence is an error, not a literal.
+fn parse_brace_group(inner: &str) -> Result<Option<Vec<String>>> {
+    let parts = split_top_level_commas(inner);
+    if parts.len() > 1 {
+        return Ok(Some(parts));
+    }
+    if inner
+        .chars()
+        .any(|c| matches!(c, '\'' | '"' | '\\' | '{' | '}'))
+        || !inner.contains("..")
+    {
+        return Ok(None);
+    }
+    let pieces: Vec<&str> = inner.split("..").collect();
+    ensure!(
+        pieces.len() == 2 || pieces.len() == 3,
+        "unsupported brace expansion"
+    );
+    let ((start, start_width), (end, end_width), step) = match pieces[..] {
+        [a, b] => (parse_seq_bound(a)?, parse_seq_bound(b)?, 1i64),
+        [a, b, s] => {
+            ensure!(
+                !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()),
+                "unsupported brace expansion"
+            );
+            let step: i64 = s
+                .parse()
+                .map_err(|_| anyhow::anyhow!("unsupported brace expansion"))?;
+            (parse_seq_bound(a)?, parse_seq_bound(b)?, step)
+        }
+        _ => unreachable!("piece count checked above"),
+    };
+    ensure!(step >= 1, "unsupported brace expansion");
+    let count = (end - start).unsigned_abs() / step as u64 + 1;
+    ensure!(count <= 64, "brace expansion too large");
+    // A leading zero in either bound pads every value to the
+    // wider bound's digit count, as in `{01..3}` -> 01, 02, 03.
+    let width = if (pieces[0].starts_with('0') && pieces[0].len() > 1)
+        || (pieces[1].starts_with('0') && pieces[1].len() > 1)
+        || (pieces[0].starts_with("-0") && pieces[0].len() > 2)
+        || (pieces[1].starts_with("-0") && pieces[1].len() > 2)
+    {
+        start_width.max(end_width)
+    } else {
+        1
+    };
+    let mut out = Vec::new();
+    let mut value = start;
+    loop {
+        out.push(format_seq(value, width));
+        if value == end {
+            break;
+        }
+        value += if end > start { step } else { -step };
+    }
+    Ok(Some(out))
+}
+
+fn parse_seq_bound(text: &str) -> Result<(i64, usize)> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    ensure!(
+        !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()),
+        "unsupported brace expansion"
+    );
+    text.parse()
+        .map(|value| (value, digits.len()))
+        .map_err(|_| anyhow::anyhow!("unsupported brace expansion"))
+}
+
+fn format_seq(value: i64, width: usize) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let padded = format!("{digits:0>width$}");
+    if value < 0 {
+        format!("-{padded}")
+    } else {
+        padded
+    }
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>> {
     ensure!(
         source.len() <= 65536 && !source.contains('\0'),
         "invalid shell source"
     );
+    lex_tokens(source)
+}
+
+fn lex_tokens(source: &str) -> Result<Vec<Token>> {
     let mut chars = source.chars().peekable();
     let mut tokens = Vec::new();
     let mut operators = 0;
@@ -1101,14 +1381,16 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             operators += 1;
             continue;
         }
-        // `{` and `}` are reserved words only as whole tokens, so they
-        // become operators only when a delimiter follows. A brace
-        // inside a word keeps its previous handling.
+        // A lone `{` or `}` (delimiter follows, or it is the whole
+        // remaining input) is a reserved word and becomes an
+        // operator. A `{` glued to other text is a brace group
+        // handled by the word scan below; a `}` glued to text is
+        // literal, as `word_inner` keeps it.
         if (c == '{' || c == '}')
             && chars
                 .clone()
-                .next()
-                .is_none_or(|d| " \t\n;|&<>(){}".contains(d))
+                .nth(1)
+                .is_none_or(|d| " \t\n;|&<>()".contains(d))
         {
             chars.next();
             tokens.push(Token::Op(if c == '{' { "{" } else { "}" }));
@@ -1116,6 +1398,72 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             continue;
         }
         if !"\n;|&<>".contains(c) {
+            // Brace expansion fans a word out into one word token
+            // per alternative, prefix and suffix kept on each, so
+            // a `for`/`select` list, a command's arguments and a
+            // command word all see the words Bash generates. A
+            // group as a redirect target stays opaque: the
+            // parser takes exactly one word there.
+            let mut raw = chars.clone();
+            let mut text = String::new();
+            let mut quote = None;
+            let mut escaped = false;
+            while let Some(&ch) = raw.peek() {
+                if escaped {
+                    text.push(ch);
+                    raw.next();
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' && quote != Some('\'') {
+                    text.push(ch);
+                    raw.next();
+                    escaped = true;
+                    continue;
+                }
+                match quote {
+                    Some(q) => {
+                        text.push(ch);
+                        raw.next();
+                        if ch == q {
+                            quote = None;
+                        }
+                    }
+                    None if ch == '\'' || ch == '"' => {
+                        quote = Some(ch);
+                        text.push(ch);
+                        raw.next();
+                    }
+                    None if " \t\n;|&<>".contains(ch) || ch == ')' => break,
+                    None => {
+                        text.push(ch);
+                        raw.next();
+                    }
+                }
+            }
+            // A group directly before `)` is a `case` pattern and
+            // stays a literal pattern, braces and all.
+            let expanded = if raw.peek() == Some(&')') {
+                vec![text.clone()]
+            } else {
+                brace_expansions(&text)?
+            };
+            if expanded.len() > 1 {
+                chars = raw;
+                let after_redirect = match tokens.last() {
+                    Some(Token::Op(op)) => {
+                        matches!(*op, ">" | ">>" | "<" | "herestring" | "2>" | "2>>")
+                            || op.starts_with("fd:")
+                    }
+                    _ => false,
+                };
+                ensure!(!after_redirect, "brace expansion in redirect target");
+                for alt in &expanded {
+                    tokens.push(Token::Word(word(&mut alt.chars().peekable())?));
+                    ensure!(tokens.len() < 512, "shell plan too large");
+                }
+                continue;
+            }
             tokens.push(Token::Word(word(&mut chars)?));
             continue;
         }
