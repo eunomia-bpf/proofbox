@@ -286,6 +286,67 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
 }
 
 #[test]
+fn python_match_decides_every_case_like_an_if() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
+    let stmt = |file: &str| json!({"op":"expr","expr":print_read(file)});
+    let source = "match kind:\n    case \"a\":\n        print(open(\"a\").read())\n    case \"b\":\n        print(open(\"b\").read())\n    case _:\n        print(open(\"c\").read())";
+    let tree = f.ast("py", source)?;
+    // Each case nests as the else arm of the previous one; the trailing
+    // wildcard contributes its own body, and no case matches a
+    // leftover subject.
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[
+            {"op":"if","then_body":[stmt("b")],"else_body":[
+                {"op":"if","then_body":[stmt("c")],"else_body":[]}]}]}])
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    // A single case decides its body with no else arm.
+    assert_eq!(
+        f.ast(
+            "py",
+            "match kind:\n    case 1:\n        print(open('a').read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[]}])
+    );
+    // Structural patterns decide the same way when nothing binds.
+    assert_eq!(
+        f.ast(
+            "py",
+            "match value:\n    case [1, _]:\n        print(open('a').read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[]}])
+    );
+    assert_eq!(
+        f.ast(
+            "py",
+            "match value:\n    case Point(x=1, y=2):\n        print(open('a').read())"
+        )?["stmts"],
+        json!([{"op":"if","then_body":[stmt("a")],"else_body":[]}])
+    );
+    // Effects in the subject or pattern, guards, captures and
+    // assignments inside a case make the whole script opaque.
+    for source in [
+        "match open('a').read():\n    case 'x':\n        print('y')",
+        "match kind:\n    case open('a').read():\n        print('y')",
+        "match kind:\n    case 'a' if flag:\n        print('y')",
+        "match kind:\n    case name:\n        print('y')",
+        "match kind:\n    case [x, _]:\n        print('y')",
+        "match kind:\n    case {'k': v}:\n        print('y')",
+        "match kind:\n    case Point(x=1, y=name):\n        print('y')",
+        "match kind:\n    case 'a':\n        p = 'secret'",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_report_limits_reject_the_whole_script() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

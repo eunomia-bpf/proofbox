@@ -976,6 +976,19 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
                 else_body: branch(bindings, &s.orelse)?,
             })
         }
+        // A `match` lowers to the same over-approximation as an `if`:
+        // every case body is decided, nested as the `else` arm of the
+        // preceding case, and an unmatched subject contributes nothing.
+        // The subject must lower to an effect-free value, and no case
+        // may bind a name or carry a guard, so no binding made by a
+        // pattern is ever visible to a body or a later statement.
+        Stmt::Match(s) => {
+            ensure!(
+                pure(&value(bindings, &s.subject)?),
+                "effectful match subject"
+            );
+            match_cases(bindings, &s.cases)
+        }
         Stmt::While(s) => {
             ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
             let mut body = s.body.clone();
@@ -1045,6 +1058,83 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
             })
         }
         _ => bail!("unsupported Python statement"),
+    }
+}
+
+/// Lower the remaining `match` cases to nested `if` statements deciding
+/// each case body in turn. A case with a guard, or a pattern that
+/// binds a name, is refused: a guard can observe a capture, and a
+/// capture would change what a later statement refers to, which the
+/// checker's branch handling cannot represent.
+fn match_cases(bindings: &Bindings, cases: &[ast::MatchCase]) -> Result<Statement> {
+    let Some((first, rest)) = cases.split_first() else {
+        return Ok(Statement::Expr {
+            expr: Value::LitOther,
+        });
+    };
+    ensure!(first.guard.is_none(), "guarded match case");
+    pure_pattern(bindings, &first.pattern)?;
+    let else_body = match rest {
+        [] => Vec::new(),
+        _ => vec![match_cases(bindings, rest)?],
+    };
+    Ok(Statement::If {
+        then_body: branch(bindings, &first.body)?,
+        else_body,
+    })
+}
+
+/// Whether a pattern can match without binding a name and without
+/// consulting an effectful value. Value, singleton and nested
+/// structural patterns qualify; any capture, wildcard binding or
+/// mapping rest is refused.
+fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
+    match pattern {
+        ast::Pattern::MatchValue(v) => {
+            ensure!(pure(&value(bindings, &v.value)?), "effectful match pattern");
+            Ok(())
+        }
+        ast::Pattern::MatchSingleton(_) => Ok(()),
+        ast::Pattern::MatchSequence(s) => {
+            for sub in &s.patterns {
+                pure_pattern(bindings, sub)?;
+            }
+            Ok(())
+        }
+        ast::Pattern::MatchMapping(m) => {
+            ensure!(m.rest.is_none(), "binding match pattern");
+            for key in &m.keys {
+                ensure!(pure(&value(bindings, key)?), "effectful match pattern");
+            }
+            for sub in &m.patterns {
+                pure_pattern(bindings, sub)?;
+            }
+            Ok(())
+        }
+        ast::Pattern::MatchClass(c) => {
+            ensure!(pure(&value(bindings, &c.cls)?), "effectful match pattern");
+            for sub in c.patterns.iter().chain(c.kwd_patterns.iter()) {
+                pure_pattern(bindings, sub)?;
+            }
+            Ok(())
+        }
+        ast::Pattern::MatchStar(s) => {
+            ensure!(s.name.is_none(), "binding match pattern");
+            Ok(())
+        }
+        ast::Pattern::MatchAs(a) => {
+            ensure!(a.name.is_none(), "binding match pattern");
+            match &a.pattern {
+                Some(inner) => pure_pattern(bindings, inner),
+                None => Ok(()),
+            }
+        }
+        ast::Pattern::MatchOr(o) => {
+            for sub in &o.patterns {
+                pure_pattern(bindings, sub)?;
+            }
+            Ok(())
+        }
     }
 }
 
