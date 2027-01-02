@@ -71,9 +71,10 @@ a list of words or `opaque_word` for a reason. A `default` word carries a
 `name`; a `sub` word a `name`, integer `offset` and optional integer
 `length`; a `case` word a `name`, `upper` and `all`. The checker decides
 each expansion from the environment it binds. A redirect has a `kind`
-of `in`, `out`, `append`, `err_out`, `err_append` or `err_merge` and a
-`target` word. `2>` and `2>>` name a stderr file; `2>&1` is `err_merge`
-with target `1`. A command takes at most one stderr redirection.
+of `in`, `out`, `append`, `err_out`, `err_append`, `err_merge` or
+`herestring` and a `target` word. `2>` and `2>>` name a stderr file;
+`2>&1` is `err_merge` with target `1`; `<<<` is `herestring` with the
+inline stdin word. A command takes at most one stderr redirection.
 
 | Node tag in `op` | Other fields |
 | --- | --- |
@@ -81,6 +82,7 @@ with target `1`. A command takes at most one stderr redirection.
 | `pipe`, `seq`, `and`, `or` | `left` and `right` shell trees |
 | `neg` | `child` shell tree, the negated pipeline |
 | `subshell` | `child` shell tree, whose `cd` does not affect later commands |
+| `redirect` | `child` compound shell tree and `redirects` list, set up once in the caller's directory before the child runs |
 | `for_in` | `var` name, `items` words, `body` shell tree |
 | `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
 | `opaque` | `reason` text |

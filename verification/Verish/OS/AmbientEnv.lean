@@ -145,6 +145,20 @@ private theorem mapM_extends {α β : Type} {f g : α → Option β}
       | none => simp [hf, ht] at hx
       | some t => rw [h x y hf, ih t ht]; simpa [hf, ht] using hx
 
+/-- A redirection list that resolves keeps its pairs when the
+environment gains variables. -/
+theorem evalRedirs_extends (redirs : List Redir) :
+    ∀ {e e' : List (String × String)} {rs : List (RedirKind × String)},
+    Extends e e' → evalRedirs e redirs = some rs → evalRedirs e' redirs = some rs := by
+  intro e e' rs h he
+  have word {w : Word} {s : String} (hw : evalWord e w = some s) : evalWord e' w = some s :=
+    evalWord_extends h _ w s (Nat.lt_succ_self _) hw
+  unfold evalRedirs at he ⊢
+  exact mapM_extends (fun r y hk => by
+    cases hv : evalWord e r.target with
+    | none => simp [hv] at hk
+    | some v => rw [word hv]; simpa [hv] using hk) redirs rs he
+
 /-- An evaluation that succeeds keeps its directory and events when the
 environment gains variables. -/
 theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {cwd : NormPath}
@@ -183,6 +197,14 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
     simp only [evalShCwd, Option.map_eq_some_iff] at he ⊢
     obtain ⟨a, ha, rfl⟩ := he
     exact ⟨a, ih h ha, rfl⟩
+  | redirect inner redirs ih =>
+    intro e e' cwd r h he
+    unfold evalShCwd at he ⊢
+    split at he
+    · rename_i rs hr hc
+      rw [evalRedirs_extends redirs h hr, ih h hc]
+      exact he
+    · simp at he
   | pipe l r ihl ihr | seq l r ihl ihr | and l r ihl ihr | or l r ihl ihr =>
     intro e e' cwd res h he
     simp only [evalShCwd] at he ⊢

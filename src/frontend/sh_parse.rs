@@ -98,6 +98,13 @@ pub enum Sh {
     Subshell {
         child: Box<Sh>,
     },
+    /// A compound command with a trailing redirection list. The
+    /// redirections are set up once, in the caller's directory,
+    /// before the wrapped command runs.
+    Redirect {
+        child: Box<Sh>,
+        redirects: Vec<Redir>,
+    },
     Neg {
         child: Box<Sh>,
     },
@@ -391,6 +398,50 @@ fn valid_arith(expr: &str) -> bool {
 }
 
 impl Parser {
+    /// Consume the redirection list that may trail a compound command
+    /// and wrap it in a `Redirect` node. A bare compound with no
+    /// redirection is returned unchanged. The list is the same one a
+    /// simple command takes, except that a `<<` heredoc is not a
+    /// redirection operator of the lexer: it bails before reaching
+    /// here. Missing targets and duplicate stderr redirections stay
+    /// opaque. The enclosing context still refuses a stray token
+    /// after the list.
+    fn redirected(&mut self, tree: Sh) -> Result<Sh> {
+        let mut redirects = Vec::new();
+        while let Some(token) = self.tokens.front() {
+            let kind = match token {
+                Token::Op("<") => "in",
+                Token::Op("herestring") => "herestring",
+                Token::Op(">") => "out",
+                Token::Op(">>") => "append",
+                Token::Op("2>") => "err_out",
+                Token::Op("2>>") => "err_append",
+                Token::Op("2>&1") => "err_merge",
+                _ => break,
+            };
+            self.tokens.pop_front();
+            ensure!(
+                !kind.starts_with("err_")
+                    || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                "duplicate stderr redirection"
+            );
+            let target = if kind == "err_merge" {
+                Word::Lit("1".to_owned())
+            } else {
+                self.word()?
+            };
+            redirects.push(Redir { kind, target });
+        }
+        Ok(if redirects.is_empty() {
+            tree
+        } else {
+            Sh::Redirect {
+                child: Box::new(tree),
+                redirects,
+            }
+        })
+    }
+
     /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
     /// there to file names, which the checker does not model.
     fn word(&mut self) -> Result<Word> {
@@ -514,18 +565,15 @@ impl Parser {
         // `{ …; }` runs in the current shell, so it is the inner
         // sequence. `( … )` needs a node, because a `cd` in a subshell
         // must not move the commands that follow it.
-        // A redirection on the group itself is not modeled:
-        // the next token after the closing delimiter is left to the
-        // enclosing context, which refuses a stray operator.
         if self.take("(") {
             let child = Box::new(self.sequence(&[")"])?);
             ensure!(self.take(")"), "expected )");
-            return Ok(Sh::Subshell { child });
+            return self.redirected(Sh::Subshell { child });
         }
         if self.take("{") {
             let tree = self.sequence(&["}"])?;
             ensure!(self.take("}"), "expected }}");
-            return Ok(tree);
+            return self.redirected(tree);
         }
         if self.keyword("for") {
             // `for ((init; cond; incr))` is a `while` whose condition
@@ -545,7 +593,7 @@ impl Parser {
                 self.take(";");
                 let body = Box::new(self.sequence(&["done"])?);
                 ensure!(self.keyword("done"), "expected done");
-                return Ok(Sh::WhileDo {
+                return self.redirected(Sh::WhileDo {
                     cond: Box::new(inert_true()),
                     body,
                 });
@@ -566,7 +614,7 @@ impl Parser {
             let body = Box::new(self.sequence(&["done"])?);
             self.loops.pop();
             ensure!(self.keyword("done"), "expected done");
-            return Ok(Sh::ForIn { var, items, body });
+            return self.redirected(Sh::ForIn { var, items, body });
         }
         if self.keyword("case") {
             // A `case` item runs when one of its literal patterns matches
@@ -669,7 +717,7 @@ impl Parser {
                     else_branch: Box::new(chain),
                 };
             }
-            return Ok(chain);
+            return self.redirected(chain);
         }
         if self.keyword("if") {
             // `elif` and an omitted `else` desugar to nested `ifElse`
@@ -706,7 +754,8 @@ impl Parser {
                     else_branch,
                 })
             }
-            return parse_if(self, true);
+            let tree = parse_if(self, true)?;
+            return self.redirected(tree);
         }
         // `while`/`until` are both a condition followed by a body.
         // `until` runs the body while the condition fails, so it is the
@@ -718,7 +767,7 @@ impl Parser {
             self.take(";");
             let body = Box::new(self.sequence(&["done"])?);
             ensure!(self.keyword("done"), "expected done");
-            return Ok(Sh::WhileDo {
+            return self.redirected(Sh::WhileDo {
                 cond: Box::new(Sh::Neg { child: cond }),
                 body,
             });
@@ -729,7 +778,7 @@ impl Parser {
             self.take(";");
             let body = Box::new(self.sequence(&["done"])?);
             ensure!(self.keyword("done"), "expected done");
-            return Ok(Sh::WhileDo { cond, body });
+            return self.redirected(Sh::WhileDo { cond, body });
         }
         // `[[ expr ]]` desugars to the `test` node for the same
         // expression, reusing the existing file-primary gate and
@@ -958,6 +1007,10 @@ impl Parser {
             Sh::Subshell { child } => Ok(Sh::Subshell {
                 child: Box::new(self.validate(*child)?),
             }),
+            Sh::Redirect { child, redirects } => Ok(Sh::Redirect {
+                child: Box::new(self.validate(*child)?),
+                redirects,
+            }),
             Sh::Seq { left, right } => Ok(Sh::Seq {
                 left: Box::new(self.validate(*left)?),
                 right: Box::new(self.validate(*right)?),
@@ -1078,6 +1131,10 @@ impl Parser {
             }),
             Sh::Subshell { child } => Ok(Sh::Subshell {
                 child: Box::new(self.expand(*child, depth, seen)?),
+            }),
+            Sh::Redirect { child, redirects } => Ok(Sh::Redirect {
+                child: Box::new(self.expand(*child, depth, seen)?),
+                redirects,
             }),
             Sh::Seq { left, right } => Ok(Sh::Seq {
                 left: Box::new(self.expand(*left, depth, seen)?),
@@ -1239,6 +1296,19 @@ fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
         Sh::Subshell { child } => Ok(Sh::Subshell {
             child: Box::new(substitute_tree(*child, args)?),
         }),
+        Sh::Redirect { child, redirects } => {
+            let mut new_redirects = Vec::with_capacity(redirects.len());
+            for r in &redirects {
+                new_redirects.push(Redir {
+                    kind: r.kind,
+                    target: map_word(&r.target)?,
+                });
+            }
+            Ok(Sh::Redirect {
+                child: Box::new(substitute_tree(*child, args)?),
+                redirects: new_redirects,
+            })
+        }
         Sh::Seq { left, right } => Ok(Sh::Seq {
             left: Box::new(substitute_tree(*left, args)?),
             right: Box::new(substitute_tree(*right, args)?),

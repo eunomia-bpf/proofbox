@@ -63,6 +63,10 @@ inductive ShAst : Type where
   | ifElse : ShAst → ShAst → ShAst → ShAst
   | whileDo : ShAst → ShAst → ShAst
   | subshell : ShAst → ShAst
+  /-- A compound command with a trailing redirection list. The
+  redirections are set up once, in the caller's directory, before
+  the wrapped command runs. -/
+  | redirect : ShAst → List Redir → ShAst
   | opaque : String → ShAst
   deriving Repr, Inhabited
 

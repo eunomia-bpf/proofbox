@@ -833,6 +833,47 @@ def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     | _ => none
   flows.flatMap fun p => p.2.map fun dst => OsEvent.flow p.1 dst
 
+/-- Non-discarded output targets of a redirection list, in the
+caller's directory: file targets for `>`/`>>`/`2>`/`2>>` (except
+`/dev/null`) and stdout for a `2>&1` merge. -/
+def redirOutTargets (cwd : NormPath) (rs : List (RedirKind × String)) :
+    List NormPath :=
+  rs.filterMap fun r => match r.1 with
+    | .outRedir => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .append => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
+    | .inRedir => none
+    | .herestring => none
+    | .errMerge => some stdoutPath
+
+/-- Events of a compound command under a redirection list: the
+redirection events, resolved in the caller's directory, followed by
+the child's events, with every read of the whole trace flowing to
+each non-discarded output target. A herestring adds no read and no
+flow source, and `/dev/null` discards its stream. -/
+def compoundEvents (cwd : NormPath) (rs : List (RedirKind × String))
+    (t : List OsEvent) : List OsEvent :=
+  let base :=
+    (rs.flatMap fun r =>
+      match r.1 with
+      | .inRedir => [.read (joinPath cwd r.2)]
+      | .herestring => []
+      | .outRedir =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .append =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .errOut =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .errAppend =>
+        if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
+      | .errMerge => []) ++ t
+  let reads := (base.filterMap fun ev => match ev with
+    | .read p => some p
+    | _ => none)
+  base ++ reads.flatMap fun src =>
+    (redirOutTargets cwd rs).map fun dst => OsEvent.flow src dst
+
 /-- Run embedded Python attached to a simple command, if present. -/
 def embeddedEvents (cwd : NormPath) (ast : ShAst) (redirs : List (RedirKind × String)) :
     Option (List OsEvent) :=
@@ -860,6 +901,13 @@ def joinTraces (t1 t2 : List OsEvent) : List OsEvent :=
 end Verish.Sh
 
 namespace Verish.Sh
+
+/-- Evaluate a redirection list to its `(kind, target)` pairs, or
+`none` when a target word does not resolve. -/
+def evalRedirs (env : List (String × String)) (redirs : List Redir) :
+    Option (List (RedirKind × String)) :=
+  redirs.mapM (fun r => match evalWord env r.target with
+    | some t => some (r.kind, t) | none => none)
 
 /-- Concrete evaluation carrying the working directory across commands:
 `cd DIR` updates it, sequential/pipe/and/or threads the left result into
@@ -897,6 +945,13 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
   | .neg inner => evalShCwd env cwd inner
   -- A `cd` in a subshell ends with the subshell.
   | .subshell inner => (evalShCwd env cwd inner).map fun r => (cwd, r.2)
+  -- The redirections are set up in the caller's directory and the
+  -- child runs there, so its directory change survives, exactly as
+  -- for an unredirected compound command.
+  | .redirect inner redirs =>
+    match evalRedirs env redirs, evalShCwd env cwd inner with
+    | some rs, some (c, t) => some (c, compoundEvents cwd rs t)
+    | _, _ => none
   | .pipe l r | .seq l r | .and l r | .or l r =>
     match evalShCwd env cwd l with
     | none => none
@@ -952,6 +1007,7 @@ def usesCd : ShAst → Bool
     | _ => true
   | .neg inner => usesCd inner
   | .subshell _ => false
+  | .redirect inner _ => usesCd inner
   | .pipe l r | .seq l r | .and l r | .or l r => usesCd l || usesCd r
   | .forIn _ _ body => usesCd body
   | .ifElse c t e => usesCd c || usesCd t || usesCd e
@@ -972,6 +1028,10 @@ def cdOk : ShAst → Bool
   -- `! cd d && c` runs `c` only when `cd` fails, so in the old directory.
   | .neg inner => !usesCd inner
   | .subshell inner => cdOk inner
+  -- The redirection targets are evaluated in the caller's
+  -- environment by `evalShCwd`, exactly as for a simple command,
+  -- so only the wrapped command's directory rules apply.
+  | .redirect inner _ => cdOk inner
   | .and l r => cdOk l && cdOk r
   | .seq l r => !usesCd l && cdOk r
   | .pipe l r | .or l r => !usesCd l && !usesCd r

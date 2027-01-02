@@ -41,7 +41,15 @@ glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
 modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
-redirection on a group stays opaque. Function definitions
+trailing redirection list after any compound command — `if`,
+`for`, `while`, `until`, `case`, `{ …; }`, `( … )` — parses into a
+`redirect` node wrapping the compound, with the same `<`, `>`,
+`>>`, `<<<`, `2>`, `2>>` and `2>&1` kinds a simple command takes,
+one stderr redirection at most. The checker sets the redirections
+up once in the caller's directory and applies the same redirect
+events as for a simple command; a `cd` inside the wrapped command
+keeps the usual `cdOk` rules, and a redirected compound has no
+native execution plan. Function definitions
 (`name() { …; }`, `name() ( … )` or another compound command as the
 body, and `function name { …; }`, with or without a space before `()`)
 are inert: the definition lowers to `true`, and each call expands to its

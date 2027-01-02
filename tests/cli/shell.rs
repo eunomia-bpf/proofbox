@@ -1882,9 +1882,113 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
         "{ cat data",
         "{ cat data; ",
         "{}",
-        "(cat data) > out",
-        "{ cat data; } > out",
         "cat data; )",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn compound_commands_accept_trailing_redirects() -> Result<()> {
+    let f = Fixture::new()?;
+    // Every compound form wraps in one `redirect` node, with the
+    // same redirect list a simple command takes.
+    for (code, child_op, kind, target) in [
+        (
+            "for x in a b; do echo \"$x\"; done > out/list",
+            "for_in",
+            "out",
+            "out/list",
+        ),
+        (
+            "if grep -q needle data; then cat data; fi > out/log",
+            "if_else",
+            "out",
+            "out/log",
+        ),
+        (
+            "while grep -q needle data; do cat data; done < file.txt",
+            "while_do",
+            "in",
+            "file.txt",
+        ),
+        (
+            "until grep -q needle data; do cat data; done >> log",
+            "while_do",
+            "append",
+            "log",
+        ),
+        (
+            "case $x in a) echo yes;; esac > out/log",
+            "if_else",
+            "out",
+            "out/log",
+        ),
+        ("{ echo hi; } > out/log", "simple", "out", "out/log"),
+        ("( echo hi ) > out/log", "subshell", "out", "out/log"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "redirect", "{code}");
+        assert_eq!(tree["child"]["op"], child_op, "{code}");
+        assert_eq!(
+            tree["redirects"].as_array().map(Vec::len),
+            Some(1),
+            "{code}"
+        );
+        assert_eq!(tree["redirects"][0]["kind"], kind, "{code}");
+        assert_eq!(
+            tree["redirects"][0]["target"],
+            json!({"lit": target}),
+            "{code}"
+        );
+    }
+    // Multiple redirections keep their order, and `2>&1` keeps the
+    // literal `1` target a simple command records.
+    let tree = f.ast(
+        "sh",
+        "while grep -q needle data; do cat data; done >> log 2>&1",
+    )?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(
+        tree["redirects"],
+        json!([
+            {"kind": "append", "target": {"lit": "log"}},
+            {"kind": "err_merge", "target": {"lit": "1"}}
+        ])
+    );
+    // A C-style `for ((…))` loop takes the same redirect list.
+    let tree = f.ast("sh", "for ((i=0;i<3;i++)); do cat data; done > out")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["child"]["op"], "while_do");
+    // A variable redirect target stays a word for the checker to
+    // decide from its environment, like on a simple command.
+    let tree = f.ast("sh", "for x in a b; do echo \"$x\"; done > $target")?;
+    assert_eq!(tree["op"], "redirect");
+    assert_eq!(tree["redirects"][0]["target"], json!({"var": "target"}));
+    // A redirected compound composes with pipes and sequences as one
+    // unit, and `2>`/`2>>`/`<<<` take the same forms.
+    let tree = f.ast("sh", "for x in a b; do echo \"$x\"; done > out/list | cat")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["op"], "redirect");
+    let tree = f.ast(
+        "sh",
+        "for x in a b; do echo \"$x\"; done 2> err.log; cat data",
+    )?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["redirects"][0]["kind"], "err_out");
+    let tree = f.ast("sh", "for x in a b; do echo \"$x\"; done <<< data")?;
+    assert_eq!(tree["redirects"][0]["kind"], "herestring");
+    // Missing targets, duplicate stderr redirections and stray
+    // tokens after the list stay opaque.
+    for code in [
+        "for x in a b; do echo \"$x\"; done >",
+        "for x in a b; do echo \"$x\"; done 2> a 2> b",
+        "for x in a b; do echo \"$x\"; done 2>&1 2> b",
+        "for x in a b; do echo \"$x\"; done > out extra",
+        "if grep -q needle data; then cat data; fi > out extra",
+        "{ cat data; } >",
+        "( cat data ) 2>",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

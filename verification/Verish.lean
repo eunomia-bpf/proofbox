@@ -15,6 +15,7 @@ import Verish.Sh.EmbeddedRedirect
 import Verish.Sh.ToolOptions
 import Verish.Sh.IfElse
 import Verish.Sh.WhileDo
+import Verish.Sh.CompoundRedirect
 import Verish.Sh.Neg
 import Verish.Sh.RedirectAssign
 import Verish.Py.Analyzer
@@ -81,6 +82,13 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.analyzeSh_whileDo_cond_eventMem
   , `Verish.Sh.analyzeSh_whileDo_body_eventMem
   , `Verish.Sh.whileDo_secret_condition_rejected
+  , `Verish.Sh.evalSh_redirect
+  , `Verish.Sh.analyzeSh_redirect_child_eventMem
+  , `Verish.Sh.compoundEvents_inRedir_read
+  , `Verish.Sh.compoundEvents_outRedir_write
+  , `Verish.Sh.compoundEvents_outRedir_devNull
+  , `Verish.Sh.compoundEvents_flow_mem
+  , `Verish.Sh.redirect_secret_child_rejected
   , `Verish.Sh.evalSh_neg
   , `Verish.Sh.analyzeSh_neg_eventMem
   , `Verish.Sh.simpleEvents_errOut
