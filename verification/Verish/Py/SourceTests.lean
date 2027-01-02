@@ -155,6 +155,36 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "assert open('a')" ["read w/a"]
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
+-- A `match` decides every case body as the else arm of the preceding
+-- case, as for an `if`; the subject and every pattern value, mapping
+-- key and class expression must be effect-free, and no case may bind
+-- a name or carry a guard.
+#guard accepts "match kind:\n    case 'a':\n        print(open('a').read())\n    case 'b':\n        print(open('b').read())\n    case _:\n        print(open('c').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__", "read w/c", "flow w/c __stdout__"]
+#guard accepts "match kind:\n    case 1:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case [1, _]:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case Point(x=1, y=2):\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case {'k': _}:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "match value:\n    case None:\n        print(open('a').read())\n    case True | False:\n        print(open('b').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__"]
+#guard accepts "match value:\n    case [1, *_]:\n        print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "match kind:\n    case 'a':\n        break"
+#guard accepts "while True:\n    match kind:\n        case 'a':\n            break" []
+#guard rejects "match open('a').read():\n    case 'x':\n        pass"
+#guard rejects "match kind:\n    case open('a').read():\n        pass"
+#guard rejects "match kind:\n    case 'a' if flag:\n        pass"
+#guard rejects "match kind:\n    case name:\n        pass"
+#guard rejects "match kind:\n    case [x, _]:\n        pass"
+#guard rejects "match kind:\n    case [1, *rest]:\n        pass"
+#guard rejects "match kind:\n    case {'k': v}:\n        pass"
+#guard rejects "match kind:\n    case {'k': _, **rest}:\n        pass"
+#guard rejects "match kind:\n    case {open('a').read(): _}:\n        pass"
+#guard rejects "match kind:\n    case Point(x=1, y=name):\n        pass"
+#guard rejects "match kind:\n    case (x as y):\n        pass"
+-- A case that assigns lowers, but the checker drops bindings across
+-- branches, so the run is rejected: the assignment must not leak.
+#guard (runSource ["w"] "match kind:\n    case 'a':\n        p = 'secret'") == none
+#guard rejects "match kind:\n    case 'a':\n        pass\n    case open('b').read():\n        pass"
 -- A `with` block is not required to be last; its handle closes after it.
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]

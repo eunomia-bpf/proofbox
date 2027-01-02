@@ -390,6 +390,15 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
+      -- A `match` lowers to the same over-approximation as an `if`:
+      -- every case body is decided, nested as the `else` arm of the
+      -- preceding case, and an unmatched subject contributes nothing.
+      -- The subject must be effect-free, as for an `if` condition,
+      -- and no case may bind a name or carry a guard, so no binding
+      -- made by a pattern is ever visible to a body or a later
+      -- statement.
+      | .node .Match [subject, .seq cases] _ =>
+        if !pureTest n subject then none else matchCases n Γ cases depth
       | .node .For [.node .Name (.ident x :: _) _, iter, .seq body, .seq orelse, _] _ =>
         -- The target binds nothing: the body is decided against the
         -- outer scope, so a use of the target inside stays unbound. An
@@ -409,6 +418,8 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | _ => none
     let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
+
+end
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/
