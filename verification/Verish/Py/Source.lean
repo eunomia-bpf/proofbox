@@ -117,8 +117,7 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "slice", "memoryview", "dir", "vars"].contains x
-    "iter", "isinstance", "ascii"].contains x
+    "iter", "isinstance", "slice", "memoryview", "dir", "vars", "ascii"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
