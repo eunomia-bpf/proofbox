@@ -275,6 +275,89 @@ impl Parser {
         Ok((kind, target))
     }
 
+    /// Resolve a descriptor-numbered operator (`fd:N<`, `fd:N>`,
+    /// `fd:N>>`, `fd:N<<<`, `fd:N>&M`, `fd:N<&M`, `fd:N>&-`,
+    /// `fd:N<&-`) to a redirect kind. A file form keeps its open as
+    /// a `fd_in` / `fd_out` read or write; a dup keeps no file event,
+    /// so the checker records no read or write for it. A `N>&M`
+    /// dup keeps a flow to stdout only when `M` is `1`, matching
+    /// the plain `2>&1` rule.
+    fn fd_redirect(&mut self) -> Result<(&'static str, Word)> {
+        let Some(Token::Op(op)) = self.tokens.front().cloned() else {
+            bail!("expected redirection")
+        };
+        let Some(rest) = op.strip_prefix("fd:") else {
+            bail!("expected redirection")
+        };
+        let digit_end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let fd = &rest[..digit_end];
+        ensure!(
+            !fd.is_empty() && fd.parse::<i32>().is_ok_and(|n| n <= 9),
+            "descriptor redirection"
+        );
+        let mut tail = &rest[digit_end..];
+        let Some(opener) = tail.chars().next() else {
+            bail!("descriptor redirection")
+        };
+        ensure!(opener == '<' || opener == '>', "descriptor redirection");
+        tail = &tail[1..];
+        let mut append = false;
+        if opener == '>' && tail.starts_with('>') {
+            append = true;
+            tail = &tail[1..];
+        }
+        let mut herestring = false;
+        if opener == '<' && tail.starts_with("<<") {
+            herestring = true;
+            tail = &tail[2..];
+        }
+        ensure!(
+            tail.is_empty() || tail.starts_with('&'),
+            "descriptor redirection"
+        );
+        let is_dup = tail.starts_with('&');
+        // Pop the operator first: a file or herestring target is
+        // the next word; a dup target is the descriptor named in
+        // the operator itself.
+        self.tokens.pop_front();
+        let target = if is_dup {
+            let dup = &tail[1..];
+            if dup == "-" {
+                // Closing a descriptor opens no file.
+                Word::Lit("-".to_owned())
+            } else {
+                ensure!(
+                    dup.chars().all(|c| c.is_ascii_digit())
+                        && dup.parse::<i32>().is_ok_and(|n| n <= 9),
+                    "descriptor redirection"
+                );
+                Word::Lit(dup.to_owned())
+            }
+        } else {
+            self.word()?
+        };
+        if is_dup {
+            let kind = if target.literal()? == "1" && opener == '>' {
+                "fd_dup_out"
+            } else {
+                "fd_dup"
+            };
+            return Ok((kind, target));
+        }
+        if herestring {
+            return Ok(("fd_herestring", target));
+        }
+        if opener == '<' {
+            Ok(("fd_in", target))
+        } else if append {
+            Ok(("fd_append", target))
+        } else {
+            Ok(("fd_out", target))
+        }
+    }
+
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
         while let Some(token) = self.tokens.front().cloned() {

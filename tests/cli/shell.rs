@@ -1275,6 +1275,79 @@ fn stderr_redirections_preserve_kinds_and_refuse_duplicates() -> Result<()> {
 }
 
 #[test]
+fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
+    let f = Fixture::new()?;
+    // `N<` / `N>` / `N>>` on any descriptor open the named file, in
+    // either position, exactly as the unnumbered forms do.
+    for (code, kind, target) in [
+        ("cat 3> out/log data", "fd_out", "out/log"),
+        ("cat 3>> out/log data", "fd_append", "out/log"),
+        ("cat 3< data", "fd_in", "data"),
+        ("cat 3<<< word", "fd_herestring", "word"),
+        ("3> out/log cat data", "fd_out", "out/log"),
+        ("3< data cat", "fd_in", "data"),
+        ("((x)) 3> out/log", "fd_out", "out/log"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["redirects"][0]["kind"], kind, "{code}");
+        assert_eq!(
+            tree["redirects"][0]["target"],
+            json!({"lit": target}),
+            "{code}"
+        );
+    }
+    // Descriptors 0 and 1 keep the plain kinds of the default forms.
+    for (code, kind) in [
+        ("cat 1> out/log data", "out"),
+        ("cat 1>> out/log data", "append"),
+        ("cat 0< data", "in"),
+        ("echo hi 1>&2", "fd_dup"),
+    ] {
+        assert_eq!(f.ast("sh", code)?["redirects"][0]["kind"], kind, "{code}");
+    }
+    // Dups and closes name a descriptor, never a file.
+    for (code, kind, target) in [
+        ("echo hi 3>&1", "fd_dup_out", "1"),
+        ("echo hi 3>&2", "fd_dup", "2"),
+        ("echo hi 3>&-", "fd_dup", "-"),
+        ("echo hi 0<&-", "fd_dup", "-"),
+        ("cat 2>&2 data", "fd_dup", "2"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["redirects"][0]["kind"], kind, "{code}");
+        assert_eq!(
+            tree["redirects"][0]["target"],
+            json!({"lit": target}),
+            "{code}"
+        );
+    }
+    // The both-streams forms are the plain output kinds.
+    for (code, kind) in [
+        ("echo hi &> out/log", "out"),
+        ("echo hi &>> out/log", "append"),
+    ] {
+        assert_eq!(f.ast("sh", code)?["redirects"][0]["kind"], kind, "{code}");
+    }
+    // A descriptor over 9, a bad dup, a fourth `<`, or a dup after
+    // `>>` stays opaque, as does a dup into a name.
+    for code in [
+        "cat 10> out/log data",
+        "echo hi 2>&out",
+        "echo hi 3>&",
+        "echo hi 3>&x",
+        "cat 3<<<< word",
+        "echo hi 3>>&1",
+        "echo hi >&2",
+        "echo hi >&both",
+        "echo hi &",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn herestring_preserves_word_and_refuses_other_forms() -> Result<()> {
     let f = Fixture::new()?;
     // `<<<` feeds one word on stdin; it names no file, so it is a
