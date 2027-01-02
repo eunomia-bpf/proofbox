@@ -133,18 +133,17 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(set(rows, key=other))"
 #guard rejects "list = rows"
 
--- `sorted(..., reverse=<bool literal>)` only reorders the result,
--- so the iterable and the flag decide through the generic
--- `callPure` rule. A non-literal flag, a `key=` together with
--- `reverse`, a `set(...)` iterable or `reverse` on `min`/`max`
--- stays refused.
+-- `sorted(..., reverse=...)` only reorders the result, so the
+-- iterable and the flag decide through the generic `callPure`
+-- rule, alone or together with a `key=`. A `set(...)` iterable
+-- or `reverse` on `min`/`max` stays refused.
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), reverse=True))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), reverse=False))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
-#guard rejects "print(sorted(rows, reverse=flag))"
-#guard rejects "print(sorted(rows, reverse=1))"
-#guard rejects "print(sorted(rows, reverse=True, key=len))"
+#guard accepts "print(sorted(rows, reverse=flag))" []
+#guard accepts "print(sorted(rows, reverse=1))" []
+#guard accepts "print(sorted(rows, reverse=True, key=len))" []
 #guard rejects "print(min(rows, reverse=True))"
 #guard rejects "print(sorted(set(rows), reverse=True))"
 -- `dict(name=value, ...)` builds a mapping from the values, so
@@ -844,6 +843,31 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(open('a').read().translate({}, {}))"
 #guard rejects "print(open('a').read().find('x', start=0))"
 #guard rejects "import os\nprint(os.path.find('x'))"
+
+-- Keyword-only value arguments decide through the generic `callPure`
+-- rule alongside the positional arguments, in both frontends: `reverse=`
+-- for `sorted` (alone and with a `key=`), and `start=`/`ndigits=`/`strict=`
+-- for the other pure builtins. `reverse=` on `min`/`max`, unknown or
+-- duplicate keywords stay refused.
+#guard accepts "print(sorted(open('a.txt').read().splitlines(), reverse=True))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: len(s), reverse=True))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(sorted(open('a.txt').read().splitlines(), reverse=open('x').read()))"
+  ["read w/a.txt", "read w/x", "flow w/a.txt __stdout__", "flow w/x __stdout__"]
+#guard accepts "print(sum(open('a.txt').read().splitlines(), start=0))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(round(open('a.txt').read(), ndigits=2))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(zip(open('a.txt').read(), open('b.txt').read(), strict=True))"
+  ["read w/a.txt", "read w/b.txt", "flow w/a.txt __stdout__", "flow w/b.txt __stdout__"]
+#guard accepts "print(enumerate(open('a.txt').read(), start=1))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard rejects "print(min(open('a.txt').read(), reverse=True))"
+#guard rejects "print(max(open('a.txt').read(), reverse=True))"
+#guard rejects "print(sorted(open('a.txt').read(), reverse=True, reverse=False))"
+#guard rejects "print(sum(open('a.txt').read(), other=0))"
+#guard rejects "print(len(open('a.txt').read(), start=0))"
 
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"

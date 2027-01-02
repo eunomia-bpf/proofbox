@@ -2,7 +2,7 @@ use super::{
     Value, csv, empty_bindings, has_walrus, identifier, is_fixed_call_name, name, read_open, value,
 };
 use anyhow::{Result, bail, ensure};
-use rustpython_parser::ast::{Constant, Expr, ExprContext, ExprLambda};
+use rustpython_parser::ast::{Constant, Expr, ExprContext, ExprLambda, Keyword};
 
 pub(super) fn statistic(source: &Expr) -> Result<Value> {
     let Expr::Subscript(samples) = source else {
@@ -74,7 +74,54 @@ pub(super) fn mapped(callback: &Expr, source: &Expr) -> Result<Value> {
     transform(source)
 }
 
-pub(super) fn keyed(op: &str, input: &Expr, key: &Expr) -> Result<Value> {
+pub(super) fn keyed(
+    bindings: &super::Bindings,
+    op: &str,
+    input: &Expr,
+    kws: &[Keyword],
+) -> Result<Value> {
+    // `reverse` flips only the order of the result, never an effect,
+    // so its value decides through the one generic `call_pure` rule
+    // alongside the input, exactly as a positional argument. `min`
+    // and `max` take no `reverse`, so one there stays opaque.
+    let mut key: Option<&Expr> = None;
+    let mut reverse: Option<&Expr> = None;
+    for kw in kws {
+        match kw.arg.as_deref() {
+            Some("key") => ensure!(key.is_none(), "duplicate key"),
+            Some("reverse") => ensure!(reverse.is_none(), "duplicate reverse"),
+            _ => bail!("unsupported reduction keyword"),
+        }
+        if kw.arg.as_deref() == Some("key") {
+            key = Some(&kw.value);
+        } else {
+            reverse = Some(&kw.value);
+        }
+    }
+    if reverse.is_some() && op != "sorted" {
+        bail!("reverse applies to sorted only");
+    }
+    let base = match key {
+        Some(key) => keyed_with_key(op, input, key)?,
+        // A bare `reverse=` keeps the narrow data-source shape when
+        // the input is one; any other input (a method call on a
+        // file, a conversion) decides through the generic rule.
+        None => match transform(input) {
+            Ok(value) => value,
+            Err(_) => Value::CallPure {
+                args: vec![value(bindings, input)?],
+            },
+        },
+    };
+    match reverse {
+        Some(reverse) => Ok(Value::CallPure {
+            args: vec![base, value(bindings, reverse)?],
+        }),
+        None => Ok(base),
+    }
+}
+
+fn keyed_with_key(op: &str, input: &Expr, key: &Expr) -> Result<Value> {
     if matches!(op, "min" | "max")
         && let Expr::Lambda(selector) = key
         && let Ok(value) = csv::extremum(input, selector)
