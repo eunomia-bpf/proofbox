@@ -1527,6 +1527,61 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
 }
 
 #[test]
+fn constant_arithmetic_expansions_fold_to_decimal_literals() -> Result<()> {
+    let f = Fixture::new()?;
+    // `$(( ... ))` with only decimal integer literals folds at lex
+    // time to the decimal literal bash computes, so the IR is a
+    // plain literal word and the checker and executor see no
+    // arithmetic. Precedence follows bash: unary, then `* / %`,
+    // then `+ -`; division and modulo truncate toward zero.
+    for (code, arg) in [
+        ("echo $((1 + 2 * 3))", json!({"lit": "7"})),
+        ("echo $(((1 + 2) * 3))", json!({"lit": "9"})),
+        ("head -n $((2 + 1)) data", json!({"lit": "3"})),
+        ("echo $((10 / 3))", json!({"lit": "3"})),
+        ("echo $((-10 / 3))", json!({"lit": "-3"})),
+        ("echo $((-10 % 3))", json!({"lit": "-1"})),
+        ("echo $((10 % -3))", json!({"lit": "1"})),
+        ("echo $((--5))", json!({"lit": "5"})),
+        ("echo $((-(2 + 3)))", json!({"lit": "-5"})),
+        ("echo $((+7))", json!({"lit": "7"})),
+        ("echo $(( 1 + 2 ))", json!({"lit": "3"})),
+        (
+            "echo n=$((1 + 2))",
+            json!({"concat": [{"lit": "n="}, {"lit": "3"}]}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        let index = if code.contains("head") { 1 } else { 0 };
+        assert_eq!(tree["args"][index], arg, "{code}");
+    }
+    // Variables, bases, assignments, `++`/`--`, shifts, comparisons,
+    // division or modulo by zero, octal literals, overflow, and
+    // unterminated expansions stay opaque.
+    for code in [
+        "echo $((x + 1))",
+        "echo $((2#101))",
+        "echo $((x = 1))",
+        "echo $((x++))",
+        "echo $((1 << 2))",
+        "echo $((1 < 2))",
+        "echo $((1 / 0))",
+        "echo $((1 % 0))",
+        "echo $((010))",
+        "echo $((9223372036854775807 + 1))",
+        "echo $((9223372036854775808))",
+        "echo $((1 + 2)",
+        "echo $(( ))",
+        "echo $((1 +))",
+        "echo $((1 2))",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()> {
     let f = Fixture::new()?;
     // `{ …; }` lowers to the inner commands. `( … )` keeps a node.

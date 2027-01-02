@@ -38,6 +38,12 @@ modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
 redirection on a group stays opaque.
+A `$(( ... ))` arithmetic expansion with only decimal integer
+literals folds at lex time to the decimal literal bash computes
+(unary, then `* / %`, then `+ -`, truncating toward zero), so the
+IR is a plain literal word; variables, bases, assignments,
+`++`/`--`, shifts, comparisons, division or modulo by zero, and
+overflow stay opaque.
 Variables remain symbolic. There is no runtime
 word splitting or pathname expansion.
 

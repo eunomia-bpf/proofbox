@@ -21,6 +21,18 @@ fn flush(lit: &mut String, parts: &mut Vec<Word>) {
 }
 
 fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    // `$(( ... ))` arithmetic expansion. Only constant integer
+    // expressions fold, to the decimal literal bash computes; the
+    // rest stay opaque, so the IR, checker and executor are unchanged.
+    if chars.peek() == Some(&'(') {
+        let mut peek = chars.clone();
+        peek.next();
+        if peek.next_if_eq(&'(').is_some() {
+            chars.next();
+            chars.next();
+            return arithmetic(chars);
+        }
+    }
     if chars.next_if_eq(&'{').is_none() {
         let mut name = String::new();
         while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
@@ -78,6 +90,205 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         colon,
         replacement: Box::new(replacement),
     })
+}
+
+/// Parse a `$(( ... ))` arithmetic expansion up to its closing `))`
+/// and fold it when every operand is a decimal integer literal.
+/// Variables, bases, assignments, `++`/`--`, shifts, comparisons,
+/// division or modulo by zero, and overflow stay opaque.
+fn arithmetic(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    let mut depth: i32 = 0;
+    let mut expr = String::new();
+    let mut closed = false;
+    while let Some(&ch) = chars.peek() {
+        let mut pair = chars.clone();
+        if depth == 0 && pair.next_if_eq(&')').is_some() && pair.next_if_eq(&')').is_some() {
+            chars.next();
+            chars.next();
+            closed = true;
+            break;
+        }
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    bail!("unsupported arithmetic");
+                }
+                depth -= 1;
+            }
+            '"' | '\'' | '$' | '`' | '\\' | '\n' => bail!("unsupported arithmetic"),
+            _ => {}
+        }
+        expr.push(ch);
+        chars.next();
+    }
+    ensure!(closed && depth == 0, "unsupported arithmetic");
+    Ok(Word::Lit(eval_arith(&expr)?.to_string()))
+}
+
+/// Evaluate a constant arithmetic expression: decimal integer
+/// literals, parentheses, unary `+`/`-`, and `*` `/` `%` then
+/// `+` `-`, with division and modulo truncating toward zero, as
+/// bash computes. Any other token or shape is an error.
+fn eval_arith(source: &str) -> Result<i64> {
+    #[derive(Debug, PartialEq)]
+    enum Tok {
+        Num(i64),
+        Plus,
+        Minus,
+        Star,
+        Slash,
+        Percent,
+        Open,
+        Close,
+    }
+    let mut toks = Vec::new();
+    let mut chars = source.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        match c {
+            ' ' | '\t' => {
+                chars.next();
+            }
+            '0'..='9' => {
+                let mut text = String::new();
+                while let Some(d) = chars.next_if(|d| d.is_ascii_digit()) {
+                    text.push(d);
+                }
+                // Bash reads a leading zero as octal, so only plain
+                // decimal literals fold.
+                ensure!(
+                    text.len() == 1 || !text.starts_with('0'),
+                    "unsupported arithmetic"
+                );
+                toks.push(Tok::Num(
+                    text.parse()
+                        .map_err(|_| anyhow::anyhow!("arithmetic overflow"))?,
+                ));
+            }
+            '+' => {
+                chars.next();
+                toks.push(Tok::Plus);
+            }
+            '-' => {
+                chars.next();
+                toks.push(Tok::Minus);
+            }
+            '*' => {
+                chars.next();
+                toks.push(Tok::Star);
+            }
+            '/' => {
+                chars.next();
+                toks.push(Tok::Slash);
+            }
+            '%' => {
+                chars.next();
+                toks.push(Tok::Percent);
+            }
+            '(' => {
+                chars.next();
+                toks.push(Tok::Open);
+            }
+            ')' => {
+                chars.next();
+                toks.push(Tok::Close);
+            }
+            _ => bail!("unsupported arithmetic"),
+        }
+    }
+    let mut pos = 0usize;
+    fn term(toks: &[Tok], pos: &mut usize) -> Result<i64> {
+        let mut value = unary(toks, pos)?;
+        while let Some(tok) = toks.get(*pos) {
+            let (op, next) = match tok {
+                Tok::Star => (Tok::Star, *pos + 1),
+                Tok::Slash => (Tok::Slash, *pos + 1),
+                Tok::Percent => (Tok::Percent, *pos + 1),
+                _ => break,
+            };
+            *pos = next;
+            let rhs = unary(toks, pos)?;
+            value = match op {
+                Tok::Star => value.checked_mul(rhs),
+                Tok::Slash => {
+                    if rhs == 0 {
+                        None
+                    } else {
+                        value.checked_div(rhs)
+                    }
+                }
+                Tok::Percent => {
+                    if rhs == 0 {
+                        None
+                    } else {
+                        value.checked_rem(rhs)
+                    }
+                }
+                _ => bail!("unsupported arithmetic"),
+            }
+            .ok_or_else(|| anyhow::anyhow!("unsupported arithmetic"))?;
+        }
+        Ok(value)
+    }
+    fn unary(toks: &[Tok], pos: &mut usize) -> Result<i64> {
+        match toks.get(*pos) {
+            Some(Tok::Minus) => {
+                *pos += 1;
+                unary(toks, pos)?
+                    .checked_neg()
+                    .ok_or_else(|| anyhow::anyhow!("unsupported arithmetic"))
+            }
+            Some(Tok::Plus) => {
+                *pos += 1;
+                unary(toks, pos)
+            }
+            _ => atom(toks, pos),
+        }
+    }
+    fn atom(toks: &[Tok], pos: &mut usize) -> Result<i64> {
+        match toks.get(*pos) {
+            Some(Tok::Num(n)) => {
+                *pos += 1;
+                Ok(*n)
+            }
+            Some(Tok::Open) => {
+                *pos += 1;
+                let value = expr(toks, pos)?;
+                ensure!(
+                    matches!(toks.get(*pos), Some(Tok::Close)),
+                    "unsupported arithmetic"
+                );
+                *pos += 1;
+                Ok(value)
+            }
+            _ => bail!("unsupported arithmetic"),
+        }
+    }
+    fn expr(toks: &[Tok], pos: &mut usize) -> Result<i64> {
+        let mut value = term(toks, pos)?;
+        while let Some(tok) = toks.get(*pos) {
+            let next = *pos + 1;
+            match tok {
+                Tok::Plus => {
+                    *pos = next;
+                    value = value
+                        .checked_add(term(toks, pos)?)
+                        .ok_or_else(|| anyhow::anyhow!("unsupported arithmetic"))?;
+                }
+                Tok::Minus => {
+                    *pos = next;
+                    value = value
+                        .checked_sub(term(toks, pos)?)
+                        .ok_or_else(|| anyhow::anyhow!("unsupported arithmetic"))?;
+                }
+                _ => break,
+            }
+        }
+        Ok(value)
+    }
+    let value = expr(&toks, &mut pos)?;
+    ensure!(pos == toks.len(), "unsupported arithmetic");
+    Ok(value)
 }
 
 /// Parse the pattern of a `${name#pat}` or `${name%pat}` trim up
