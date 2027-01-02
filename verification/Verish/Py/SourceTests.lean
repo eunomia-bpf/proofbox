@@ -391,6 +391,24 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(format(open('a').read(), '>8', 'x'))"
 #guard rejects "print('x'.format(open('a').read(), y=1))"
 #guard rejects "format = 1"
+-- `range` bounds are values only: each decides through the one
+-- generic `callPure` rule, and the `pureTest` gate at the `for`
+-- site rejects a read in a bound. A keyword, zero or excess
+-- bounds, a read in a guard or iterable, and a rebinding stay
+-- refused.
+#guard accepts "print(range(3))" []
+#guard accepts "print(range(0, 10, 2))" []
+#guard accepts "print(range(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(range(0, open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "for i in range(3):\n    print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "for i in range(0, 10, 2):\n    print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(range())"
+#guard rejects "print(range(1, 2, 3, 4))"
+#guard rejects "print(range(start=1))"
+#guard rejects "print(range(3, step=1))"
+#guard rejects "if range(open('a').read()):\n    print(1)"
+#guard rejects "for i in range(open('a').read()):\n    print(i)"
+#guard rejects "range = 1"
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"

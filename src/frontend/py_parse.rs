@@ -1348,6 +1348,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "open",
         "ord",
         "print",
+        "range",
         "repr",
         "round",
         "set",

@@ -440,6 +440,8 @@ fn python_loop_variable_holds_the_iterable() -> Result<()> {
 #[test]
 fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
     let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
     let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
     // Comparison guards, collection-literal iterables and `range`
