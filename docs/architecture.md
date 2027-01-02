@@ -291,6 +291,17 @@ native execution plan. `set` forms that read or assign state — a bare
 `set`, `-a`, `--`, positional parameters, or another `-o` name — stay
 opaque.
 
+`export`, `declare`, `local`, `readonly` and `typeset` bind shell
+variables only, which the checker does not track, so they report no
+effects and have no native execution plan. One generic gate accepts
+valueless attribute flags (`-a`, `-i`, `-n`, `-r`, `-x`, `-g`, in
+`-`/`+` clusters, before the operands) and at least one literal
+operand that is a plain identifier or a literal `name=value` word.
+Listings (`-p`/`-P`/`-f`/`-F`), value-taking flags (`-u`, `-L`,
+`-R`), array subscripts, dynamic words and bare invocations stay
+opaque, as do names the shell or a tool reads, loop variables and
+function names, and `local` outside a function body.
+
 `curl` fetches only literal http(s) URLs with value-free short flags
 (`-s`, `-S`, `-k`, `-i`, `-I`, `-j`, `-v`, `-q`, `-4`, `-6`, `#`, `-N`),
 optionally after `--`, mirroring the checker's `fetchOptionsOk`. The
