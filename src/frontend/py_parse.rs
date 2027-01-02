@@ -2682,6 +2682,46 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
+        // `sorted(iterable, reverse=<bool literal>)` only changes the
+        // order of the result, not which values it is built from, so
+        // the iterable decides through the generic `call_pure` rule
+        // and the flag through the same rule, as a constant. A
+        // non-literal flag, a `key=`, or any other keyword stays
+        // opaque below, as does `reverse` on `min`/`max`. A `set(...)`
+        // iterable keeps the line-set gate above, so it stays opaque
+        // here too.
+        ("sorted", [input], [kw])
+            if kw.arg.as_deref() == Some("reverse")
+                && matches!(&kw.value, Expr::Constant(c) if matches!(c.value, Constant::Bool(_)))
+                && !matches!(input, Expr::Call(inner) if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")) =>
+        {
+            Ok(Value::CallPure {
+                args: vec![value(bindings, input)?, value(bindings, &kw.value)?],
+            })
+        }
+        // `dict(name=value, ...)` with only named arguments builds a
+        // mapping from those values: each value decides through the
+        // generic `call_pure` rule, and a key name is not a value.
+        // A positional argument, a `**` unpacking or a duplicate
+        // name stays opaque below, as in a dict literal's own gate.
+        ("dict", [], kws) if !kws.is_empty() => {
+            let mut seen: Vec<&str> = Vec::with_capacity(kws.len());
+            let mut lowered = Vec::with_capacity(kws.len());
+            for kw in kws {
+                let Some(key) = kw.arg.as_deref() else {
+                    bail!("unsupported dict keyword")
+                };
+                // `fromkeys` is a reserved `dict` keyword with its
+                // own iterable-plus-value form, not a mapping key.
+                ensure!(
+                    key != "fromkeys" && !seen.contains(&key),
+                    "unsupported dict keyword"
+                );
+                seen.push(key);
+                lowered.push(value(bindings, &kw.value)?);
+            }
+            Ok(Value::CallPure { args: lowered })
+        }
         // `format(value, spec)` renders a value with a format spec:
         // both inputs decide through the generic `call_pure` rule,
         // as for an f-string's parts. One argument (the bare

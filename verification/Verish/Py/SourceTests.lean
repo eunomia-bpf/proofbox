@@ -126,6 +126,31 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(set(rows, key=other))"
 #guard rejects "list = rows"
 
+-- `sorted(..., reverse=<bool literal>)` only reorders the result,
+-- so the iterable and the flag decide through the generic
+-- `callPure` rule. A non-literal flag, a `key=` together with
+-- `reverse`, a `set(...)` iterable or `reverse` on `min`/`max`
+-- stays refused.
+#guard accepts "print(sorted(open('a.txt').read().splitlines(), reverse=True))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(sorted(open('a.txt').read().splitlines(), reverse=False))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard rejects "print(sorted(rows, reverse=flag))"
+#guard rejects "print(sorted(rows, reverse=1))"
+#guard rejects "print(sorted(rows, reverse=True, key=len))"
+#guard rejects "print(min(rows, reverse=True))"
+#guard rejects "print(sorted(set(rows), reverse=True))"
+-- `dict(name=value, ...)` builds a mapping from the values, so
+-- each value decides through the generic `callPure` rule. A
+-- positional argument, a `**` unpacking, a duplicate name or
+-- the reserved `fromkeys` keyword stays refused.
+#guard accepts "print(dict(a=open('a.txt').read(), b=1))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(dict(name='x', count=2))" []
+#guard rejects "print(dict(a=1, a=2))"
+#guard rejects "print(dict(a=1, **rows))"
+#guard rejects "print(dict(open('a.txt').read(), a=1))"
+#guard rejects "print(dict(fromkeys=[]))"
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: len(s)))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(sorted(open('a.txt').read().splitlines(), key=lambda s: s.upper()))"

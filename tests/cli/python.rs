@@ -133,6 +133,71 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
     Ok(())
 }
 
+// `sorted(iterable, reverse=<bool literal>)` and a named-argument
+// `dict(name=value, ...)` carry no effect of their own: the
+// iterable or each value decides through the one generic
+// `call_pure` rule, so a read reaches the checker. A non-literal
+// flag, a `key=`, a positional argument, a `**` unpacking or a
+// duplicate name stays opaque.
+#[test]
+fn sorted_reverse_and_named_dict_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let lit_other = json!({"e":"lit_other"});
+    for (code, expected) in [
+        (
+            r#"print(sorted(open("data").read(), reverse=True))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+        (
+            r#"print(sorted(open("data").read(), reverse=False))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+        (
+            r#"print(sorted(rows, reverse=True))"#,
+            json!({"e":"call_pure","args":[{"e":"var","name":"rows"}, lit_other.clone()]}),
+        ),
+        (
+            r#"print(dict(a=open("data").read(), b=1))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+        (
+            r#"print(dict(name="x", count=2))"#,
+            json!({"e":"call_pure","args":[{"e":"lit_str","v":"x"}, lit_other.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    for code in [
+        r#"print(sorted(open("data").read(), reverse=flag))"#,
+        r#"print(sorted(open("data").read(), reverse=1))"#,
+        r#"print(sorted(open("data").read(), reverse=True, key=len))"#,
+        r#"print(min(open("data").read(), reverse=True))"#,
+        r#"print(max(open("data").read(), reverse=True))"#,
+        r#"print(sorted(set(open("data").read()), reverse=True))"#,
+        r#"print(dict(a=1, a=2))"#,
+        r#"print(dict(a=1, **rows))"#,
+        r#"print(dict(open("data").read(), a=1))"#,
+        r#"print(dict(fromkeys=[]))"#,
+        r#"print(dict(a=1, fromkeys=[]))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 1, "{code}");
+    }
+    Ok(())
+}
+
 // Case methods and `expandtabs` are value-only string methods:
 // the receiver and each argument decide through the one generic
 // `call_pure` rule, so a read reaches the checker through them.
