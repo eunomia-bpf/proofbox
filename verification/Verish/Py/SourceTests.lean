@@ -88,6 +88,12 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(sorted(rows, key=lambda r=other: len(r)))"
 #guard rejects "print(sorted(rows, key=lambda r: (x := r)))"
 #guard accepts "print(sorted(rows, key=lambda r: open('x').read()))" ["read w/x", "flow w/x __stdout__"]
+-- A format spec is an evaluated expression, so the value and the spec
+-- both decide through the generic `callPure` rule, and a read in a
+-- nested interpolation of the spec reaches the checker.
+#guard accepts "print(f\"{open('a').read():>10}\")" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(f\"{name:>{open('b').read()}}\")" ["read w/b", "flow w/b __stdout__"]
+#guard rejects "if f\"{name:>{open('b').read()}}\":\n    pass"
 #guard accepts "from pathlib import Path\nprint(sorted(Path('tests').rglob('*.rs'), key=lambda p: p))" ["read w/tests", "flow w/tests __stdout__"]
 #guard rejects "import os\nprint(os.listdir(path))"
 #guard rejects "import os\nprint(os.listdir(''))"
