@@ -124,7 +124,6 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         "print(sorted(rows, key=lambda r, *, x=other: len(r)))",
         "print(sorted(rows, key=lambda r: (lambda q: q)(r)))",
         "print(sorted(rows, key=lambda r: (x := r)))",
-        "print(sorted(rows, key=len, reverse=True))",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
@@ -269,8 +268,6 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "min(rows, key=len, default=other)",
         "max(rows, key=other)",
         "max(rows, key=len, default=other)",
-        "sorted(rows, key=lambda x: len(x), reverse=True)",
-        "sorted(rows, key=int, reverse=True)",
         "sorted(rows, **options)",
         "sorted(rows, other=int)",
         "unknown(rows, key=int)",
@@ -1657,7 +1654,6 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
         "set = rows",
         "sorted(set(rows, other))",
         "sorted(set(rows, key=other))",
-        "sorted(set(rows), reverse=True)",
         "sorted(set(load()))",
         r#"sorted(set(open("data", "w")))"#,
         r#"sorted(set(open("data", "rb")))"#,
@@ -4321,6 +4317,96 @@ fn python_subscripts_keep_slices_and_undecided_forms_opaque() -> Result<()> {
                 "{code}"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn python_keyword_only_value_arguments_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    // `sorted` with only `reverse=`, with `key=` plus `reverse=`, and
+    // with `reverse=` alone on a file read: each value decides through
+    // the generic rule alongside the input.
+    let tree = f.ast("py", "print(sorted(rows, reverse=True))")?;
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"call_pure","args":[{"e":"var","name":"rows"}]}, {"e":"lit_other"}
+        ]})
+    );
+    let tree = f.ast(
+        "py",
+        "print(sorted(open('data').read().splitlines(), key=lambda s: len(s), reverse=True))",
+    )?;
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"call_pure","args":[
+                {"e":"call_pure","args":[file.clone()]},
+                {"e":"call_pure","args":[{"e":"var","name":"s"}]}
+            ]},
+            {"e":"lit_other"}
+        ]})
+    );
+    let tree = f.ast(
+        "py",
+        "print(sorted(open('data').read(), reverse=open('x').read()))",
+    )?;
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            pure(file.clone()),
+            {"e":"open","mode":"r","path":{"e":"lit_str","v":"x"}}
+        ]})
+    );
+    // The other keyword-only value arguments: `start=`, `ndigits=`
+    // and `strict=` decide alongside the positional arguments.
+    for (code, expected) in [
+        (
+            "print(sum(rows, start=0))",
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"rows"}, {"e":"lit_other"}
+            ]}),
+        ),
+        (
+            "print(round(open('data').read(), ndigits=2))",
+            json!({"e":"call_pure","args":[
+                file.clone(), {"e":"lit_other"}
+            ]}),
+        ),
+        (
+            "print(zip(a, b, strict=True))",
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"a"}, {"e":"var","name":"b"}, {"e":"lit_other"}
+            ]}),
+        ),
+        (
+            "print(enumerate(rows, start=1))",
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"rows"}, {"e":"lit_other"}
+            ]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
+    }
+    // Refusals: `reverse=` on `min`/`max`, unknown or duplicate
+    // keywords, and a keyword on a name outside the table.
+    for code in [
+        "print(min(rows, reverse=True))",
+        "print(max(rows, reverse=True))",
+        "print(sorted(rows, reverse=True, reverse=False))",
+        "print(sorted(rows, key=len, key=int))",
+        "print(sum(rows, other=0))",
+        "print(zip(a, strict=True, strict=False))",
+        "print(len(rows, start=0))",
+        "print(reversed(rows, start=0))",
+        "print(sorted(rows, default=0))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
     Ok(())
 }

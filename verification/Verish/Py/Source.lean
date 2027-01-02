@@ -132,6 +132,73 @@ def valueOnlyAritySeq : String → Ast → Bool
     | none => false
   | _, _ => false
 
+/-- The keyword names whose value is an ordinary value expression
+for a pure builtin, so each lowers through the one generic
+`callPure` rule like a positional argument. `key` and `reverse`
+for `min`/`max`/`sorted` are handled by the keyed reduction below,
+which also keeps their narrower shapes. -/
+def keywordValueNames : String → Option (List String)
+  | "sum" => some ["start"]
+  | "round" => some ["ndigits"]
+  | "zip" => some ["strict"]
+  | "enumerate" => some ["start"]
+  | _ => none
+
+/-- Whether every keyword of a call is a distinct value-only keyword
+for the named builtin, for the `.seq` keyword field of a call node. -/
+def keywordValueOk (f : String) : Ast → Bool
+  | .seq kws =>
+    match keywordValueNames f with
+    | some allowed =>
+      kws.all (fun kw =>
+        match kw with
+        | .node .keyword_ [.ident k, _] _ => allowed.contains (text k)
+        | _ => false) &&
+      (kws.map fun kw =>
+        match kw with
+        | .node .keyword_ [.ident k, _] _ => text k
+        | _ => "").eraseDups.length == kws.length
+    | none => false
+  | _ => false
+
+/-- Whether every keyword of a call is a distinct value-only keyword
+for the named builtin, given the keyword nodes directly. -/
+def kwValueOk (f : String) (kws : List Ast) : Bool :=
+  match keywordValueNames f with
+  | some allowed =>
+    !kws.isEmpty &&
+    kws.all (fun kw =>
+      match kw with
+      | .node .keyword_ [.ident k, _] _ => allowed.contains (text k)
+      | _ => false) &&
+    (kws.map fun kw =>
+      match kw with
+      | .node .keyword_ [.ident k, _] _ => text k
+      | _ => "").eraseDups.length == kws.length
+  | none => false
+
+/-- Whether a one-input call to `min`/`max`/`sorted` carries only
+distinct `key=`/`reverse=` keywords, with `reverse=` only on
+`sorted`. -/
+def keyedCallOk (f : String) (kws : List Ast) : Bool :=
+  (["min", "max", "sorted"].contains f) && !kws.isEmpty &&
+    kws.all (fun kw =>
+      match kw with
+      | .node .keyword_ [.ident k, _] _ =>
+        (text k == "key") || (text k == "reverse" && f == "sorted")
+      | _ => false) &&
+    (kws.map fun kw =>
+      match kw with
+      | .node .keyword_ [.ident k, _] _ => text k
+      | _ => "").eraseDups.length == kws.length
+
+/-- The first value a selector accepts from a list of keyword entries. -/
+def pickFirst (f : String × Ast → Option Ast) : List (String × Ast) → Option Ast
+  | [] => none
+  | e :: rest => match f e with
+    | some v => some v
+    | none => pickFirst f rest
+
 /-- Is a node a literal such as `'a'` or `1`? -/
 def isConstantNode : Ast → Bool
   | .node .Constant _ _ => true
@@ -517,21 +584,84 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- The walrus check is a local scan: `names` is defined after
     -- this function, so the body is refused by a direct match
     -- on the tree below instead.
-    | .node .Call [.node .Name (.ident f :: _) _, .seq [input],
-        .seq [.node .keyword_ [.ident k, body] _]] _ =>
-      if !(["min", "max", "sorted"].contains (text f)) || text k != "key" then none
-      else match body with
-      | .node .Lambda [.node .arguments_ [.seq [], .seq [param], .null, .seq [], .seq [], .null, .seq []] _, b] _ =>
-        match param with
-        | .node .arg_ [.ident x, .null, .null] _ =>
-          if reserved (text x) || (text x).startsWith "__" then none
-          else if hasNamedExpr n b then none
-          else if bodyFreeName n b (text x) then none
-          else match expr Γ n input, expr [] n b with
-          | some a, some c => some (.callPure [a, c])
-          | _, _ => none
+    | .node .Call [.node .Name (.ident f :: _) _, .seq [input], .seq kws] _ =>
+      if !keyedCallOk (text f) kws then
+        if !kwValueOk (text f) kws then none
+        else (expr Γ n input).bind fun a =>
+          (kws.filterMap fun kw =>
+            match kw with
+            | .node .keyword_ [_, v] _ => some v
+            | _ => none).mapM (expr Γ n) |>.map fun ks => .callPure (a :: ks)
+      else
+      -- `reverse` flips only the order of the result, never an
+      -- effect, so its value decides through the one generic
+      -- `callPure` rule alongside the input, exactly as the Rust
+      -- frontend does. `min` and `max` take no `reverse`, so one
+      -- there stays refused by the guard above.
+      let keyOf : (String × Ast) → Option Ast
+        | (k, v) => if k == "key" then some v else none
+      let revOf : (String × Ast) → Option Ast
+        | (k, v) => if k == "reverse" then some v else none
+      let entries : List (String × Ast) := kws.filterMap fun kw =>
+        match kw with
+        | .node .keyword_ [.ident k, v] _ => some (text k, v)
         | _ => none
-      | _ => none
+      match pickFirst keyOf entries, pickFirst revOf entries with
+      | some body, _ =>
+        match body with
+        | .node .Lambda [.node .arguments_ [.seq [], .seq [param], .null, .seq [], .seq [], .null, .seq []] _, b] _ =>
+          match param with
+          | .node .arg_ [.ident x, .null, .null] _ =>
+            if reserved (text x) || (text x).startsWith "__" then none
+            else if hasNamedExpr n b then none
+            else if bodyFreeName n b (text x) then none
+            else match expr Γ n input, expr [] n b with
+            | some a, some c =>
+              match pickFirst revOf entries with
+              | some rv => match expr Γ n rv with
+                | some r => some (.callPure [.callPure [a, c], r])
+                | none => none
+              | none => some (.callPure [a, c])
+            | _, _ => none
+          | _ => none
+        | _ =>
+          -- A fixed `int`/`len` key, as in the Rust frontend, or a
+          -- lambda whose shape the `csv` extremum gate claims there:
+          -- the Lean frontend keeps the fixed-name shape only, so a
+          -- lambda body that is not the one above stays refused.
+          match body with
+          | .node .Name (.ident k :: _) _ =>
+            if (text k == "int" || text k == "len") then
+              match expr Γ n input with
+              | some a =>
+                match pickFirst revOf entries with
+                | some rv => match expr Γ n rv with
+                  | some r => some (.callPure [.callPure [a], r])
+                  | none => none
+                | none => some (.callPure [a])
+              | none => none
+            else none
+          | _ => none
+      | none, some rv =>
+        match expr Γ n input, expr Γ n rv with
+        | some a, some r => some (.callPure [.callPure [a], r])
+        | _, _ => none
+      | none, none => none
+    -- Keyword-only value arguments of the other pure builtins:
+    -- `sum(x, start=)`, `round(x, ndigits=)`, `zip(..., strict=)`
+    -- and `enumerate(x, start=)` evaluate each keyword value
+    -- exactly like a positional one, so every keyword value
+    -- decides through the one generic `callPure` rule alongside
+    -- the positional arguments, as the Rust frontend does. An
+    -- unknown keyword, a duplicate, or a keyword on a name outside
+    -- the table stays refused.
+    | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
+      if !kwValueOk (text f) kws then none
+      else (args.mapM (expr Γ n)).bind fun as =>
+        (kws.filterMap fun kw =>
+          match kw with
+          | .node .keyword_ [_, v] _ => some v
+          | _ => none).mapM (expr Γ n) |>.map fun ks => .callPure (as ++ ks)
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
       | "read", [] => target Γ n false recv
@@ -625,6 +755,30 @@ def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
     else if text f == "open" then
       (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
     else expr Γ n e
+  -- A `print` with keyword arguments (including a nested call
+  -- carrying `reverse=`/`start=`/...) is an effect: the columns
+  -- and each keyword value decide through the generic `callPure`
+  -- rule in `expr`, and the `print` arm there wraps them in a
+  -- `stdout` value. A `print` with keywords that `expr` refuses
+  -- stays refused.
+  | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq kws] _ =>
+    if text f != "print" then expr Γ n e
+    else if args.isEmpty then none
+    else if kws.isEmpty then (args.mapM (expr Γ n)).map fun a => .stdout (.callPure a)
+    -- Keyword-bearing prints stay refused unless every keyword is
+    -- a literal value (the Rust frontend's `labelled_print` gate);
+    -- a nested call carrying `reverse=`/`start=`/... is decided
+    -- through the generic `callPure` rule in the column itself.
+    else if !(kws.all fun kw =>
+      match kw with
+      | .node .keyword_ [.ident _, v] _ => isConstantNode v
+      | _ => false) then none
+    else (args.mapM (expr Γ n)).bind fun as =>
+      (kws.filterMap fun kw =>
+        match kw with
+        | .node .keyword_ [_, v] _ => some v
+        | _ => none).mapM (expr Γ n) |>.map fun ks =>
+      .stdout (.callPure (as ++ ks))
   | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
     match text meth, args with
     | "readline", [] => target Γ n false recv

@@ -1277,6 +1277,33 @@ fn value_only_arity_ok(name: &str, argc: usize) -> bool {
     value_only_arity(name).is_some_and(|(lo, hi)| lo <= argc && argc <= hi)
 }
 
+/// The keyword names whose value is an ordinary value expression
+/// for a pure builtin, so each lowers through the one generic
+/// `call_pure` rule like a positional argument. `key` and
+/// `reverse` for `min`/`max`/`sorted` are handled by the keyed
+/// reduction above, which also keeps their narrower shapes.
+fn keyword_value_names(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "sum" => &["start"],
+        "round" => &["ndigits"],
+        "zip" => &["strict"],
+        "enumerate" => &["start"],
+        _ => return None,
+    })
+}
+
+fn keyword_value_ok(name: &str, kws: &[ast::Keyword]) -> bool {
+    let Some(allowed) = keyword_value_names(name) else {
+        return false;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    kws.iter().all(|kw| {
+        kw.arg
+            .as_deref()
+            .is_some_and(|arg| allowed.contains(&arg) && seen.insert(arg))
+    })
+}
+
 pub(super) fn is_fixed_call_name(id: &str) -> bool {
     matches!(
         id,
@@ -2489,8 +2516,39 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             }
         }
         ("sum", [input], []) => reductions::transform(input),
-        (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
-            reductions::keyed(op, input, &kw.value)
+        (op @ ("min" | "max" | "sorted"), [input], kws)
+            if !kws.is_empty()
+                && kws.iter().all(|kw| kw.arg.as_deref().is_some())
+                && kws
+                    .iter()
+                    .filter_map(|kw| kw.arg.as_deref())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == kws.len()
+                && kws
+                    .iter()
+                    .all(|kw| matches!(kw.arg.as_deref(), Some("key") | Some("reverse"))) =>
+        {
+            reductions::keyed(bindings, op, input, kws)
+        }
+        // Keyword-only value arguments of the other pure builtins:
+        // `sum(x, start=)`, `round(x, ndigits=)`, `zip(..., strict=)`
+        // and `enumerate(x, start=)` evaluate each keyword value
+        // exactly like a positional one, so every keyword value
+        // decides through the one generic `call_pure` rule alongside
+        // the positional arguments. The per-name table is the only
+        // fact about which keyword names are value-only; an unknown
+        // keyword, a duplicate, or a keyword on a name outside the
+        // table stays opaque below.
+        (name, args, kws) if !kws.is_empty() && keyword_value_ok(name, kws) => {
+            let mut lowered = Vec::with_capacity(args.len() + kws.len());
+            for arg in args {
+                lowered.push(value(bindings, arg)?);
+            }
+            for kw in kws {
+                lowered.push(value(bindings, &kw.value)?);
+            }
+            Ok(Value::CallPure { args: lowered })
         }
         _ => bail!("unsupported Python call"),
     }
