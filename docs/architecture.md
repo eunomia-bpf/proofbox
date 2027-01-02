@@ -72,9 +72,26 @@ same redirect list as stdout ones, one per command. The checker models
 each as a write of the named file (or a flow to stdout for `2>&1`);
 the native pipeline opens a `2>`/`2>>` file per stage and keeps `2>&1`
 checker-only, since joining a pipe into the stage's stdout would
-change what the next stage reads. A literal assignment prefix such as
-`FOO=bar cmd` is recorded in `env_assigns`; the checker evaluates the
-prefix words and then runs the command with the same events.
+change what the next stage reads.
+
+Descriptor-numbered redirections share one rule for every
+descriptor: `N<FILE`, `N>FILE` and `N>>FILE` open the named file
+(`fd_in`, `fd_out`, `fd_append`), `N<<<WORD` feeds inline data
+(`fd_herestring`), and `N>&M`, `N<&M`, `N>&-` and `N<&-` dup or
+close a descriptor (`fd_dup`, or `fd_dup_out` for `N>&1`), which
+names no file. The checker records the file open for the file
+forms and no file event for the dup forms; a dup into stdout flows
+reads to stdout exactly as `2>&1` does, while a file write on
+another descriptor never suppresses the command's stdout flows.
+`1<`, `1>` and `1>>` keep the plain kinds of the default forms,
+`0<` keeps `in`, and `&>FILE` / `&>>FILE` keep the plain output
+kinds. A descriptor over 9, a dup into a name, or a dup after
+`>>` stays opaque. Native execution keeps every fd form
+checker-only, like `2>&1`.
+
+A literal assignment prefix such as `FOO=bar cmd` is recorded in
+`env_assigns`; the checker evaluates the prefix words and then runs
+the command with the same events.
 
 The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 `-d`, `-s`, `-r`, `-w`, `-x`, `-L`, `-h`, `-O`, `-G`, `-N`, `-b`, `-c`, `-p`,

@@ -291,6 +291,22 @@ private def classified : Policy := { allowed with secretReads := allowed.reads }
 #guard (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.inRedir, .lit "data"⟩] [] none)).reads.mem ["work", "data"]
 #guard checkPolicy (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.outRedir, .lit "out"⟩] [] none)) allowed
 
+-- Descriptor-numbered forms keep their file events without the
+-- stdout suppression of a plain output redirect: `3>log` writes
+-- the file but reads still flow to stdout, `3<data` reads the
+-- file, and a `3>&1` dup flows reads to stdout.
+#guard (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.fdOut, .lit "out"⟩] [] none)).writes.mem ["work", "out"]
+#guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [⟨.fdOut, .lit "out"⟩] [] none)).taintFlows ==
+  [(["work", "data"], ["__stdout__"])]
+#guard (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.fdIn, .lit "data"⟩] [] none)).reads.mem ["work", "data"]
+#guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [⟨.fdDupOut, .lit "1"⟩] [] none)).taintFlows ==
+  [(["work", "data"], ["__stdout__"]), (["work", "data"], ["__stdout__"])]
+#guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [⟨.fdDup, .lit "2"⟩] [] none)).taintFlows ==
+  [(["work", "data"], ["__stdout__"])]
+#guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] [⟨.fdHerestring, .lit "word"⟩] [] none)).taintFlows ==
+  [(["work", "data"], ["__stdout__"])]
+#guard checkPolicy (analyzeSh [] ["work"] (.simple (.lit "true") [] [⟨.fdOut, .lit "out"⟩] [] none)) allowed
+
 -- Prefix assignments do not change the command's effects; an
 -- unresolvable assignment makes the command opaque.
 #guard (analyzeSh [] ["work"] (.simple (.lit "cat") [.lit "data"] []

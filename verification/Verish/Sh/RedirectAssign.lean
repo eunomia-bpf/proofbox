@@ -289,6 +289,63 @@ theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List Strin
   simp only [readsOf, List.mem_filterMap]
   exact ⟨.read a, hread, rfl⟩
 
+/-- `N>FILE` and `N>>FILE` record a write of the file but no flow
+to it: the write is on another descriptor, so the command's own
+reads still flow only to stdout, exactly as with no redirection. -/
+theorem simpleEvents_fdOut {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.fdOut, path)] =
+      some ((.write (joinPath cwd path) :: cevs) ++
+        (readsOf cevs).flatMap fun src => [.flow src stdoutPath]) := by
+  simp [simpleEvents, hc, hn, readsOf]
+  rfl
+
+/-- `N<FILE` records a read of the file, and the command's own
+reads flow to stdout as usual. -/
+theorem simpleEvents_fdIn {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.fdIn, path)] =
+      some ((OsEvent.read (joinPath cwd path) :: cevs) ++
+        (joinPath cwd path :: readsOf cevs).flatMap fun src =>
+          [.flow src stdoutPath]) := by
+  simp [simpleEvents, hc, readsOf]
+  rfl
+
+/-- A dup or close names no file: `N>&M` for `M` other than `1`,
+`N<&M` and `N>&-` record only the command's own events plus their
+stdout flows, never a read or write of a file. -/
+theorem simpleEvents_fdDup {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {target : String}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.fdDup, target)] =
+      some (cevs ++ (readsOf cevs).flatMap fun src => [.flow src stdoutPath]) := by
+  simp [simpleEvents, hc, readsOf]
+  rfl
+
+/-- `N>&1` dups into stdout: every read flows to stdout twice,
+once for the command's own output and once for the dup, exactly
+as `2>&1` does. -/
+theorem simpleEvents_fdDupOut {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.fdDupOut, "1")] =
+      some (cevs ++ (readsOf cevs).flatMap fun src =>
+        [.flow src stdoutPath, .flow src stdoutPath]) := by
+  simp [simpleEvents, hc, readsOf]
+  rfl
+
+/-- `N<<<WORD` feeds inline data on descriptor `N`, like a
+herestring: no read or write of a file named by the word. -/
+theorem simpleEvents_fdHerestring {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {word : String}
+    (hc : cmdEvents cwd cmd args = some cevs) :
+    simpleEvents cwd cmd args [(.fdHerestring, word)] =
+      some (cevs ++ (readsOf cevs).flatMap fun src => [.flow src stdoutPath]) := by
+  simp [simpleEvents, hc, readsOf]
+  rfl
+
 /-- A herestring adds no read and no flow source: `grep x <<< data`
 records only the command's own effects plus their stdout flows,
 never a read of a file named by the word. -/
@@ -310,6 +367,29 @@ theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List Str
       [⟨.errMerge, .lit "1"⟩] [] none)) (.flow a stdoutPath) := by
   apply analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_errMerge hc)) _
+  apply List.mem_append_right
+  apply List.mem_flatMap.mpr
+  refine ⟨a, ?_, by simp⟩
+  simp only [readsOf, List.mem_filterMap]
+  exact ⟨.read a, hread, rfl⟩
+
+/-- A `3>log` write is recorded in the summary. -/
+theorem analyzeSh_fdOut_write {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
+      [⟨.fdOut, .lit path⟩] [] none)) (.write (joinPath cwd path)) :=
+  analyzeSh_eventMem
+    (evalSh_simple_literal hcd (simpleEvents_fdOut hc hn)) List.mem_cons_self
+
+/-- A `3>&1` dup flows every command read to stdout. -/
+theorem analyzeSh_fdDupOut_flow {cwd : NormPath} {cmd : String} {args : List String}
+    {cevs : List OsEvent} (hcd : cmd ≠ "cd")
+    (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs) :
+    EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
+      [⟨.fdDupOut, .lit "1"⟩] [] none)) (.flow a stdoutPath) := by
+  apply analyzeSh_eventMem
+    (evalSh_simple_literal hcd (simpleEvents_fdDupOut hc)) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩

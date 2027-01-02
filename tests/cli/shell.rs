@@ -1265,11 +1265,8 @@ fn stderr_redirections_preserve_kinds_and_refuse_duplicates() -> Result<()> {
         "echo hi 2> out/err 2> out/other",
         "echo hi 2> out/err 2>&1",
         "echo hi 2>&1 2> out/err",
-        "echo hi 2>&2",
         "echo hi 2>&out",
         "echo hi 2> ",
-        "echo hi 1> out/log",
-        "echo hi 3> out/log",
         "echo hi 2>>",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
@@ -2277,14 +2274,13 @@ fn leading_redirections_join_the_command_redirects() -> Result<()> {
     assert_eq!(tree["cmd"], json!({"lit": "true"}));
     assert_eq!(tree["redirects"][0]["kind"], "out");
     assert_eq!(tree["env_assigns"], json!([["FOO", {"lit": "bar"}]]));
-    // Duplicate stderr, a missing target, a descriptor other than
-    // `2`, and a redirected `cd` stay opaque.
+    // Duplicate stderr, a missing target, and a redirected `cd`
+    // stay opaque.
     for code in [
         "2> a cat data 2> b",
         "2> a 2> b cat data",
         ">",
         "> out/log cat data 2> a 2> b",
-        "3> out/log cat data",
         "> out/log cd sub",
         "FOO=bar > out/log cd sub",
     ] {

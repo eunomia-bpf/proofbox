@@ -16,7 +16,6 @@ OPAQUE = {
         "echo item |",
         "echo item >",
         "echo sample &",
-        "echo sample 2>&2",
         "echo sample 2> out/log 2> out/other",
         "cat *.txt",
         "echo sample # comment",

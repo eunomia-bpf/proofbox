@@ -463,19 +463,15 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
 /// the parser no longer sees quotes or spaces.
 fn stderr_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<&'static str>> {
     let mut rest = chars.clone();
-    if rest.next() != Some('2') || rest.next() != Some('>') {
+    let mut digits = String::new();
+    while let Some(d) = rest.next_if(|c| c.is_ascii_digit()) {
+        digits.push(d);
+    }
+    if digits.is_empty() {
         return Ok(None);
     }
-    let op = if rest.next_if_eq(&'>').is_some() {
-        "2>>"
-    } else if rest.next_if_eq(&'&').is_some() {
-        ensure!(
-            rest.next() == Some('1') && rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
-            "descriptor redirection"
-        );
-        "2>&1"
-    } else {
-        "2>"
+    let Some(op) = rest.peek().copied() else {
+        return Ok(None);
     };
     *chars = rest;
     Ok(Some(op))
@@ -495,8 +491,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             chars.next();
             continue;
         }
-        if let Some(op) = stderr_operator(&mut chars)? {
-            tokens.push(Token::Op(op));
+        if let Some(op) = fd_operator(&mut chars)? {
+            // Leak the one heap string so the token set stays
+            // `'static` like the others; a command line has at most
+            // 32 operators, so the leak is bounded by the input.
+            tokens.push(Token::Op(op.leak()));
             operators += 1;
             continue;
         }
@@ -572,6 +571,18 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
                 operators += 1;
                 continue;
             }
+        }
+        // A fd operator was not matched above, so a digit word
+        // touching `<` or `>` is a descriptor form the fd reader
+        // refused (a descriptor over 9, a fourth `<`, a bad dup);
+        // never let it fall through to a plain word.
+        if c.is_ascii_digit()
+            && chars
+                .clone()
+                .find(|ch| !ch.is_ascii_digit())
+                .is_some_and(|ch| ch == '<' || ch == '>')
+        {
+            bail!("descriptor redirection");
         }
         if c == ')' || c == '(' {
             chars.next();

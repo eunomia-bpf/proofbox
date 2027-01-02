@@ -242,20 +242,33 @@ impl Parser {
 
     /// Consume one redirection operator and its target word, in the
     /// same kinds as the trailing list. `2>&1` takes no target word.
+    /// A descriptor-numbered form (`fd:3>`, `fd:3>&1`, `fd:0<&-`)
+    /// keeps the file event for a `N<` / `N>` open, dups only to a
+    /// descriptor, and closes only by the `-` form, so the checker
+    /// never needs to know which descriptor held the file.
     fn take_redirect(&mut self) -> Result<(&'static str, Word)> {
-        let kind = match self.tokens.front() {
-            Some(Token::Op("<")) => "in",
-            Some(Token::Op("herestring")) => "herestring",
-            Some(Token::Op(">")) => "out",
-            Some(Token::Op(">>")) => "append",
-            Some(Token::Op("2>")) => "err_out",
-            Some(Token::Op("2>>")) => "err_append",
-            Some(Token::Op("2>&1")) => "err_merge",
+        let Some(Token::Op(op)) = self.tokens.front().cloned() else {
+            bail!("expected redirection")
+        };
+        let (kind, no_word) = match op {
+            "<" => ("in", false),
+            "herestring" => ("herestring", false),
+            ">" => ("out", false),
+            ">>" => ("append", false),
+            "2>" => ("err_out", false),
+            "2>>" => ("err_append", false),
+            "2>&1" => ("err_merge", true),
+            _ if op.starts_with("fd:") => return self.fd_redirect(),
             _ => bail!("expected redirection"),
         };
         self.tokens.pop_front();
-        let target = if kind == "err_merge" {
+        let target = if no_word {
             Word::Lit("1".to_owned())
+        } else if kind == "in" || kind == "out" || kind == "append" {
+            // A plain redirect's target is glued to the operator
+            // in `>out`, so the lexer may have kept it in the same
+            // token; the parser reads the next word as before.
+            self.word()?
         } else {
             self.word()?
         };
@@ -264,7 +277,7 @@ impl Parser {
 
     fn arith_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
-        while let Some(token) = self.tokens.front() {
+        while let Some(token) = self.tokens.front().cloned() {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -272,6 +285,16 @@ impl Parser {
                 Token::Op("2>") => "err_out",
                 Token::Op("2>>") => "err_append",
                 Token::Op("2>&1") => "err_merge",
+                Token::Op(op) if op.starts_with("fd:") => {
+                    let (kind, target) = self.fd_redirect()?;
+                    ensure!(
+                        !kind.starts_with("err_")
+                            || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                        "duplicate stderr redirection"
+                    );
+                    redirects.push(Redir { kind, target });
+                    continue;
+                }
                 _ => break,
             };
             self.tokens.pop_front();
@@ -863,6 +886,15 @@ impl Parser {
                     );
                     redirects.push(Redir { kind, target });
                 }
+                Token::Op(op) if op.starts_with("fd:") => {
+                    let (kind, target) = self.take_redirect()?;
+                    ensure!(
+                        !kind.starts_with("err_")
+                            || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                        "duplicate stderr redirection"
+                    );
+                    redirects.push(Redir { kind, target });
+                }
                 Token::Word(_) => {
                     let word = self.word()?;
                     if let Ok(lit) = word.literal()
@@ -884,7 +916,20 @@ impl Parser {
             "expected shell word"
         );
         let mut args = Vec::new();
-        while let Some(token) = self.tokens.front() {
+        while let Some(token) = self.tokens.front().cloned() {
+            // Descriptor-numbered forms share the one fd rule.
+            if let Token::Op(op) = &token
+                && op.starts_with("fd:")
+            {
+                let (kind, target) = self.take_redirect()?;
+                ensure!(
+                    !kind.starts_with("err_")
+                        || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                    "duplicate stderr redirection"
+                );
+                redirects.push(Redir { kind, target });
+                continue;
+            }
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op("herestring") => "herestring",
