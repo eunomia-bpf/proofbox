@@ -1043,6 +1043,10 @@ impl Parser {
                         ensure!(!at_primary_start, "expected operand before comparison");
                         let op = (*op).to_owned();
                         self.tokens.pop_front();
+                        if op == "=~" {
+                            // A match stores its text in this array.
+                            self.arith.push_str("BASH_REMATCH ");
+                        }
                         args.push(Word::Lit(op));
                         at_primary_start = true;
                     }
