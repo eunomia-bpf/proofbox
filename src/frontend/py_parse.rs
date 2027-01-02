@@ -1897,6 +1897,9 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 !matches!(lookup(bindings, id), Some(Binding::Closed)),
                 "use of a closed file handle"
             );
+            // A module is not data: `os.replace(a, b)` renames a file, but
+            // it has the form of the string method `replace`.
+            ensure!(!MODULES.contains(&id), "module used as a value");
             Ok(Value::Var {
                 name: id.to_owned(),
             })
