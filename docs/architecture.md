@@ -85,6 +85,12 @@ accept the queries described below.
 when they are joined with `&&`, since a failed `cd` leaves the directory
 unchanged. `cd` in a pipeline, loop or `if` is opaque. An inherited `CDPATH`
 is assumed unset, and paths are resolved without following symlinks.
+The `unset` builtin accepts literal variable names (with `-v`, the
+default, allowed anywhere) and reports no effects: dropping a shell
+binding names no file. Function (`-f`) and nameref (`-n`) unsets,
+bad names and dynamic words stay opaque, and `unset` has no native
+execution plan.
+
 These forms still require checker support.
 Dynamic commands, command substitutions, unsupported options on these
 four utilities and unrecognized commands are opaque.

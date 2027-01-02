@@ -39,6 +39,33 @@ fn set_options(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal shell variable names for the `unset` builtin: each argument
+/// is a plain identifier. `unset` only drops bindings from the shell
+/// environment, which the checker does not track, so it reports no
+/// effects. `-v` (variable) is the default and is accepted; `-f`
+/// (function), `-n` (nameref) and other flags name state that is not
+/// modeled here and stay opaque, as do dynamic words.
+fn unset_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported unset arguments");
+    let mut rest = args;
+    let mut names = 0;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        if flag == "-v" {
+            rest = &rest[1..];
+            continue;
+        }
+        ensure!(
+            !flag.starts_with('-') && super::sh_lex::identifier(flag),
+            "unsupported unset arguments"
+        );
+        names += 1;
+        rest = &rest[1..];
+    }
+    ensure!(names > 0, "unsupported unset arguments");
+    Ok(())
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
@@ -59,6 +86,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "set" => {
             set_options(args)?;
+            return Ok(None);
+        }
+        // `unset` only drops shell variable bindings, which the
+        // checker does not track: no file effect. It is analysis-only
+        // and has no native lowering.
+        "unset" => {
+            unset_ok(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands
