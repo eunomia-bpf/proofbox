@@ -52,8 +52,10 @@ pub enum Word {
         length: Option<i64>,
     },
     /// A `${name^^}`, `${name^}`, `${name,,}` or `${name,}` case
-    /// conversion, `upper` for the `^` forms. The single-character
-    /// forms convert only the first character of the value.
+    /// conversion, or the equivalent `${name@U}` / `${name@L}`
+    /// operators. `upper` for the `^` and `@U` forms. The
+    /// single-character forms convert only the first character of
+    /// the value.
     Case {
         name: String,
         upper: bool,
