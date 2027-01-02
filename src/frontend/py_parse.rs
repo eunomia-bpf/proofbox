@@ -2432,6 +2432,17 @@ fn method(
             args: vec![mapping],
         });
     }
+    // A zero-argument case or whitespace transformation is pure:
+    // only the receiver carries reads or taint, as the Lean source
+    // frontend lowers the same methods through `callPure`. An
+    // argument (`strip(chars)`, `lower(x)`) names a second value the
+    // transformation depends on, so it stays opaque below, as for
+    // the other pure string methods here.
+    if matches!(method, "strip" | "lower" | "upper") && args.is_empty() && keywords.is_empty() {
+        return Ok(Value::CallPure {
+            args: vec![value(bindings, &attr.value)?],
+        });
+    }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
     if method == "count" {
