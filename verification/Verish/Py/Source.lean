@@ -363,12 +363,13 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       -- `assert test` always evaluates the test; a message is evaluated
       -- only when the test fails. Decide both parts through the one
       -- generic `callPure` rule, the same over-approximation as the
-      -- branches of an `if`.
+      -- branches of an `if`. Python prints the message when the test
+      -- fails, so the message also flows to the output.
       | .node .Assert [t, .null] _ =>
         (expr Γ n t).map fun e => (Γ, [.expr (.callPure [e])])
       | .node .Assert [t, m] _ =>
         match expr Γ n t, expr Γ n m with
-        | some e, some d => some (Γ, [.expr (.callPure [e, d])])
+        | some e, some d => some (Γ, [.expr (.callPure [e, .stdout d])])
         | _, _ => none
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
