@@ -294,6 +294,7 @@ pub fn parse(source: &str) -> Sh {
         let mut parser = Parser {
             tokens: VecDeque::from(lex(source)?),
             depth: 0,
+            loop_depth: 0,
             loops: Vec::new(),
             skips_functions: false,
             loop_names: vec!["IFS".to_owned()],
@@ -342,6 +343,10 @@ pub fn parse(source: &str) -> Sh {
 struct Parser {
     tokens: VecDeque<Token>,
     depth: usize,
+    /// Number of loop bodies enclosing the command being parsed.
+    /// `break` and `continue` lower to the inert `true` only inside
+    /// one, where steering the iteration names no file.
+    loop_depth: usize,
     /// Names bound by enclosing `for` loops, innermost last. The
     /// checker binds a loop variable for each item, so a
     /// `${name-op}` word for one of these names is decided by the
@@ -650,6 +655,7 @@ fn proc_subst_program(_input: bool, body: &str) -> Result<Sh> {
     let mut parser = Parser {
         tokens: VecDeque::from(tokens),
         depth: 0,
+        loop_depth: 0,
         loops: Vec::new(),
         skips_functions: false,
         loop_names: vec!["IFS".to_owned()],
@@ -1156,7 +1162,12 @@ impl Parser {
         // the next token after the closing delimiter is left to the
         // enclosing context, which refuses a stray operator.
         if self.take("(") {
+            // A subshell starts a new process, so it has no enclosing
+            // loop: `break` inside it does not steer the outer loop.
+            let saved = self.loop_depth;
+            self.loop_depth = 0;
             let child = Box::new(self.sequence(&[")"])?);
+            self.loop_depth = saved;
             ensure!(self.take(")"), "expected )");
             return Ok(Sh::Subshell { child });
         }
@@ -1181,7 +1192,9 @@ impl Parser {
                 self.take(";");
                 ensure!(self.keyword("do"), "expected do");
                 self.take(";");
+                self.loop_depth += 1;
                 let body = Box::new(self.sequence(&["done"])?);
+                self.loop_depth -= 1;
                 ensure!(self.keyword("done"), "expected done");
                 return Ok(Sh::WhileDo {
                     cond: Box::new(inert_true()),
@@ -1202,7 +1215,9 @@ impl Parser {
             ensure!(var != "IFS", "assignment to IFS");
             self.loops.push(var.clone());
             self.loop_names.push(var.clone());
+            self.loop_depth += 1;
             let body = Box::new(self.sequence(&["done"])?);
+            self.loop_depth -= 1;
             self.loops.pop();
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::ForIn { var, items, body });
@@ -1235,7 +1250,9 @@ impl Parser {
             self.take(";");
             self.loops.push(var.clone());
             self.loop_names.push(var.clone());
+            self.loop_depth += 1;
             let body = Box::new(self.sequence(&["done"])?);
+            self.loop_depth -= 1;
             self.loops.pop();
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::ForIn { var, items, body });
@@ -1388,7 +1405,9 @@ impl Parser {
             let cond = Box::new(self.sequence(&["do"])?);
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
+            self.loop_depth += 1;
             let body = Box::new(self.sequence(&["done"])?);
+            self.loop_depth -= 1;
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::WhileDo {
                 cond: Box::new(Sh::Neg { child: cond }),
@@ -1399,7 +1418,9 @@ impl Parser {
             let cond = Box::new(self.sequence(&["do"])?);
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
+            self.loop_depth += 1;
             let body = Box::new(self.sequence(&["done"])?);
+            self.loop_depth -= 1;
             ensure!(self.keyword("done"), "expected done");
             return Ok(Sh::WhileDo { cond, body });
         }
@@ -1500,6 +1521,35 @@ impl Parser {
         // arithmetic command still records its write.
         if let Some(expr) = self.arith_token() {
             ensure!(valid_arith(&expr), "unsupported arithmetic");
+            let redirects = self.arith_redirects()?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects,
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
+        // `break` and `continue` only steer the enclosing loop, which
+        // the checker already evaluates once and over-approximates,
+        // and they name no file: lower them to the inert `true`
+        // command, keeping any redirects so a redirected form still
+        // records its write. A bare level (`break 1`) steers one
+        // loop, the same as bare `break`; any other word, a level
+        // that is not a positive decimal, or a form outside every
+        // loop stays opaque, since Bash rejects it.
+        if self.keyword("break") || self.keyword("continue") {
+            ensure!(self.loop_depth > 0, "break or continue outside a loop");
+            if let Some(Token::Word(_)) = self.tokens.front() {
+                let word = self.word()?;
+                let level = word.literal()?;
+                ensure!(
+                    !level.is_empty()
+                        && level.bytes().all(|b| b.is_ascii_digit())
+                        && !level.bytes().all(|b| b == b'0'),
+                    "unsupported break or continue level"
+                );
+            }
             let redirects = self.arith_redirects()?;
             return Ok(Sh::Simple {
                 cmd: Word::Lit("true".to_owned()),
@@ -1770,6 +1820,17 @@ impl Parser {
     /// compound command: `{ …; }`, `( … )`, `if`, `for`, `select`,
     /// `while`, `until` or `case`. A `|` after it does not belong to the body.
     fn function_body(&mut self) -> Result<Sh> {
+        // A function body runs wherever it is called, not in the
+        // loop that happens to hold its definition, so a `break`
+        // in it does not steer that loop.
+        let saved = self.loop_depth;
+        self.loop_depth = 0;
+        let result = self.function_body_inner();
+        self.loop_depth = saved;
+        result
+    }
+
+    fn function_body_inner(&mut self) -> Result<Sh> {
         let compound = match self.tokens.front() {
             Some(Token::Op(op)) => *op == "{" || *op == "(",
             Some(Token::Word(Word::Lit(s))) => {
