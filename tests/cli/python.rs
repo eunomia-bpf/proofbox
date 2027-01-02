@@ -3944,6 +3944,100 @@ fn python_subscripts_decide_container_and_key_through_call_pure() -> Result<()> 
 }
 
 #[test]
+fn python_search_split_and_codec_methods_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // Search, reverse-split, codec and translation methods change
+    // only the value: the receiver and every argument decide
+    // through the one generic `call_pure` rule, exactly as the
+    // other value-argument string methods do, so a read in any
+    // input reaches the checker. The shell-embedded form lowers
+    // identically.
+    let cases: &[(&str, Value)] = &[
+        (
+            r#"print(open("data").read().find("x"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("x")]}),
+        ),
+        (
+            r#"print(open("data").read().find("x", 0, 1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("x"), json!({"e": "lit_other"}), json!({"e": "lit_other"})]}),
+        ),
+        (
+            r#"print(open("data").read().index(open("b").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone(), json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "b"}})]}),
+        ),
+        (
+            r#"print(open("data").read().rfind("x"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("x")]}),
+        ),
+        (
+            r#"print(open("data").read().rindex("x", 1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("x"), json!({"e": "lit_other"})]}),
+        ),
+        (
+            r#"print(open("data").read().rsplit())"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().rsplit(",", 1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit(","), json!({"e": "lit_other"})]}),
+        ),
+        (
+            r#"print(open("data").read().encode())"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().encode("utf-8", "strict"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("utf-8"), lit("strict")]}),
+        ),
+        (
+            r#"print(open("data").read().decode())"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().translate({}))"#,
+            json!({"e": "call_pure", "args": [read.clone(), json!({"e": "call_pure", "args": []})]}),
+        ),
+    ];
+    for (code, expected) in cases {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    // A pure search in a guard stays decidable, but a read through
+    // one in a guard or iterable, a count outside the arity, a
+    // keyword, or a call on an attribute receiver stays opaque.
+    let tree = f.ast("py", "if 'abc'.find('b') >= 0:\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if open('data').read().find('x') >= 0:\n    print(1)",
+        "for x in open('data').read().rsplit():\n    print(x)",
+        r#"print(open("data").read().find())"#,
+        r#"print(open("data").read().find("x", 0, 1, 2))"#,
+        r#"print(open("data").read().rsplit(",", 1, 2))"#,
+        r#"print(open("data").read().encode("utf-8", "strict", 1))"#,
+        r#"print(open("data").read().translate())"#,
+        r#"print(open("data").read().translate({}, {}))"#,
+        r#"print(open("data").read().find("x", start=0))"#,
+        r#"print(os.path.find("x"))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].get(1), None, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_subscripts_keep_slices_and_undecided_forms_opaque() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
