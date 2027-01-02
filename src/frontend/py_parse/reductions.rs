@@ -53,7 +53,7 @@ pub(super) fn data_source(source: &Expr) -> Result<Value> {
             Expr::Name(n) if n.id.as_str() == "open" => {
                 read_open(&empty_bindings(), source, &["r"])
             }
-            Expr::Name(n) if matches!(n.id.as_str(), "map" | "list") => {
+            Expr::Name(n) if matches!(n.id.as_str(), "map" | "filter" | "list") => {
                 value(&empty_bindings(), source)
             }
             _ => bail!("unsupported data source"),
@@ -62,12 +62,15 @@ pub(super) fn data_source(source: &Expr) -> Result<Value> {
     }
 }
 
+// A `map` or `filter` callback has no inputs beyond the item. Keep
+// the iterable's entire expression, even when either defers
+// iteration until a later statement.
 pub(super) fn mapped(callback: &Expr, source: &Expr) -> Result<Value> {
     let fixed = match callback {
         Expr::Attribute(attr) => name(&attr.value)? == "json" && attr.attr.as_str() == "loads",
         _ => matches!(name(callback)?, "int" | "len"),
     };
-    ensure!(fixed, "unsupported map callback");
+    ensure!(fixed, "unsupported map or filter callback");
     transform(source)
 }
 

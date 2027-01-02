@@ -155,13 +155,17 @@ pub fn parse(source: &str) -> Python {
     let mut stmts = Vec::new();
     let mut bindings: Bindings = Vec::new();
     let mut defs: Vec<(String, Vec<String>, Expr)> = Vec::new();
+    let mut program = Vec::new();
     for stmt in suite.iter() {
         match register_def(&defs, stmt) {
             Ok(Some(def)) => defs.push(def),
             Ok(None) => match keep_defs(stmt, &defs)
                 .and_then(|()| expand_stmt(stmt, &defs, 0))
-                .and_then(|expanded| statement(&mut bindings, &expanded, false))
-            {
+                .and_then(|expanded| {
+                    let lowered = statement(&mut bindings, &expanded, false);
+                    program.push(expanded);
+                    lowered
+                }) {
                 Ok(s) => stmts.push(s),
                 Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
             },
@@ -171,7 +175,287 @@ pub fn parse(source: &str) -> Python {
     if let Some(offset) = nested_loop_target(&suite, &names) {
         return Python::opaque(line(offset), "nested loop variable used outside its loop");
     }
-    Python { stmts }
+    Python {
+        stmts: update_shared(stmts, &Sharing::of(&program)),
+    }
+}
+
+/// Builtins that return a number, a string or another value that Python
+/// cannot change in place.
+const SCALAR_CALLS: &[&str] = &[
+    "abs",
+    "all",
+    "any",
+    "ascii",
+    "bin",
+    "bool",
+    "chr",
+    "complex",
+    "float",
+    "format",
+    "hash",
+    "hex",
+    "id",
+    "int",
+    "isinstance",
+    "len",
+    "oct",
+    "ord",
+    "repr",
+    "round",
+    "str",
+];
+
+/// Methods that return a number or a string.
+const SCALAR_METHODS: &[&str] = &[
+    "read",
+    "readline",
+    "read_text",
+    "read_bytes",
+    "strip",
+    "lstrip",
+    "rstrip",
+    "removeprefix",
+    "removesuffix",
+    "lower",
+    "upper",
+    "title",
+    "capitalize",
+    "casefold",
+    "swapcase",
+    "expandtabs",
+    "replace",
+    "join",
+    "format",
+    "translate",
+    "encode",
+    "decode",
+    "zfill",
+    "center",
+    "ljust",
+    "rjust",
+    "count",
+    "find",
+    "rfind",
+    "index",
+    "rindex",
+    "startswith",
+    "endswith",
+    "hexdigest",
+];
+
+/// Which variables can hold the same object. In `m = l; m += [x]`, the
+/// update also changes `l`, because `+=` changes a list in place.
+#[derive(Default)]
+struct Sharing {
+    /// Variables that hold only values that cannot change in place.
+    scalars: Vec<String>,
+    /// A target, and a name whose object can be a part of its value.
+    edges: Vec<(String, String)>,
+}
+
+impl Sharing {
+    fn of(program: &[Stmt]) -> Self {
+        let mut assigned = Vec::new();
+        assignments(program, &mut assigned);
+        let mut sharing = Self::default();
+        for (target, _, _) in &assigned {
+            if !sharing.scalars.contains(target) {
+                sharing.scalars.push(target.clone());
+            }
+        }
+        // Remove each name with a value that is not a scalar, until no name
+        // changes.
+        while let Some((target, _, _)) = assigned.iter().find(|(target, value, plain)| {
+            sharing.scalars.contains(target) && !(*plain && sharing.scalar(value))
+        }) {
+            sharing.scalars.retain(|name| name != target);
+        }
+        for (target, value, _) in &assigned {
+            let mut parts = Vec::new();
+            sharing.parts(value, &mut parts);
+            sharing
+                .edges
+                .extend(parts.into_iter().map(|part| (target.clone(), part)));
+        }
+        sharing
+    }
+
+    fn scalar(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Constant(_) | Expr::JoinedStr(_) | Expr::Compare(_) | Expr::UnaryOp(_) => true,
+            Expr::Name(e) => self.scalars.iter().any(|name| name == e.id.as_str()),
+            Expr::BinOp(e) => self.scalar(&e.left) && self.scalar(&e.right),
+            Expr::IfExp(e) => self.scalar(&e.body) && self.scalar(&e.orelse),
+            Expr::BoolOp(e) => e.values.iter().all(|value| self.scalar(value)),
+            Expr::Call(e) => match e.func.as_ref() {
+                Expr::Name(f) => SCALAR_CALLS.contains(&f.id.as_str()),
+                Expr::Attribute(f) => SCALAR_METHODS.contains(&f.attr.as_str()),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The names whose object can be a part of the value.
+    fn parts(&self, expr: &Expr, out: &mut Vec<String>) {
+        if self.scalar(expr) {
+            return;
+        }
+        match expr {
+            Expr::Name(e) => out.push(e.id.to_string()),
+            Expr::Call(e) => {
+                // `d.keys()` changes with `d`.
+                if let Expr::Attribute(f) = e.func.as_ref() {
+                    self.parts(&f.value, out);
+                }
+                e.args.iter().for_each(|arg| self.parts(arg, out));
+                e.keywords.iter().for_each(|kw| self.parts(&kw.value, out));
+            }
+            Expr::BinOp(e) => {
+                self.parts(&e.left, out);
+                self.parts(&e.right, out);
+            }
+            Expr::BoolOp(e) => e.values.iter().for_each(|value| self.parts(value, out)),
+            Expr::IfExp(e) => {
+                self.parts(&e.body, out);
+                self.parts(&e.orelse, out);
+            }
+            Expr::NamedExpr(e) => self.parts(&e.value, out),
+            Expr::Attribute(e) => self.parts(&e.value, out),
+            Expr::Subscript(e) => self.parts(&e.value, out),
+            Expr::Starred(e) => self.parts(&e.value, out),
+            Expr::List(e) => e.elts.iter().for_each(|elt| self.parts(elt, out)),
+            Expr::Tuple(e) => e.elts.iter().for_each(|elt| self.parts(elt, out)),
+            Expr::Set(e) => e.elts.iter().for_each(|elt| self.parts(elt, out)),
+            Expr::Dict(e) => {
+                let keys = e.keys.iter().flatten();
+                keys.chain(&e.values).for_each(|elt| self.parts(elt, out));
+            }
+            Expr::ListComp(e) => self.comprehension(&[&*e.elt], &e.generators, out),
+            Expr::SetComp(e) => self.comprehension(&[&*e.elt], &e.generators, out),
+            Expr::GeneratorExp(e) => self.comprehension(&[&*e.elt], &e.generators, out),
+            Expr::DictComp(e) => self.comprehension(&[&*e.key, &*e.value], &e.generators, out),
+            _ => {}
+        }
+    }
+
+    fn comprehension(
+        &self,
+        elts: &[&Expr],
+        generators: &[ast::Comprehension],
+        out: &mut Vec<String>,
+    ) {
+        elts.iter().for_each(|elt| self.parts(elt, out));
+        generators.iter().for_each(|g| self.parts(&g.iter, out));
+    }
+
+    /// The other variables that can hold an object of `name` or a part of it.
+    fn others(&self, name: &str) -> Vec<String> {
+        let mut found = vec![name.to_owned()];
+        let mut next = 0;
+        while let Some(current) = found.get(next).cloned() {
+            for (a, b) in &self.edges {
+                for (from, to) in [(a, b), (b, a)] {
+                    if *from == current && !found.contains(to) {
+                        found.push(to.clone());
+                    }
+                }
+            }
+            next += 1;
+        }
+        found.split_off(1)
+    }
+}
+
+/// Each target with its value, and whether the target gets exactly this value
+/// (and not, for example, one item of it).
+fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
+    let mut add = |target: &Expr, value: &Expr, plain: bool| {
+        let mut names = Vec::new();
+        target_names(target, &mut names);
+        let plain = plain && matches!(target, Expr::Name(_));
+        out.extend(names.into_iter().map(|name| (name, value.clone(), plain)));
+    };
+    let mut bodies: Vec<&[Stmt]> = Vec::new();
+    for stmt in stmts {
+        match stmt {
+            Stmt::Assign(s) => s.targets.iter().for_each(|t| add(t, &s.value, true)),
+            Stmt::AnnAssign(s) => {
+                if let Some(value) = &s.value {
+                    add(&s.target, value, true);
+                }
+            }
+            Stmt::AugAssign(s) => add(&s.target, &s.value, true),
+            Stmt::For(s) => {
+                add(&s.target, &s.iter, false);
+                bodies.extend([&*s.body, &*s.orelse]);
+            }
+            Stmt::With(s) => {
+                for item in &s.items {
+                    if let Some(target) = &item.optional_vars {
+                        add(target, &item.context_expr, false);
+                    }
+                }
+                bodies.push(&s.body);
+            }
+            Stmt::While(s) => bodies.extend([&*s.body, &*s.orelse]),
+            Stmt::If(s) => bodies.extend([&*s.body, &*s.orelse]),
+            Stmt::Match(s) => bodies.extend(s.cases.iter().map(|case| &*case.body)),
+            Stmt::Try(s) => {
+                bodies.extend([&*s.body, &*s.orelse, &*s.finalbody]);
+                for handler in &s.handlers {
+                    let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                    bodies.push(&handler.body);
+                }
+            }
+            _ => {}
+        }
+    }
+    for body in bodies {
+        assignments(body, out);
+    }
+}
+
+/// After an update of a variable from its old value, give its value also to
+/// each variable that can share its object. An update inside a branch or a
+/// loop is refused, so only the top level has one.
+fn update_shared(stmts: Vec<Statement>, sharing: &Sharing) -> Vec<Statement> {
+    let var = |name: &String| Value::Var { name: name.clone() };
+    let mut out = Vec::new();
+    for stmt in stmts {
+        let mut shared = Vec::new();
+        if let Statement::Assign {
+            var: target,
+            expr: Value::CallPure { args },
+        } = &stmt
+            && let [Value::Var { name }, rhs] = args.as_slice()
+            && name == target
+            && !constant(rhs)
+            && !sharing.scalars.contains(target)
+        {
+            let others = sharing.others(target).into_iter();
+            shared.extend(others.map(|other| Statement::Assign {
+                expr: Value::CallPure {
+                    args: vec![var(&other), var(target)],
+                },
+                var: other,
+            }));
+        }
+        out.push(stmt);
+        out.extend(shared);
+    }
+    out
+}
+
+/// Does a value read no variable and no file?
+fn constant(value: &Value) -> bool {
+    match value {
+        Value::LitStr { .. } | Value::LitOther => true,
+        Value::CallPure { args } => args.iter().all(constant),
+        Value::Binop { left, right } => constant(left) && constant(right),
+        _ => false,
+    }
 }
 
 /// Where `NAME := value` assigns a name that the program also has in
@@ -1349,6 +1633,7 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "len",
         "list",
         "map",
+        "filter",
         "max",
         "min",
         "oct",
@@ -2284,16 +2569,17 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             args: vec![value(bindings, &b.left)?, value(bindings, &b.right)?],
         }),
         Expr::Subscript(s) => {
-            if let Expr::Slice(slice) = s.slice.as_ref() {
-                return reports::line_prefix(&s.value, slice);
-            }
             // `os.environ[key]` reads one environment entry, exactly
             // as `os.getenv(key)` does: the checker needs the
             // constant name, and a key it cannot determine stays
-            // opaque. Every other subscript only selects a value:
-            // the container and the key decide through the generic
-            // `call_pure` rule, as for a comparison, so a read in
-            // either reaches the checker.
+            // opaque. A slice on `os.environ` stays refused by the
+            // same constant-key gate. Every other subscript only
+            // selects a value: the container and the key decide
+            // through the generic `call_pure` rule, as for a
+            // comparison, so a read in either reaches the checker.
+            // A slice decides the container and each present bound
+            // through the same rule, in order; an absent bound
+            // contributes nothing.
             if let Expr::Attribute(attr) = s.value.as_ref()
                 && attr.attr.as_str() == "environ"
                 && let Expr::Name(module) = attr.value.as_ref()
@@ -2303,6 +2589,13 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 return Ok(Value::EnvRead {
                     key: Box::new(Value::LitStr { v: key }),
                 });
+            }
+            if let Expr::Slice(slice) = s.slice.as_ref() {
+                let mut args = vec![value(bindings, &s.value)?];
+                for bound in [&slice.lower, &slice.upper, &slice.step].into_iter().flatten() {
+                    args.push(value(bindings, bound)?);
+                }
+                return Ok(Value::CallPure { args });
             }
             Ok(Value::CallPure {
                 args: vec![value(bindings, &s.value)?, value(bindings, &s.slice)?],
@@ -2463,7 +2756,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("map", [callback, input], []) => reductions::mapped(callback, input),
+        ("map" | "filter", [callback, input], []) => reductions::mapped(callback, input),
         ("list", [input @ Expr::Call(inner)], []) if csv::is_reader(&inner.func) => {
             Ok(Value::CallPure {
                 args: vec![value(bindings, input)?],

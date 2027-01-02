@@ -146,7 +146,8 @@ def reserved (x : String) : Bool :=
     "ord", "hex", "oct", "bin", "type", "format", "range", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
     "pow", "divmod", "zip", "enumerate", "reversed", "sum", "next", "any", "all",
-    "iter", "isinstance", "issubclass", "hasattr", "getattr", "slice", "memoryview", "dir", "vars", "ascii", "input"].contains x
+    "iter", "isinstance", "issubclass", "hasattr", "getattr", "slice", "memoryview", "dir", "vars", "ascii", "input",
+    "map", "filter"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
@@ -359,6 +360,15 @@ def typeArg : Ast → Option PyExpr
   | _ => none
   termination_by a => sizeOf a
 
+/-- Whether a `map` or `filter` callback is a fixed function with no
+inputs beyond the item: `int`, `len`, or `json.loads` on the `json`
+module. -/
+def fixedCallback : Ast → Bool
+  | .node .Name (.ident f :: _) _ => text f == "int" || text f == "len"
+  | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ =>
+      text m == "json" && text a == "loads"
+  | _ => false
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -452,18 +462,27 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- Indexing only selects a value: the container and the key
     -- decide through the generic `callPure` rule, as for a
     -- comparison, so a read in either reaches the checker. A
-    -- slice is a `.node .Slice` in the key, which `expr` does not
-    -- lower, so slices stay refused. `os.environ` keeps its
-    -- environment-read gate.
+    -- slice decides the container and each present bound through
+    -- the same rule, in order; an absent bound contributes
+    -- nothing. `os.environ` keeps its constant-key
+    -- environment-read gate, so a slice on it stays refused.
     | .node .Subscript [recv, key, _] _ =>
       match recv with
       | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ =>
         match Γ.lookup (text m), text a with
         | some .osMod, "environ" => (constStr Γ n key).map fun k => .envRead (.litStr k)
         | _, _ => (expr Γ n recv).bind fun v => (expr Γ n key).map fun k => .callPure [v, k]
-      | _ => match expr Γ n recv, expr Γ n key with
-        | some v, some k => some (.callPure [v, k])
-        | _, _ => none
+      | _ => match key with
+        | .node .Slice [lower, upper, step] _ =>
+          (expr Γ n recv).bind fun v =>
+            ([lower, upper, step].foldl (fun acc b => match b, acc with
+              | .null, some xs => some xs
+              | _, some xs => (expr Γ n b).map fun e => xs ++ [e]
+              | _, none => none) (some [] : Option (List PyExpr))).map
+              fun bounds => .callPure (v :: bounds)
+        | _ => match expr Γ n recv, expr Γ n key with
+          | some v, some k => some (.callPure [v, k])
+          | _, _ => none
     | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
@@ -485,6 +504,29 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- the `pureTest` gate at the `for` site rejects one.
         -- Keywords and excess bounds stay refused.
         (args.mapM (expr Γ n)).map fun as => .callPure as
+      else if (text f == "map" || text f == "filter") && args.length == 2 then
+        -- A `map` or `filter` with a fixed callback changes only
+        -- which items reach the caller, so the source decides
+        -- through the one generic `callPure` rule, as for `map`
+        -- in the Rust frontend. The source is a plain name, a
+        -- direct text `open`, or a nested `map`, `filter` or
+        -- `list` call, lowered in the empty scope so a bound
+        -- handle stays a plain name; an arbitrary callback, a
+        -- write-mode `open`, or any other source stays refused.
+        match args with
+        | cb :: src :: [] =>
+            if !fixedCallback cb then none
+            else match src with
+              | .node .Name _ _ => (expr [] n src).map fun v => .callPure [v]
+              | .node .Call [.node .Name (.ident g :: _) _, _, .seq []] _ =>
+                  if text g == "open" then
+                    (openCall [] n src).bind fun (p, m) =>
+                      if m == "r" then some (.callPure [.open (.litStr p) m]) else none
+                  else if ["map", "filter", "list"].contains (text g) then
+                    (expr [] n src).map fun v => .callPure [v]
+                  else none
+              | _ => none
+        | _ => none
       else if valueOnlyAritySeq (text f) (.seq args) then
         -- Multi-argument, value-only builtins carry no effect of
         -- their own: every argument decides through the one generic
@@ -947,6 +989,114 @@ def targetsUnused (n : Nat) (e : Ast) : Bool :=
   let (all, targets) := names n e
   targets.all fun x => all.count x == 1
 
+/-! ### Variables that share an object
+
+In `m = l; m += [x]`, the update also changes `l`, because `+=` changes a list
+in place. -/
+
+/-- Builtins that return a number, a string or another value that Python cannot
+change in place. -/
+def scalarCalls : List String :=
+  ["abs", "all", "any", "ascii", "bin", "bool", "chr", "complex", "float", "format",
+    "hash", "hex", "id", "int", "isinstance", "len", "oct", "ord", "repr", "round", "str"]
+
+/-- Methods that return a number or a string. -/
+def scalarMethods : List String :=
+  ["read", "readline", "read_text", "read_bytes", "strip", "lstrip", "rstrip",
+    "removeprefix", "removesuffix", "lower", "upper", "title", "capitalize",
+    "casefold", "swapcase", "expandtabs", "replace", "join", "format", "translate",
+    "encode", "decode", "zfill", "center", "ljust", "rjust", "count", "find", "rfind",
+    "index", "rindex", "startswith", "endswith", "hexdigest"]
+
+/-- Does an expression give a value that cannot change in place? `xs` has the
+variables that hold only such values. -/
+def isScalar (xs : List String) : Nat → Ast → Bool
+  | n + 1, e =>
+    match e with
+    | .node .Constant _ _ | .node .JoinedStr _ _ | .node .Compare _ _
+    | .node .UnaryOp _ _ => true
+    | .node .Name (.ident x :: _) _ => xs.contains (text x)
+    | .node .BinOp [l, _, r] _ => isScalar xs n l && isScalar xs n r
+    | .node .IfExp [_, t, e] _ => isScalar xs n t && isScalar xs n e
+    | .node .BoolOp [_, .seq vs] _ => vs.all (isScalar xs n)
+    | .node .Call (.node .Name (.ident f :: _) _ :: _) _ => scalarCalls.contains (text f)
+    | .node .Call (.node .Attribute (_ :: .ident m :: _) _ :: _) _ =>
+      scalarMethods.contains (text m)
+    | _ => false
+  | 0, _ => false
+
+/-- The names whose object can be a part of the value of an expression. -/
+def sharedParts (xs : List String) : Nat → Ast → List String
+  | n + 1, e =>
+    if isScalar xs (n + 1) e then [] else
+    match e with
+    | .node .Name (.ident x :: _) _ => [text x]
+    -- `d.keys()` changes with `d`.
+    | .node .Call (.node .Name _ _ :: args) _ => args.flatMap (sharedParts xs n)
+    | .node .Subscript (v :: _) _ => sharedParts xs n v
+    | .node .IfExp [_, t, e] _ => sharedParts xs n t ++ sharedParts xs n e
+    | .node _ ys _ | .seq ys => ys.flatMap (sharedParts xs n)
+    | _ => []
+  | 0, _ => []
+
+/-- Each target with its value, and whether the target gets exactly this value
+(and not, for example, one item of it). -/
+def assignments : Nat → Ast → List (String × Ast × Bool)
+  | n + 1, e =>
+    match e with
+    | .node .Assign [.seq targets, v, _] _ =>
+      targets.flatMap fun t => match t with
+        | .node .Name (.ident x :: _) _ => [(text x, v, true)]
+        | _ => ((forTargetNames t).getD []).map (·, v, false)
+    | .node .AnnAssign [.node .Name (.ident x :: _) _, _, v, _] _
+    | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ => [(text x, v, true)]
+    | .node .For (target :: iter :: rest) _ =>
+      ((forTargetNames target).getD []).map (·, iter, false) ++ rest.flatMap (assignments n)
+    | .node .withitem_ [ctx, .node .Name (.ident x :: _) _] _ => [(text x, ctx, false)]
+    | .node _ ys _ | .seq ys => ys.flatMap (assignments n)
+    | _ => []
+  | 0, _ => []
+
+/-- Remove each variable that has a value that is not a scalar. -/
+def scalarNames (n : Nat) (assigned : List (String × Ast × Bool)) :
+    Nat → List String → List String
+  | 0, _ => []
+  | k + 1, xs =>
+    match assigned.find? fun (x, v, plain) => xs.contains x && !(plain && isScalar xs n v) with
+    | some (x, _, _) => scalarNames n assigned k (xs.filter (· != x))
+    | none => xs
+
+/-- The names that `edges` connects to the names in `found`. -/
+def connected (edges : List (String × String)) : Nat → List String → List String
+  | 0, found => found
+  | k + 1, found =>
+    match edges.find? fun (a, b) => found.contains a != found.contains b with
+    | some (a, b) => connected edges k ((if found.contains a then b else a) :: found)
+    | none => found
+
+/-- Does a value read no variable and no file? -/
+def isConstant : Nat → PyExpr → Bool
+  | _, .litStr _ | _, .litOther => true
+  | n + 1, .callPure xs => xs.all (isConstant n)
+  | _, _ => false
+
+/-- After an update of a variable from its old value, give its value also to each
+variable that can share its object. An update inside a branch or a loop is
+refused, so only the top level has one. -/
+def updateShared (n : Nat) (body : List Ast) (out : List PyStmt) : List PyStmt :=
+  let assigned := assignments n (.seq body)
+  let targets := (assigned.map (·.1)).eraseDups
+  let scalars := scalarNames n assigned (targets.length + 1) targets
+  let edges := assigned.flatMap fun (x, v, _) => (sharedParts scalars n v).map (x, ·)
+  out.flatMap fun s =>
+    match s with
+    | .assign x (.callPure [.var y, rhs]) =>
+      if x == y && !isConstant n rhs && !scalars.contains x then
+        let others := (connected edges (2 * edges.length + 1) [x]).filter (· != x)
+        s :: others.map fun o => .assign o (.callPure [.var o, .var x])
+      else [s]
+    | _ => [s]
+
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/
 def translate (src : String) : Option PyAst :=
@@ -956,7 +1106,7 @@ def translate (src : String) : Option PyAst :=
   | .ok (.node .Module (.seq body :: _) _) =>
     if !targetsUnused (cps.length + 16) (.seq body) then none else
     if !nestedTargetsLocal (cps.length + 16) (.seq body) then none else
-    (stmts (cps.length + 16) [] body 0).map fun r => ⟨r.2⟩
+    (stmts (cps.length + 16) [] body 0).map fun r => ⟨updateShared (cps.length + 16) body r.2⟩
   | _ => none
 
 /-- Events of a source program; `none` when it is outside the accepted subset. -/

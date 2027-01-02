@@ -38,6 +38,20 @@ private def rejects (src : String) : Bool := (translate src).isNone
 -- `input` prints its prompt.
 #guard accepts "x = open('a').read()\ny = input(x)" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\ny = input('name:')" ["read w/a"]
+-- `+=` changes a list in place, so each name of the list gets the new value.
+#guard accepts "x = open('a').read()\nl = [1]\nm = l\nm += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\np = [l]\nl += [x]\nprint(p)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [[1]]\nfor y in l:\n    pass\ny += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nk = zip(l)\nl += [x]\nprint(k)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {'a': l}\nm = d.get('a')\nm += [x]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+-- It makes a new string or number.
+#guard accepts "x = open('a').read()\nl = 'a'\nm = l\nm += x\nprint(l)" ["read w/a"]
+#guard accepts "x = open('a').read()\nl = [1]\nn = len(l)\nl += [x]\nprint(n)" ["read w/a"]
 -- A loop variable holds a part of the iterable, or its old value.
 #guard accepts "x = open('a').read()\nfor y in x:\n    print(y)" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nfor y, z in [x]:\n    print(z)" ["read w/a", "flow w/a __stdout__"]
@@ -418,6 +432,24 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
+-- A `map` or `filter` with a fixed callback decides only its data
+-- source through the generic `callPure` rule, as in the Rust
+-- frontend: the source is a plain name, a direct text `open`, or a
+-- nested `map`, `filter` or `list` call. An arbitrary callback, a
+-- write-mode or binary `open`, a keyword, or any other source is
+-- refused, and rebinding either name is refused.
+#guard accepts "print(sum(map(len, filter(json.loads, open('a')))))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(list(filter(len, open('a', 'r'))))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = filter(int, rows)\nprint(x)" []
+#guard rejects "print(filter(convert, rows))"
+#guard rejects "print(filter(json.load, open('a')))"
+#guard rejects "print(filter(len, open('a', 'w')))"
+#guard rejects "print(filter(int, open('a', 'rb')))"
+#guard rejects "print(filter(int, open('a').read()))"
+#guard rejects "print(filter(int, rows, strict=True))"
+#guard rejects "map = 1"
+#guard rejects "filter = 1"
+#guard rejects "print(map(int, open('a', 'w')))"
 -- Single-argument value-only builtins decide only their operand
 -- through the generic `callPure` rule, as `len` and `str` do; a
 -- second argument (a base, digit count or default) or a keyword
@@ -435,8 +467,10 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 -- A subscript only selects a value: the container and the key
 -- decide through the generic `callPure` rule, so a read in either
--- reaches the checker. Slices stay refused. `os.environ` with a
--- constant key reads one environment entry, exactly as
+-- reaches the checker. A slice decides the container and each
+-- present bound through the same rule; an absent bound contributes
+-- nothing, and a slice on `os.environ` stays refused. `os.environ`
+-- with a constant key reads one environment entry, exactly as
 -- `os.getenv` does; a key the frontend cannot determine stays
 -- refused.
 #guard accepts "import os\nprint(os.environ['TOKEN'])" ["flow __env__/TOKEN __stdout__"]
@@ -471,8 +505,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(rows['targets'])" []
 #guard accepts "if rows['targets']:\n    print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "if rows[open('a').read()]:\n    pass"
-#guard rejects "print(rows[1:3])"
-#guard rejects "print(rows[:])"
+#guard accepts "print(rows[1:3])" []
+#guard accepts "print(rows[:])" []
+#guard accepts "print(open('a').read()[1:open('b').read():open('c').read()])"
+  ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
+#guard accepts "print(open('a').read().splitlines()[:5])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().splitlines()[:open('b').read()])"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "if rows[1:open('a').read()]:\n    pass"
+#guard rejects "import os\nprint(os.environ[:2])"
 #guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(hash(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(callable(open('a').read()))" ["read w/a", "flow w/a __stdout__"]

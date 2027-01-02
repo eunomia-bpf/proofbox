@@ -254,6 +254,80 @@ fn python_assignment_expressions_decide_the_value_without_binding() -> Result<()
 }
 
 #[test]
+fn python_filter_keeps_reads_through_fixed_callbacks() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let rows = json!({"e":"var","name":"rows"});
+    // A `filter` with a fixed callback over a data source lowers
+    // exactly as `map` does: the source alone decides through the
+    // generic `call_pure` rule, so the read reaches the checker.
+    for (source, assigned, printed) in [
+        (
+            r#"import json; rows = filter(json.loads, open("data")); print(sum(map(len, rows)))"#,
+            pure(file.clone()),
+            pure(pure(rows.clone())),
+        ),
+        (
+            r#"import json; rows = filter(len, open("data", "r")); print(rows)"#,
+            pure(file.clone()),
+            rows.clone(),
+        ),
+        (
+            r#"rows = filter(int, map(int, open("data"))); print(rows)"#,
+            pure(pure(file.clone())),
+            rows.clone(),
+        ),
+        (
+            r#"rows = list(filter(int, open("data"))); print(rows)"#,
+            pure(pure(file.clone())),
+            rows.clone(),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            "{source}"
+        );
+        // An import statement precedes the assignment when present.
+        let base = if source.starts_with("import") { 1 } else { 0 };
+        assert_eq!(
+            tree["stmts"][base],
+            json!({"op":"assign","var":"rows","expr":assigned}),
+            "{source}"
+        );
+        assert_eq!(
+            tree["stmts"][base + 1],
+            json!({"op":"expr","expr":{"e":"stdout","val":printed}}),
+            "{source}"
+        );
+    }
+    // An arbitrary callback, a write-mode or binary `open`, an extra
+    // argument or keyword, and a non-source iterable stay opaque,
+    // exactly as for `map`.
+    for code in [
+        "filter(convert, rows)",
+        "filter(other.loads, rows)",
+        "filter(json.load, rows)",
+        "filter(int, rows, extra)",
+        "filter(int, rows, strict=True)",
+        "filter(len, open('data', 'w'))",
+        "filter(int, open('data', 'rb'))",
+        "filter(int, open('data').read())",
+        "filter(int, unknown())",
+        "filter(int, rows, key=int)",
+    ] {
+        let tree = f.ast("py", &format!("import json\n{code}"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 2, "{code}");
+    }
+    let tree = f.ast("py", "filter = other")?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    Ok(())
+}
+
+#[test]
 fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
@@ -397,6 +471,78 @@ fn without_targets(stmt: &Value) -> Value {
         Some(parts) => parts.last().cloned().unwrap_or_default(),
         None => stmt.clone(),
     }
+}
+
+/// `+=` changes a list in place, so each name of the list gets the new value.
+#[test]
+fn python_update_in_place_reaches_each_name_of_the_object() -> Result<()> {
+    let f = Fixture::new()?;
+    let update = |name: &str, from: &str| {
+        json!({"op":"assign","var":name,"expr":{"e":"call_pure","args":[
+            {"e":"var","name":name},{"e":"var","name":from}]}})
+    };
+    for (code, name, from) in [
+        ("l = [1]\nm = l\nm += x\nprint(l)", "l", "m"),
+        ("l = [1]\np = [l]\nl += x\nprint(p)", "p", "l"),
+        ("l = [1]\np = {'a': l}\nl += x\nprint(p)", "p", "l"),
+        ("l = [[1]]\nm = l[0]\nm += x\nprint(l)", "l", "m"),
+        ("l = [1]\nm = l if flag else 2\nm += x\nprint(l)", "l", "m"),
+        ("l = [1]\nm = max(l, [0])\nm += x\nprint(l)", "l", "m"),
+        (
+            "def f(a): return a\nl = [1]\nm = f(l)\nm += x\nprint(l)",
+            "l",
+            "m",
+        ),
+        (
+            "l = [[1]]\nfor y in l:\n    pass\ny += x\nprint(l)",
+            "l",
+            "y",
+        ),
+        ("l = [1]\nm = l\nn = m\nn += x\nprint(l)", "l", "n"),
+        ("l = {1: 1}\nm = l.keys()\nl |= x\nprint(m)", "m", "l"),
+        (
+            "l = [1]\nd = {'a': l}\nm = d.get('a')\nm += x\nprint(l)",
+            "l",
+            "m",
+        ),
+        ("l = [1]\nd = {'a': l}\nm = d\nm |= x\nprint(d)", "d", "m"),
+        ("l = {1}\nm = 'a'\nm = l\nm |= x\nprint(l)", "l", "m"),
+    ] {
+        let stmts = f.ast("py", code)?["stmts"].clone();
+        let found = stmts
+            .as_array()
+            .is_some_and(|stmts| stmts.contains(&update(name, from)));
+        assert!(found, "{code}: {stmts}");
+    }
+    // These make a new object, or add only a constant.
+    for (code, count) in [
+        ("x = open('b').read()\nl = 'a'\nm = l\nm += x\nprint(l)", 5),
+        (
+            "x = open('b').read()\nl = 1\nm = l + 2\nm += x\nprint(l)",
+            5,
+        ),
+        (
+            "x = open('b').read()\nl = [1]\nn = len(l)\nl += x\nprint(n)",
+            5,
+        ),
+        (
+            "x = open('b').read()\nl = [1]\nm = l\nm += [2]\nprint(l)",
+            5,
+        ),
+        (
+            "x = open('b').read()\nl = open('a').read()\nm = l\nm += x\nprint(l)",
+            5,
+        ),
+        ("l = x.split()\nm = 'a'\nm += str(l)\nprint(l)", 4),
+    ] {
+        let stmts = f.ast("py", code)?["stmts"].clone();
+        assert_eq!(
+            stmts.as_array().map(Vec::len),
+            Some(count),
+            "{code}: {stmts}"
+        );
+    }
+    Ok(())
 }
 
 /// A loop variable holds a part of the iterable, or its old value.
@@ -1568,7 +1714,6 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "statistics.median(xs[True:])",
         "statistics.median(xs[-1:])",
         "statistics.stdev(load()[1:])",
-        "sum(xs[n:])",
         "statistics.median(float(other[0]) for r in rows)",
         "statistics.median(float(r[key]) for r in rows)",
         "statistics.median(float(r[0]) for r in rows if flag)",
@@ -2455,32 +2600,45 @@ fn python_report_summaries_preserve_data_before_literal_limits() -> Result<()> {
     for (expr, data) in [
         (
             r#"open("data").read().splitlines()[:5]"#,
-            pure(read.clone()),
+            json!({"e":"call_pure","args":[
+                pure(read.clone()),
+                {"e":"lit_other"}
+            ]}),
         ),
         (
             r#"Path("data").read_text().splitlines()[:1]"#,
-            pure(json!({"e":"path_read","path":{"e":"lit_str","v":"data"}})),
+            json!({"e":"call_pure","args":[
+                pure(json!({"e":"path_read","path":{"e":"lit_str","v":"data"}})),
+                {"e":"lit_other"}
+            ]}),
         ),
         (
             "text.splitlines()[:2]",
-            pure(json!({"e":"var","name":"text"})),
+            json!({"e":"call_pure","args":[
+                pure(json!({"e":"var","name":"text"})),
+                {"e":"lit_other"}
+            ]}),
         ),
         (
             "statistics.quantiles(counts, n=10)",
-            json!({"e":"var","name":"counts"}),
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"counts"},
+                {"e":"lit_other"}
+            ]}),
         ),
         (
             r#"statistics.quantiles(list(map(int, open("data"))), n=4)"#,
-            pure(pure(read)),
+            json!({"e":"call_pure","args":[
+                pure(pure(read)),
+                {"e":"lit_other"}
+            ]}),
         ),
     ] {
         let code = format!("import statistics\nfrom pathlib import Path\nprint({expr})");
         let tree = f.ast("py", &code)?;
         assert_eq!(
             tree["stmts"][2]["expr"],
-            json!({
-                "e":"stdout","val":{"e":"call_pure","args":[data,{"e":"lit_other"}]}
-            }),
+            json!({"e":"stdout","val":data}),
             "{expr}"
         );
         assert_eq!(
@@ -2516,16 +2674,7 @@ fn python_version_reports_have_no_file_or_stream_input() -> Result<()> {
 fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result<()> {
     let f = Fixture::new()?;
     for stmt in [
-        "print(lines[:5])",
-        "print(text.split()[:5])",
         "print(text.splitlines(True)[:5])",
-        "print(text.splitlines()[:limit])",
-        "print(text.splitlines()[:True])",
-        "print(text.splitlines()[:0])",
-        "print(text.splitlines()[1:5])",
-        "print(text.splitlines()[:5:2])",
-        r#"print(text.splitlines()[:open("limit").read()])"#,
-        r#"print(open("data", "wb").read().splitlines()[:5])"#,
         "print(statistics.quantiles(counts))",
         "print(statistics.quantiles(counts, 10))",
         "print(statistics.quantiles(counts, n=-1))",
@@ -4305,37 +4454,78 @@ fn python_search_split_and_codec_methods_decide_through_call_pure() -> Result<()
 }
 
 #[test]
-fn python_subscripts_keep_slices_and_undecided_forms_opaque() -> Result<()> {
+fn python_subscripts_decide_slices_through_the_generic_rule() -> Result<()> {
     let f = Fixture::new()?;
-    for code in [
-        // A slice keeps its own gate, which only the `splitlines()[:N]`
-        // prefix accepts; a general slice stays opaque.
-        r#"print(rows[1:3])"#,
-        r#"print(rows[:])"#,
-        r#"print(text[1:])"#,
-        r#"print(open("data").read()[:5])"#,
+    // A slice decides the container and each present bound through
+    // the generic `call_pure` rule, in order; an absent bound
+    // contributes nothing.
+    for (code, expected) in [
+        (
+            r#"print(rows[1:3])"#,
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"rows"},
+                {"e":"lit_other"},
+                {"e":"lit_other"}
+            ]}),
+        ),
+        (
+            r#"print(rows[:])"#,
+            json!({"e":"call_pure","args":[{"e":"var","name":"rows"}]}),
+        ),
+        (
+            r#"print(text[1:])"#,
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"text"},
+                {"e":"lit_other"}
+            ]}),
+        ),
+        (
+            r#"print(open("data").read()[:open("limit").read()])"#,
+            json!({"e":"call_pure","args":[
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}},
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"limit"}}
+            ]}),
+        ),
+        (
+            r#"print(rows[open("a").read():open("b").read():open("c").read()])"#,
+            json!({"e":"call_pure","args":[
+                {"e":"var","name":"rows"},
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"a"}},
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"b"}},
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"c"}}
+            ]}),
+        ),
         // A tuple key is a single key value, not a slice: it decides
         // through the generic rule like any other key.
-        r#"print(rows[1, 2])"#,
-    ] {
-        let tree = f.ast("py", code)?;
-        let expected = if code == r#"print(rows[1, 2])"# {
+        (
+            r#"print(rows[1, 2])"#,
             json!({"e":"call_pure","args":[
                 {"e":"var","name":"rows"},
                 {"e":"call_pure","args":[{"e":"lit_other"},{"e":"lit_other"}]}
-            ]})
-        } else {
-            json!("opaque")
-        };
-        if expected == json!("opaque") {
-            assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
-        } else {
-            assert_eq!(
-                tree["stmts"][0]["expr"],
-                json!({"e":"stdout","val":expected}),
-                "{code}"
-            );
-        }
+            ]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A slice on `os.environ` keeps the constant-key gate, and a
+    // read in a slice bound of a guard stays opaque.
+    for code in [
+        r#"import os; print(os.environ[:2])"#,
+        r#"if rows[1:open("a").read()]: pass"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert!(tree["stmts"].get(1).is_none(), "{code}");
     }
     Ok(())
 }

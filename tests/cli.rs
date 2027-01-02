@@ -762,7 +762,6 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
         "body.splitlines(True)",
         "body.splitlines(keepends=True)",
         "unknown().split()",
-        "items[:2]",
         "json.load(stream)",
         "json.load(open('data', 'w'))",
         "json.load(open('data', 'a'))",
