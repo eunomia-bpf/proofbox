@@ -35,11 +35,46 @@ theorem operandsSkipping_nil (valFlags : List String) : operandsSkipping valFlag
 def headTailFiles (args : List String) : List String :=
   operandsSkipping ["-n", "-c"] args
 
+/-- A `grep --include`/`--exclude` pattern value: a nonempty filename
+pattern, never a file.  An option-like or empty value is refused. -/
+def grepFilterOk (pat : String) : Bool :=
+  !pat.isEmpty && !pat.startsWith "-"
+
+/-- `grep` filename filters: `--include`/`--exclude` in attached
+(`--include=PAT`) or separate (`--include PAT`) form, repeatable and
+in any position.  Every other long option is refused here, as is a
+dangling flag or an option-like or empty pattern.  Words after `--`
+are operands, not filters. -/
+def grepFiltersOk : List String → Bool
+  | [] => true
+  | "--" :: _ => true
+  | "--include" :: v :: rest => grepFilterOk v && grepFiltersOk rest
+  | "--exclude" :: v :: rest => grepFilterOk v && grepFiltersOk rest
+  | a :: rest =>
+    if a == "--include" || a == "--exclude" then false
+    else if a.startsWith "--include=" then grepFilterOk (a.drop 10).toString && grepFiltersOk rest
+    else if a.startsWith "--exclude=" then grepFilterOk (a.drop 10).toString && grepFiltersOk rest
+    else grepFiltersOk rest
+
+/-- Drop `grep` filename filters, with their pattern values, before the
+operand scan.  Words after `--` are operands, not filters. -/
+def stripGrepFilters : List String → List String
+  | [] => []
+  | "--" :: rest => "--" :: rest
+  | "--include" :: _ :: rest => stripGrepFilters rest
+  | "--exclude" :: _ :: rest => stripGrepFilters rest
+  | a :: rest =>
+    if a.startsWith "--include=" || a.startsWith "--exclude=" then
+      stripGrepFilters rest
+    else a :: stripGrepFilters rest
+
 /-- `grep`/`rg` file operands.  With `-e`/`-f` every non-flag is a file;
-without them the first non-flag is the pattern. -/
+without them the first non-flag is the pattern.  `--include`/`--exclude`
+patterns name no file, so they are stripped first. -/
 def grepFiles (args : List String) : List String :=
-  let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] args
-  if args.contains "-e" || args.contains "-f" then rest else rest.drop 1
+  let stripped := stripGrepFilters args
+  let rest := operandsSkipping ["-e", "-f", "-m", "-A", "-B", "-C"] stripped
+  if stripped.contains "-e" || stripped.contains "-f" then rest else rest.drop 1
 
 /-- The value of the `-t` option of `cp`/`mv`, if present. -/
 def targetDir (args : List String) : Option String :=
@@ -657,8 +692,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "uniq" => optionsOk "cdDiuz" "fsw" "fsw" false args
   | "grep" =>
     let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
-    optionsOk (if (grepFiles args).isEmpty then plain else plain ++ "rR")
-      "eABCm" "ABCm" false args
+    grepFiltersOk args && optionsOk
+      (if (grepFiles args).isEmpty then plain else plain ++ "rR")
+      "eABCm" "ABCm" false (stripGrepFilters args)
   | "find" => findActionOk args
   | "awk" => awkOptionsOk args
   | "sed" => optionsOk "n" "e" "" true args && !(sedScriptsOf args).isEmpty &&

@@ -2140,6 +2140,47 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
 }
 
 #[test]
+fn grep_include_exclude_patterns_are_literal_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    // The checker gates `--include`/`--exclude` itself: the frontend
+    // only requires literal words, so the pattern passes through
+    // unchanged whether attached or separate.
+    for (code, args) in [
+        (
+            "grep --include '*.rs' a data",
+            json!([{"lit": "--include"}, {"lit": "*.rs"}, {"lit": "a"}, {"lit": "data"}]),
+        ),
+        (
+            "grep --include='*.rs' a data",
+            json!([{"lit": "--include=*.rs"}, {"lit": "a"}, {"lit": "data"}]),
+        ),
+        (
+            "grep -r --include '*.rs' --exclude '*.log' a src",
+            json!([
+                {"lit": "-r"},
+                {"lit": "--include"},
+                {"lit": "*.rs"},
+                {"lit": "--exclude"},
+                {"lit": "*.log"},
+                {"lit": "a"},
+                {"lit": "src"}
+            ]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "grep"}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // A dynamic pattern is a variable word the checker must decide:
+    // no frontend binding names it, so the checker refuses it.
+    let tree = f.ast("sh", "grep --include $pat a data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["args"][1], json!({"var": "pat"}));
+    Ok(())
+}
+
+#[test]
 fn trailing_redirects_on_compound_commands() -> Result<()> {
     let f = Fixture::new()?;
     // A trailing redirection list on a compound command desugars to
