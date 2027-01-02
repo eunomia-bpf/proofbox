@@ -113,8 +113,7 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "dir" => some (0, 1)
   | "vars" => some (1, 1)
   -- `input` reads one line from stdin, which names no file, so it
-  -- reports no event of its own; a prompt decides through the
-  -- generic `callPure` rule, as for the shell `read`.
+  -- reports no event of its own; `expr` prints a prompt.
   | "input" => some (0, 1)
   | "tuple" => some (0, 1)
   -- `list()`, `set()` and `frozenset()` are valid zero-argument
@@ -132,6 +131,11 @@ def valueOnlyAritySeq : String → Ast → Bool
     | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
     | none => false
   | _, _ => false
+
+/-- Is a node a literal such as `'a'` or `1`? -/
+def isConstantNode : Ast → Bool
+  | .node .Constant _ _ => true
+  | _ => false
 
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
@@ -490,6 +494,9 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | first :: rest =>
               (expr Γ n first).bind fun a => (rest.mapM typeArg).map fun cs => .callPure (a :: cs)
           | _ => none
+        else if text f == "input" && !(args.all isConstantNode) then
+          -- `input` prints its prompt.
+          (args.mapM (expr Γ n)).map fun as => .callPure (as.map .stdout)
         else (args.mapM (expr Γ n)).map fun as => .callPure as
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
@@ -693,6 +700,8 @@ def pureTest : Nat → Ast → Bool
       "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
       text f == "format" && assemblySeqLen args == 2 ||
       valueOnlyAritySeq (text f) args &&
+        -- `input` prints a prompt, which is an effect if it is not a literal.
+        (text f != "input" || (match args with | .seq as => as.all isConstantNode | _ => false)) &&
         (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>

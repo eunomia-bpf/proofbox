@@ -32,6 +32,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["flow __env__/TOKEN __stdout__"]
 
 -- Statements after a `with` block are still checked.
+-- `input` prints its prompt.
+#guard accepts "x = open('a').read()\ny = input(x)" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\ny = input('name:')" ["read w/a"]
 -- A loop variable holds a part of the iterable, or its old value.
 #guard accepts "x = open('a').read()\nfor y in x:\n    print(y)" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nfor y, z in [x]:\n    print(z)" ["read w/a", "flow w/a __stdout__"]

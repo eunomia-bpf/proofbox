@@ -1256,8 +1256,7 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
         // `input` reads one line from stdin, which names no file, so
-        // it reports no event of its own; a prompt decides through
-        // the generic `call_pure` rule, as for the shell `read`.
+        // it reports no event of its own; `value` prints a prompt.
         "input" => (0, 1),
         "slice" => (1, 3),
         // `vars()` returns the value of each variable, also of a secret one,
@@ -2425,6 +2424,11 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 lowered.push(
                     if matches!(name, "isinstance" | "issubclass") && index > 0 {
                         type_value(arg)?
+                    } else if name == "input" && !matches!(arg, Expr::Constant(_)) {
+                        // `input` prints its prompt.
+                        Value::Stdout {
+                            val: Box::new(value(bindings, arg)?),
+                        }
                     } else {
                         value(bindings, arg)?
                     },
