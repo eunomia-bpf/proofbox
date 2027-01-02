@@ -423,5 +423,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("jobs", ["-x", "cat", "a"]), ("wait", ["-p", "PATH", "1"]), ("wait", ["-np", "x"]),
     ("jobs", ["cat"]), ("disown", ["%cat"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+-- `shift` only discards positional parameters: no count or one
+-- decimal count is accepted, and anything else stays refused.
+#guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("shift", ["-1"]), ("shift", ["+1"]), ("shift", ["1x"]), ("shift", ["x"]),
+    ("shift", ["1", "2"]), ("shift", ["--"]), ("shift", [""])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
 end Verish.Sh
