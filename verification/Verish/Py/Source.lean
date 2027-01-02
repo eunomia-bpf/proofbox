@@ -99,8 +99,12 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "pow" | "divmod" | "isinstance" | "issubclass" => some (2, 3)
   | "hasattr" => some (2, 2)
   | "ascii" => some (1, 1)
-  | "round" | "int" | "float" | "str" | "sum" | "next" => some (1, 2)
-  | "min" | "max" | "zip" => some (1, 1000000)
+  -- `int()`, `float()` and `str()` are valid zero-argument calls;
+  -- `round`, `sum` and `next` raise with none.
+  | "int" | "float" | "str" => some (0, 2)
+  | "round" | "sum" | "next" => some (1, 2)
+  | "min" | "max" => some (1, 1000000)
+  | "zip" => some (0, 1000000)
   | "enumerate" => some (1, 2)
   | "reversed" | "any" | "all" | "iter" | "memoryview" => some (1, 1)
   | "slice" => some (1, 3)
@@ -113,6 +117,9 @@ def valueOnlyArity : String → Option (Nat × Nat)
   -- generic `callPure` rule, as for the shell `read`.
   | "input" => some (0, 1)
   | "tuple" => some (0, 1)
+  -- `list()`, `set()` and `frozenset()` are valid zero-argument
+  -- calls, like `tuple()`.
+  | "list" | "set" | "frozenset" => some (0, 1)
   | "bool" => some (0, 1)
   | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
   | _ => none
