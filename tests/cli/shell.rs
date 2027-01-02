@@ -1065,6 +1065,43 @@ fn git_metadata_queries_preserve_filters_and_pipeline() -> Result<()> {
 }
 
 #[test]
+fn curl_fetch_forms_preserve_urls_and_flags() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "curl -sS https://example.invalid/data > out/body")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "curl"}));
+    assert_eq!(
+        tree["args"],
+        json!([{"lit": "-sS"}, {"lit": "https://example.invalid/data"}])
+    );
+    for code in [
+        "curl http://example.invalid/a",
+        "curl -s https://example.invalid/a https://example.invalid/b",
+        "curl -- https://example.invalid/a",
+        "curl -4 -i -k https://example.invalid/a",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in [
+        "curl",
+        "curl -s",
+        "curl -o out https://example.invalid/a",
+        "curl -d @data https://example.invalid/a",
+        "curl -K rc https://example.invalid/a",
+        "curl --output=out https://example.invalid/a",
+        "curl localhost:8080/x",
+        "curl -L https://example.invalid/a",
+        "curl -s https://example.invalid/a extra",
+        "curl $url",
+        "curl -- https://example.invalid/a -s",
+        "curl -- -s",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn unsupported_git_filters_reject_the_whole_report() -> Result<()> {
     let f = Fixture::new()?;
     for args in [

@@ -66,6 +66,41 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `curl` fetch forms only: http(s) URLs and value-free short
+/// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
+/// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
+/// non-URL words stay opaque, as does a bare `curl` (stdin).
+fn curl_ok(args: &[Word]) -> Result<bool> {
+    let mut seen_url = false;
+    let mut rest = args;
+    if rest.first().map(Word::literal).transpose()? == Some("--") {
+        rest = &rest[1..];
+        for word in rest {
+            if word.literal()?.starts_with("http://") || word.literal()?.starts_with("https://") {
+                seen_url = true;
+            } else {
+                return Ok(false);
+            }
+        }
+        return Ok(seen_url);
+    }
+    for word in rest {
+        let value = word.literal()?;
+        if value.starts_with("http://") || value.starts_with("https://") {
+            seen_url = true;
+        } else if !value.starts_with('-')
+            || value.len() == 1
+            || !value
+                .bytes()
+                .skip(1)
+                .all(|c| "sSkiIjvq46#N".as_bytes().contains(&c))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(seen_url)
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
@@ -103,6 +138,15 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
                 matches!(args, [dir] if !dir.literal()?.is_empty()),
                 "unsupported cd arguments"
             );
+            return Ok(None);
+        }
+        // The checker gates `curl` to http(s) URLs and value-free
+        // short flags (`fetchOptionsOk`) and reports one net event
+        // per URL; the frontend mirrors that gate on literal words.
+        // Options naming a file or body stay opaque, and `curl` has
+        // no native lowering, so `run` still refuses it.
+        "curl" => {
+            ensure!(curl_ok(args)?, "unsupported curl arguments");
             return Ok(None);
         }
         // The checker gates these tools' options and operand counts

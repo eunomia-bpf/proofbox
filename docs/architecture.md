@@ -166,6 +166,13 @@ native execution plan. `set` forms that read or assign state — a bare
 `set`, `-a`, `--`, positional parameters, or another `-o` name — stay
 opaque.
 
+`curl` fetches only literal http(s) URLs with value-free short flags
+(`-s`, `-S`, `-k`, `-i`, `-I`, `-j`, `-v`, `-q`, `-4`, `-6`, `#`, `-N`),
+optionally after `--`, mirroring the checker's `fetchOptionsOk`. The
+checker reports one net event per URL host. Options that name a file
+or a body (`-o`, `-d`, `-K`, …), long options, relative URLs and a
+bare `curl` stay opaque. `curl` has no native execution plan.
+
 The frontend passes the arguments of `cat`, `wc`, `grep`, `head`, `tail`,
 `cut`, `sort`, `uniq` and `ls` to the checker without inspecting them. The
 checker accepts a fixed set of short options for each, in `toolOptionsOk`.
