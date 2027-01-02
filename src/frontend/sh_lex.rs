@@ -410,6 +410,12 @@ fn based(chars: &mut Peekable<Chars<'_>>, base: u32) -> Result<i64> {
 }
 
 fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    // A backslash-newline between `$` and the name is removed
+    // before tokenization, as in Bash.
+    while chars.peek() == Some(&'\\') && chars.clone().nth(1).is_some_and(|c| c == '\n') {
+        chars.next();
+        chars.next();
+    }
     if chars.next_if_eq(&'(').is_some() {
         // `$((` opens an arithmetic expansion, not a command
         // substitution: `$(` followed by anything else is opaque.
@@ -671,7 +677,13 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 let escaped = chars
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("unfinished escape"))?;
-                ensure!(escaped != '\n', "line continuation");
+                // A backslash-newline is removed before tokenization,
+                // inside words and double quotes alike. Single quotes
+                // never reach this arm: the arm above keeps their
+                // backslashes literal.
+                if escaped == '\n' {
+                    continue;
+                }
                 if quote.is_some() && !"\\\"$`".contains(escaped) {
                     lit.push('\\');
                 }
@@ -687,6 +699,11 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 saw_glob = true;
                 lit.push(c);
             }
+            // A `#` inside a word is literal text, as in `a#b` or
+            // `foo#bar.txt`. Only a `#` at the start of a word is a
+            // comment, and the top-level loop discards those before
+            // a word starts.
+            (None, '#') => lit.push(c),
             // A leading `~` expands to `$HOME`, and so does one at the
             // start of the value, or after a `:` in the value, of a
             // word that looks like an assignment, such as `a=~/f` or
@@ -905,6 +922,30 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
         if c == ' ' || c == '\t' {
             chars.next();
+            continue;
+        }
+        // A backslash-newline between tokens is removed before
+        // tokenization, so it joins nothing and separates nothing.
+        if c == '\\' {
+            let mut rest = chars.clone();
+            rest.next();
+            if rest.next_if_eq(&'\n').is_some() {
+                chars = rest;
+                continue;
+            }
+        }
+        // A `#` at the start of a word starts a comment: discard the
+        // rest of the line. The newline itself is left in place so
+        // the comment still separates the words before and after it
+        // exactly as a line break does. A `#` inside a word never
+        // reaches here, because `word` consumes the whole word.
+        if c == '#' {
+            while let Some(&d) = chars.peek() {
+                if d == '\n' {
+                    break;
+                }
+                chars.next();
+            }
             continue;
         }
         if let Some(op) = fd_operator(&mut chars)? {
@@ -1130,7 +1171,21 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
                     bail!("unsupported shell metacharacter")
                 }
             }
-            '\n' if tokens.is_empty() || matches!(tokens.last(), Some(Token::Op(";"))) => continue,
+            // A newline right after a pipe or logical operator is a
+            // continuation, not a separator: the next command still
+            // belongs to the same pipeline. This is also what lets a
+            // comment end a line after `|`, `&&` or `||`.
+            '\n' if tokens.is_empty()
+                || matches!(
+                    tokens.last(),
+                    Some(Token::Op(";"))
+                        | Some(Token::Op("|"))
+                        | Some(Token::Op("&&"))
+                        | Some(Token::Op("||"))
+                ) =>
+            {
+                continue;
+            }
             ';' => {
                 if chars.next_if_eq(&';').is_some() {
                     if chars.next_if_eq(&'&').is_some() {
