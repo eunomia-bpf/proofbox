@@ -2855,3 +2855,79 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_value_only_conversions_decide_operands_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // Single-argument conversions carry no effect of their own:
+    // only the operand's read reaches the checker, exactly as for
+    // `len` and `str`. `int` and `repr` were Lean-only before; the
+    // remaining value-only names now decide the same way in both
+    // frontends. The shell-embedded form lowers identically.
+    for code in [
+        r#"print(int(open("data").read()))"#,
+        r#"print(repr(open("data").read()))"#,
+        r#"print(round(open("data").read()))"#,
+        r#"print(chr(open("data").read()))"#,
+        r#"print(ord(open("data").read()))"#,
+        r#"print(hex(open("data").read()))"#,
+        r#"print(oct(open("data").read()))"#,
+        r#"print(bin(open("data").read()))"#,
+        r#"print(type(open("data").read()))"#,
+        r#"print(tuple(open("data").read()))"#,
+        r#"print(dict(open("data").read()))"#,
+        r#"print(frozenset(open("data").read()))"#,
+        r#"print(bytes(open("data").read()))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(vec![file("data")])}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Two-argument forms (a parse base, a default, `ndigits` or
+    // bases), keyword forms, no-argument calls and rebinding a
+    // conversion name stay opaque.
+    for code in [
+        r#"print(int(open("data"), 2))"#,
+        r#"print(round(open("data"), 1))"#,
+        r#"print(round(open("data"), ndigits=1))"#,
+        r#"print(type(open("data"), open("n")))"#,
+        r#"print(type(open("data"), bases=()))"#,
+        r#"print(chr())"#,
+        r#"print(tuple(open("data"), open("n")))"#,
+        r#"print(round(open("data"), 1, 2))"#,
+        r#"int = 1"#,
+        r#"repr = 1"#,
+        r#"round = 1"#,
+        r#"chr = 1"#,
+        r#"hex = 1"#,
+        r#"tuple = 1"#,
+        r#"dict = 1"#,
+        r#"frozenset = 1"#,
+        r#"bytes = 1"#,
+        r#"type = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard or iterable through a conversion still
+    // refuses, as the pure gate drops no effect behind a `call_pure`.
+    for code in [
+        "if int(open('a').read()):\n    print(1)",
+        "if round(open('a').read()):\n    print(1)",
+        "for x in tuple(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}

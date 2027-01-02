@@ -308,6 +308,40 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"
+-- The remaining single-argument, value-only conversions decide
+-- through the same generic `callPure` rule; a second argument,
+-- a keyword form or a rebinding stays rejected.
+#guard accepts "print(int(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(repr(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(chr(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(ord(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hex(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(oct(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(type(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(tuple(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(dict(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(frozenset(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bytes(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(round(open('a').read(), 1))"
+#guard rejects "print(round(open('a').read(), ndigits=1))"
+#guard rejects "print(type(open('a').read(), open('n')))"
+#guard rejects "print(type(open('a').read(), bases=()))"
+#guard rejects "print(chr())"
+#guard rejects "int = 1"
+#guard rejects "repr = 1"
+#guard rejects "round = 1"
+#guard rejects "chr = 1"
+#guard rejects "hex = 1"
+#guard rejects "tuple = 1"
+#guard rejects "dict = 1"
+#guard rejects "frozenset = 1"
+#guard rejects "bytes = 1"
+#guard rejects "type = 1"
+#guard rejects "if int(open('a').read()):\n    print(1)"
+#guard rejects "if round(open('a').read()):\n    print(1)"
+#guard rejects "for x in tuple(open('a').read()):\n    print(x)"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

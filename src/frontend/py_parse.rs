@@ -1160,8 +1160,14 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "abs",
         "all",
         "any",
+        "bin",
         "bool",
+        "bytes",
+        "chr",
+        "dict",
         "float",
+        "frozenset",
+        "hex",
         "int",
         "isinstance",
         "len",
@@ -1169,12 +1175,18 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
         "map",
         "max",
         "min",
+        "oct",
         "open",
+        "ord",
         "print",
+        "repr",
+        "round",
         "set",
         "sorted",
         "str",
         "sum",
+        "tuple",
+        "type",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2071,7 +2083,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 args: vec![reports::line_set(set)?],
             })
         }
-        ("len" | "str" | "sorted", [v], []) => Ok(Value::CallPure {
+        ("len" | "str" | "int" | "repr" | "sorted", [v], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // Value conversions carry no effect of their own: only the
@@ -2079,8 +2091,17 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // `str` above. `abs` takes one argument and `float`/`bool`
         // parse or test a single value here; a second argument names
         // a base or default that is not modeled, so those forms
-        // stay opaque below.
-        ("abs" | "float" | "bool", [v], []) => Ok(Value::CallPure {
+        // stay opaque below. The same one-argument rule covers
+        // `chr`, `ord`, `hex`, `oct`, `bin`, `round` and `type`,
+        // and the one-operand container forms `tuple`, `dict`,
+        // `frozenset` and `bytes`: a second `round` argument or a
+        // `type` bases tuple is likewise unmodeled.
+        (
+            "abs" | "float" | "bool" | "round" | "chr" | "ord" | "hex" | "oct" | "bin" | "type"
+            | "tuple" | "dict" | "frozenset" | "bytes",
+            [v],
+            [],
+        ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
         // `range` bounds are values only: lowering each through the
