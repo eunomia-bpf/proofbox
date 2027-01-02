@@ -90,7 +90,7 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("cp", ["-l", "a", "b"]), ("cp", ["-rs", "a", "b"]), ("cp", ["-S.bak", "a", "b"]),
     ("cp", ["-S", ".bak", "a"]), ("mv", ["-b", "a", "b"]),
     ("sed", ["--in-place", "s/a/b/", "data"]), ("sed", ["-i.bak", "s/a/b/", "data"]),
-    ("sed", ["-iSUFFIX", "s/a/b/", "data"]), ("sed", ["-i", "s/a/b/"]),
+    ("sed", ["-iSUFFIX", "s/a/b/", "data"]), ("sed", ["-in", "1,2p", "data"]), ("sed", ["-i", "s/a/b/"]),
     ("sed", ["-i", "p", "-"]), ("sed", ["-i", "-n", "-e", "1,2p"]),
     ("sed", ["-f", "script", "data"]), ("sed", ["-fscript", "data"]),
     ("sed", ["-e"]), ("sed", ["-es/a/b/", "data"]), ("sed", ["-n", "-ep", "data"]),
@@ -151,7 +151,7 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
-    ("sed", ["-i", "s/a/b/", "data"]), ("sed", ["-in", "1,2p", "data"]),
+    ("sed", ["-i", "s/a/b/", "data"]),
     ("sed", ["-n", "-i", "1,2p", "data"]),
     ("sed", ["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data"]),
     ("sed", ["-i", "s/a/b/", "data", "other"]), ("sed", ["-i", "-n", "-e", "1,2p", "data"]),
@@ -290,11 +290,9 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     "{w p", "$!p"].all (!sedScriptOk ·)
 #guard !toolOptionsOk "sed" ["-e", "p", "-e", "w out", "data"]
 #guard !toolOptionsOk "sed" ["-n"]
--- A bare `-i` (alone or clustered with `n` only) edits each file
--- operand in place; a suffix, a second file-naming flag or stdin
--- stays refused, as does an `-i` after the files.
+-- A bare `-i` edits each file operand in place; a suffix, a second
+-- file-naming flag or stdin stays refused, as does an `-i` after the files.
 #guard [(["-i", "s/a/b/", "data"], [OsEvent.read ["w", "data"], OsEvent.write ["w", "data"]]),
-    (["-in", "1,2p", "data"], [OsEvent.read ["w", "data"], OsEvent.write ["w", "data"]]),
     (["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data", "other"],
       [OsEvent.read ["w", "data"], OsEvent.read ["w", "other"],
        OsEvent.write ["w", "data"], OsEvent.write ["w", "other"]])].all

@@ -1694,10 +1694,8 @@ fn sed_in_place_edits_literal_files_and_refuses_backups() -> Result<()> {
         tree["args"],
         json!([{"lit": "-i"}, {"lit": "s/a/b/"}, {"lit": "data"}])
     );
-    // Clustered `-in`, a separate `-n`, and repeated `-e` scripts
-    // keep the in-place form; every file operand is kept in order.
+    // A separate `-n` and repeated `-e` scripts keep the in-place form; every file operand is kept in order.
     for code in [
-        "sed -in '1,2p' data",
         "sed -n -i '1,2p' data",
         "sed -i -e 's/a/b/' -e 's/c/d/' data other",
         "sed -i -n -e '1,2p' data",
@@ -1708,6 +1706,9 @@ fn sed_in_place_edits_literal_files_and_refuses_backups() -> Result<()> {
     // option after the files and an unchecked script stay opaque.
     for code in [
         "sed -i.bak 's/a/b/' data",
+        // `n` is the suffix of a backup file here.
+        "sed -in '1,2p' data",
+        "sed -n -inn '1,2p' data",
         "sed --in-place 's/a/b/' data",
         "sed -i 'p' -",
         "sed -i 's/a/b/'",

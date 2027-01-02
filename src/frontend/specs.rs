@@ -10,17 +10,6 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
-/// A short-option cluster of one `i` followed by `n`s only: `-in`
-/// edits in place, as a bare `-i` does. Any other letter, a second
-/// `i`, or an attached suffix names a backup file or an unknown
-/// option and stays opaque.
-fn is_in_place_cluster(flag: &str) -> bool {
-    let Some(letters) = flag.strip_prefix("-i") else {
-        return false;
-    };
-    !letters.is_empty() && letters.chars().all(|c| c == 'n')
-}
-
 /// Literal `set` option words only: clusters of `e`, `u`, `f` or `x`
 /// under `-` or `+`, and `-o`/`+o` with the `pipefail` name. Anything
 /// else (`-a`, `--`, bare words, `-o` with another name) is opaque.
@@ -267,7 +256,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             while let Some((flag, tail)) = rest.split_first() {
                 if matches!(*flag, "-n") {
                     rest = tail;
-                } else if *flag == "-i" || is_in_place_cluster(flag) {
+                } else if *flag == "-i" {
                     in_place = true;
                     rest = tail;
                 } else if *flag == "-e" {

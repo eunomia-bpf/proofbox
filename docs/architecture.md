@@ -400,11 +400,11 @@ precede `p`. A single substitution can match a literal prefix after
 optional leading spaces. Only an empty flag field or `g` is supported.
 Repeated `-n` / `-e` pairs before the file operands apply several such
 scripts, each checked the same way; a bare positional script mixed with
-`-e` stays opaque. A bare `-i` (alone, or clustered as `-in` after a
-`-n`) edits each literal file operand in place: the checker reads and
-writes every operand, and `sed -i 'p' -` stays opaque since stdin has
-no file to edit. A backup suffix (`-i.bak`), `--in-place`, an `-i`
-after the files, or a missing file stays opaque.
+`-e` stays opaque. A bare `-i` edits each literal file operand in
+place: the checker reads and writes every operand, and `sed -i 'p' -`
+stays opaque since stdin has no file to edit. A backup suffix (`-i.bak`,
+and also `-in`, which writes a backup with the suffix `n`),
+`--in-place`, an `-i` after the files, or a missing file stays opaque.
 For `awk`, two patterns separated by a comma use the default print
 action. One pattern can guard a record or field print. Extra commands,
 general regular expressions and dynamic operands remain opaque.
