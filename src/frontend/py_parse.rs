@@ -2359,6 +2359,36 @@ fn metadata_read(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     Ok(Value::PathRead { path })
 }
 
+/// Whether `method` is a string method whose zero-argument form
+/// only transforms the receiver's value: case and whitespace
+/// transforms, and the `is*` predicates. Every form takes no
+/// argument; argument forms stay opaque at the call site.
+fn is_zero_arg_string_method(method: &str) -> bool {
+    matches!(
+        method,
+        "strip"
+            | "lstrip"
+            | "rstrip"
+            | "lower"
+            | "upper"
+            | "casefold"
+            | "title"
+            | "capitalize"
+            | "swapcase"
+            | "isalpha"
+            | "isdigit"
+            | "isalnum"
+            | "isspace"
+            | "isupper"
+            | "islower"
+            | "istitle"
+            | "isdecimal"
+            | "isnumeric"
+            | "isidentifier"
+            | "isprintable"
+    )
+}
+
 fn method(
     bindings: &Bindings,
     attr: &ast::ExprAttribute,
@@ -2440,6 +2470,19 @@ fn method(
         );
         return Ok(Value::CallPure {
             args: vec![mapping],
+        });
+    }
+    // Zero-argument string transforms and predicates carry no effect
+    // of their own: only the receiver's reads and taint reach the
+    // checker, through the one generic `call_pure` rule, exactly as
+    // the Lean source frontend lowers them through `callPure`. An
+    // argument (`strip(chars)`, `splitlines(True)`) or a keyword names
+    // a second value the transformation depends on, so those forms
+    // stay opaque below. The `pure` gate at the `if`/`while`/`for`
+    // sites still refuses a read inside the receiver in a guard.
+    if is_zero_arg_string_method(method) && args.is_empty() && keywords.is_empty() {
+        return Ok(Value::CallPure {
+            args: vec![value(bindings, &attr.value)?],
         });
     }
     // Only the transformation is pure. Keep the receiver's reads and

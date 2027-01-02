@@ -684,6 +684,13 @@ requires an omitted start and no stride. The read still covers the whole
 input. Computed keys remain opaque. `json.load` requires a direct `open`
 with default mode, `"r"` or `"rb"`.
 
+Zero-argument string transforms and predicates decide only their
+receiver through the generic `call_pure` rule, so a read in the
+receiver reaches the checker: `strip`, `lstrip`, `rstrip`, `lower`,
+`upper`, `casefold`, `title`, `capitalize`, `swapcase`, and the `is*`
+predicates. An argument or keyword form, or a read in a guard
+through one of them, is opaque.
+
 For JSON Lines input, a report can inspect the first record or summarize
 a field across the file.
 

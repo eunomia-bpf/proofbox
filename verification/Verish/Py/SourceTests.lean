@@ -23,6 +23,17 @@ private def rejects (src : String) : Bool := (translate src).isNone
 
 #guard accepts "print(open('a.txt').read())"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
+-- Zero-argument string transforms and predicates decide only the
+-- receiver through the generic `callPure` rule; an argument form
+-- or a read in a guard stays refused.
+#guard accepts "print(open('a.txt').read().upper())" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().isalpha())" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().casefold())" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print('a'.upper())" []
+#guard accepts "x = 'a'\nif x.isalpha():\n    pass" []
+#guard rejects "if open('a.txt').read().upper():\n    pass"
+#guard rejects "print(open('a.txt').read().strip(' '))"
+#guard rejects "print(open('a.txt').read().replace('a', 'b'))"
 #guard accepts "from pathlib import Path\np = Path('d') / 'f'\ns = p.read_text()\nPath('o').write_text(s)"
   ["read w/d/f", "write w/o", "flow w/d/f w/o"]
 #guard accepts "with open('in') as f:\n    d = f.read()\nwith open('out', 'w') as g:\n    g.write(d.strip())"

@@ -275,8 +275,18 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
-        (expr Γ n recv).map fun v => .callPure [v]
+      | m, [] =>
+        -- A zero-argument string transform or predicate carries no
+        -- effect of its own: only the receiver reaches the checker,
+        -- through the one generic `callPure` rule, as the Rust
+        -- frontend lowers the same forms. An argument form of any
+        -- method here, including `split(sep)`, stays refused below.
+        if ["strip", "lstrip", "rstrip", "lower", "upper", "casefold", "title",
+            "capitalize", "swapcase", "split", "splitlines", "isalpha", "isdigit",
+            "isalnum", "isspace", "isupper", "islower", "istitle", "isdecimal",
+            "isnumeric", "isidentifier", "isprintable"].contains m then
+          (expr Γ n recv).map fun v => .callPure [v]
+        else none
       | _, _ => none
     | _ => none
 
@@ -377,7 +387,10 @@ def pureTest : Nat → Ast → Bool
       "bin", "type"].contains (text f) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+    ["strip", "lstrip", "rstrip", "lower", "upper", "casefold", "title",
+      "capitalize", "swapcase", "split", "splitlines", "isalpha", "isdigit",
+      "isalnum", "isspace", "isupper", "islower", "istitle", "isdecimal",
+      "isnumeric", "isidentifier", "isprintable"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
