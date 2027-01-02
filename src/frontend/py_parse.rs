@@ -1283,7 +1283,10 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         Stmt::Assert(s) => {
             let mut args = vec![value(bindings, &s.test)?];
             if let Some(msg) = s.msg.as_deref() {
-                args.push(value(bindings, msg)?);
+                // Python prints the message when the test fails.
+                args.push(Value::Stdout {
+                    val: Box::new(value(bindings, msg)?),
+                });
             }
             Ok(Statement::Expr {
                 expr: Value::CallPure { args },
@@ -1293,11 +1296,12 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // order, before propagating. Both expressions lower through the
         // same generic `call_pure` rule as every other effectful
         // expression, so a read nested in either reaches the checker
-        // and a bare `raise` decides nothing. A bare-name call with no
-        // keywords is an exception constructor: only its arguments are
-        // evaluated, and the constructor name itself carries no effect.
-        // Attribute calls and keyword calls stay on the ordinary call
-        // path, where they are refused unless already modeled.
+        // and a bare `raise` decides nothing. A call of a built-in
+        // exception is a constructor: only its arguments are evaluated.
+        // Other calls stay on the ordinary call path, where they are
+        // refused unless already modeled. Python prints an exception that
+        // nothing catches, with its arguments and its cause, so the
+        // values also flow to the output.
         Stmt::Raise(s) => {
             let mut args = Vec::new();
             if let Some(exc) = s.exc.as_deref() {
@@ -1306,8 +1310,15 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             if let Some(cause) = s.cause.as_deref() {
                 args.push(value(bindings, cause)?);
             }
+            let raised = Value::CallPure { args };
             Ok(Statement::Expr {
-                expr: Value::CallPure { args },
+                expr: if s.exc.is_some() {
+                    Value::Stdout {
+                        val: Box::new(raised),
+                    }
+                } else {
+                    raised
+                },
             })
         }
         // `del name` removes a name binding; it touches no file. Drop
@@ -1488,19 +1499,93 @@ fn positive_integer(expr: &Expr) -> bool {
     matches!(expr, Expr::Constant(c) if matches!(&c.value, Constant::Int(n) if *n > 0.into()))
 }
 
+/// The built-in exception classes. Calling one has no effect other than
+/// the effects of its arguments.
+const EXCEPTIONS: &[&str] = &[
+    "ArithmeticError",
+    "AssertionError",
+    "AttributeError",
+    "BaseException",
+    "BaseExceptionGroup",
+    "BlockingIOError",
+    "BrokenPipeError",
+    "BufferError",
+    "BytesWarning",
+    "ChildProcessError",
+    "ConnectionAbortedError",
+    "ConnectionError",
+    "ConnectionRefusedError",
+    "ConnectionResetError",
+    "DeprecationWarning",
+    "EOFError",
+    "EnvironmentError",
+    "Exception",
+    "ExceptionGroup",
+    "FileExistsError",
+    "FileNotFoundError",
+    "FloatingPointError",
+    "FutureWarning",
+    "GeneratorExit",
+    "IOError",
+    "ImportError",
+    "ImportWarning",
+    "IndentationError",
+    "IndexError",
+    "InterruptedError",
+    "IsADirectoryError",
+    "KeyError",
+    "KeyboardInterrupt",
+    "LookupError",
+    "MemoryError",
+    "ModuleNotFoundError",
+    "NameError",
+    "NotADirectoryError",
+    "NotImplementedError",
+    "OSError",
+    "OverflowError",
+    "PendingDeprecationWarning",
+    "PermissionError",
+    "ProcessLookupError",
+    "RecursionError",
+    "ReferenceError",
+    "ResourceWarning",
+    "RuntimeError",
+    "RuntimeWarning",
+    "StopAsyncIteration",
+    "StopIteration",
+    "SyntaxError",
+    "SyntaxWarning",
+    "SystemError",
+    "SystemExit",
+    "TabError",
+    "TimeoutError",
+    "TypeError",
+    "UnboundLocalError",
+    "UnicodeDecodeError",
+    "UnicodeEncodeError",
+    "UnicodeError",
+    "UnicodeTranslateError",
+    "UnicodeWarning",
+    "UserWarning",
+    "ValueError",
+    "Warning",
+    "ZeroDivisionError",
+];
+
 /// Lower the exception expression of a `raise`. A call the ordinary
-/// lowering models keeps its full semantics. Only an unmodeled
-/// bare-name call with no keywords falls back to an exception
-/// constructor, whose arguments are decided and whose construction
-/// carries no file or network effect; attribute calls and keyword
-/// calls stay refused by the ordinary lowering.
+/// lowering models keeps its full semantics. A call of a built-in
+/// exception that the program does not bind again is a constructor:
+/// only its arguments are decided. Other calls, such as `exec(…)`, can
+/// run any code, so they stay refused.
 fn raise_exception(bindings: &Bindings, exc: &Expr) -> Result<Value> {
     match value(bindings, exc) {
         Ok(lower) => Ok(lower),
         Err(_)
             if let Expr::Call(call) = exc
                 && call.keywords.is_empty()
-                && matches!(call.func.as_ref(), Expr::Name(_)) =>
+                && let Expr::Name(class) = call.func.as_ref()
+                && EXCEPTIONS.contains(&class.id.as_str())
+                && !bindings.iter().any(|(n, _)| n == class.id.as_str()) =>
         {
             Ok(Value::CallPure {
                 args: call

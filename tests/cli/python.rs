@@ -2245,7 +2245,10 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     let tree = f.ast("py", r#"assert True, open("data").read()"#)?;
     assert_eq!(
         tree["stmts"][0]["expr"],
-        pure(json!([json!({"e":"lit_other"}), file.clone()]))
+        pure(json!([
+            json!({"e":"lit_other"}),
+            json!({"e":"stdout","val":file.clone()})
+        ]))
     );
     // An annotated assignment with a value is an ordinary assignment;
     // a bare annotation binds nothing.
@@ -2324,18 +2327,20 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
     let pure = |args: Value| json!({"e":"call_pure","args":args});
+    // Python prints an exception that nothing catches.
+    let raised = |args: Value| json!({"e":"stdout","val":pure(args)});
     // The exception and cause are evaluated in order, each through
     // the generic rule: a constructor's arguments are decided, and a
     // direct read in the exception reaches the checker.
     let tree = f.ast("py", r#"raise ValueError(open("data").read())"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([pure(json!([read("data")]))]))}])
+        json!([{"op":"expr","expr":raised(json!([pure(json!([read("data")]))]))}])
     );
     let tree = f.ast("py", r#"raise ValueError("bad") from open("data").read()"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([
+        json!([{"op":"expr","expr":raised(json!([
             pure(json!([json!({"e":"lit_str","v":"bad"})])),
             read("data")
         ]))}])
@@ -2343,18 +2348,18 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     let tree = f.ast("py", r#"raise open("data").read()"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([read("data")]))}])
+        json!([{"op":"expr","expr":raised(json!([read("data")]))}])
     );
     // A modeled call as the exception keeps its full semantics.
     let tree = f.ast("py", r#"raise open("data")"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([read("data")]))}])
+        json!([{"op":"expr","expr":raised(json!([read("data")]))}])
     );
     let tree = f.ast("py", r#"raise ValueError()"#)?;
     assert_eq!(
         tree["stmts"],
-        json!([{"op":"expr","expr":pure(json!([pure(json!([]))]))}])
+        json!([{"op":"expr","expr":raised(json!([pure(json!([]))]))}])
     );
     // A bare raise re-raises and decides nothing.
     let tree = f.ast("py", "raise")?;
@@ -2366,10 +2371,19 @@ fn python_raise_decides_exception_and_cause_expressions() -> Result<()> {
     );
     // Refusals: attribute constructors, keyword arguments, and a bare
     // raise with a cause (a syntax error).
+    assert_eq!(
+        f.ast("py", "ValueError = 1\nraise ValueError(1)")?["stmts"][0]["op"],
+        "opaque"
+    );
     for code in [
         "raise errors.ValueError(open(\"data\"))",
         "raise ValueError(msg=open(\"data\"))",
         "raise from open(\"data\")",
+        // Not exception constructors: these can run any code.
+        "raise exec(\"print(1)\")",
+        "raise eval(\"print(1)\")",
+        "raise __import__(\"os\")",
+        "raise unknown(1)",
     ] {
         assert_eq!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
     }
