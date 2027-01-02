@@ -14,6 +14,10 @@ inductive Word : Type where
   `${name+word}`. `useDefault` is true for `-`, false for `+`;
   `colon` is the `:` form, which also treats an empty value as unset. -/
   | default : String → Bool → Bool → Word → Word
+  /-- `${name:offset}` or `${name:offset:length}`. `offset` is a
+  literal non-negative bound; `none` length takes the rest of the
+  value. -/
+  | substring : String → Nat → Option Nat → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 

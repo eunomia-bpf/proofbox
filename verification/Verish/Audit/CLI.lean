@@ -88,7 +88,16 @@ partial def parseWord : Json → Option Sh.Word
                 Sh.Word.default name (J.bool? d "use_default" false)
                   (J.bool? d "colon" false) repl
             | _, _ => none
-          | none => none
+          | none =>
+            match J.field? j "substring" with
+            | some d =>
+              match J.str? d "name", J.field? d "offset" with
+              | some name, some o =>
+                o.getNat?.toOption.map fun offset =>
+                  Sh.Word.substring name offset
+                    ((J.field? d "length").bind fun l => l.getNat?.toOption)
+              | _, _ => none
+            | none => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

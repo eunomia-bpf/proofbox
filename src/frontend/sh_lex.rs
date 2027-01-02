@@ -37,11 +37,44 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     if chars.next_if_eq(&'}').is_some() {
         return Ok(Word::Var(name));
     }
+    // A `:` followed by a digit opens a substring expansion; the
+    // colon is kept for the default handling below otherwise.
+    let colon = chars.next_if_eq(&':').is_some();
+    if colon && matches!(chars.peek(), Some(c) if c.is_ascii_digit()) {
+        // Substring expansion `${name:offset}` or
+        // `${name:offset:length}`. Both bounds must be literal
+        // non-negative integers; a negative bound counts back from
+        // the end of the value, which the checker does not model.
+        fn bound(chars: &mut Peekable<Chars<'_>>) -> Result<u64> {
+            let mut digits = String::new();
+            while let Some(c) = chars.next_if(|c| c.is_ascii_digit()) {
+                digits.push(c);
+            }
+            digits
+                .parse()
+                .map_err(|_| anyhow::anyhow!("unsupported expansion"))
+        }
+        let offset = bound(chars)?;
+        let length = if chars.next_if_eq(&':').is_some() {
+            ensure!(
+                matches!(chars.peek(), Some(c) if c.is_ascii_digit()),
+                "unsupported expansion"
+            );
+            Some(bound(chars)?)
+        } else {
+            None
+        };
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Substring {
+            name,
+            offset,
+            length,
+        });
+    }
     // Parameter expansion with a default or alternate word:
     // `${name:-word}`, `${name-word}`, `${name:+word}` and
     // `${name+word}`. The replacement word is parsed with the same
     // word rules, so nested expansions keep their structure.
-    let colon = chars.next_if_eq(&':').is_some();
     let use_default = match chars.next_if(|c| *c == '-' || *c == '+') {
         Some('-') => true,
         Some('+') => false,

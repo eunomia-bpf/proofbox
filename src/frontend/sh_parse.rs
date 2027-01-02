@@ -26,6 +26,17 @@ pub enum Word {
         colon: bool,
         replacement: Box<Word>,
     },
+    /// A `${name:offset}` or `${name:offset:length}` substring
+    /// expansion. Both bounds are literal non-negative integers
+    /// read by the lexer; a missing length takes the rest of the
+    /// value. The checker decides the slice from the binding it
+    /// creates, so an unbound name stays opaque.
+    Substring {
+        name: String,
+        offset: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        length: Option<u64>,
+    },
 }
 
 impl Word {

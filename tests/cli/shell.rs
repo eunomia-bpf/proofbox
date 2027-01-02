@@ -1387,6 +1387,68 @@ fn default_word(name: &str, use_default: bool, colon: bool, replacement: Value) 
 }
 
 #[test]
+fn substrings_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // `${name:offset}` and `${name:offset:length}` keep their
+    // literal bounds in the IR; the checker slices the binding it
+    // creates, so a loop variable and a caller value take the same
+    // rule. A missing length is absent from the JSON.
+    for (code, arg) in [
+        (
+            "cat ${f:1}",
+            json!({"substring": {"name": "f", "offset": 1}}),
+        ),
+        (
+            "cat ${f:2:3}",
+            json!({"substring": {"name": "f", "offset": 2, "length": 3}}),
+        ),
+        (
+            "cat ${f:0:0}",
+            json!({"substring": {"name": "f", "offset": 0, "length": 0}}),
+        ),
+        (
+            "cat pre${f:1:2}",
+            json!({"concat": [
+                {"lit": "pre"},
+                {"substring": {"name": "f", "offset": 1, "length": 2}}
+            ]}),
+        ),
+        (
+            "for f in data; do cat ${f:1:2}; done",
+            json!({"substring": {"name": "f", "offset": 1, "length": 2}}),
+        ),
+        // `${f:-1}` is a default to `1`, not a negative offset.
+        (
+            "cat ${f:-1}",
+            default_word("f", true, true, json!({"lit": "1"})),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if code.starts_with("for") {
+            assert_eq!(tree["op"], "for_in", "{code}");
+            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+        } else {
+            assert_eq!(tree["args"][0], arg, "{code}");
+        }
+    }
+    // A negative bound counts back from the end of the value, a
+    // non-literal bound needs a value the frontend does not have,
+    // and a trailing colon needs a length: all stay opaque.
+    for code in [
+        "for f in data; do cat ${f:1:-2}; done",
+        "for f in data; do cat ${f:n}; done",
+        "for f in data; do cat ${f:1:}; done",
+        "for f in data; do cat ${f:}; done",
+        "for f in data; do cat ${f:1:2:3}; done",
+        "for f in data; do cat ${f:1:2; done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
     // The expansion keeps its shape in the IR for every name; the

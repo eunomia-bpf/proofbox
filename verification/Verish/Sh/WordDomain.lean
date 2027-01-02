@@ -19,6 +19,27 @@ def wvTop : WordVal := none
 /-- Candidate bound for concatenation. -/
 def wvBound : Nat := 64
 
+/-- Slice `s` at a literal offset, taking `len` characters, or the rest of
+the value when `len` is `none`. Out-of-range offsets give the empty
+string, as in Bash. -/
+def takeFrom (s : String) (off : Nat) (len : Option Nat) : String :=
+  String.ofList ((s.toList.drop off).take (len.getD s.length))
+
+theorem takeFrom_some (s : String) (off n : Nat) :
+    takeFrom s off (some n) = String.ofList ((s.toList.drop off).take n) := rfl
+
+theorem takeFrom_none (s : String) (off : Nat) :
+    takeFrom s off none = String.ofList (s.toList.drop off) := by
+  simp only [takeFrom, Option.getD_none]
+  rw [List.take_of_length_le]
+  have : (s.toList.drop off).length ≤ s.toList.length := by
+    induction s.toList generalizing off with
+    | nil => simp
+    | cons _ xs ih => cases off with
+      | zero => simp
+      | succ k => exact Nat.le_trans (ih (off := k)) (Nat.le_succ _)
+  exact Nat.le_trans this (by simp [String.length])
+
 /-- Concrete evaluation of a word over string-valued variables.  A variable
 missing from `env` has no value, since the caller's environment may set it. -/
 def evalWord (env : List (String × String)) : Word → Option String
@@ -38,7 +59,31 @@ def evalWord (env : List (String × String)) : Word → Option String
         if useDefault then evalWord env repl else some ""
       else if useDefault then some kv.2 else evalWord env repl
     | none => none
+  | .substring name off len =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => some (takeFrom kv.2 off len)
+    | none => none
   | .opaqueWord _ => none
+
+theorem evalWord_substring_set (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, "abcdef")) :
+    evalWord env (.substring name 2 (some 3)) = some "cde" ∧
+    evalWord env (.substring name 1 none) = some "bcdef" ∧
+    evalWord env (.substring name 5 (some 2)) = some "f" ∧
+    evalWord env (.substring name 9 (some 2)) = some "" := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> rfl
+
+theorem evalWord_substring_unset (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.substring name 1 (some 2)) = none ∧
+    evalWord env (.substring name 1 none) = none := by
+  simp only [evalWord, hf]
+  exact ⟨trivial, trivial⟩
+
+/-- Slice every abstract candidate of a variable, in order. -/
+def sliceCands (xs : List String) (off : Nat) (len : Option Nat) : List String :=
+  xs.map fun s => takeFrom s off len
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
     (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
@@ -94,6 +139,10 @@ def evalWordAbstract (env : Env) : Word → WordVal
     | some xs, some ys => some (if useDefault then xs ++ ys else ys ++ [""])
     | none, _ => none
     | _, none => none
+  | .substring name off len =>
+    match Env.get env name with
+    | some xs => some (sliceCands xs off len)
+    | none => none
   | .opaqueWord _ => none
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
@@ -343,6 +392,25 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
                 rw [← ha]
                 have hc' : evalWord env repl = some s := by simp_all
                 exact List.mem_append_left _ (ih repl hsize ys hrep s hc')
+    | substring name off len =>
+      intro xs ha s hc
+      simp only [evalWord] at hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none =>
+        simp [hf] at hc
+      | some kv =>
+        rw [hf] at hc
+        simp at hc
+        subst hc
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have h := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := h
+        simp only [evalWordAbstract, hxs', sliceCands] at ha
+        cases ha
+        exact List.mem_map.mpr ⟨kv.2, hmem, rfl⟩
     | opaqueWord r =>
       intro xs ha s hc
       simp only [evalWord] at hc
