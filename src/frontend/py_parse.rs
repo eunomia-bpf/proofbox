@@ -1037,6 +1037,21 @@ const MODULES: &[&str] = &[
     "tomllib",
 ];
 
+/// Whether an annotation is built only from names, constants, attributes,
+/// subscripts, lists, tuples and `|`, as in `dict[str, int] | None`. In
+/// particular, it contains no call.
+fn is_type(expr: &Expr) -> bool {
+    match expr {
+        Expr::Name(_) | Expr::Constant(_) => true,
+        Expr::Attribute(e) => is_type(&e.value),
+        Expr::Subscript(e) => is_type(&e.value) && is_type(&e.slice),
+        Expr::List(e) => e.elts.iter().all(is_type),
+        Expr::Tuple(e) => e.elts.iter().all(is_type),
+        Expr::BinOp(e) => e.op == ast::Operator::BitOr && is_type(&e.left) && is_type(&e.right),
+        _ => false,
+    }
+}
+
 fn name(expr: &Expr) -> Result<&str> {
     if let Expr::Name(n) = expr {
         return identifier(n.id.as_str(), n.ctx == ast::ExprContext::Store);
@@ -1162,12 +1177,13 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             Ok(Statement::Assign { var, expr })
         }
         // An annotated assignment with a value is an ordinary assignment.
-        // The annotation is a type only: it never runs, so its shape is
-        // not inspected. A bare annotation binds nothing.
+        // Before Python 3.14, the annotation runs too, so it may contain
+        // only expressions without effects. A bare annotation binds nothing.
         Stmt::AnnAssign(s) => {
             let Some(rhs) = s.value.as_deref() else {
                 bail!("annotation without a value")
             };
+            ensure!(is_type(&s.annotation), "unsupported Python annotation");
             let var = name(&s.target)?.to_owned();
             let expr = value(bindings, rhs)?;
             record(bindings, &var, rhs, &expr);

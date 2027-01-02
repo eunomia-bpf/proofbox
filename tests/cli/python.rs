@@ -2188,6 +2188,27 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
         json!({"op":"assign","var":"x","expr":file.clone()})
     );
     assert_eq!(f.ast("py", "x: str")?["stmts"][0]["op"], "opaque");
+    for annotation in [
+        "typing.Any",
+        "dict[str, int] | None",
+        "'Path'",
+        "Callable[[int], str]",
+    ] {
+        let tree = f.ast("py", &format!("x: {annotation} = open('data')"))?;
+        assert_eq!(tree["stmts"][0]["op"], "assign", "{annotation}");
+    }
+    // Python runs the annotation, so it may not contain a call.
+    for annotation in [
+        "print(open('secret').read())",
+        "list[open('out', 'w')]",
+        "int | open('secret').read()",
+        "open('secret').read",
+        "[print(y) for y in open('secret')]",
+        "f'{print(1)}'",
+    ] {
+        let tree = f.ast("py", &format!("x: {annotation} = 1"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{annotation}");
+    }
     // An augmented assignment decides the old value and the RHS through
     // the one generic rule, for every operator.
     for op in [

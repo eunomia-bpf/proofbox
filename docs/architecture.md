@@ -450,7 +450,8 @@ checker would drop it. Each source is limited to 64 KiB. The parsers also bound 
 and nesting.
 
 An annotated assignment with a value lowers like an ordinary assignment;
-the annotation is a type only and never runs, and a bare annotation
+Python runs the annotation too, so it may contain only names, constants,
+attributes, subscripts, lists, tuples and `|`. A bare annotation
 binds nothing and is opaque. An augmented assignment lowers through
 the one generic `call_pure` rule over the old value and the
 right-hand side, for every operator, and invalidates the name's
