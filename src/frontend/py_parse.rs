@@ -1530,9 +1530,6 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" | "issubclass" => (2, 3),
         "hasattr" => (2, 2),
-        // The three-argument form carries a default value, which
-        // decides through the same rule as the other arguments.
-        "getattr" => (2, 3),
         "ascii" => (1, 1),
         // `int()`, `float()` and `str()` are valid zero-argument
         // calls; `round`, `sum` and `next` raise with none.
@@ -1601,7 +1598,10 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
     ensure!(
         id.is_ascii()
             && !id.contains("__")
-            && !matches!(id, "eval" | "exec" | "compile" | "ctypes" | "setattr"),
+            && !matches!(
+                id,
+                "eval" | "exec" | "compile" | "ctypes" | "getattr" | "setattr"
+            ),
         "expected simple Python name"
     );
     // Keep fixed calls unambiguous in every binding context, including
@@ -1657,7 +1657,6 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "enumerate",
         "reversed",
         "hasattr",
-        "getattr",
         "issubclass",
         "slice",
         "memoryview",
@@ -2633,12 +2632,19 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 val: Box::new(Value::CallPure { args: vec![] }),
             })
         }
-        // A lone column with no keyword keeps its bare value; every
-        // other print form joins its columns through `call_pure`.
-        ("print", [column], []) => Ok(Value::Stdout {
-            val: boxed(bindings, column)?,
+        ("print", [v], []) => Ok(Value::Stdout {
+            val: boxed(bindings, v)?,
         }),
-        ("print", _, _) => labelled_print(bindings, args, keywords),
+        // Bare `print()` writes only a newline: no value reaches
+        // the output, so it lowers like the `sys.version` arm
+        // above, as an empty `call_pure` under `stdout`. Keyword
+        // and starred forms fall through to the refusal below.
+        ("print", [], []) => Ok(Value::Stdout {
+            val: Box::new(Value::CallPure { args: vec![] }),
+        }),
+        ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
+            labelled_print(bindings, args, keywords)
+        }
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(bindings, path)?,
             mode: "r".into(),
@@ -2675,46 +2681,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             Ok(Value::CallPure {
                 args: vec![reports::line_set(set)?],
             })
-        }
-        // `sorted(iterable, reverse=<bool literal>)` only changes the
-        // order of the result, not which values it is built from, so
-        // the iterable decides through the generic `call_pure` rule
-        // and the flag through the same rule, as a constant. A
-        // non-literal flag, a `key=`, or any other keyword stays
-        // opaque below, as does `reverse` on `min`/`max`. A `set(...)`
-        // iterable keeps the line-set gate above, so it stays opaque
-        // here too.
-        ("sorted", [input], [kw])
-            if kw.arg.as_deref() == Some("reverse")
-                && matches!(&kw.value, Expr::Constant(c) if matches!(c.value, Constant::Bool(_)))
-                && !matches!(input, Expr::Call(inner) if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")) =>
-        {
-            Ok(Value::CallPure {
-                args: vec![value(bindings, input)?, value(bindings, &kw.value)?],
-            })
-        }
-        // `dict(name=value, ...)` with only named arguments builds a
-        // mapping from those values: each value decides through the
-        // generic `call_pure` rule, and a key name is not a value.
-        // A positional argument, a `**` unpacking or a duplicate
-        // name stays opaque below, as in a dict literal's own gate.
-        ("dict", [], kws) if !kws.is_empty() => {
-            let mut seen: Vec<&str> = Vec::with_capacity(kws.len());
-            let mut lowered = Vec::with_capacity(kws.len());
-            for kw in kws {
-                let Some(key) = kw.arg.as_deref() else {
-                    bail!("unsupported dict keyword")
-                };
-                // `fromkeys` is a reserved `dict` keyword with its
-                // own iterable-plus-value form, not a mapping key.
-                ensure!(
-                    key != "fromkeys" && !seen.contains(&key),
-                    "unsupported dict keyword"
-                );
-                seen.push(key);
-                lowered.push(value(bindings, &kw.value)?);
-            }
-            Ok(Value::CallPure { args: lowered })
         }
         // `format(value, spec)` renders a value with a format spec:
         // both inputs decide through the generic `call_pure` rule,
@@ -2828,54 +2794,22 @@ fn labelled_print(
     columns: &[Expr],
     keywords: &[ast::Keyword],
 ) -> Result<Value> {
-    // Every column decides through the one generic `call_pure` rule,
-    // so a read in any column reaches the checker. The separator and
-    // terminator only choose how the columns join on stdout, and
-    // flushing only changes when they arrive, so a literal string
-    // separator or terminator is appended to the columns, as a
-    // separator already is, and a literal boolean flush flag decides
-    // nothing. A computed separator, terminator or flush, a `file`
-    // target, an unknown keyword or a duplicate keyword stays
-    // unmodeled.
+    // Only joining the columns is pure. Each value can carry its own reads.
     let mut args = columns
         .iter()
         .map(|c| value(bindings, c))
         .collect::<Result<Vec<_>>>()?;
-    let mut seen_sep = false;
-    let mut seen_end = false;
-    let mut seen_flush = false;
-    for kw in keywords {
-        match kw.arg.as_deref() {
-            Some("sep") if !seen_sep => {
-                seen_sep = true;
-                let separator = value(bindings, &kw.value)?;
-                ensure!(
-                    matches!(separator, Value::LitStr { .. }),
-                    "expected a literal print separator"
-                );
-                args.push(separator);
-            }
-            Some("end") if !seen_end => {
-                seen_end = true;
-                let terminator = value(bindings, &kw.value)?;
-                ensure!(
-                    matches!(terminator, Value::LitStr { .. }),
-                    "expected a literal print terminator"
-                );
-                args.push(terminator);
-            }
-            Some("flush") if !seen_flush => {
-                seen_flush = true;
-                ensure!(
-                    matches!(
-                        &kw.value,
-                        Expr::Constant(c) if matches!(c.value, Constant::Bool(_))
-                    ),
-                    "expected a literal print flush flag"
-                );
-            }
-            _ => bail!("unsupported print keyword"),
+    match keywords {
+        [] => (),
+        [kw] if kw.arg.as_deref() == Some("sep") => {
+            let separator = value(bindings, &kw.value)?;
+            ensure!(
+                matches!(separator, Value::LitStr { .. }),
+                "expected a literal print separator"
+            );
+            args.push(separator);
         }
+        _ => bail!("unsupported print keyword"),
     }
     Ok(Value::Stdout {
         val: Box::new(Value::CallPure { args }),
@@ -3191,16 +3125,16 @@ fn method(
     // effects or taint of the receiver and arguments, so every input
     // decides through the one generic `call_pure` rule, exactly as
     // the zero-argument `strip`/`lower` forms already do. The table
-    // records only each method's arity; `split` with a separator and
-    // the `splitlines` flag forms keep their narrower literal gates
-    // above, and a call on a module attribute (`os.path.split`) is
-    // not a string method. Keywords and wrong arities stay opaque.
+    // records only each method's arity; a call on a module attribute
+    // (`os.path.split`) is not a string method. Keywords and wrong
+    // arities stay opaque.
     let value_args = match method {
         "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => Some((0, 1)),
         "replace" | "partition" | "rpartition" => Some((2, 2)),
         "startswith" | "endswith" => Some((1, 1)),
-        "find" | "index" | "rfind" | "rindex" | "count" => Some((1, 3)),
-        "rsplit" => Some((0, 2)),
+        "find" | "index" | "rfind" | "rindex" => Some((1, 3)),
+        "split" | "rsplit" => Some((0, 2)),
+        "splitlines" => Some((0, 1)),
         "encode" | "decode" => Some((0, 2)),
         "translate" => Some((1, 1)),
         "center" | "zfill" => Some((1, 1)),
@@ -3225,21 +3159,19 @@ fn method(
     }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
-    if matches!(method, "split" | "splitlines") {
-        let mut inputs = vec![value(bindings, &attr.value)?];
-        match (method, args) {
-            (_, []) => (),
-            ("split", [separator]) => {
-                let sep = value(bindings, separator)?;
-                ensure!(
-                    matches!(&sep, Value::LitStr { v } if !v.is_empty()),
-                    "expected nonempty literal separator"
-                );
-                inputs.push(sep);
-            }
-            _ => bail!("unsupported split arguments"),
-        }
-        return Ok(Value::CallPure { args: inputs });
+    if method == "count" {
+        let [needle] = args else {
+            bail!("expected one substring")
+        };
+        let text = report_text(bindings, &attr.value)?;
+        let needle = value(bindings, needle)?;
+        ensure!(
+            matches!(&needle, Value::LitStr { v } if !v.is_empty()),
+            "expected a nonempty literal substring"
+        );
+        return Ok(Value::CallPure {
+            args: vec![text, needle],
+        });
     }
     // A string `sep.join(items)`, `tmpl.format(...)` and
     // `tmpl.format_map(mapping)` only assemble values: the separator,

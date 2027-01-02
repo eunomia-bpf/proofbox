@@ -845,6 +845,30 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(open('a').read().find('x', start=0))"
 #guard rejects "import os\nprint(os.path.find('x'))"
 
+-- `split` and `splitlines` decide through the same generic rule as
+-- `rsplit`: the receiver and each argument reach the checker, so a
+-- separator or flag that is itself a read is retained. Wrong arities,
+-- keywords, guards and iterables carrying a read, and attribute
+-- receivers stay refused.
+#guard accepts "print(open('a').read().split())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().split(''))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().split(open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(open('a').read().split(',', 1))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().splitlines())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().splitlines(True))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().splitlines(open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(open('a').read().splitlines(True)[:5])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "if 'a b'.split():\n    print(1)" []
+#guard rejects "if open('a').read().split():\n    print(1)"
+#guard rejects "for x in open('a').read().splitlines():\n    print(x)"
+#guard rejects "print(open('a').read().split(',', 1, 2))"
+#guard rejects "print(open('a').read().splitlines(True, 1))"
+#guard rejects "print(open('a').read().splitlines(keepends=True))"
+#guard rejects "print(open('a').read().split(sep=','))"
+#guard rejects "import os\nprint(os.path.split('x'))"
+
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("
