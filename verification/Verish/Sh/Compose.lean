@@ -156,11 +156,17 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
       | none => rw [h4] at hr; simp at hr
       | some evrs =>
         have hev : evrs = rs := Option.some.inj (h4.symm.trans hr)
-        subst hev
-        simp only [hc, ha, hemb, hse]
-        have hbeq : (cmd == "cd") = false := by simp [hcd]
-        rw [hbeq]
-        rfl
+        have hglob : ((rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)).any
+            fun r => r.target.isGlob) = false := by
+          induction rs with
+          | nil => rfl
+          | cons r rs ih => simp [Word.isGlob, ih]
+        have hargsglob : globEvents cwd (args.map Word.lit) = [] := by
+          induction args with
+          | nil => rfl
+          | cons a args ih => simp [globEvents, Word.isGlob, ih]
+        rw [hev] at *
+        simp [hc, ha, hemb, hse, Word.isGlob, hglob, hargsglob, hcd]
   simp [evalSh, cdOk, hcd, hcwd]
 
 /-- Truncating (`>`), appending (`>>`) and stderr (`2>`, `2>>`)

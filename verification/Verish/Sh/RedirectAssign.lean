@@ -109,6 +109,15 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
   rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
   unfold evalShCwd
   simp only [List.mapM_nil]
+  have hglob : ((redirs.map fun (r : RedirKind × String) =>
+      (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = false := by
+    induction redirs with
+    | nil => rfl
+    | cons r rs ih => simp [Word.isGlob, ih]
+  have hargsglob : globEvents cwd (args.map Word.lit) = [] := by
+    induction args with
+    | nil => rfl
+    | cons a args ih => simp [globEvents, Word.isGlob, ih]
   show Option.map (fun p => p.2)
     (match (pure ([] : List (String × String))) with
     | none => none
@@ -121,7 +130,10 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
           | some t => some (r.kind, t) | none => none),
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
-        if (c == "cd") = true then
+        if Word.isGlob (.lit cmd) = true then none
+        else if ((redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = true then none
+        else if (c == "cd") = true then
           match as, rs with
           | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
           | x, x_1 => none
@@ -132,12 +144,12 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
                   (⟨r.1, .lit r.2⟩ : Redir)) [] none) rs with
           | some pe =>
             match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
+            | some se => some (cwd, globEvents cwd (args.map .lit) ++ se ++ pe)
             | none => none
           | none => none
       | x, x_1, x_2, x_3 => none) = some se
   simp only [mapM_evalWord_lit, mapM_evalRedir_lit_map,
-    evalWord, embeddedEvents, he, beq_iff_eq]
+    evalWord, embeddedEvents, he, beq_iff_eq, Word.isGlob, hglob, hargsglob]
   rw [ite_eq_right hcd]
   simp
 
@@ -158,6 +170,15 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
     simp [evalWord]
   rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
   unfold evalShCwd
+  have hglob : ((redirs.map fun (r : RedirKind × String) =>
+      (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = false := by
+    induction redirs with
+    | nil => rfl
+    | cons r rs ih => simp [Word.isGlob, ih]
+  have hargsglob : globEvents cwd (args.map Word.lit) = [] := by
+    induction args with
+    | nil => rfl
+    | cons a args ih => simp [globEvents, Word.isGlob, ih]
   show Option.map (fun p => p.2)
     (match List.mapM (fun (kv : String × Word) =>
         match evalWord env kv.snd with
@@ -173,7 +194,10 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
           | some t => some (r.kind, t) | none => none),
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
-        if (c == "cd") = true then
+        if Word.isGlob (.lit cmd) = true then none
+        else if ((redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = true then none
+        else if (c == "cd") = true then
           match as, rs with
           | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
           | x, x_1 => none
@@ -184,12 +208,12 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
                   (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] none) rs with
           | some pe =>
             match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
+            | some se => some (cwd, globEvents cwd (args.map .lit) ++ se ++ pe)
             | none => none
           | none => none
       | x, x_1, x_2, x_3 => none) = some se
   simp only [henv, mapM_evalWord_lit, mapM_evalRedir_lit_map,
-    evalWord, embeddedEvents, he, beq_iff_eq]
+    evalWord, embeddedEvents, he, beq_iff_eq, Word.isGlob, hglob, hargsglob]
   rw [ite_eq_right hcd]
   simp
 
@@ -219,7 +243,10 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
           | some t => some (r.kind, t) | none => none),
         (none : Option Py.PyAst) with
       | some c, some as, some rs, x =>
-        if (c == "cd") = true then
+        if Word.isGlob (.lit cmd) = true then none
+        else if ((redirs.map fun (r : RedirKind × String) =>
+            (⟨r.1, .lit r.2⟩ : Redir)).any fun r => r.target.isGlob) = true then none
+        else if (c == "cd") = true then
           match as, rs with
           | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
           | x, x_1 => none
@@ -230,7 +257,7 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
                   (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] none) rs with
           | some pe =>
             match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
+            | some se => some (cwd, globEvents cwd (args.map .lit) ++ se ++ pe)
             | none => none
           | none => none
       | x, x_1, x_2, x_3 => none) = none

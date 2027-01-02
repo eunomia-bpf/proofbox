@@ -357,6 +357,21 @@ def check_brackets(cli, checker, root):
     print("Bracket patterns are opaque")
 
 
+def check_globs(cli, checker, root):
+    """Unquoted globs read the pattern's directory, so a glob on a
+    secret directory flows like a read of that directory."""
+    check_sources(cli, checker, root, "read_allow: [.]\nsecret_paths: [private]\n"
+                  "allow_secret_to_stdout: false\n", {
+        "PROVED": ["wc -l src/*.rs", "grep -h pat docs/*.md", "sed -n 1p docs/*.md",
+                   "awk '{print}' docs/*.txt"],
+        "VIOLATION": ["wc -l private/*.txt"],
+        "OPAQUE": ["rm src/*.rs", "cp src/*.rs out/", "cat a > src/*.rs",
+                   "wc -l src/*/*.rs", "wc -l \"$d\"*.rs", "test -f [s]ecret",
+                   "git ls-files docs/*.md", "for f in s*; do cat $f; done"],
+    })
+    print("Globs read their directory")
+
+
 def check_sources(cli, checker, root, rules, cases, options=()):
     root.mkdir()
     policy = root / "policy.yaml"
@@ -489,5 +504,6 @@ if __name__ == "__main__":
     check_copies(cli, checker, evidence / "copies")
     check_joins(cli, checker, evidence / "joins")
     check_brackets(cli, checker, evidence / "brackets")
+    check_globs(cli, checker, evidence / "globs")
     if args.check_execution:
         check_execution(cli, checker, evidence)

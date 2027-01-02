@@ -15,7 +15,16 @@ inductive Word : Type where
   `colon` is the `:` form, which also treats an empty value as unset. -/
   | default : String → Bool → Bool → Word → Word
   | opaqueWord : String → Word
+  /-- Unquoted pathname expansion, carrying the directory that
+  contains every match. It evaluates to that directory; the checker
+  reads the directory instead of enumerating the matches. -/
+  | glob : String → Word
   deriving Repr, Inhabited
+
+/-- Does this word expand a pathname? -/
+def Word.isGlob : Word → Bool
+  | .glob _ => true
+  | _ => false
 
 inductive RedirKind : Type where
   | inRedir : RedirKind

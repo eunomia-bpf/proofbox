@@ -90,6 +90,7 @@ theorem traceCovered_lift_left (τ : List OsEvent) (E1 E2 : EffectSummary)
     rcases hev with ho | hm
     · exact Or.inl (by simp [EffectSummary.seqJoin, EffectSummary.join, ho])
     · cases ev with
+      | readDir p => exact Or.inr (EffectSummary.join_reads_left E1 E2 p hm)
       | read p => exact Or.inr (EffectSummary.join_reads_left E1 E2 p hm)
       | write p => exact Or.inr (EffectSummary.join_writes_left E1 E2 p hm)
       | delete p => exact Or.inr (EffectSummary.join_deletes_left E1 E2 p hm)
@@ -108,6 +109,7 @@ theorem traceCovered_lift_right (τ : List OsEvent) (E1 E2 : EffectSummary)
     rcases hev with ho | hm
     · exact Or.inl (by simp [EffectSummary.seqJoin, EffectSummary.join, ho])
     · cases ev with
+      | readDir p => exact Or.inr (EffectSummary.join_reads_right E1 E2 p hm)
       | read p => exact Or.inr (EffectSummary.join_reads_right E1 E2 p hm)
       | write p => exact Or.inr (EffectSummary.join_writes_right E1 E2 p hm)
       | delete p => exact Or.inr (EffectSummary.join_deletes_right E1 E2 p hm)
@@ -127,6 +129,7 @@ theorem traceCovered_append (τ1 τ2 : List OsEvent) (E1 E2 : EffectSummary)
     rcases hev with ho | hm
     · exact Or.inl (by simp [EffectSummary.seqJoin, EffectSummary.join, ho])
     · cases ev with
+      | readDir p => exact Or.inr (EffectSummary.join_reads_left E1 E2 p hm)
       | read p => exact Or.inr (EffectSummary.join_reads_left E1 E2 p hm)
       | write p => exact Or.inr (EffectSummary.join_writes_left E1 E2 p hm)
       | delete p => exact Or.inr (EffectSummary.join_deletes_left E1 E2 p hm)

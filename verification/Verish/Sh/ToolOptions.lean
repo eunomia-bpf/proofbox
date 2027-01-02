@@ -32,12 +32,16 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
   split
   · rfl
   · rw [hargs]
-    simp only [evalWord, beq_iff_eq]
+    simp only [evalWord, beq_iff_eq, Word.isGlob]
     split
     · obtain rfl := Option.some.inj ‹some cmd = some _›
       obtain rfl := Option.some.inj ‹some args = some _›
       rw [ite_eq_right hcd, hs]
-      split <;> rfl
+      split
+      · rfl
+      · split
+        · rfl
+        · split <;> rfl
     · rfl
 
 /-- No policy accepts it. -/

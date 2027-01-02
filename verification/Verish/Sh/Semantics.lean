@@ -719,6 +719,19 @@ def cmdEvents (cwd : NormPath) (cmd : String) (args : List String) :
 /-- stdout pseudo-path for content emitted by a command. -/
 def stdoutPath : NormPath := ["__stdout__"]
 
+/-- Glob directory events, evaluated before the concrete command events:
+a `.glob` word evaluates to its directory, and each such word adds a
+read of that whole directory, covering every match. The command then
+sees the directory as a plain operand, so its ordinary read and the
+flows from it already cover the matches: a policy that forbids secret
+content in stdout or on the network rejects a glob in a secret
+directory. A word that expands to a directory the pattern does not
+itself name stays literal, so only `.glob` words (not plain strings)
+are lifted here. -/
+def globEvents (cwd : NormPath) (args : List Word) : List OsEvent :=
+  args.filterMap fun w => match w with
+    | .glob d => some (OsEvent.readDir (joinPath cwd d)) | _ => none
+
 /-- Events of a simple command including redirects. -/
 def devNull : NormPath := ["dev", "null"]
 
@@ -825,7 +838,12 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         redirs.mapM (fun r => match evalWord env r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
-        if c == "cd" then
+        -- A glob operand reads its directory; the command then sees
+        -- the directory as the operand, so every match is covered.
+        -- A glob in the command name or a redirection stays opaque.
+        if cmd.isGlob then none
+        else if redirs.any (fun r => r.target.isGlob) then none
+        else if c == "cd" then
           -- A redirection would name a file the trace does not record.
           match as, rs with
           | [d], [] =>
@@ -836,7 +854,7 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
           match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
           | some pe =>
             match simpleEvents cwd c as rs with
-            | some se => some (cwd, se ++ pe)
+            | some se => some (cwd, globEvents cwd args ++ se ++ pe)
             | none => none
           | none => none
       | _, _, _, _ => none
@@ -946,7 +964,17 @@ theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
   unfold evalShCwd
-  simp [evalWord, hd]
+  simp [evalWord, Word.isGlob, hd]
+
+-- A glob operand contributes exactly one directory read of its
+-- directory, on top of the command's ordinary read of that
+-- directory as its operand.
+theorem evalShCwd_glob (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "wc") [.lit "-l", .glob "src"] [] [] none)
+      = some (cwd, [.readDir (joinPath cwd "src"), .read (joinPath cwd "src"),
+          .flow (joinPath cwd "src") stdoutPath]) := by
+  simp [evalShCwd, evalWord, Word.isGlob, globEvents, simpleEvents, cmdEvents, cmdEventsList,
+    filesOf, cmdSpecOk, toolOptionsOk, optionsOk, embeddedEvents]
 
 theorem evalShCwd_cd_no_arg (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cd") [] [] [] none) = none := by

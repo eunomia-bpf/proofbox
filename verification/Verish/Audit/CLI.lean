@@ -76,19 +76,22 @@ partial def parseWord : Json → Option Sh.Word
       match J.str? j "var" with
       | some v => some (.var v)
       | none =>
-        match J.field? j "concat" with
-        | some (.arr ws) =>
-          let ps := ws.toList.mapM parseWord
-          ps.map fun ls => Sh.Word.concat ls
-        | _ =>
-          match J.field? j "default" with
-          | some d =>
-            match J.str? d "name", J.field? d "replacement" with
-            | some name, some r => (parseWord r).map fun repl =>
-                Sh.Word.default name (J.bool? d "use_default" false)
-                  (J.bool? d "colon" false) repl
-            | _, _ => none
-          | none => none
+        match J.str? j "glob" with
+        | some d => some (.glob d)
+        | none =>
+          match J.field? j "concat" with
+          | some (.arr ws) =>
+            let ps := ws.toList.mapM parseWord
+            ps.map fun ls => Sh.Word.concat ls
+          | _ =>
+            match J.field? j "default" with
+            | some d =>
+              match J.str? d "name", J.field? d "replacement" with
+              | some name, some r => (parseWord r).map fun repl =>
+                  Sh.Word.default name (J.bool? d "use_default" false)
+                    (J.bool? d "colon" false) repl
+              | _, _ => none
+            | none => none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

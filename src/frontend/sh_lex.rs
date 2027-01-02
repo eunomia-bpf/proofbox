@@ -14,6 +14,19 @@ pub fn identifier(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Directory containing every match of an unquoted glob pattern: the
+/// text before its last `/`, or the working directory when there is
+/// none. A `*`, `?` or `[` in that directory part would nest globs,
+/// which stay opaque.
+pub(crate) fn glob_dir(pattern: &str) -> Result<String> {
+    let Some(idx) = pattern.rfind('/') else {
+        return Ok(String::new());
+    };
+    let dir = &pattern[..idx];
+    ensure!(!dir.contains(['*', '?', '[']), "unsupported glob");
+    Ok(dir.to_owned())
+}
+
 fn flush(lit: &mut String, parts: &mut Vec<Word>) {
     if !lit.is_empty() {
         parts.push(Word::Lit(std::mem::take(lit)));
@@ -138,37 +151,14 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
         };
     }
     flush(&mut lit, &mut parts);
+    // A glob combined with a variable or a parameter expansion names an
+    // unknown set of files, so it stays opaque.
+    ensure!(!saw_glob, "dynamic glob");
     if parts.len() == 1 {
         let part = parts.remove(0);
-        return if saw_glob {
-            match part {
-                Word::Lit(s) => Ok(Word::Glob(s)),
-                Word::Default { .. } => bail!("unsupported expansion"),
-                other => Ok(other),
-            }
-        } else {
-            Ok(part)
-        };
+        return Ok(part);
     }
-    if saw_glob {
-        ensure!(
-            !parts.iter().any(|p| matches!(p, Word::Default { .. })),
-            "unsupported expansion"
-        );
-        Ok(Word::Glob(
-            parts
-                .iter()
-                .map(|p| match p {
-                    Word::Lit(s) => s.clone(),
-                    Word::Glob(s) => s.clone(),
-                    _ => String::new(),
-                })
-                .collect::<Vec<_>>()
-                .join(""),
-        ))
-    } else {
-        Ok(Word::Concat(parts))
-    }
+    Ok(Word::Concat(parts))
 }
 
 /// Read a stderr redirection at the start of a token. The `2` is a descriptor

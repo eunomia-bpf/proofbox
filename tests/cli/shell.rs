@@ -1365,17 +1365,61 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
-    // A glob anywhere else is pathname expansion, which the checker does
-    // not model.
+    // A glob in a redirection target, a `for` item, or a `case`
+    // subject is pathname expansion, which the checker does not model.
     for code in [
-        "cat *.rs",
-        "cat file?",
-        "grep -h 'x' docs/*.md",
         "cat < a*",
         "for f in s*; do cat $f; done",
         "for f in a s?cret; do cat $f; done",
         "case a* in a) cat a ;; esac",
         "case x in x) for f in *; do cat $f; done ;; esac",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unquoted_globs_lower_to_directory_reads() -> Result<()> {
+    let f = Fixture::new()?;
+    // A glob in a read-only command's file operand lowers to the
+    // directory the pattern expands in.
+    let cases = [
+        ("wc -l src/*.rs", json!([{"lit": "-l"}, {"glob": "src"}])),
+        ("wc -l *.rs", json!([{"lit": "-l"}, {"glob": ""}])),
+        (
+            "grep -h pat docs/*.md",
+            json!([{"lit": "-h"}, {"lit": "pat"}, {"glob": "docs"}]),
+        ),
+        (
+            "sed -n 1p docs/*.md",
+            json!([{"lit": "-n"}, {"lit": "1p"}, {"glob": "docs"}]),
+        ),
+        (
+            "awk '{print}' docs/*.txt",
+            json!([{"lit": "{print}"}, {"glob": "docs"}]),
+        ),
+    ];
+    for (code, args) in cases {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Quoting keeps the pattern a literal word.
+    let tree = f.ast("sh", "wc -l \"src/*.rs\"")?;
+    assert_eq!(tree["args"], json!([{"lit": "-l"}, {"lit": "src/*.rs"}]));
+    // Globs in mutating commands, pattern positions, command names,
+    // nested directories, or with an expansion stay opaque.
+    for code in [
+        "rm src/*.rs",
+        "cp src/*.rs out/",
+        "cat a > src/*.rs",
+        "wc -l src/*/*.rs",
+        "wc -l \"$d\"*.rs",
+        "test -f [s]ecret",
+        "git ls-files docs/*.md",
+        "for f in s*; do cat $f; done",
+        "case a* in a) cat a ;; esac",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

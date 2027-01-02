@@ -39,6 +39,7 @@ def evalWord (env : List (String × String)) : Word → Option String
       else if useDefault then some kv.2 else evalWord env repl
     | none => none
   | .opaqueWord _ => none
+  | .glob d => some d
 
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
     (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
@@ -95,6 +96,7 @@ def evalWordAbstract (env : Env) : Word → WordVal
     | none, _ => none
     | _, none => none
   | .opaqueWord _ => none
+  | .glob d => some [d]
 
 /-- Concrete values of a word all lie in the abstract candidate set. -/
 def WordSound (env : List (String × String)) (aenv : Env) (w : Word) : Prop :=
@@ -347,5 +349,12 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
       intro xs ha s hc
       simp only [evalWord] at hc
       cases hc
+    | glob d =>
+      intro xs ha s hc
+      simp only [evalWordAbstract] at ha
+      cases ha
+      simp only [evalWord] at hc
+      cases hc
+      simp
 
 end Verish.Sh

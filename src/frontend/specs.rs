@@ -10,10 +10,27 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
+/// Literal text of a word, or the directory of a glob word. Only
+/// read-only tools take glob operands: the checker reads that
+/// directory instead of enumerating the matches. Write, delete,
+/// and native tools keep `Word::literal`, so a glob never names
+/// their target or argv.
+fn literal_or_glob(w: &Word) -> Result<String> {
+    match w {
+        Word::Glob(dir) => Ok(dir.clone()),
+        _ => w.literal().map(str::to_owned),
+    }
+}
+
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
-        "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
+        "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq"
+        | "base64" | "od" | "xxd" | "nl" => {
+            // Read-only filters: a glob operand reads its directory.
+            for a in args {
+                literal_or_glob(a)?;
+            }
             return Ok(None);
         }
         // The checker threads the directory into later commands
@@ -38,22 +55,44 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // The checker gates these tools' options (`toolOptionsOk`), so
         // the frontend only requires literal arguments. None has a
         // native lowering, so `run` still refuses.
-        "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" | "tee"
-        | "touch" | "base64" | "od" | "xxd" | "nl"
+        // `tee` writes and `touch` updates each named file, so a glob
+        // never names their target.
+        "tee" | "touch" => {
+            for a in args {
+                a.literal()?;
+            }
+            return Ok(None);
+        }
+        "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg"
         // Path/name inspection: `basename`/`dirname` are pure string
         // operations, the rest read their operands. The checker gates
         // their options (`toolOptionsOk`). None has a native lowering,
         // so `run` still refuses.
         | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => {
             for a in args {
-                a.literal()?;
+                literal_or_glob(a)?;
             }
             return Ok(None);
         }
         "python3" | "sed" | "awk" | "find" | "git" | "test" | "[" => (),
         _ => bail!("unsupported command"),
     }
-    let args = args.iter().map(Word::literal).collect::<Result<Vec<_>>>()?;
+    // `sed`, `awk` and `find`: a glob word is seen by their specs as
+    // its directory, and the specs reject a directory that does not
+    // fit their grammar (a script, a program, a predicate value), so
+    // only a file-operand position accepts one. `git`, `test` and
+    // `[` keep literal words: their operand positions are patterns
+    // or primaries, not file lists.
+    let args: Vec<String> = if matches!(cmd, "python3" | "git" | "test" | "[") {
+        args.iter()
+            .map(|a| a.literal().map(str::to_owned))
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        args.iter()
+            .map(literal_or_glob)
+            .collect::<Result<Vec<_>>>()?
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match cmd {
         "python3" => match args.as_slice() {
             ["-c", source] => {

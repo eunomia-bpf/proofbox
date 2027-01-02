@@ -13,8 +13,11 @@ pub enum Word {
     Lit(String),
     Var(String),
     Concat(Vec<Word>),
-    /// An unquoted `*` or `?` in a literal. Only `case` patterns
-    /// accept this; every other position rejects it.
+    /// An unquoted `*` or `?` in a literal, carrying the directory
+    /// containing every match (the text before the last `/`, or the
+    /// working directory). `case` patterns carry the same text as a
+    /// pattern; a command argument carries the directory the checker
+    /// reads instead of enumerating the matches.
     Glob(String),
     /// A `${name:-word}`, `${name-word}`, `${name:+word}` or
     /// `${name+word}` parameter expansion. `use_default` is true
@@ -134,11 +137,26 @@ impl Parser {
             .is_some()
     }
 
-    /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
-    /// there to file names, which the checker does not model.
+    /// A word that must be one literal or variable word. Bash expands an
+    /// unquoted `*` or `?` there to file names, which the checker does
+    /// not model as a single word, so a glob stays opaque here. Command
+    /// arguments use [`Self::argument`] instead.
     fn word(&mut self) -> Result<Word> {
         let word = self.pattern_or_word()?;
         ensure!(!matches!(word, Word::Glob(_)), "glob outside case pattern");
+        self.resolve(word)
+    }
+
+    /// A command argument. A glob word keeps its directory: the checker
+    /// reads that directory and treats the argument as the directory,
+    /// so every match is covered without enumerating it. The command
+    /// name, `for` items, `case` subjects and redirection targets use
+    /// [`Self::word`] and stay opaque for globs.
+    fn argument(&mut self) -> Result<Word> {
+        let word = self.pattern_or_word()?;
+        if let Word::Glob(pattern) = word {
+            return Ok(Word::Glob(super::sh_lex::glob_dir(&pattern)?));
+        }
         self.resolve(word)
     }
 
@@ -462,7 +480,7 @@ impl Parser {
                 Token::Op("2>&1") => "err_merge",
                 Token::Op(_) => break,
                 Token::Word(_) => {
-                    args.push(self.word()?);
+                    args.push(self.argument()?);
                     continue;
                 }
             };

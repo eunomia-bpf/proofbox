@@ -7,6 +7,7 @@ namespace Verish.Py.Source
 open Verish
 
 private def render : OsEvent → String
+  | .readDir p => "readdir " ++ "/".intercalate p
   | .read p => "read " ++ "/".intercalate p
   | .write p => "write " ++ "/".intercalate p
   | .delete p => "delete " ++ "/".intercalate p

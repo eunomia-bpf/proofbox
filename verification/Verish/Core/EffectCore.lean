@@ -111,6 +111,8 @@ end IfcLabel
 /-- Observable OS-level events occurring during a program run. -/
 inductive OsEvent : Type where
   | read : NormPath → OsEvent
+  /-- A read of every entry under a directory (pathname expansion). -/
+  | readDir : NormPath → OsEvent
   | write : NormPath → OsEvent
   | delete : NormPath → OsEvent
   | net : String → OsEvent
@@ -260,8 +262,12 @@ theorem flowsToHost_mem (srcs : List NormPath) (hosts : List String) (s : NormPa
   simp only [flowsToHost, List.mem_flatMap, List.mem_map]
   exact ⟨s, hs, h, hh, rfl⟩
 
-/-- Summary of a single observed event. -/
+/-- Summary of a single observed event. A directory read covers the
+directory and every descendant, so its summary is `.under`, not
+`.single`: a policy that allows only one file in the directory
+does not allow the whole expansion. -/
 def ofEvent : OsEvent → EffectSummary
+  | .readDir p => { reads := .under p }
   | .read p => { reads := .single p }
   | .write p => { writes := .single p }
   | .delete p => { deletes := .single p }

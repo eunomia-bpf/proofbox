@@ -104,6 +104,7 @@ theorem inList_sound {α : Type} [BEq α] [LawfulBEq α] (x : α) (l : List α) 
 
 /-- `EventMem E ev`: `ev` lies in the corresponding summary component. -/
 def EventMem (E : EffectSummary) : OsEvent → Prop
+  | .readDir p => E.reads.Mem p
   | .read p => E.reads.Mem p
   | .write p => E.writes.Mem p
   | .delete p => E.deletes.Mem p
@@ -124,6 +125,7 @@ def TraceSafe : List OsEvent → Policy → Prop
   | [], _ => True
   | ev :: rest, P =>
     (match ev with
+     | .readDir p => P.reads.Mem p
      | .read p => P.reads.Mem p
      | .write p => P.writes.Mem p
      | .delete p => P.deletes.Mem p
@@ -211,6 +213,9 @@ theorem checkPolicy_sound (E : EffectSummary) (P : Policy) (τ : List OsEvent)
         · exact hm
       refine ⟨?_, hrestSafe⟩
       cases ev with
+      | readDir p =>
+        simp only [EventMem] at hev'
+        exact PathSet.covers_sound E.reads P.reads p hread hev'
       | read p =>
         simp only [EventMem] at hev'
         exact PathSet.covers_sound E.reads P.reads p hread hev'
@@ -257,6 +262,7 @@ theorem eventsIn_append (E : EffectSummary) (a b : List OsEvent)
 theorem eventMem_join_l {E F : EffectSummary} {ev : OsEvent} (h : EventMem E ev) :
     EventMem (E.join F) ev := by
   cases ev with
+  | readDir p => exact Or.inl h
   | read p => exact Or.inl h
   | write p => exact Or.inl h
   | delete p => exact Or.inl h
@@ -268,6 +274,7 @@ theorem eventMem_join_l {E F : EffectSummary} {ev : OsEvent} (h : EventMem E ev)
 theorem eventMem_join_r {E F : EffectSummary} {ev : OsEvent} (h : EventMem F ev) :
     EventMem (E.join F) ev := by
   cases ev with
+  | readDir p => exact Or.inr h
   | read p => exact Or.inr h
   | write p => exact Or.inr h
   | delete p => exact Or.inr h
@@ -319,6 +326,7 @@ theorem eventsIn_reads (cwd : NormPath) (l : List String) :
         (rest.map fun f => OsEvent.read (joinPath cwd f)) :=
       eventsIn_mono _ ih (fun ev hm => by
         cases ev with
+        | readDir p => exact Or.inr hm
         | read p => exact Or.inr hm
         | write p => trivial
         | delete p => trivial

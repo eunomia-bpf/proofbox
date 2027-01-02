@@ -38,8 +38,7 @@ modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
 redirection on a group stays opaque.
-Variables remain symbolic. There is no runtime
-word splitting or pathname expansion.
+Variables remain symbolic. There is no runtime word splitting, but an unquoted glob in a read-only command's file operand lowers to a read of the directory the pattern expands in (the checker never sees the pattern text), so a glob on a secret directory flows like a read of that directory.
 
 Stderr redirections `2>FILE`, `2>>FILE` and `2>&1` are parsed into the
 same redirect list as stdout ones, one per command. The checker models
@@ -56,8 +55,7 @@ The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 string, integer and `-t` primaries, which report no file reads. Logical
 operators and parentheses pass through; dangling primaries, unknown primaries,
 non-numeric `-t` operands and `[` without a closing `]` stay opaque. Neither
-form has a native execution plan. Unquoted `[`, `]` and `!` are accepted only as
-whole words, because the shell expands a pattern such as `[s]ecret`.
+form has a native execution plan. Unquoted `[`, `]` and `!` are accepted only as whole words, because the shell expands a pattern such as `[s]ecret`. Unquoted `*` and `?` are pathname expansion in other positions (command names, `for` items, `case` subjects, redirection targets) and stay opaque there.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
