@@ -134,6 +134,57 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
 // Python lowering as in the direct one. A second argument or a
 // keyword stays opaque, and a rebinding stays opaque.
 #[test]
+fn single_argument_conversions_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |input: Value| json!({"e":"call_pure","args":[input]});
+    let read = pure(file.clone());
+    for op in [
+        "list",
+        "tuple",
+        "set",
+        "frozenset",
+        "bytes",
+        "bytearray",
+        "dict",
+        "complex",
+    ] {
+        let tree = f.ast(
+            "py",
+            &format!("print({op}(open('data').read().splitlines()))"),
+        )?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":pure(read.clone())}),
+            "{op}"
+        );
+        assert_eq!(
+            tree,
+            f.ast(
+                "sh",
+                &format!("python3 -c \"print({op}(open('data').read().splitlines()))\"")
+            )?["embedded_py"],
+            "{op}"
+        );
+    }
+    for code in [
+        "print(bytes('data', 'utf-8'))",
+        "print(dict(**rows))",
+        "print(complex(1, 2))",
+        "print(tuple(rows, other))",
+        "print(list(rows, extra))",
+        "print(set(rows, key=other))",
+        "print(set(rows, extra))",
+        "list = rows",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"][0]["line"], 1, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn sorted_distinct_lines_keep_the_read_or_named_input() -> Result<()> {
     let f = Fixture::new()?;
     let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
