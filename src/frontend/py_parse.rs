@@ -2802,15 +2802,27 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
-    if method == "keys" && args.is_empty() {
+    // Mapping projections only assemble values: the receiver and,
+    // for `get`, the key and default decide through the one generic
+    // `call_pure` rule, exactly as a subscript does, so a read in
+    // any input reaches the checker. A receiver that is not a plain
+    // name or a pure expression stays opaque, as for `keys()`, and
+    // keywords and wrong arities stay opaque too. Mutating methods
+    // (`setdefault`, `pop`, `update`, ...) never reach this arm.
+    if keywords.is_empty()
+        && ((matches!(method, "keys" | "values" | "items") && args.is_empty())
+            || (method == "get" && (1..=2).contains(&args.len())))
+    {
         let mapping = value(bindings, &attr.value)?;
         ensure!(
             matches!(mapping, Value::Var { .. } | Value::CallPure { .. }),
-            "unsupported keys receiver"
+            "unsupported mapping receiver"
         );
-        return Ok(Value::CallPure {
-            args: vec![mapping],
-        });
+        let mut inputs = vec![mapping];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        return Ok(Value::CallPure { args: inputs });
     }
     // Value-argument string methods change only the value, not the
     // effects or taint of the receiver and arguments, so every input

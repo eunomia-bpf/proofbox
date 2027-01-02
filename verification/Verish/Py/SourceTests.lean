@@ -442,6 +442,28 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import os\nprint(os.environ[open('a').read()])"
 #guard rejects "import os\nprint(os.environ[1])"
 #guard accepts "print(rows[open('a').read()])" ["read w/a", "flow w/a __stdout__"]
+-- Mapping projections decide the receiver and every argument through
+-- the one generic `callPure` rule.
+#guard accepts "print(rows.values())" []
+#guard accepts "print(rows.items())" []
+#guard accepts "print(rows.get('name'))" []
+#guard accepts "print(rows.get('name', open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(rows.get(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "if rows.values():\n    print(1)" []
+#guard accepts "if rows.get('name'):\n    print(1)" []
+#guard rejects "print(rows.keys('name'))"
+#guard rejects "print(rows.values('name'))"
+#guard rejects "print(rows.items('name'))"
+#guard rejects "print(rows.get())"
+#guard rejects "print(rows.get('a', 'b', 'c'))"
+#guard rejects "print(rows.get('a', default=1))"
+#guard rejects "print(rows.setdefault('a', 1))"
+#guard rejects "print(rows.pop('a'))"
+#guard rejects "print(rows.update('a'))"
+#guard accepts "print(open('a').read().values())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(open('a', 'w').read().values())"
+#guard rejects "if rows.get(open('a').read()):\n    pass"
+#guard rejects "for x in rows.get(open('a').read()):\n    print(x)"
 #guard accepts "print(open('a').read()['k'])" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(rows['targets'])" []
 #guard accepts "if rows['targets']:\n    print(open('a').read())" ["read w/a", "flow w/a __stdout__"]
