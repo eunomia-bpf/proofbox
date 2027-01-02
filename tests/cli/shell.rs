@@ -40,6 +40,50 @@ fn while_and_until_preserve_condition_and_body() -> Result<()> {
 }
 
 #[test]
+fn break_and_continue_desugar_to_inert_true() -> Result<()> {
+    let f = Fixture::new()?;
+    // Bare and counted forms both lower to the inert `true` command;
+    // loops already summarize condition and body once, so no other
+    // effect of the body is dropped.
+    for code in ["break", "continue", "break 2", "continue 1"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+    }
+    // Inside a loop body the surrounding effects are preserved.
+    let tree = f.ast(
+        "sh",
+        "while grep -q needle data; do cat data; break; echo after; done",
+    )?;
+    assert_eq!(tree["op"], "while_do");
+    assert_eq!(tree["body"]["op"], "seq");
+    assert_eq!(tree["body"]["left"]["op"], "seq");
+    assert_eq!(tree["body"]["left"]["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["body"]["left"]["right"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["body"]["right"]["cmd"], json!({"lit": "echo"}));
+    let tree = f.ast("sh", "for f in a b; do continue; cat $f; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["op"], "seq");
+    assert_eq!(tree["body"]["left"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["body"]["right"]["cmd"], json!({"lit": "cat"}));
+    // Non-numeric, dynamic, repeated counts, assignments and
+    // redirections stay opaque.
+    for code in [
+        "break x",
+        "break $n",
+        "break 1 2",
+        "break 2x",
+        "break > out",
+        "x=1 break",
+        "break; continue 0 extra",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn if_without_else_and_elif_desugar_to_nested_if_else() -> Result<()> {
     let f = Fixture::new()?;
     // `if C; then T; fi` lowers the omitted `else` to the inert `true`.

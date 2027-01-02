@@ -443,6 +443,47 @@ impl Parser {
             return Ok(Sh::WhileDo { cond, body });
         }
 
+        // `break` and `continue` only change loop control flow, never
+        // the effects a command reports. Loops are already evaluated
+        // once over condition and body, so an exit from the body keeps
+        // every other effect in the summary; desugar both to the inert
+        // `true` command, whose checker events are empty. A bare form
+        // targets the innermost loop and a numeric count targets an
+        // enclosing loop; any other argument, a redirection or an
+        // assignment stays opaque. A `break`/`continue` outside a loop
+        // is a bash error with no effects either, so the same desugar
+        // is sound there.
+        if matches!(self.tokens.peek(), Some(Token::Word(Word::Lit(s))) if s == "break" || s == "continue")
+        {
+            let _ = self.tokens.next();
+            let mut args = Vec::new();
+            while matches!(self.tokens.peek(), Some(Token::Word(_))) {
+                let word = match self.tokens.next() {
+                    Some(Token::Word(word)) => word,
+                    _ => unreachable!(),
+                };
+                ensure!(
+                    args.is_empty()
+                        && matches!(&word, Word::Lit(s) if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())),
+                    "unsupported break or continue arguments"
+                );
+                args.push(word);
+            }
+            ensure!(
+                self.tokens.peek().is_none_or(|t| !matches!(
+                    t,
+                    Token::Op("<" | ">" | ">>" | "2>" | "2>>" | "2>&1")
+                )),
+                "unsupported break or continue arguments"
+            );
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects: Vec::new(),
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
         let mut env_assigns = Vec::new();
         let mut cmd = self.word()?;
         while let Some((name, val)) = cmd.literal()?.split_once('=') {
