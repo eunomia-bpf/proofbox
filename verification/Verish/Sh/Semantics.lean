@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "dirs" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -869,6 +869,21 @@ def typeArgsOk : List String → Bool
         && typeArgsOk rest
     else rest.isEmpty || typeArgsOk rest
 
+/-- `dirs` with no argument lists the directory stack, and `-v` or
+`-l` only change how the list is printed. It opens no file and
+changes no directory, so it reports no events. `-c` clears the
+stack, `-p` prints with a separator, `-n` selects by stack index
+and a bare or `+`-prefixed number prints one entry: all of those
+touch state the checker does not model, so they stay refused, as
+do any other flags. -/
+def dirsOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if a.startsWith "-" && a != "-" then
+      !(a.drop 1).isEmpty && (a.drop 1).toString.toList.all (fun c => c == 'v' || c == 'l') &&
+        dirsOk rest
+    else false
+
 /-- `hash` with no arguments only prints the command table, and
 `hash -r` only forgets it: neither opens a file. `hash -d` deletes
 one table entry, which changes later resolution, and `hash -p`
@@ -899,6 +914,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
+  | "dirs" => dirsOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -1013,7 +1029,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

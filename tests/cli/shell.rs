@@ -3028,6 +3028,42 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     assert_eq!(f.ast("sh", "fg -n")?["op"], "simple");
     assert_eq!(f.ast("sh", "bg %cat")?["op"], "simple");
 
+    // `dirs` with no argument, `-v` or `-l` only lists the
+    // directory stack: no file effect, no directory change.
+    for code in [
+        "dirs",
+        "dirs -v",
+        "dirs -l",
+        "dirs -vl",
+        "dirs -v -l",
+        "dirs -lv",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // `-c` clears the stack, `-p`/`-n` and a bare or `+`-prefixed
+    // number select from stack state the checker does not model,
+    // and `pushd`/`popd` mutate the stack and the working
+    // directory: all stay opaque.
+    for code in [
+        "dirs -c",
+        "dirs -p",
+        "dirs -n",
+        "dirs -x",
+        "dirs -cv",
+        "dirs 0",
+        "dirs +1",
+        "dirs -",
+        "dirs --",
+        "dirs -v 0",
+        "dirs -v -c",
+        "dirs $x",
+        "pushd sub",
+        "popd",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+
     // A dynamic job id, a leading `&` and a missing redirect
     // target stay opaque, as does a dynamic `shift` count.
     // `shift 1 2` parses as a simple command; the checker's

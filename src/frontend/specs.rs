@@ -160,6 +160,24 @@ fn ulimit_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Report-only `dirs` forms the checker accepts (`dirsOk`): no
+/// argument, or `-v`/`-l` flags in any number or cluster. `-c`
+/// clears the stack, `-p`/`-n` and a bare or `+`-prefixed number
+/// select from stack state the checker does not model, so they
+/// stay opaque, as do dynamic words.
+fn dirs_ok(args: &[Word]) -> Result<()> {
+    for a in args {
+        let flag = a.literal()?;
+        ensure!(
+            flag.len() > 1
+                && flag.starts_with('-')
+                && flag.bytes().skip(1).all(|c| matches!(c, b'v' | b'l')),
+            "unsupported dirs arguments"
+        );
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -271,6 +289,15 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // native lowering.
         "umask" => {
             umask_ok(args)?;
+            return Ok(None);
+        }
+        // `dirs` with no argument, `-v` or `-l` only lists the
+        // directory stack: it opens no file and changes no
+        // directory. It is analysis-only and has no native
+        // lowering. `pushd`/`popd` mutate the stack and the
+        // working directory, so they stay opaque.
+        "dirs" => {
+            dirs_ok(args)?;
             return Ok(None);
         }
         "ulimit" => {

@@ -470,6 +470,18 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [("type", ["cat"]), ("type", ["-t", "cat"]), ("type", ["-a", "-P", "cat"]),
     ("hash", []), ("hash", ["-r"]), ("hash", ["cat"]), ("hash", ["cat", "ls"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+-- `dirs` with no argument, `-v`, `-l` or a cluster of those only
+-- lists the directory stack, so it has no file effect. `-c` clears
+-- the stack, `-p`/`-n` and a bare or `+`-prefixed number select
+-- from stack state the model does not track.
+#guard [("dirs", []), ("dirs", ["-v"]), ("dirs", ["-l"]), ("dirs", ["-vl"]),
+    ("dirs", ["-v", "-l"]), ("dirs", ["-lv"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("dirs", ["-c"]), ("dirs", ["-p"]), ("dirs", ["-n"]), ("dirs", ["-x"]),
+    ("dirs", ["-cv"]), ("dirs", ["0"]), ("dirs", ["+1"]), ("dirs", ["-"]), ("dirs", ["--"]),
+    ("dirs", ["-v", "0"]), ("dirs", ["-v", "-c"]), ("pushd", []), ("popd", [])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 #guard [("type", []), ("type", ["-a"]), ("type", ["-x", "cat"]), ("hash", ["-d", "cat"]),
     ("hash", ["-p", "/usr/bin/cat", "cat"]), ("hash", ["-r", "-d", "cat"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
