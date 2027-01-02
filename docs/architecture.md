@@ -797,8 +797,9 @@ print(sorted(open("counts"), key=int))
 ```
 
 The input can be a name, a direct text `open` in default or `"r"` mode,
-or a nested `map` or `list`. A map takes one iterable and a fixed
-function chosen from `int`, `len` and `json.loads`. The keyed forms of
+or a nested `map`, `filter` or `list`. A map or filter takes one
+iterable and a fixed function chosen from `int`, `len` and
+`json.loads`. The keyed forms of
 `min`, `max` and `sorted` accept `key=int` or `key=len`, or a
 `key=lambda` with one parameter and no default. A lambda key is
 decided through the generic `call_pure` rule over the input and the
