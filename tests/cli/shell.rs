@@ -2810,6 +2810,66 @@ fn unset_names_are_analysis_only() -> Result<()> {
 }
 
 #[test]
+fn umask_type_and_hash_are_analysis_only() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        "umask",
+        "umask 022",
+        "umask 077",
+        "umask 0",
+        "umask 022; cat data",
+        "type cat",
+        "type -a cat ls",
+        "type -t -p cat",
+        "type -P ls",
+        "type -f cat",
+        "hash",
+        "hash -r",
+        "hash cat ls",
+        "hash -r; echo done",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_ne!(tree["op"], "opaque", "{code}");
+    }
+    let tree = f.ast("sh", "umask 022")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "umask"}));
+    assert_eq!(tree["args"], json!([{"lit": "022"}]));
+    // Non-octal or symbolic modes, extra arguments, unknown flags,
+    // value-taking flags and dynamic words stay opaque.
+    for code in [
+        "umask 8",
+        "umask 0228",
+        "umask u=rwx,go=rx",
+        "umask 022 077",
+        "umask $m",
+        "type",
+        "type -x cat",
+        "type --help",
+        "type $cmd",
+        "type *.txt",
+        "hash -l",
+        "hash -d /tmp/x",
+        "hash -p /tmp/cat cat",
+        "hash $cmd",
+        "hash -r -l",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // No native lowering.
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["umask 022", "type cat", "hash -r"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn set_options_and_colon_are_analysis_only() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

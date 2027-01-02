@@ -200,6 +200,14 @@ accept the queries described below.
 when they are joined with `&&`, since a failed `cd` leaves the directory
 unchanged. `cd` in a pipeline, loop or `if` is opaque. An inherited `CDPATH`
 is assumed unset, and paths are resolved without following symlinks.
+The `umask`, `type` and `hash` builtins touch only shell state — the
+file creation mask, name lookup reporting and the command hash
+table — and report no effects. `umask` takes no argument or one
+octal word; symbolic modes stay opaque. `type` takes the valueless
+flags `-a`, `-t`, `-p`, `-f` and `-P` plus literal names. `hash`
+takes `-r` and bare names; the value-taking `-l`, `-d` and `-p`
+stay opaque. None has a native execution plan.
+
 The `unset` builtin accepts literal variable names (with `-v`, the
 default, allowed anywhere) and reports no effects: dropping a shell
 binding names no file. Function (`-f`) and nameref (`-n`) unsets,

@@ -102,6 +102,51 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `umask` arguments: none (print the mask) or one nonempty
+/// octal word. A symbolic mode names the same shell state but is a
+/// different spelling, and any second argument is refused.
+fn umask_ok(args: &[Word]) -> Result<()> {
+    ensure!(args.len() <= 1, "unsupported umask arguments");
+    if let Some(word) = args.first() {
+        let value = word.literal()?;
+        ensure!(
+            !value.is_empty() && value.bytes().all(|c| (b'0'..=b'7').contains(&c)),
+            "unsupported umask arguments"
+        );
+    }
+    Ok(())
+}
+
+/// Literal `type` arguments: valueless flags `-a`, `-t`, `-p`, `-f`
+/// and `-P` plus literal command names. `type` reports how each name
+/// would be found and opens no file; other flag-like words stay
+/// opaque, as do dynamic words.
+fn type_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported type arguments");
+    for word in args {
+        let flag = word.literal()?;
+        ensure!(
+            !flag.starts_with('-') || ["-a", "-t", "-p", "-f", "-P"].contains(&flag),
+            "unsupported type arguments"
+        );
+    }
+    Ok(())
+}
+
+/// Literal `hash` arguments: `-r` (clear the hash table) and bare
+/// command names. The value-taking flags `-l`, `-d` and `-p` name a
+/// file or a pattern, so they stay opaque, as do dynamic words.
+fn hash_ok(args: &[Word]) -> Result<()> {
+    for word in args {
+        let flag = word.literal()?;
+        ensure!(
+            flag == "-r" || !flag.starts_with('-'),
+            "unsupported hash arguments"
+        );
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -195,6 +240,22 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             for a in args {
                 a.literal()?;
             }
+            return Ok(None);
+        }
+        // `umask`, `type` and `hash` only touch shell state (the file
+        // creation mask, name lookup reporting and the command hash
+        // table): they open no file. They are analysis-only and have
+        // no native lowering.
+        "umask" => {
+            umask_ok(args)?;
+            return Ok(None);
+        }
+        "type" => {
+            type_ok(args)?;
+            return Ok(None);
+        }
+        "hash" => {
+            hash_ok(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands

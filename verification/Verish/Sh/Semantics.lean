@@ -378,7 +378,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" => []
+  | "wait" | "jobs" | "disown" | "umask" | "type" | "hash" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -744,6 +744,30 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- `umask` with no argument prints the mask and with one octal argument
+sets it; both only touch shell state and name no file. A symbolic
+mode (`u=rwx,go=rx`) is a different spelling of the same state and
+stays refused, as does any second argument or a non-octal word. -/
+def umaskOk (args : List String) : Bool :=
+  match args with
+  | [] => true
+  | [a] => !a.isEmpty && a.toList.all fun c => "01234567".toList.contains c
+  | _ => false
+
+/-- `type` names commands and reports how each would be found; it opens
+no file. Only the valueless flags `-a`, `-t`, `-p`, `-f` and `-P`
+are accepted; any other flag-like word stays refused, as do dynamic
+words (enforced by the frontend's literal gate). -/
+def typeOk (args : List String) : Bool :=
+  args.all fun a => !a.startsWith "-" || ["-a", "-t", "-p", "-f", "-P"].contains a
+
+/-- `hash` prints or clears the shell's command hash table, which names
+no file. `-r` clears it; bare names are looked up. The value-taking
+flags `-l`, `-d` and `-p` name a file or a pattern and stay refused,
+as does any other flag-like word. -/
+def hashOk (args : List String) : Bool :=
+  args.all fun a => a == "-r" || !a.startsWith "-"
+
 /-- Arguments of `wait`, `jobs` and `disown`: job or process ids and the given
 options. `jobs -x` runs a command and `wait -p` sets a variable. -/
 def jobArgsOk (options : List String) (args : List String) : Bool :=
@@ -756,6 +780,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "umask" => umaskOk args
+  | "type" => typeOk args
+  | "hash" => hashOk args
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
@@ -872,7 +899,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown"
+  | "umask" | "type" | "hash" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1556,6 +1584,42 @@ theorem cmdEvents_read_bad_name :
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_umask_octal :
+    cmdEvents ["w"] "umask" ["022"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk]
+
+theorem cmdEvents_umask_no_args :
+    cmdEvents ["w"] "umask" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, umaskOk]
+
+theorem cmdEvents_umask_symbolic :
+    cmdEvents ["w"] "umask" ["u=rwx,go=rx"] = none := by
+  simp [cmdEvents, toolOptionsOk, umaskOk]
+
+theorem cmdEvents_umask_two_args :
+    cmdEvents ["w"] "umask" ["022", "077"] = none := by
+  simp [cmdEvents, toolOptionsOk, umaskOk]
+
+theorem cmdEvents_type_name :
+    cmdEvents ["w"] "type" ["cat"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, typeOk]
+
+theorem cmdEvents_type_bad_option :
+    cmdEvents ["w"] "type" ["-x", "cat"] = none := by
+  simp [cmdEvents, toolOptionsOk, typeOk]
+
+theorem cmdEvents_hash_reset :
+    cmdEvents ["w"] "hash" ["-r"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, hashOk]
+
+theorem cmdEvents_hash_name :
+    cmdEvents ["w"] "hash" ["cat"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, hashOk]
+
+theorem cmdEvents_hash_list_flag :
+    cmdEvents ["w"] "hash" ["-l"] = none := by
+  simp [cmdEvents, toolOptionsOk, hashOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
