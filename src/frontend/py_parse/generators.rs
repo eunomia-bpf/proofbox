@@ -1,4 +1,4 @@
-use super::{Value, csv, empty_bindings, name, read_open, value};
+use super::{Binding, Bindings, Value, csv, empty_bindings, identifier, name, read_open, value};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{self, Constant, Expr};
 
@@ -38,6 +38,83 @@ pub(super) fn reduction(op: &str, generator: &ast::ExprGeneratorExp) -> Result<V
     Ok(Value::CallPure {
         args: vec![lines(&clause.iter)?],
     })
+}
+
+// Generic comprehension lowering: decide every iterable, filter and
+// output part through the one generic `call_pure` rule, in evaluation
+// order. Each target shadows the outer bindings for the parts that
+// follow it, so a load of a target name lowers to a plain variable
+// rather than resolving to a stale file handle or path bound outside
+// the comprehension; a target that shadows a reserved builtin or a
+// module, an async clause, or an assignment expression anywhere in
+// the comprehension stays opaque. Only the narrow projection and
+// prefix shapes above keep their own, tighter lowerings.
+pub(super) fn generic(
+    bindings: &Bindings,
+    generators: &[ast::Comprehension],
+    parts: &[&Expr],
+) -> Result<Value> {
+    ensure!(!generators.is_empty(), "comprehension without a clause");
+    let mut scope = bindings.clone();
+    let mut lowered: Vec<Value> = Vec::new();
+    for clause in generators {
+        ensure!(!clause.is_async, "async comprehension");
+        let mut targets = Vec::new();
+        collect_targets(&clause.target, &mut targets)?;
+        // Bind every target to plain data first, so a name repeated
+        // within one target or bound again by a later clause shadows
+        // the previous binding for the parts that follow.
+        for target in &targets {
+            scope.retain(|(n, _)| n != target);
+            scope.insert(0, (target.clone(), Binding::Data));
+        }
+        lowered.push(value(&scope, &clause.iter)?);
+        for cond in &clause.ifs {
+            lowered.push(value(&scope, cond)?);
+        }
+    }
+    for part in parts {
+        lowered.push(value(&scope, part)?);
+    }
+    ensure!(
+        !has_walrus_in(generators, parts),
+        "assignment expression in comprehension"
+    );
+    Ok(Value::CallPure { args: lowered })
+}
+
+fn collect_targets(target: &Expr, out: &mut Vec<String>) -> Result<()> {
+    match target {
+        Expr::Name(name) => {
+            let id = identifier(name.id.as_str(), true)?;
+            ensure!(
+                !super::MODULES.contains(&id),
+                "comprehension target shadows a module"
+            );
+            out.push(id.to_owned());
+        }
+        Expr::Tuple(tuple) => {
+            for elt in &tuple.elts {
+                collect_targets(elt, out)?;
+            }
+        }
+        Expr::List(list) => {
+            for elt in &list.elts {
+                collect_targets(elt, out)?;
+            }
+        }
+        Expr::Starred(starred) => collect_targets(&starred.value, out)?,
+        _ => bail!("unsupported comprehension target"),
+    }
+    Ok(())
+}
+
+fn has_walrus_in(generators: &[ast::Comprehension], parts: &[&Expr]) -> bool {
+    generators.iter().any(|clause| {
+        super::has_walrus(&clause.iter)
+            || clause.ifs.iter().any(super::has_walrus)
+            || super::has_walrus(&clause.target)
+    }) || parts.iter().any(|part| super::has_walrus(part))
 }
 
 fn field_reduction(field: &Expr, item: &str, rows: &Expr) -> Result<Value> {

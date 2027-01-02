@@ -200,6 +200,41 @@ def constPath (Γ : Scope) : Nat → Ast → Option String
       | _, _ => none
     | _ => none
 
+/-- The names a comprehension target unpacks into, including a
+starred element; a non-name element is refused. -/
+def compTargetNames : Ast → Option (List String)
+  | .node .Name (.ident x :: _) _ => some [text x]
+  | .node .Tuple [.seq elts, _] _ =>
+    elts.foldrM (fun e acc => (compTargetNames e).bind fun ns => some (ns ++ acc)) ([] : List String)
+  | .node .List [.seq elts, _] _ =>
+    elts.foldrM (fun e acc => (compTargetNames e).bind fun ns => some (ns ++ acc)) ([] : List String)
+  | .node .Starred [v, _] _ => compTargetNames v
+  | _ => none
+
+/-- Bind every target name to plain data, most recent first, so a
+name bound again by a later clause shadows the earlier binding for
+the parts that follow. A reserved or module name stays refused. -/
+def shadowTargets (Γ : Scope) (target : Ast) : Option Scope :=
+  match compTargetNames target with
+  | some names =>
+    if names.isEmpty || names.any (fun x => reserved x ||
+        (["os", "sys", "pathlib", "csv", "json", "re", "statistics", "tomllib", "ast"].contains x))
+    then none
+    else some (names.foldr (fun x acc => (x, .data) :: acc.filter fun p => p.1 != x) Γ)
+  | none => none
+
+/-- Whether a tree contains an assignment expression, before `expr`
+is defined below. -/
+def hasNamedExprEarly : Nat → Ast → Bool
+  | 0, _ => false
+  | n + 1, .node .NamedExpr _ _ => true
+  | n + 1, .node _ xs _ | n + 1, .seq xs => xs.any (hasNamedExprEarly n)
+  | _, _ => false
+
+-- The generic comprehension lowering is defined after `expr`
+-- below, as `comprehension`; the `expr` cases for the four
+-- comprehension forms call it.
+
 /-- `open(p)` or `open(p, mode)` with constant arguments. -/
 def openCall (Γ : Scope) (n : Nat) : Ast → Option (String × String)
   | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq []] _ =>
@@ -263,6 +298,7 @@ def isAttribute : Ast → Bool
   | .node .Attribute _ _ => true
   | _ => false
 
+mutual
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -293,6 +329,22 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       match expr Γ n l, expr Γ n r with
       | some a, some b => some (.callPure [a, b])
       | _, _ => none
+    -- A comprehension carries no effect of its own: every iterable,
+    -- filter, element, key and value decides through the one generic
+    -- `callPure` rule, as a collection literal decides its elements.
+    -- Each target shadows the outer scope for the parts that follow
+    -- it, so a load of a target name lowers to a plain variable
+    -- rather than resolving to a stale file handle or path bound
+    -- outside the comprehension. A target that shadows a reserved
+    -- builtin or a module, an async clause, or an assignment
+    -- expression anywhere in the comprehension stays refused, as
+    -- does an empty clause list. The `pureTest` gate at the
+    -- `if`/`while`/`for` sites still rejects a guard or iterable
+    -- whose comprehension carries a read.
+    | .node .ListComp [elt, .seq gens] _ => comprehension Γ n gens [elt]
+    | .node .SetComp [elt, .seq gens] _ => comprehension Γ n gens [elt]
+    | .node .DictComp [key, value, .seq gens] _ => comprehension Γ n gens [key, value]
+    | .node .GeneratorExp [elt, .seq gens] _ => comprehension Γ n gens [elt]
     | .node .BoolOp [_op, .seq vs] _ =>
       -- `and`/`or` evaluate only until the deciding operand, so
       -- deciding every operand through `call_pure` keeps a superset
@@ -383,6 +435,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- both inputs decide through the one generic `callPure` rule,
         -- as for an f-string's parts. A third argument stays refused.
         (args.mapM (expr Γ n)).map fun as => .callPure as
+      else if args.length == 1 && ["sum", "all", "any", "set"].contains (text f)
+          && !match args.head! with
+             | .node .GeneratorExp _ _ => false
+             | _ => true then
+        -- A `sum`/`all`/`any`/`set` over a generator expression
+        -- decides through the generator's own generic rule, exactly
+        -- as the Rust frontend does: every iterable, filter and
+        -- element reaches the checker through `callPure`.
+        (expr Γ n args.head!).map fun a => .callPure [a]
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
@@ -482,6 +543,45 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
         else none
     | _ => none
+
+/-- Decide every iterable and filter of a comprehension, in clause
+order, against the scope shadowed by the targets of the preceding
+clauses. Returns the fully shadowed scope and the lowered clause
+parts in order. An async clause, or a walrus in a target, iterable
+or filter, stays refused. -/
+def comprehensionClauses : Scope → Nat → List Ast → Option (Scope × List PyExpr)
+  | _, 0, _ => none
+  | Γ, _ + 1, [] => some (Γ, [])
+  | Γ, n + 1, clause :: rest =>
+    match clause with
+    | .node .comprehension_ [target, iter, .seq ifs, .int 0] _ =>
+      if hasNamedExprEarly n target || hasNamedExprEarly n iter
+        || ifs.any (hasNamedExprEarly n) then none
+      else match shadowTargets Γ target with
+      | none => none
+      | some Γ' =>
+        match (expr Γ' n iter).bind (fun a =>
+          (ifs.mapM (expr Γ' n)).bind (fun cs =>
+            (comprehensionClauses Γ' n rest).map fun (Γ'', more) =>
+              (Γ'', a :: cs ++ more))) with
+        | some r => some r
+        | none => none
+    | _ => none
+
+/-- Lower a comprehension generically: decide every iterable and
+filter, then decide each output part against the fully shadowed
+scope. All parts lower through the one generic `callPure` rule. An
+empty clause list, an async clause, or a walrus anywhere in the
+comprehension stays refused. -/
+def comprehension : Scope → Nat → List Ast → List Ast → Option PyExpr
+  | _, 0, _, _ => none
+  | _, _ + 1, [], _ => none
+  | Γ, n + 1, gens, parts =>
+    if parts.any (hasNamedExprEarly n) then none
+    else match comprehensionClauses Γ n gens with
+    | some (Γ', all) => (parts.mapM (expr Γ' n)).map fun ps => .callPure (all ++ ps)
+    | none => none
+end
 
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=

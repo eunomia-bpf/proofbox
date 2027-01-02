@@ -2019,15 +2019,33 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 name: id.to_owned(),
             })
         }
-        Expr::ListComp(list) => generators::projection(list),
-        Expr::SetComp(set) => {
-            let source = generators::prefix_source(&set.elt, &set.generators)?;
-            Ok(Value::CallPure {
+        // Comprehensions carry no effect of their own: every iterable,
+        // filter, element, key and value decides through the one generic
+        // `call_pure` rule, with each target shadowed so a load of its
+        // name does not resolve to an outer binding. The narrow
+        // projection and prefix shapes keep their own lowerings first,
+        // exactly as the report gates above keep theirs; a comprehension
+        // that fits neither falls through to the generic rule. The
+        // `pure` gate at the `if`/`while`/`for` sites still rejects a
+        // guard or iterable whose comprehension carries a read.
+        Expr::ListComp(list) => match generators::projection(list) {
+            Ok(v) => Ok(v),
+            Err(_) => generators::generic(bindings, &list.generators, &[&list.elt]),
+        },
+        Expr::SetComp(set) => match generators::prefix_source(&set.elt, &set.generators) {
+            Ok(source) => Ok(Value::CallPure {
                 args: vec![Value::Var {
                     name: name(source)?.to_owned(),
                 }],
-            })
-        }
+            }),
+            Err(_) => generators::generic(bindings, &set.generators, &[&set.elt]),
+        },
+        Expr::DictComp(dict) => generators::generic(
+            bindings,
+            &dict.generators,
+            &[&dict.key, &dict.value],
+        ),
+        Expr::GeneratorExp(g) => generators::generic(bindings, &g.generators, &[&g.elt]),
         // A dictionary literal is data: every key and value is decided
         // through the generic `call_pure` rule, exactly as a list,
         // tuple or set literal decides its elements. A literal string
@@ -2302,7 +2320,10 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             })
         }
         (op @ ("sum" | "all" | "any" | "set"), [Expr::GeneratorExp(generator)], []) => {
-            generators::reduction(op, generator)
+            match generators::reduction(op, generator) {
+                Ok(v) => Ok(v),
+                Err(_) => generators::generic(bindings, &generator.generators, &[&generator.elt]),
+            }
         }
         // Single-argument, value-only builtins carry no effect of
         // their own: only the operand's effects reach the checker,

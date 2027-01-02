@@ -551,6 +551,20 @@ rebinding a gated name is refused. The narrower `list`/`set` reduction
 forms (CSV readers, distinct line sets, generator reductions) keep their
 own lowering where they model a different shape.
 
+Comprehensions decide through the one generic `call_pure` rule in both
+frontends: every iterable, filter, element, key and value lowers in
+evaluation order, with each target shadowing the outer bindings for
+the parts that follow it, so a load of a target name is the local
+item rather than a stale outer handle or path. The narrow list
+projection and set prefix shapes keep their own, tighter lowerings
+first, and `sum`/`all`/`any`/`set` over a generator expression fall
+through to the same generic rule when the line-reduction gate does
+not apply. A target shadowing a reserved builtin or a module, an
+async clause, a non-name target, or an assignment expression
+anywhere in the comprehension stays opaque, and a read in a guard
+or iterable through one stays opaque. `DictComp` keys and values
+both decide, so a read in either reaches the checker.
+
 Collection literals decide through the one generic `call_pure` rule in
 both frontends: a list, tuple or set lowers over every element, and a
 dictionary over every evaluated key and value in order, a `**`

@@ -460,6 +460,35 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if [open('a').read()]:\n    print(1)"
 #guard rejects "if (*open('a').read(),):\n    print(1)"
 #guard rejects "for x in [*open('a').read()]:\n    print(x)"
+-- A comprehension carries no effect of its own: every iterable,
+-- filter, element, key and value decides through the generic
+-- `callPure` rule, with each target shadowing the outer scope.
+#guard accepts "print([x.strip() for x in open('a').read().splitlines()])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([x for x in open('a').read().splitlines() if x])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({k: v for k, v in open('a').read().splitlines()})"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({x for x in open('a').read().splitlines()})"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([y for x in open('a').read().splitlines() for y in x])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(sum(x for x in open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([x for x in rows if x])" []
+#guard accepts "if [x for x in rows]:\n    print(1)" []
+#guard rejects "if [x for x in open('a').read().splitlines()]:\n    print(1)"
+#guard rejects "print([x for x in rows if (y := x)])"
+#guard rejects "print([len for len in rows])"
+#guard rejects "print([open for open in rows])"
+#guard rejects "print([x for __x in rows])"
+#guard rejects "print([x async for x in rows])"
+#guard rejects "print([x for x.y in rows])"
+#guard rejects "print([unknown(x) for x in rows])"
+-- The comprehension target shadows the file handle: the `strip`
+-- inside decides the local item only, so the print carries no flow.
+#guard accepts "f = open('a')\nprint([f.strip() for f in rows])" ["read w/a"]
+
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

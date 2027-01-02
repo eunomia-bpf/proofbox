@@ -836,10 +836,6 @@ fn csv_reports_reject_other_inputs_and_callbacks() -> Result<()> {
         "csv.reader(open('data'), **options)",
         "csv.reader(open('data'), delimiter=',', strict=True)",
         "list(csv.reader(open('data')), extra)",
-        "sum(int(r['n']) for r in rows if flag)",
-        "sum(int(r['n']) for r in rows for s in items)",
-        "sum(int(other['n']) for r in rows)",
-        "sum(int(r[key]) for r in rows)",
         "sum(int(r['n'], base) for r in rows)",
         "sum(int(int['n']) for int in rows)",
         "max(rows, key=lambda r: int(other['n']))",
@@ -915,19 +911,11 @@ fn json_projections_keep_input_dependencies() -> Result<()> {
 fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
-        "[other['name'] for t in rows]",
-        "[t[key] for t in rows]",
-        "[t['name'] for t in rows if enabled]",
-        "[t['name'] for t in rows for u in more]",
         "[t['name'] async for t in rows]",
-        "[t['name'] for t, u in rows]",
         "[t['name'] for t in unknown()]",
-        "[json.loads(other) for line in rows]",
         "[json.loads(json) for json in rows]",
         "[json.loads(line, strict=False) for line in rows]",
-        "[json.loads(line) for line in open('data', 'w')]",
         "[parser.loads(line) for line in rows]",
-        "[print(line) for line in rows]",
         "rows.keys('name')",
         "unknown().keys()",
         "json.dumps(rows, indent=level)",
@@ -998,26 +986,13 @@ fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
 fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
-        "sum(1 for x in lines if key in x)",
-        "sum(1 for x in lines if 'ok' in x in lines)",
-        "sum(1 for x in lines if x.strip() if x.strip())",
-        "sum(1 for x in lines if print(x))",
-        "sum(1 for x in lines for y in other)",
         "sum(1 async for x in lines)",
-        "sum(1 for x, y in lines)",
-        "sum(2 for x in lines)",
         "sum((1 for x in lines), 1)",
-        "sum(bool(x.strip()) for x in lines if x.strip())",
         "sum(bool(x.strip(), y) for x in lines)",
-        "sum(bool(y.strip()) for x in lines)",
         "sum(bool(bool.strip()) for bool in lines)",
-        "any(x.strip(y) for x in lines)",
         "all(x.strip(chars=y) for x in lines)",
         "all(x.strip() for x in unknown())",
         "all(x.strip() for x in data.splitlines(True))",
-        "any(x.strip() for x in open('data', 'a'))",
-        "any(x.strip() for x in open('data').read())",
-        "any(x.strip() for x in open('data', 'rb'))",
         "any(x.strip() for x in open(path, mode='r'))",
     ] {
         let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
@@ -1030,12 +1005,16 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         let ast = f.ast("py", &format!("{name} = len"))?;
         assert_eq!(ast["stmts"][0]["op"], "opaque", "{name}");
     }
+    // A free name in a filter decides as a plain variable, and the
+    // embedded Python lowers identically to the direct one.
+    let embedded = f.ast(
+        "sh",
+        "python3 -c 'print(sum(1 for x in lines if y.strip()))'",
+    )?["embedded_py"]
+        .clone();
     assert_eq!(
-        f.ast(
-            "sh",
-            "python3 -c 'print(sum(1 for x in lines if y.strip()))'"
-        )?["op"],
-        "opaque"
+        embedded,
+        f.ast("py", "print(sum(1 for x in lines if y.strip()))")?
     );
     Ok(())
 }
@@ -1390,7 +1369,6 @@ fn unsupported_sample_ranges_and_field_operations_are_opaque() -> Result<()> {
         "min(rows, key=lambda min: float(min[0]))",
         "min(rows, key=lambda r=other: float(r[0]))",
         "max(rows, key=lambda float: float(float[0]))",
-        "sum(int(r[-1]) for r in rows)",
         "float = other",
     ] {
         let source = format!("import statistics\n{expr}");
@@ -1472,19 +1450,7 @@ fn unsupported_record_queries_reject_the_entire_report() -> Result<()> {
         r#"sorted(set(open("data", "w")))"#,
         r#"sorted(set(open("data", "rb")))"#,
         r#"sorted(set(open("data").read()))"#,
-        "set(row[key] for row in rows)",
-        "set(row[0] for row in rows)",
-        r#"set(other["x"] for row in rows)"#,
-        r#"set(row["x"] for row in rows if flag)"#,
-        r#"set(row["x"] for row in rows for key in keys)"#,
         r#"set(set["x"] for set in rows)"#,
-        r#"set(row["x"] for row in load())"#,
-        r#"sum(key in row["x"] for row in rows)"#,
-        r#"sum("a" in other["x"] for row in rows)"#,
-        r#"sum("a" in row[key] for row in rows)"#,
-        r#"sum("a" in row["x"] in more for row in rows)"#,
-        r#"sum("a" not in row["x"] for row in rows)"#,
-        r#"sum("a" in row["x"] for row in rows if flag)"#,
         r#"open("data", "rb").readline()"#,
         r#"open("data", "w").readline()"#,
         r#"open("data").readline(1)"#,
@@ -1771,14 +1737,6 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         // the generic `call_pure` rule now, including a `**`
         // unpacking and non-text values; see
         // `python_collection_literals_and_starred_unpacking_decide_through_call_pure`.
-        r#"{other.split("/")[0] for x in files}"#,
-        r#"{x.split(sep)[0] for x in files}"#,
-        r#"{x.split("")[0] for x in files}"#,
-        r#"{x.split("/", maxsplit=n)[0] for x in files}"#,
-        r#"{x.split("/")[n] for x in files}"#,
-        r#"{x.split("/")[0] for x in files if x}"#,
-        r#"{x.split("/")[0] for x in files for y in more}"#,
-        r#"{x.split("/")[0] for x in load()}"#,
     ] {
         let code = format!("import json\nprint({expr})");
         let tree = f.ast("py", &code)?;
@@ -3361,6 +3319,136 @@ fn python_string_assembly_decides_receiver_and_arguments() -> Result<()> {
         r#"print("x".format(open("data").read(), y=1))"#,
         r#"print("x".format())"#,
         r#"format = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_comprehensions_decide_every_part_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // Every iterable, filter and output part decides through the one
+    // generic `call_pure` rule, in evaluation order. The narrow
+    // projection and prefix shapes keep their own lowerings.
+    for (code, expected) in [
+        (
+            r#"print([x.strip() for x in open("data").read().splitlines()])"#,
+            pure(vec![
+                pure(vec![file("data")]),
+                pure(vec![json!({"e": "var", "name": "x"})]),
+            ]),
+        ),
+        (
+            r#"print([x for x in open("data").read().splitlines() if x])"#,
+            pure(vec![
+                pure(vec![file("data")]),
+                json!({"e": "var", "name": "x"}),
+                json!({"e": "var", "name": "x"}),
+            ]),
+        ),
+        (
+            r#"print({k: v for k, v in open("data").read().splitlines()})"#,
+            pure(vec![
+                pure(vec![file("data")]),
+                json!({"e": "var", "name": "k"}),
+                json!({"e": "var", "name": "v"}),
+            ]),
+        ),
+        (
+            r#"print({x for x in open("data").read().splitlines()})"#,
+            pure(vec![
+                pure(vec![file("data")]),
+                json!({"e": "var", "name": "x"}),
+            ]),
+        ),
+        (
+            r#"print([y for x in open("data").read().splitlines() for y in x])"#,
+            pure(vec![
+                pure(vec![file("data")]),
+                json!({"e": "var", "name": "x"}),
+                json!({"e": "var", "name": "y"}),
+            ]),
+        ),
+        (
+            r#"print(sum(x for x in open("data").read().splitlines()))"#,
+            pure(vec![
+                pure(vec![file("data")]),
+                json!({"e": "var", "name": "x"}),
+            ]),
+        ),
+        (
+            r#"print([x.strip() for x in rows if x.strip()])"#,
+            pure(vec![
+                json!({"e": "var", "name": "rows"}),
+                pure(vec![json!({"e": "var", "name": "x"})]),
+                pure(vec![json!({"e": "var", "name": "x"})]),
+            ]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A target shadows an outer binding of the same name: the load
+    // inside the comprehension is the local item, not the file.
+    let tree = f.ast(
+        "py",
+        r#"f = open("data"); print([f.strip() for f in rows])"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1]["expr"],
+        json!({"e": "stdout", "val": pure(vec![
+            json!({"e": "var", "name": "rows"}),
+            pure(vec![json!({"e": "var", "name": "f"})]),
+        ])}),
+    );
+    // A comprehension in a guard decides its iterable only when pure.
+    let tree = f.ast("py", "if [x for x in rows]:\n    pass")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if [x for x in open('data').read().splitlines()]:\n    pass",
+        "if [x for x in rows if open('data').read()]:\n    pass",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_comprehensions_keep_unsupported_shapes_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    for code in [
+        // A walrus in a comprehension rebinds a name the lowering drops.
+        r#"print([x for x in rows if (y := x)])"#,
+        r#"print([(y := x) for x in rows])"#,
+        // A target shadowing a reserved builtin or a module.
+        r#"print([len for len in rows])"#,
+        r#"print([open for open in rows])"#,
+        r#"import os; print([os for os in rows])"#,
+        // A target that is not a name unpacking.
+        r#"print([x for x.y in rows])"#,
+        r#"print([x for x[0] in rows])"#,
+        // A non-ASCII or dunder target.
+        r#"print([x for __x in rows])"#,
+        // An async comprehension.
+        r#"print([x async for x in rows])"#,
+        // The narrow projection keeps its own gate: a body that is
+        // not a field of the local item stays opaque when it also
+        // carries no decidable effect shape.
+        r#"print([unknown(x) for x in rows])"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
