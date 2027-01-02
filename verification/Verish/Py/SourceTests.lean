@@ -168,6 +168,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if (open if 1 else open)('a'):\n    pass"
 -- A condition or a loop must not change a name that is already bound.
 #guard rejects "p = 'a'\nif (p := 'b'):\n    print(open(p).read())"
+-- An assignment expression decides its value through the generic
+-- rule, but never binds its target, and stays refused where a
+-- rebinding would be dropped.
+#guard accepts "print((x := open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print((x := 'b'))" []
+#guard rejects "x = (y := 'b')\nprint(y)"
+#guard rejects "if (x := 'b'):\n    print(open('a').read())"
+#guard rejects "while (x := 1):\n    print('x')"
+#guard rejects "for i in (x := 'ab'):\n    print(i)"
 #guard rejects "p = 'a'\nfor p in 'b':\n    print(open(p).read())"
 #guard rejects "p = 'a'\nfor p in 'b':\n    print('x')\nprint(open(p).read())"
 #guard rejects "p = 'a'\nfor i in 'xy':\n    print(open(p).read())\n    for p in 'b':\n        print('x')"
