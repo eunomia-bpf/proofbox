@@ -1540,7 +1540,8 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
         // `input` reads one line from stdin, which names no file, so
-        // it reports no event of its own; `value` prints a prompt.
+        // it reports no event of its own; a prompt decides through
+        // the generic `call_pure` rule, as for the shell `read`.
         "input" => (0, 1),
         "slice" => (1, 3),
         // `vars()` returns the value of each variable, also of a secret one,
@@ -1640,7 +1641,6 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "open",
         "ord",
         "print",
-        "range",
         "repr",
         "round",
         "set",
@@ -1670,6 +1670,63 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "rebinding a reserved name"
     );
     Ok(id)
+}
+
+fn print_columns(
+    bindings: &Bindings,
+    columns: &[Expr],
+    keywords: &[ast::Keyword],
+) -> Result<Vec<Value>> {
+    // Every column decides through the one generic `call_pure` rule,
+    // so a read in any column reaches the checker. The separator and
+    // terminator only choose how the columns join on stdout, and
+    // flushing only changes when they arrive, so a literal string
+    // separator or terminator and a literal boolean flush carry no
+    // effect of their own; both strings are appended to the columns,
+    // as a separator already is, and the flush flag decides nothing.
+    // A computed separator, terminator or flush, a `file` target, an
+    // unknown keyword or a duplicate keyword stays unmodeled.
+    let mut lowered = columns
+        .iter()
+        .map(|column| value(bindings, column))
+        .collect::<Result<Vec<_>>>()?;
+    let mut seen_sep = false;
+    let mut seen_end = false;
+    let mut seen_flush = false;
+    for kw in keywords {
+        match kw.arg.as_deref() {
+            Some("sep") if !seen_sep => {
+                seen_sep = true;
+                let separator = value(bindings, &kw.value)?;
+                ensure!(
+                    matches!(separator, Value::LitStr { .. }),
+                    "expected a literal print separator"
+                );
+                lowered.push(separator);
+            }
+            Some("end") if !seen_end => {
+                seen_end = true;
+                let terminator = value(bindings, &kw.value)?;
+                ensure!(
+                    matches!(terminator, Value::LitStr { .. }),
+                    "expected a literal print terminator"
+                );
+                lowered.push(terminator);
+            }
+            Some("flush") if !seen_flush => {
+                seen_flush = true;
+                ensure!(
+                    matches!(
+                        &kw.value,
+                        Expr::Constant(c) if matches!(c.value, Constant::Bool(_))
+                    ),
+                    "expected a literal print flush flag"
+                );
+            }
+            _ => bail!("unsupported print keyword"),
+        }
+    }
+    Ok(lowered)
 }
 
 /// Lower a `with` block: decide each context expression, bind its
@@ -2632,19 +2689,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 val: Box::new(Value::CallPure { args: vec![] }),
             })
         }
-        ("print", [v], []) => Ok(Value::Stdout {
-            val: boxed(bindings, v)?,
-        }),
-        // Bare `print()` writes only a newline: no value reaches
-        // the output, so it lowers like the `sys.version` arm
-        // above, as an empty `call_pure` under `stdout`. Keyword
-        // and starred forms fall through to the refusal below.
-        ("print", [], []) => Ok(Value::Stdout {
-            val: Box::new(Value::CallPure { args: vec![] }),
-        }),
-        ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
-            labelled_print(bindings, args, keywords)
-        }
+        ("print", _, _) => labelled_print(bindings, args, keywords),
         ("open", [path], []) => Ok(Value::Open {
             path: boxed(bindings, path)?,
             mode: "r".into(),
@@ -2725,11 +2770,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
                 lowered.push(
                     if matches!(name, "isinstance" | "issubclass") && index > 0 {
                         type_value(arg)?
-                    } else if name == "input" && !matches!(arg, Expr::Constant(_)) {
-                        // `input` prints its prompt.
-                        Value::Stdout {
-                            val: Box::new(value(bindings, arg)?),
-                        }
                     } else {
                         value(bindings, arg)?
                     },
@@ -2794,25 +2834,17 @@ fn labelled_print(
     columns: &[Expr],
     keywords: &[ast::Keyword],
 ) -> Result<Value> {
-    // Only joining the columns is pure. Each value can carry its own reads.
-    let mut args = columns
-        .iter()
-        .map(|c| value(bindings, c))
-        .collect::<Result<Vec<_>>>()?;
-    match keywords {
-        [] => (),
-        [kw] if kw.arg.as_deref() == Some("sep") => {
-            let separator = value(bindings, &kw.value)?;
-            ensure!(
-                matches!(separator, Value::LitStr { .. }),
-                "expected a literal print separator"
-            );
-            args.push(separator);
-        }
-        _ => bail!("unsupported print keyword"),
+    // A lone column with no keyword keeps its bare value, as before;
+    // every other form joins its columns through `call_pure`.
+    if columns.len() == 1 && keywords.is_empty() {
+        return Ok(Value::Stdout {
+            val: boxed(bindings, &columns[0])?,
+        });
     }
     Ok(Value::Stdout {
-        val: Box::new(Value::CallPure { args }),
+        val: Box::new(Value::CallPure {
+            args: print_columns(bindings, columns, keywords)?,
+        }),
     })
 }
 
@@ -3099,27 +3131,15 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
-    // Mapping projections only assemble values: the receiver and,
-    // for `get`, the key and default decide through the one generic
-    // `call_pure` rule, exactly as a subscript does, so a read in
-    // any input reaches the checker. A receiver that is not a plain
-    // name or a pure expression stays opaque, as for `keys()`, and
-    // keywords and wrong arities stay opaque too. Mutating methods
-    // (`setdefault`, `pop`, `update`, ...) never reach this arm.
-    if keywords.is_empty()
-        && ((matches!(method, "keys" | "values" | "items") && args.is_empty())
-            || (method == "get" && (1..=2).contains(&args.len())))
-    {
+    if method == "keys" && args.is_empty() {
         let mapping = value(bindings, &attr.value)?;
         ensure!(
             matches!(mapping, Value::Var { .. } | Value::CallPure { .. }),
-            "unsupported mapping receiver"
+            "unsupported keys receiver"
         );
-        let mut inputs = vec![mapping];
-        for arg in args {
-            inputs.push(value(bindings, arg)?);
-        }
-        return Ok(Value::CallPure { args: inputs });
+        return Ok(Value::CallPure {
+            args: vec![mapping],
+        });
     }
     // Value-argument string methods change only the value, not the
     // effects or taint of the receiver and arguments, so every input
