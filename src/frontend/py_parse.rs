@@ -2342,6 +2342,13 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ("print", [v], []) => Ok(Value::Stdout {
             val: boxed(bindings, v)?,
         }),
+        // Bare `print()` writes only a newline: no value reaches
+        // the output, so it lowers like the `sys.version` arm
+        // above, as an empty `call_pure` under `stdout`. Keyword
+        // and starred forms fall through to the refusal below.
+        ("print", [], []) => Ok(Value::Stdout {
+            val: Box::new(Value::CallPure { args: vec![] }),
+        }),
         ("print", [Expr::Constant(label), _, ..], _) if matches!(label.value, Constant::Str(_)) => {
             labelled_print(bindings, args, keywords)
         }

@@ -1342,6 +1342,25 @@ fn unsupported_print_columns_or_keywords_reject_the_entire_script() -> Result<()
 }
 
 #[test]
+fn bare_print_writes_only_a_newline() -> Result<()> {
+    let f = Fixture::new()?;
+    // Bare `print()` carries no value, so it lowers to an empty
+    // `call_pure` under `stdout`, the same shape as `print()` in
+    // the Lean frontend's `effect` arm.
+    let py = f.ast("py", "print()")?;
+    assert_eq!(
+        py["stmts"][0]["expr"],
+        json!({"e":"stdout","val":{"e":"call_pure","args":[]}})
+    );
+    assert_eq!(py, f.ast("sh", "python3 -c 'print()'")?["embedded_py"]);
+    for code in ["print(end='')", "print(sep=',')"] {
+        let py = f.ast("py", code)?;
+        assert_eq!(py["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn statistics_keep_the_sample_and_offset_dependencies_separate() -> Result<()> {
     let f = Fixture::new()?;
     let source = r#"import json; import statistics
