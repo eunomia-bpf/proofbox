@@ -145,10 +145,18 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
   | _ => none
 
+/-- Is a node the literal name of an attribute that does not start with `_`?
+`f.__globals__` has the value of each global variable, also of a secret one, but
+the expression names none of them. -/
+def publicAttribute : Ast → Bool
+  | .node .Constant (.const (.str s) :: _) _ => !(text s).startsWith "_"
+  | _ => false
+
 /-- Whether a call matches `valueOnlyArity`, for the `.seq`
-argument field of a call node. -/
+argument field of a call node. `getattr` also needs a `publicAttribute`. -/
 def valueOnlyAritySeq : String → Ast → Bool
   | f, .seq args =>
+    (f != "getattr" || (args[1]?.map publicAttribute).getD false) &&
     match valueOnlyArity f with
     | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
     | none => false
@@ -1190,13 +1198,16 @@ def scalarCalls : List String :=
   ["abs", "all", "any", "ascii", "bin", "bool", "chr", "complex", "float", "format",
     "hash", "hex", "id", "int", "isinstance", "len", "oct", "ord", "repr", "round", "str"]
 
-/-- Methods that return a number or a string. -/
+/-- Methods that return a number, a string or a truth value. A method that returns
+a list, a set or a dict must not be here, also if the object is new: `l.copy()`
+shares the items of `l`, and `d = s.union(t); e = d` shares `d`. -/
 def scalarMethods : List String :=
   ["read", "readline", "read_text", "read_bytes", "strip", "lstrip", "rstrip",
     "removeprefix", "removesuffix", "lower", "upper", "title", "capitalize",
     "casefold", "swapcase", "expandtabs", "replace", "join", "format", "translate",
     "encode", "decode", "zfill", "center", "ljust", "rjust", "count", "find", "rfind",
-    "index", "rindex", "startswith", "endswith", "hexdigest"]
+    "index", "rindex", "startswith", "endswith", "hexdigest", "issubset",
+    "issuperset", "isdisjoint", "hex"]
 
 /-- Does an expression give a value that cannot change in place? `xs` has the
 variables that hold only such values. -/
