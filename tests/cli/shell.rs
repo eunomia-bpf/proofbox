@@ -2541,6 +2541,8 @@ fn function_definitions_expand_calls_with_positional_arguments() -> Result<()> {
         "select IFS in x; do cat axb; done",
         // `select` stores the line that it reads in `REPLY`.
         "for REPLY in a; do select x in b; do cat $REPLY; done; done",
+        // A regex match stores its text in `BASH_REMATCH`.
+        "for BASH_REMATCH in a; do [[ b =~ b ]]; cat $BASH_REMATCH; done",
         "((IFS=1)); cat data",
         "unset IFS; cat data",
         "greet() { echo \"$@\"x; }; greet a b",
