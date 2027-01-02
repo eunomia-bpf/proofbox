@@ -427,6 +427,19 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("jobs", ["cat"]), ("disown", ["%cat"]), ("fg", ["-n"]), ("bg", ["%cat"]),
     ("suspend", ["TERM", "INT"]), ("suspend", ["-"]), ("suspend", ["--"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+-- The declaration builtins only bind shell variables, so they
+-- report no events; print/list/handler/nameref letters and bare
+-- forms stay refused.
+#guard [("export", ["FOO=1"]), ("export", ["FOO"]), ("declare", ["-i", "n=0"]),
+    ("declare", ["-r", "-a", "arr"]), ("local", ["x=1"]), ("readonly", ["x"]),
+    ("typeset", ["-r", "x"]), ("declare", ["-g", "x"]), ("local", ["+i", "n"]),
+    ("declare", ["-i", "n", "m=2"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("export", []), ("export", ["-p"]), ("export", ["-p", "x"]),
+    ("declare", ["-f", "f"]), ("declare", ["-F", "f"]), ("declare", ["-n", "ref=x"]),
+    ("local", ["1x"]), ("export", ["-"]), ("export", ["-ip"]), ("typeset", [])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- `shift` only discards positional parameters: no count or one
 -- decimal count is accepted, and anything else stays refused.
 #guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all

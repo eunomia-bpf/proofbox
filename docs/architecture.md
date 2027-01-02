@@ -32,7 +32,14 @@ is kept in full and a `cd` in it ends with it. `wait`, `jobs`
 and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
 and `wait -p` are refused. `fg` and `bg` take a job id only and
 `suspend` takes at most one signal; both report no effects.
-`command -v` / `command -V` / `builtin -v` only report how a name
+`exit` and `return` only set the exit status, so a bare form or
+one decimal status lowers to the inert `true` command (keeping
+any redirects); sequences, conditionals and loops already
+evaluate the commands around them. The declaration builtins
+`export`, `declare`, `local`, `readonly` and `typeset` bind
+literal shell variables only, so they reach the checker with no
+events; `-p`/`-f`/`-F`/`-n` attribute letters and dynamic
+operands stay opaque. `command -v` / `command -V` / `builtin -v` only report how a name
 resolves, so they desugar to the inert `true` command (a leading
 `-p` changes only the search path). A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so

@@ -47,6 +47,84 @@ fn backslash_newline_continuations_join_words() -> Result<()> {
 }
 
 #[test]
+fn exit_and_return_desugar_to_inert_true() -> Result<()> {
+    let f = Fixture::new()?;
+    // Bare and numeric forms both lower to the inert `true` command;
+    // sequences and loops already evaluate the commands around them,
+    // so no effect bash would skip is dropped from the summary.
+    for code in ["exit", "return", "exit 1", "return 0", "exit 255"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["args"], json!([]), "{code}");
+    }
+    // Effects around an `exit` are preserved on both sides.
+    let tree = f.ast("sh", "cat a; exit 1; cat b")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["left"]["right"]["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    // An `exit` in a loop body keeps the body around it.
+    let tree = f.ast("sh", "for f in a b; do cat $f; exit; done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["op"], "seq");
+    assert_eq!(tree["body"]["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["body"]["right"]["cmd"], json!({"lit": "true"}));
+    // A redirected form keeps the redirect, so the write is recorded.
+    let tree = f.ast("sh", "exit 1 > out")?;
+    assert_eq!(tree["cmd"], json!({"lit": "true"}));
+    assert_eq!(tree["redirects"][0]["kind"], "out");
+    // A lookalike name is an ordinary command, not the builtin.
+    assert_eq!(f.ast("sh", "exitx")?["op"], "opaque");
+    // Non-numeric, dynamic, repeated statuses and assignment
+    // prefixes stay opaque.
+    for code in [
+        "exit x", "exit $n", "exit 1 2", "exit -1", "exit 1x", "x=1 exit",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn declaration_builtins_bind_literal_names() -> Result<()> {
+    let f = Fixture::new()?;
+    // The five declaration builtins keep the command and its
+    // literal arguments, so the checker gate sees the same shape.
+    for (code, cmd) in [
+        ("export FOO=1", "export"),
+        ("export FOO", "export"),
+        ("declare -i n=0", "declare"),
+        ("declare -r -a arr", "declare"),
+        ("local x=1", "local"),
+        ("readonly x", "readonly"),
+        ("typeset -r x", "typeset"),
+        ("declare -g x", "declare"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"]["lit"], cmd, "{code}");
+    }
+    // Print, list, handler and nameref forms, bare forms, bad
+    // names and dynamic operands stay opaque.
+    for code in [
+        "export",
+        "export -p",
+        "export -p x",
+        "declare -f f",
+        "declare -F f",
+        "declare -n ref=x",
+        "local 1x",
+        "export -ip x",
+        "export $x",
+        "declare -i",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn comments_terminate_the_line_and_mid_word_hash_is_literal() -> Result<()> {
     let f = Fixture::new()?;
     // A `#` at a word boundary discards the rest of the line, so the

@@ -1584,6 +1584,35 @@ impl Parser {
                 embedded_py: None,
             });
         }
+        // `exit` and `return` only set the exit status; they read and
+        // write no file. Sequences, conditionals and loops are already
+        // evaluated over every command around them, so a command that
+        // bash would skip still contributes its effects to the
+        // summary. Desugar both to the inert `true` command, keeping
+        // any redirects so a redirected form still records its write.
+        // A bare form uses the current status; a single decimal
+        // status is the only argument accepted. Any other word, a
+        // second argument, or an assignment prefix stays opaque, and
+        // a `return` outside a function is a bash error with no
+        // effects either, so the same desugar is sound there.
+        if self.keyword("exit") || self.keyword("return") {
+            if let Some(Token::Word(_)) = self.tokens.front() {
+                let word = self.word()?;
+                let status = word.literal()?;
+                ensure!(
+                    !status.is_empty() && status.bytes().all(|b| b.is_ascii_digit()),
+                    "unsupported exit or return status"
+                );
+            }
+            let redirects = self.arith_redirects()?;
+            return Ok(Sh::Simple {
+                cmd: Word::Lit("true".to_owned()),
+                args: Vec::new(),
+                redirects,
+                env_assigns: Vec::new(),
+                embedded_py: None,
+            });
+        }
         // `break` and `continue` only steer the enclosing loop, which
         // the checker already evaluates once and over-approximates,
         // and they name no file: lower them to the inert `true`

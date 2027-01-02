@@ -102,6 +102,48 @@ fn unset_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal declaration-builtin arguments for `export`, `declare`,
+/// `local`, `readonly` and `typeset`: attribute clusters under `-`
+/// or `+` (any alphanumeric letter except `p`, `f` and `F`, which
+/// print, list or run a handler, and `n`, the nameref form) plus
+/// literal `name` or `name=value` words, with at least one name.
+/// Binding a shell variable names no file, network or process
+/// effect, so the checker reports no events. The other letters
+/// only change how a binding is stored or expanded (integer,
+/// array, case conversion, readonly, exported), never what file
+/// a literal operand names, and every operand is literal, so no
+/// expansion inside a value can run. Dynamic words stay opaque,
+/// as does a bare form with no name.
+fn decl_ok(args: &[Word]) -> Result<()> {
+    ensure!(!args.is_empty(), "unsupported declaration arguments");
+    let mut rest = args;
+    let mut names = 0;
+    while let Some(word) = rest.first() {
+        let text = word.literal()?;
+        if text.len() > 1 && text.starts_with(['-', '+']) {
+            let letters = &text[1..];
+            ensure!(
+                !letters.is_empty()
+                    && letters
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() && !matches!(c, 'p' | 'f' | 'F' | 'n')),
+                "unsupported declaration arguments"
+            );
+            rest = &rest[1..];
+            continue;
+        }
+        ensure!(!text.starts_with('-'), "unsupported declaration arguments");
+        let name = text.split('=').next().unwrap_or("");
+        ensure!(
+            super::sh_lex::identifier(name),
+            "unsupported declaration arguments"
+        );
+        names += 1;
+        rest = &rest[1..];
+    }
+    ensure!(names > 0, "unsupported declaration arguments");
+    Ok(())
+}
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -167,6 +209,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "set" => {
             set_options(args)?;
+            return Ok(None);
+        }
+        // The declaration builtins only bind shell variables, which
+        // the checker does not track: no file effect. They are
+        // analysis-only and have no native lowering.
+        "export" | "declare" | "local" | "readonly" | "typeset" => {
+            decl_ok(args)?;
             return Ok(None);
         }
         // `unset` only drops shell variable bindings, which the

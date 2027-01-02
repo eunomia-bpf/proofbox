@@ -411,6 +411,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
+  | "export" | "declare" | "local" | "readonly" | "typeset"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
@@ -785,6 +786,37 @@ def unsetOk : List String → Bool
   | a :: rest =>
     if a.startsWith "-" then false else isName a && (rest.isEmpty || unsetOk rest)
 
+/-- An attribute cluster of the declaration builtins: `-` or `+`
+followed by one or more alphanumeric letters other than `p`, `f`
+and `F` (which print, list or run a handler) and `n` (namerefs).
+The remaining letters only change how a binding is stored or
+expanded, never what file a literal operand names. -/
+def declAttrOk (a : String) : Bool :=
+  match a.toList with
+  | sign :: cs =>
+      (sign == '-' || sign == '+') && !cs.isEmpty &&
+        cs.all fun c => c.isAlphanum && c != 'p' && c != 'f' && c != 'F' && c != 'n'
+  | [] => false
+
+/-- A declaration operand: a plain name, or a name followed by
+`=`, with anything after the `=` kept as the literal value. -/
+def declNameOk (a : String) : Bool :=
+  match a.toList.takeWhile (· != '=') with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlpha || c.isDigit || c == '_'
+  | [] => false
+
+/-- Arguments of `export`, `declare`, `local`, `readonly` and
+`typeset`: attribute clusters and literal `name` or `name=value`
+operands, with at least one name. Binding a shell variable names
+no file, network or process effect, so the command reports no
+events of its own; a bare form, a print/list/handler/nameref
+letter or a dynamic-shaped operand stays refused. -/
+def declOk : List String → Bool
+  | [] => false
+  | a :: rest =>
+      if declAttrOk a then declOk rest
+      else declNameOk a && (rest.isEmpty || declOk rest)
+
 /-- Arguments of `wait`, `jobs`, `disown`, `fg` and `bg`: job or process ids
 and the given options. `jobs -x` runs a command and `wait -p` sets a
 variable. `fg` and `bg` take a job id only, so any flag stays refused. -/
@@ -843,6 +875,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | ":" => true
   | "set" => setOk args
   | "unset" => unsetOk args
+  | "export" | "declare" | "local" | "readonly" | "typeset" => declOk args
   | "read" => readOk args
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
@@ -965,7 +998,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
+  | "export" | "declare" | "local" | "readonly" | "typeset" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1624,6 +1658,37 @@ theorem cmdEvents_read_bad_name :
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_export_binding :
+    cmdEvents ["w"] "export" ["FOO=1"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk,
+    declAttrOk, declNameOk, isName]
+
+theorem cmdEvents_declare_integer :
+    cmdEvents ["w"] "declare" ["-i", "n=0"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk,
+    declAttrOk, declNameOk, isName]
+
+theorem cmdEvents_local_array :
+    cmdEvents ["w"] "local" ["-a", "arr"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk,
+    declAttrOk, declNameOk, isName]
+
+theorem cmdEvents_decl_print_flag :
+    cmdEvents ["w"] "export" ["-p"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk, declNameOk]
+
+theorem cmdEvents_decl_nameref :
+    cmdEvents ["w"] "declare" ["-n", "ref=x"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk, declNameOk]
+
+theorem cmdEvents_decl_no_args :
+    cmdEvents ["w"] "readonly" [] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk]
+
+theorem cmdEvents_decl_bad_name :
+    cmdEvents ["w"] "export" ["1x=2"] = none := by
+  simp [cmdEvents, toolOptionsOk, declOk, declAttrOk, declNameOk, isName]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
