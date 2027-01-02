@@ -821,6 +821,15 @@ fn split_top_commas(body: &str) -> Vec<String> {
 /// glob keeps the whole expansion opaque. The caller expands any
 /// nested group an alternative still holds.
 fn brace_body(body: &str) -> Result<Option<Vec<String>>> {
+    // Bash looks for commas first: `{a,../b}` is a list, not a range.
+    let alts = split_top_commas(body);
+    if alts.len() > 1 {
+        ensure!(
+            !alts.iter().any(|a| brace_dynamic(a)),
+            "unsupported expansion"
+        );
+        return Ok(Some(alts));
+    }
     if let Some((lo, rest)) = body.split_once("..") {
         // A `..` body is a range candidate, and a malformed one
         // (`{1..}`, `{1..x}`, `{1...5}`) stays literal text.
@@ -829,22 +838,32 @@ fn brace_body(body: &str) -> Result<Option<Vec<String>>> {
             Some(_) => return Ok(None),
             None => (rest, None),
         };
+        let width = lo.len().max(hi.len());
         let Some((lo, lo_pad)) = range_bound(lo)? else {
             return Ok(None);
         };
         let Some((hi, hi_pad)) = range_bound(hi)? else {
             return Ok(None);
         };
-        return integer_range(lo, hi, lo_pad.max(hi_pad), step);
+        // With a leading zero in one bound, Bash fills each value to the
+        // length of the longer bound, and the sign counts.
+        let pad = if lo_pad || hi_pad { width } else { 0 };
+        return integer_range(lo, hi, pad, step);
     }
-    let alts = split_top_commas(body);
-    if alts.len() <= 1 {
-        return Ok(None);
-    }
-    if alts.iter().any(|a| brace_dynamic(a)) {
-        bail!("unsupported expansion");
-    }
-    Ok(Some(alts))
+    Ok(None)
+}
+
+/// Whether Bash expands `{body}` as a range of numbers or letters.
+fn is_range(body: &str) -> bool {
+    let letter = |s: &str| s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic();
+    let number = |s: &str| {
+        let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+        !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
+    };
+    let parts: Vec<&str> = body.split("..").collect();
+    matches!(parts.len(), 2 | 3)
+        && (parts[..2].iter().all(|s| letter(s)) || parts[..2].iter().all(|s| number(s)))
+        && parts[2..].iter().all(|s| number(s))
 }
 
 /// The values of an integer range `{lo..hi}` or `{lo..hi..step}`,
@@ -889,8 +908,8 @@ fn integer_range(lo: i64, hi: i64, pad: usize, step: Option<&str>) -> Result<Opt
 
 /// One integer bound of a range: a decimal integer with an
 /// optional leading sign. `None` for a spelling bash does not
-/// take as a number.
-fn range_bound(text: &str) -> Result<Option<(i64, usize)>> {
+/// take as a number. The flag tells whether it has a leading zero.
+fn range_bound(text: &str) -> Result<Option<(i64, bool)>> {
     let (sign, digits) = match text.strip_prefix('-') {
         Some(rest) => ("-", rest),
         None => match text.strip_prefix('+') {
@@ -905,28 +924,15 @@ fn range_bound(text: &str) -> Result<Option<(i64, usize)>> {
         .parse()
         .map_err(|_| anyhow::anyhow!("unsupported expansion"))?;
     let value = if sign == "-" { -value } else { value };
-    let pad = if digits.len() > 1 && digits.starts_with('0') {
-        digits.len()
-    } else {
-        0
-    };
+    let pad = sign != "+" && digits.len() > 1 && digits.starts_with('0');
     Ok(Some((value, pad)))
 }
 
 fn range_value(value: i64, pad: usize) -> String {
     let digits = value.unsigned_abs().to_string();
-    if pad > digits.len() {
-        let mut out = if value < 0 {
-            "-".to_string()
-        } else {
-            String::new()
-        };
-        out.push_str(&"0".repeat(pad - digits.len()));
-        out.push_str(&digits);
-        out
-    } else {
-        value.to_string()
-    }
+    let sign = if value < 0 { "-" } else { "" };
+    let zeros = pad.saturating_sub(sign.len() + digits.len());
+    format!("{sign}{}{digits}", "0".repeat(zeros))
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
@@ -982,6 +988,13 @@ fn expand_brace_text(text: &str, start: usize) -> Result<Option<Vec<String>>> {
     }
     let body = &text[i + 1..j - 1];
     let Some(alternatives) = brace_body(body)? else {
+        // Bash can remove the outer braces of `{{a,b}../c}` and `{a}../b{,}}`.
+        let rest = &text[j..];
+        ensure!(
+            !(body.contains('{') && body.contains(".."))
+                && !(rest.contains('}') && (rest.contains(',') || rest.contains(".."))),
+            "unsupported expansion"
+        );
         return expand_brace_text(text, i + 1);
     };
     let prefix = &text[..i];
@@ -1030,8 +1043,26 @@ fn lex_word(chars: &mut Peekable<Chars<'_>>) -> Result<Vec<Word>> {
     let Some(words) = expand_brace_text(&raw, 0)? else {
         return Ok(vec![word(chars)?]);
     };
+    // Bash does not expand braces in the value of an assignment, and a word
+    // that gets the form of an assignment from its braces is none.
+    ensure!(
+        !std::iter::once(&raw).chain(&words).any(|w| {
+            w.split_once('=')
+                .is_some_and(|(name, _)| identifier(name.strip_suffix('+').unwrap_or(name)))
+        }),
+        "brace expansion in an assignment"
+    );
     *chars = scan;
-    Ok(words.into_iter().map(Word::Lit).collect())
+    // The other rules for words apply to each result.
+    words
+        .iter()
+        .map(|text| {
+            let mut rest = text.chars().peekable();
+            let word = word(&mut rest)?;
+            ensure!(rest.peek().is_none(), "unsupported expansion");
+            Ok(word)
+        })
+        .collect()
 }
 
 /// Whether Bash expands a `~` after the unquoted text `lit`, because the
@@ -1058,6 +1089,10 @@ fn word_inner(
     // Whether the word has no quote or escape so far.
     let mut plain = true;
     let mut saw_glob = false;
+    // Whether the word has a `{` without quotes, whether a comma can come after
+    // it, and the text without quotes after the last `{`.
+    let (mut braces, mut list) = (false, false);
+    let mut group: Option<String> = None;
     while let Some(&c) = chars.peek() {
         if stop_slash && quote.is_none() && c == '/' {
             break;
@@ -1081,6 +1116,15 @@ fn word_inner(
             break;
         }
         chars.next();
+        // A comma counts also in quotes: Bash removes the braces of `{","a}`.
+        list |= braces && (c == ',' || c == '$' && chars.peek() == Some(&'{'));
+        if let Some(group) = &mut group
+            && quote.is_none()
+            && c != '{'
+            && c != '}'
+        {
+            group.push(c);
+        }
         match (quote, c) {
             (Some(q), _) if q == c => quote = None,
             (None, '\'' | '"') => {
@@ -1178,7 +1222,18 @@ fn word_inner(
             // Braces that are not a brace expansion stay literal,
             // as in bash: `{a}` and an unterminated `{a` are
             // ordinary word text.
-            (None, '{' | '}') => lit.push(c),
+            // `expand_brace_text` has expanded the supported forms. In the
+            // other words, such as `"a"{b,c}` or `{a},b}`, a group with a
+            // comma or a range can also be an expansion.
+            (None, '{' | '}') => {
+                ensure!(
+                    c == '{' || !(list || group.as_deref().is_some_and(is_range)),
+                    "unsupported expansion"
+                );
+                group = (c == '{').then(String::new);
+                braces |= c == '{';
+                lit.push(c);
+            }
             (None, _) if !c.is_ascii_alphanumeric() && !"_./,:@%+=-~^".contains(c) => {
                 bail!("unsupported shell metacharacter")
             }
@@ -1191,6 +1246,15 @@ fn word_inner(
             !matches!(chars.peek(), Some('<' | '>'))
                 || lit.is_empty()
                 || !lit.bytes().all(|c| c.is_ascii_digit()),
+            "descriptor redirection"
+        );
+        // `{name}>file` also sets the variable.
+        ensure!(
+            !matches!(chars.peek(), Some('<' | '>'))
+                || !lit
+                    .strip_prefix('{')
+                    .and_then(|s| s.strip_suffix('}'))
+                    .is_some_and(identifier),
             "descriptor redirection"
         );
         return if saw_glob {

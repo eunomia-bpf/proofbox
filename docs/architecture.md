@@ -183,13 +183,13 @@ per alternative, before any other word expansion: comma lists
 (`{a,b}`, `{a,}`, `{,}`), nested groups (`{a{b,c}d}`, `{a,b}{c,d}`)
 and integer ranges (`{1..3}`, `{3..1}`, `{1..5..2}`, `{01..3}`,
 `{-03..-01}`), with prefixes and suffixes kept on each alternative.
-A group with no top-level comma and no integer range stays literal
-text, as does an unterminated group and a quoted group; a character
-range (`{a..c}`) and a malformed range (`{1..}`, `{1..5..x}`) are
-literal too. A zero step, a step away from the bound, an expansion,
-quote, escape or glob inside or next to a group, or a fan-out past
-64 words stays opaque. The IR, checker and native executor do not
-change: each fanned word is an ordinary literal word.
+A group with no top-level comma and no range stays literal text, as does
+an unterminated group, a quoted group and a malformed range (`{1..}`,
+`{1..5..x}`). Each result follows the rules for an ordinary word. A
+character range (`{a..c}`), a zero step, a step away from the bound, an
+expansion, quote, escape or glob inside or next to a group, a word of the
+form `name={a,b}`, or a fan-out past 64 words stays opaque. The IR, checker
+and native executor do not change.
 
 The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 `-d`, `-s`, `-r`, `-w`, `-x`, `-L`, `-h`, `-O`, `-G`, `-N`, `-b`, `-c`, `-p`,
@@ -210,8 +210,10 @@ dangling `=~` stays opaque. It has no native execution plan either.
 
 The command list is in `src/frontend/specs.rs`. For example, `sed` accepts
 a single supported print, delete, or substitution script. `find` accepts
-one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …),
-the inert actions `-print`, `-ls` and `-prune`, and `-delete`; actions
+one root followed by value predicates (`-name`, `-type`, `-maxdepth`, …,
+including `-regextype`, `-fstype`, `-newermt` and `-flag`),
+the inert actions `-print`, `-print0`, `-ls`, `-prune`, `-empty`,
+`-depth` and `-quit`, and `-delete`; actions
 that run commands (`-exec`, `-ok`, …) or name files (`-fprintf`, `-fls`,
 …) stay opaque, matching the checker's predicate scan. Git and awk
 accept the queries described below.
