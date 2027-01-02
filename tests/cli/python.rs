@@ -3114,7 +3114,8 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     // already decided in the Lean frontend; the rest join the same
     // gate here. The shell-embedded form lowers identically.
     for op in [
-        "int", "repr", "round", "chr", "ord", "hex", "oct", "bin", "type", "len", "str",
+        "int", "repr", "round", "chr", "ord", "hex", "oct", "bin", "type", "len", "str", "hash",
+        "callable", "id",
     ] {
         let code = format!(r#"print({op}(open("data").read()))"#);
         let tree = f.ast("py", &code)?;
@@ -3135,8 +3136,14 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     for code in [
         r#"print(int(open("data"), 2))"#,
         r#"print(int(open("data"), base=2))"#,
-        r#"print(round(open("data"), 2))"#,
         r#"print(type(open("data"), int))"#,
+        r#"print(hash(open("data"), 2))"#,
+        r#"print(hash(open("data"), value=1))"#,
+        r#"print(callable(open("data"), 1))"#,
+        r#"print(id(open("data"), 1))"#,
+        r#"hash = 1"#,
+        r#"callable = 1"#,
+        r#"id = 1"#,
         r#"int = 1"#,
         r#"repr = 1"#,
         r#"round = 1"#,
@@ -3155,8 +3162,104 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     for code in [
         "if round(open('a').read()):\n    print(1)",
         "if type(open('a').read()):\n    print(1)",
+        "if hash(open('a').read()):\n    print(1)",
+        "if callable(open('a').read()):\n    print(1)",
+        "if id(open('a').read()):\n    print(1)",
         "for x in chr(open('a').read()):\n    print(x)",
         "for x in hex(open('a').read()):\n    print(x)",
+        "for x in hash(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_multi_argument_value_only_builtins_decide_every_operand() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // Multi-argument, value-only builtins carry no effect of their
+    // own: every operand's read reaches the checker, in order,
+    // through the one generic `call_pure` rule. `round` takes its
+    // digit count, `pow` and `divmod` their operands, and `min` and
+    // `max` any number of values. The shell-embedded form lowers
+    // identically.
+    let cases: [(&str, Vec<Value>); 7] = [
+        (
+            r#"print(round(open("data").read(), 2))"#,
+            vec![file("data"), json!({"e": "lit_other"})],
+        ),
+        (
+            r#"print(pow(open("data").read(), 2))"#,
+            vec![file("data"), json!({"e": "lit_other"})],
+        ),
+        (
+            r#"print(pow(open("data").read(), 2, 3))"#,
+            vec![
+                file("data"),
+                json!({"e": "lit_other"}),
+                json!({"e": "lit_other"}),
+            ],
+        ),
+        (
+            r#"print(divmod(open("data").read(), 2))"#,
+            vec![file("data"), json!({"e": "lit_other"})],
+        ),
+        (
+            r#"print(min(open("data").read(), open("other").read()))"#,
+            vec![file("data"), file("other")],
+        ),
+        (
+            r#"print(max(open("data").read(), "x", open("other").read()))"#,
+            vec![
+                file("data"),
+                json!({"e": "lit_str", "v": "x"}),
+                file("other"),
+            ],
+        ),
+        (
+            r#"print(min(open("data").read(), "x"))"#,
+            vec![file("data"), json!({"e": "lit_str", "v": "x"})],
+        ),
+    ];
+    for (code, args) in cases {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": pure(args)}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // Wrong arity, keywords, and rebinding a gated name stay opaque.
+    for code in [
+        r#"print(round(open("data"), 2, 3))"#,
+        r#"print(pow(open("data")))"#,
+        r#"print(pow(open("data"), 2, 3, 4))"#,
+        r#"print(divmod(open("data")))"#,
+        r#"print(divmod(open("data"), 2, 3))"#,
+        r#"print(pow(open("data"), mod=2))"#,
+        r#"print(min(open("data"), default="x"))"#,
+        r#"print(sorted(open("data"), "x"))"#,
+        "pow = 1",
+        "divmod = 1",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard or iterable through a multi-argument builtin
+    // still refuses, as the pure gate drops no effect behind a
+    // `call_pure`.
+    for code in [
+        "if round(open('a').read(), 2):\n    print(1)",
+        "if pow(open('a').read(), 2):\n    print(1)",
+        "for x in min(open('a').read(), 'b'):\n    print(x)",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");

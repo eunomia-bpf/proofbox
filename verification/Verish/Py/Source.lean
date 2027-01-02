@@ -83,7 +83,8 @@ def stringValueAritySeq : String → Ast → Bool
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
-    "ord", "hex", "oct", "bin", "type", "format"].contains x || x.startsWith "__"
+    "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "pow",
+    "divmod"].contains x || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
 starred or non-name element and for an empty target. A tuple or list
@@ -323,8 +324,18 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
       else if args.length == 1 && ["len", "str", "int", "repr", "abs", "float", "bool", "round",
-          "chr", "ord", "hex", "oct", "bin", "type"].contains (text f) then
+          "chr", "ord", "hex", "oct", "bin", "type", "hash", "callable", "id"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
+      else if (text f == "round" || text f == "divmod") && args.length == 2 ||
+          text f == "pow" && 2 <= args.length && args.length <= 3 ||
+          ["min", "max"].contains (text f) && args.length >= 2 then
+        -- Multi-argument, value-only builtins carry no effect of
+        -- their own: every operand decides through the one generic
+        -- `callPure` rule, as for the single-argument forms above.
+        -- A keyword stays refused by the empty keyword list in the
+        -- caller, and `sorted` over several values stays refused:
+        -- it takes one iterable, not values.
+        (args.mapM (expr Γ n)).map fun as => .callPure as
       else if args.length == 1 && ["min", "max", "sorted"].contains (text f) then
         (expr Γ n args.head!).map fun a => .callPure [a]
       else if text f == "format" && args.length == 2 then
@@ -526,8 +537,11 @@ def pureTest : Nat → Ast → Bool
   | 0, _ => false
   | n + 1, .node .Call [.node .Name (.ident f :: _) _, args, kws] _ =>
     (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
-      "bin", "type"].contains (text f) && assemblySeqLen args == 1 ||
-      text f == "format" && assemblySeqLen args == 2) &&
+      "bin", "type", "hash", "callable", "id"].contains (text f) && assemblySeqLen args == 1 ||
+      text f == "format" && assemblySeqLen args == 2 ||
+      (text f == "round" || text f == "divmod") && assemblySeqLen args == 2 ||
+      text f == "pow" && 2 <= assemblySeqLen args && assemblySeqLen args <= 3 ||
+      ["min", "max"].contains (text f) && assemblySeqLen args >= 2) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||

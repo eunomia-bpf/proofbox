@@ -540,11 +540,15 @@ checker would drop it. Each source is limited to 64 KiB. The parsers also bound 
 and nesting.
 
 Single-argument, value-only builtins (`len`, `str`, `int`, `repr`, `sorted`,
-`abs`, `float`, `bool`, `round`, `chr`, `ord`, `hex`, `oct`, `bin`, `type`)
-lower through the one generic `call_pure` rule over their operand in both
-frontends: they carry no effect of their own, so only the operand's effects
-reach the checker. A second argument (a base, digit count or default) and
-keyword forms stay opaque, and rebinding a gated name is refused.
+`abs`, `float`, `bool`, `round`, `chr`, `ord`, `hex`, `oct`, `bin`, `type`,
+`hash`, `callable`, `id`) lower through the one generic `call_pure` rule
+over their operand in both frontends: they carry no effect of their own,
+so only the operand's effects reach the checker. Multi-argument,
+value-only builtins (`round` with a digit count, `pow` and `divmod`,
+`min`/`max` over several values) lower the same way over every
+operand. A second argument to a single-argument form (a base or
+default), over-arity, and keyword forms stay opaque, and rebinding a
+gated name is refused.
 
 Collection literals decide through the one generic `call_pure` rule in
 both frontends: a list, tuple or set lowers over every element, and a
