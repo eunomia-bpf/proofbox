@@ -1390,6 +1390,74 @@ fn trim_word(name: &str, prefix: bool, longest: bool, pattern: &str) -> Value {
     json!({"trim": {"name": name, "prefix": prefix, "longest": longest, "pattern": pattern}})
 }
 
+fn sub_word(name: &str, offset: i64, length: Option<i64>) -> Value {
+    match length {
+        Some(l) => json!({"sub": {"name": name, "offset": offset, "length": l}}),
+        None => json!({"sub": {"name": name, "offset": offset}}),
+    }
+}
+
+fn case_word(name: &str, upper: bool, all: bool) -> Value {
+    json!({"case": {"name": name, "upper": upper, "all": all}})
+}
+
+#[test]
+fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Integer-literal substring bounds and case conversions keep
+    // their shape in the IR for every name; the checker decides
+    // them from the environment it binds, as with the default
+    // forms above.
+    for (code, arg) in [
+        ("cat ${f:1}", sub_word("f", 1, None)),
+        ("cat ${f:2:3}", sub_word("f", 2, Some(3))),
+        ("cat ${f: -2}", sub_word("f", -2, None)),
+        ("cat ${f:1: -1}", sub_word("f", 1, Some(-1))),
+        ("cat ${f:0:0}", sub_word("f", 0, Some(0))),
+        ("cat ${f^^}", case_word("f", true, true)),
+        ("cat ${f^}", case_word("f", true, false)),
+        ("cat ${f,,}", case_word("f", false, true)),
+        ("cat ${f,}", case_word("f", false, false)),
+        (
+            "cat pre${f:1:2}post",
+            json!({"concat": [
+                {"lit": "pre"},
+                sub_word("f", 1, Some(2)),
+                {"lit": "post"},
+            ]}),
+        ),
+        (
+            "for f in data; do cat ${f^^}; done",
+            case_word("f", true, true),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+        } else {
+            assert_eq!(tree["args"][0], arg, "{code}");
+        }
+    }
+    // Arithmetic bounds, a missing bound and a case form with a
+    // pattern stay opaque. `${f:-2}` is a default form, not a
+    // substring, and keeps its default shape.
+    assert_eq!(
+        f.ast("sh", "cat ${f:-2}")?["args"][0],
+        default_word("f", true, true, json!({"lit": "2"}))
+    );
+    for code in [
+        "cat ${f:1+1}",
+        "cat ${f:}",
+        "cat ${f:1:}",
+        "cat ${f:1",
+        "cat ${f^^x}",
+        "cat ${f^#}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
 #[test]
 fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;

@@ -21,6 +21,15 @@ inductive Word : Type where
   | trim : String → Bool → Bool → String → Word
   /-- `${#name}`: the length of the value. -/
   | length : String → Word
+  /-- `${name:offset[:length]}` with integer-literal bounds, in
+  bytes. A negative offset counts from the end of the value, and
+  a negative length counts from the end as well. -/
+  | sub : String → Int → Option Int → Word
+  /-- `${name^^}`, `${name^}`, `${name,,}` or `${name,}`. `upper`
+  is true for the `^` forms; `all` distinguishes the doubled
+  form, which converts every character rather than only the
+  first. -/
+  | case : String → Bool → Bool → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 

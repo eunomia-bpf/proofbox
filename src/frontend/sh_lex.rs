@@ -60,6 +60,22 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         let longest = chars.next_if_eq(&'%').is_some();
         return trim(chars, name, false, longest);
     }
+    if let Some('^' | ',') = chars.peek() {
+        // A case conversion: `${name^^}`, `${name^}`, `${name,,}`
+        // or `${name,}`. The doubled form converts every
+        // character, the single form only the first.
+        let upper = chars.next() == Some('^');
+        let all = chars.next_if_eq(&if upper { '^' } else { ',' }).is_some();
+        ensure!(chars.next() == Some('}'), "unsupported expansion");
+        return Ok(Word::Case { name, upper, all });
+    }
+    if matches!(chars.peek(), Some(':')) && is_substring(chars) {
+        // A substring: `${name:offset}` or `${name:offset:length}`,
+        // with integer-literal bounds only. A `:` followed by
+        // `-` or `+` and a word is a default or alternate form,
+        // handled below.
+        return substring(chars, name);
+    }
     // Parameter expansion with a default or alternate word:
     // `${name:-word}`, `${name-word}`, `${name:+word}` and
     // `${name+word}`. The replacement word is parsed with the same
@@ -101,6 +117,64 @@ fn trim(
         }),
         _ => bail!("unsupported expansion"),
     }
+}
+
+/// Is this `:` a substring colon? A `:` followed by `-` or `+`
+/// and a word is a default or alternate form, never a substring,
+/// so a negative offset needs the space bash itself requires:
+/// `${name: -2}`. Otherwise the next character must be a digit.
+fn is_substring(chars: &Peekable<Chars<'_>>) -> bool {
+    let mut rest = chars.clone();
+    if rest.next() != Some(':') {
+        return false;
+    }
+    match rest.next() {
+        Some(' ') => matches!(rest.next(), Some(c) if c == '-' || c == '+' || c.is_ascii_digit()),
+        Some(c) => c.is_ascii_digit(),
+        None => false,
+    }
+}
+
+/// Read one integer-literal bound of a substring, with an optional
+/// leading sign and an optional leading space. A negative bound
+/// without the space is taken from the next sign instead, so it
+/// must be preceded by the space; otherwise the colon form is
+/// ambiguous with a default and stays opaque.
+fn substring_int(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
+    let _ = chars.next_if_eq(&' ');
+    let sign = if chars.next_if_eq(&'-').is_some() {
+        -1
+    } else {
+        let _ = chars.next_if_eq(&'+');
+        1
+    };
+    let mut digits = String::new();
+    while let Some(c) = chars.next_if(|c| c.is_ascii_digit()) {
+        digits.push(c);
+    }
+    ensure!(!digits.is_empty(), "unsupported expansion");
+    let value: i64 = digits
+        .parse()
+        .map_err(|_| anyhow::anyhow!("unsupported expansion"))?;
+    Ok(sign * value)
+}
+
+/// Parse a `${name:offset[:length]}` substring. Both bounds are
+/// integer literals; an arithmetic expression stays opaque.
+fn substring(chars: &mut Peekable<Chars<'_>>, name: String) -> Result<Word> {
+    ensure!(chars.next() == Some(':'), "unsupported expansion");
+    let offset = substring_int(chars)?;
+    let length = if chars.next_if_eq(&':').is_some() {
+        Some(substring_int(chars)?)
+    } else {
+        None
+    };
+    ensure!(chars.next() == Some('}'), "unsupported expansion");
+    Ok(Word::Sub {
+        name,
+        offset,
+        length,
+    })
 }
 
 fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {

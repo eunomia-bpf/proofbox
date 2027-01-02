@@ -40,6 +40,25 @@ pub enum Word {
     Length {
         name: String,
     },
+    /// A `${name:offset[:length]}` substring. The offset and the
+    /// optional length are integer literals, so the slice is
+    /// decided from the bound value; a negative offset counts
+    /// from the end of the value and a negative length from its
+    /// end as well.
+    Sub {
+        name: String,
+        offset: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        length: Option<i64>,
+    },
+    /// A `${name^^}`, `${name^}`, `${name,,}` or `${name,}` case
+    /// conversion, `upper` for the `^` forms. The single-character
+    /// forms convert only the first character of the value.
+    Case {
+        name: String,
+        upper: bool,
+        all: bool,
+    },
 }
 
 impl Word {
