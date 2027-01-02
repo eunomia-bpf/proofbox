@@ -25,6 +25,16 @@ fn backslash_newline_continuations_join_words() -> Result<()> {
     let tree = f.ast("sh", "x=fo\\\no echo $x")?;
     assert_eq!(tree["env_assigns"], json!([["x", {"lit": "foo"}]]));
     // A continuation between `$` and the name is removed too.
+    // So is one inside the name: `$f\<newline>o` is `$fo`.
+    for code in ["cat $f\\\no", "cat $\\\nf\\\n\\\no\\\n"] {
+        let code = format!("for f in a; do for fo in b; do {code}; done; done");
+        let tree = f.ast("sh", &code)?;
+        assert_eq!(
+            tree["body"]["body"]["args"],
+            json!([{"var": "fo"}]),
+            "{code}"
+        );
+    }
     let tree = f.ast("sh", "echo $\\\nHOME")?;
     assert_eq!(tree["args"], json!([{"var": "HOME"}]));
     // Single quotes keep the backslash-newline literal, as in Bash.
