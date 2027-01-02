@@ -213,6 +213,23 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if len((x := 'ab')):\n    print(open('a').read())"
 #guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
+-- A comprehension decides every part through the generic `callPure`
+-- rule: each iterable, filter and body, in order, with the targets
+-- unbound. A read in a filter or body reaches the checker; a read in
+-- a guard is refused by `pureTest`, and an async clause is refused.
+#guard accepts "print([open('a').read() for x in 'ab'])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([open('a').read() for x in 'ab' for y in 'cd'])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({1: open('a').read() for k in 'ab'})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({open('a').read() for x in 'ab'})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read() for x in 'ab')" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([1 for x in 'ab' if open('a').read()])" ["read w/a", "flow w/a __stdout__"]
+-- A body or filter naming the target stays unbound, as in a `for`
+-- body, so it is rejected rather than decided against a guess.
+#guard rejects "print([x for x in 'ab'])"
+#guard rejects "print({k: 1 for k in 'ab'})"
+#guard rejects "if [open('a').read() for x in 'ab']:\n    print('x')"
+#guard rejects "print([x async for x in 'ab'])"
 -- A `with` block is not required to be last; its handle closes after it.
 -- A binary operation other than `+` or `/` decides both operands
 -- through the generic `callPure` rule, so a read in either reaches

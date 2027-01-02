@@ -1650,6 +1650,34 @@ fn has_walrus(expr: &Expr) -> bool {
     expr_has(expr)
 }
 
+/// Lower a comprehension generically: every iterable, filter and body
+/// part through the one generic `call_pure` rule, targets unbound.
+/// A closed special form (`special`) is kept only when it succeeds;
+/// otherwise the generic lowering decides the same parts.
+fn comprehension(
+    bindings: &Bindings,
+    generators: &[ast::Comprehension],
+    parts: &[&Expr],
+    special: Result<Value>,
+) -> Result<Value> {
+    if let Ok(value) = special {
+        return Ok(value);
+    }
+    ensure!(!generators.is_empty(), "empty comprehension");
+    let mut args = Vec::new();
+    for clause in generators {
+        ensure!(!clause.is_async, "async comprehension");
+        args.push(value(bindings, &clause.iter)?);
+        for cond in &clause.ifs {
+            args.push(value(bindings, cond)?);
+        }
+    }
+    for part in parts {
+        args.push(value(bindings, part)?);
+    }
+    Ok(Value::CallPure { args })
+}
+
 fn positive_integer(expr: &Expr) -> bool {
     matches!(expr, Expr::Constant(c) if matches!(&c.value, Constant::Int(n) if *n > 0.into()))
 }
@@ -1780,15 +1808,46 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 name: id.to_owned(),
             })
         }
-        Expr::ListComp(list) => generators::projection(list),
-        Expr::SetComp(set) => {
-            let source = generators::prefix_source(&set.elt, &set.generators)?;
-            Ok(Value::CallPure {
-                args: vec![Value::Var {
-                    name: name(source)?.to_owned(),
-                }],
-            })
-        }
+        // A comprehension decides every part through the one generic
+        // `call_pure` rule: each iterable, each filter and the body.
+        // The targets bind nothing, so a use of a target name lowers
+        // against the outer bindings, exactly as a `for` target does.
+        // The closed projections in `generators` keep their tighter
+        // forms only where they still reject; a general comprehension
+        // is never refused for its shape. The `pure` gates at the
+        // `if`/`while`/`for` sites still refuse one whose parts carry
+        // a read, and an assignment expression stays refused by
+        // `has_walrus` there.
+        Expr::ListComp(list) => comprehension(
+            bindings,
+            &list.generators,
+            &[&*list.elt],
+            generators::projection(list),
+        ),
+        Expr::SetComp(set) => comprehension(
+            bindings,
+            &set.generators,
+            &[&*set.elt],
+            generators::prefix_source(&set.elt, &set.generators).and_then(|source| {
+                Ok(Value::CallPure {
+                    args: vec![Value::Var {
+                        name: name(source)?.to_owned(),
+                    }],
+                })
+            }),
+        ),
+        Expr::DictComp(dict) => comprehension(
+            bindings,
+            &dict.generators,
+            &[&*dict.key, &*dict.value],
+            Err(anyhow::anyhow!("unsupported dict comprehension")),
+        ),
+        Expr::GeneratorExp(gen_exp) => comprehension(
+            bindings,
+            &gen_exp.generators,
+            &[&*gen_exp.elt],
+            Err(anyhow::anyhow!("unsupported generator expression")),
+        ),
         Expr::Dict(dict) => reports::text_fields(dict),
         // A general comparison decides every operand through the generic
         // `call_pure` rule, exactly as an `Eq` byte comparison and as

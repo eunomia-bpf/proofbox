@@ -323,6 +323,60 @@ fn python_loops_decide_guards_iterables_and_bodies_generically() -> Result<()> {
 }
 
 #[test]
+fn python_comprehensions_decide_every_part_generically() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let lit = |v: &str| json!({"e":"lit_str","v":v});
+    let var = |name: &str| json!({"e":"var","name":name});
+    let pure = |args: Vec<serde_json::Value>| json!({"e":"call_pure","args":args});
+    // Every iterable, filter and body part lowers through the one
+    // generic `call_pure` rule, in order; the targets bind nothing.
+    for (source, expected) in [
+        (
+            r#"print([open("a").read() for x in "ab" if x])"#,
+            pure(vec![lit("ab"), var("x"), read("a")]),
+        ),
+        (
+            r#"print([x for x in "ab" for y in "cd" if y])"#,
+            pure(vec![lit("ab"), lit("cd"), var("y"), var("x")]),
+        ),
+        (
+            r#"print({k: open("a").read() for k in "ab"})"#,
+            pure(vec![lit("ab"), var("k"), read("a")]),
+        ),
+        (
+            r#"print({open("a").read() for x in "ab"})"#,
+            pure(vec![lit("ab"), read("a")]),
+        ),
+        (
+            r#"print(open("a").read() for x in "ab")"#,
+            pure(vec![lit("ab"), read("a")]),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"],
+            json!([{"op":"expr","expr":{"e":"stdout","val":expected}}]),
+            "{source}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            tree,
+            "{source}"
+        );
+    }
+    // A comprehension carrying a read in a guard is still refused by
+    // the purity gate, and an async clause stays opaque.
+    for source in [
+        "if [open('a').read() for x in 'ab']:\n    print('x')",
+        "print([x async for x in 'ab'])",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
@@ -751,19 +805,16 @@ fn json_projections_keep_input_dependencies() -> Result<()> {
 fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
-        "[other['name'] for t in rows]",
+        // A comprehension now decides every part generically, so a
+        // part that lowers (an unknown name, a filter, a tuple target,
+        // an opened file) is accepted; only a part that does not
+        // lower stays opaque. See
+        // `python_comprehensions_decide_every_part_generically`.
         "[t[key] for t in rows]",
-        "[t['name'] for t in rows if enabled]",
-        "[t['name'] for t in rows for u in more]",
         "[t['name'] async for t in rows]",
-        "[t['name'] for t, u in rows]",
         "[t['name'] for t in unknown()]",
-        "[json.loads(other) for line in rows]",
-        "[json.loads(json) for json in rows]",
         "[json.loads(line, strict=False) for line in rows]",
-        "[json.loads(line) for line in open('data', 'w')]",
         "[parser.loads(line) for line in rows]",
-        "[print(line) for line in rows]",
         "rows.keys('name')",
         "unknown().keys()",
         "json.dumps(rows, indent=level)",
@@ -923,7 +974,8 @@ fn keywords_and_bindings_stay_local_to_supported_forms() -> Result<()> {
         "sorted(rows, indent=2)",
         "sorted(rows, key=lambda row: int(row['n']))",
         "max(rows, key=lambda json: int(json['n']))",
-        "[csv['n'] for csv in rows]",
+        // `[csv['n'] for csv in rows]` decides every part generically;
+        // the target shadows the module name only inside the body.
         "sum(1 for statistics in rows)",
         "sum(int(re['n']) for re in rows)",
         "max(rows, key=lambda open: int(open['n']))",
@@ -1454,13 +1506,15 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"{"a": Path("a").read_text(), "b": other()}"#,
         r#"{"a": Path("a").read_bytes().strip()}"#,
         r#"{"a": Path("a").read_text().strip(chars)}"#,
-        r#"{other.split("/")[0] for x in files}"#,
+        // Comprehensions with a non-literal split argument, index or
+        // keyword, or an unknown iterable, still refuse; a plain
+        // split with a literal separator decides every part, so the
+        // cases below that used to pin the refusal are covered by
+        // `python_comprehensions_decide_every_part_generically`.
         r#"{x.split(sep)[0] for x in files}"#,
         r#"{x.split("")[0] for x in files}"#,
         r#"{x.split("/", maxsplit=n)[0] for x in files}"#,
         r#"{x.split("/")[n] for x in files}"#,
-        r#"{x.split("/")[0] for x in files if x}"#,
-        r#"{x.split("/")[0] for x in files for y in more}"#,
         r#"{x.split("/")[0] for x in load()}"#,
     ] {
         let code = format!("import json\nprint({expr})");

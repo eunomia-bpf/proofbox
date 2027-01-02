@@ -125,6 +125,7 @@ def target (Γ : Scope) (n : Nat) (write : Bool) (e : Ast) : Option String :=
     | _ => none
   | _ => (openCall Γ n e).bind fun (p, m) => if ok m then some p else none
 
+mutual
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -157,6 +158,23 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- as before, never to the walrus value. `pureTest` rejects it in
     -- conditions and iterables, where a rebinding would be dropped.
     | .node .NamedExpr [_target, v] _ => (expr Γ n v).map fun e => .callPure [e]
+    -- A comprehension decides every part through the one generic
+    -- `callPure` rule, as a binary operation and a walrus do: each
+    -- iterable, each filter and the body (both parts of a `DictComp`).
+    -- The targets bind nothing, so a use of a target name resolves
+    -- against the outer scope, exactly as a `for` target does, and
+    -- `pureTest` rejects a filter carrying a read. An `async` clause
+    -- is refused: its iterable is consumed lazily, not here.
+    | .node .ListComp [elt, .seq gens] _ =>
+      comprehension Γ n [elt] gens
+    | .node .SetComp [elt, .seq gens] _ =>
+      comprehension Γ n [elt] gens
+    | .node .GeneratorExp [elt, .seq gens] _ =>
+      comprehension Γ n [elt] gens
+    | .node .DictComp [key, value, .seq gens] _ =>
+      match value with
+      | .null => none
+      | _ => comprehension Γ n [key, value] gens
     | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
         key :: _) _ =>
       match Γ.lookup (text m), text a with
@@ -227,6 +245,22 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         (expr Γ n recv).map fun v => .callPure [v]
       | _, _ => none
     | _ => none
+
+/-- Lower a comprehension's parts through the generic `callPure` rule.
+Each generator contributes its iterable and its filters, in order,
+then each body part. A generator carrying an `async` flag is refused. -/
+def comprehension (Γ : Scope) (n : Nat) : List Ast → List Ast → Option PyExpr
+  | [], [] => some (.callPure [])
+  | parts, [] => (parts.mapM (expr Γ n)).map .callPure
+  | parts, g :: rest =>
+    match g with
+    | .node .comprehension_ [_, iter, .seq ifs, .int 0] _ =>
+      match (expr Γ n iter).bind (fun e => (ifs.mapM (expr Γ n)).map (fun fs => e :: fs)),
+          comprehension Γ n parts rest with
+      | some head, some (.callPure tail) => some (.callPure (head ++ tail))
+      | _, _ => none
+    | _ => none
+end
 
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
@@ -322,6 +356,31 @@ def pureTest : Nat → Ast → Bool
     ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
+  -- A comprehension in a guard or iterable is decided once, so its
+  -- parts must be effect-free like any other guard part. A target
+  -- name is unbound here, so a reference lowers as a plain variable.
+  | n + 1, .node .ListComp [elt, .seq gens] _ =>
+      pureTest n elt && gens.all (fun g => match g with
+        | .node .comprehension_ [_, iter, .seq ifs, _] _ =>
+            pureTest n iter && ifs.all (pureTest n)
+        | _ => false)
+  | n + 1, .node .SetComp [elt, .seq gens] _ =>
+      pureTest n elt && gens.all (fun g => match g with
+        | .node .comprehension_ [_, iter, .seq ifs, _] _ =>
+            pureTest n iter && ifs.all (pureTest n)
+        | _ => false)
+  | n + 1, .node .GeneratorExp [elt, .seq gens] _ =>
+      pureTest n elt && gens.all (fun g => match g with
+        | .node .comprehension_ [_, iter, .seq ifs, _] _ =>
+            pureTest n iter && ifs.all (pureTest n)
+        | _ => false)
+  | n + 1, .node .DictComp [key, value, .seq gens] _ =>
+      match value with
+      | .null => false
+      | _ => pureTest n key && pureTest n value && gens.all (fun g => match g with
+          | .node .comprehension_ [_, iter, .seq ifs, _] _ =>
+              pureTest n iter && ifs.all (pureTest n)
+          | _ => false)
   | n + 1, .node _ fields _ => fields.all (pureTest n)
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
