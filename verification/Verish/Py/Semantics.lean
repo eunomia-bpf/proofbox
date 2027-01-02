@@ -164,6 +164,12 @@ def PyStmt.isAssign : PyStmt → Bool
   | .assign _ _ => true
   | _ => false
 
+/-- Events carried by the decided handler runs of a `try` statement. -/
+def hsEvents (hs : List (Option (PEnv × List OsEvent))) : List OsEvent :=
+  hs.flatMap fun
+    | some (_, es) => es
+    | none => []
+
 /-- Execute a statement list.  Bindings are not joined across branches or loop
 iterations, so a branch or loop body that assigns is rejected. -/
 def execStmts (cwd : NormPath) (env : PEnv) :
@@ -205,6 +211,23 @@ def execStmts (cwd : NormPath) (env : PEnv) :
         match execStmts cwd env' rest with
         | none => none
         | some (env'', es) => some (env'', eb ++ es)
+    | .tryStmt body handlers elseBody finalBody =>
+      -- Every part may run, so decide every part against the entry
+      -- environment, as for both branches of an `if`. An assignment in
+      -- any part is refused: the parts share no binding, so a write in
+      -- one part could not be seen by another.
+      if body.any PyStmt.isAssign || handlers.any (fun h => h.any PyStmt.isAssign)
+          || elseBody.any PyStmt.isAssign || finalBody.any PyStmt.isAssign then none else
+      match execStmts cwd env body, handlers.map (execStmts cwd env),
+          execStmts cwd env elseBody, execStmts cwd env finalBody with
+      | some (_, eb), hs, some (_, ee), some (_, ef) =>
+        if hs.all (fun r => r.isSome) then
+          match execStmts cwd env rest with
+          | none => none
+          | some (env', es) =>
+            some (env', eb ++ hsEvents hs ++ ee ++ ef ++ es)
+        else none
+      | _, _, _, _ => none
     | .opaque _ => none
 
 /-- Run a whole Python program; `none` means opaque. -/

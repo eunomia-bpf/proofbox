@@ -827,6 +827,7 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
             colon: *colon,
             replacement: Box::new(substitute(replacement, args)?),
         }),
+        Word::Trim { .. } | Word::Length { .. } => Ok(word.clone()),
         Word::Concat(parts) => {
             let mut out: Vec<Word> = Vec::with_capacity(parts.len());
             for part in parts {

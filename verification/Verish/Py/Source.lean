@@ -332,6 +332,19 @@ def stmts : Nat → Scope → List Ast → Option (Scope × List PyStmt)
         if !pureTest n test then none else do
         let (_, bodyOut) ← stmts n Γ (body ++ orelse)
         pure (Γ, [.loop bodyOut])
+      | .node .Try [.seq body, .seq handlers, .seq orelse, .seq finalBody] _ =>
+        -- Every part may run, so lower each part against the entry
+        -- scope and decide all of them, as for both branches of an
+        -- `if`. A handler's `as name` binds nothing here, so a body
+        -- that reads through it stays rejected.
+        let (_, bodyOut) ← stmts n Γ body
+        let handlerOuts ← handlers.mapM fun h =>
+          match h with
+          | .node .ExceptHandler [_, _, .seq hb] _ => (stmts n Γ hb).map Prod.snd
+          | _ => none
+        let (_, elseOut) ← stmts n Γ orelse
+        let (_, finalOut) ← stmts n Γ finalBody
+        pure (Γ, [.tryStmt bodyOut handlerOuts elseOut finalOut])
       | .node .For [.node .Name (.ident x :: _) _, iter, .seq body, .seq orelse, _] _ =>
         -- The target binds nothing: the body is decided against the
         -- outer scope, so a use of the target inside stays unbound. An

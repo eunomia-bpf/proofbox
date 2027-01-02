@@ -286,6 +286,51 @@ fn python_control_flow_decides_both_branches_and_one_loop_iteration() -> Result<
 }
 
 #[test]
+fn python_try_decides_every_part_and_refuses_assignment_inside() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
+    let print_read = |file: &str| json!({"e":"stdout","val":read(file)});
+    let source = "try:\n    print(open(\"a\").read())\nexcept ValueError:\n    print(open(\"b\").read())\nexcept KeyError:\n    print(open(\"c\").read())\nelse:\n    print(open(\"d\").read())\nfinally:\n    print(open(\"e\").read())";
+    let tree = f.ast("py", source)?;
+    assert_eq!(
+        tree["stmts"],
+        json!([{"op":"try",
+            "body":[{"op":"expr","expr":print_read("a")}],
+            "handlers":[[{"op":"expr","expr":print_read("b")}],
+                        [{"op":"expr","expr":print_read("c")}]],
+            "else_body":[{"op":"expr","expr":print_read("d")}],
+            "final_body":[{"op":"expr","expr":print_read("e")}]}])
+    );
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+        tree
+    );
+    // A `try` with no `else` or `finally` keeps empty parts.
+    assert_eq!(
+        f.ast(
+            "py",
+            "try:\n    print(open('a').read())\nexcept Exception:\n    print('x')"
+        )?["stmts"],
+        json!([{"op":"try",
+            "body":[{"op":"expr","expr":print_read("a")}],
+            "handlers":[[{"op":"expr","expr":{"e":"stdout","val":{"e":"lit_str","v":"x"}}}]],
+            "else_body":[],"final_body":[]}])
+    );
+    // An assignment in any part makes the whole script opaque: parts
+    // share no binding. A bound exception name is dropped, so a body
+    // that reads through it is opaque while an effect-free body decides.
+    for source in [
+        "try:\n    p = 'x'\nexcept Exception:\n    print('x')",
+        "try:\n    print('x')\nexcept Exception:\n    p = 'x'",
+        "try:\n    print('x')\nexcept Exception:\n    print('x')\nfinally:\n    p = 'x'",
+        "try:\n    print('x')\nexcept* Exception:\n    print('x')",
+    ] {
+        assert_eq!(f.ast("py", source)?["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_report_limits_reject_the_whole_script() -> Result<()> {
     let f = Fixture::new()?;
     for code in [

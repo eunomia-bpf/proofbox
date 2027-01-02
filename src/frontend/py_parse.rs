@@ -37,6 +37,16 @@ pub enum Statement {
     Loop {
         body: Vec<Statement>,
     },
+    /// A `try`/`except` statement decided as all of its parts: the body,
+    /// every handler body, the `else` body and the `finally` body.
+    /// Either path may run, so every part is decided; a part that
+    /// assigns is refused, as for a branch or loop body.
+    Try {
+        body: Vec<Statement>,
+        handlers: Vec<Vec<Statement>>,
+        else_body: Vec<Statement>,
+        final_body: Vec<Statement>,
+    },
     Opaque {
         line: usize,
         reason: String,
@@ -308,15 +318,30 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
 
 fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Statement> {
     match stmt {
-        // `if` and the loops lower to the checker's over-approximation:
-        // both branches of an `if`, and one iteration of a loop, are
-        // decided. The condition and iterable must lower to an
-        // effect-free value, or a read nested in them would be dropped;
-        // a loop `else` is folded into the one decided iteration, so
-        // its effects are decided too. Branches are lowered against a
-        // copy of the bindings, so a binding made inside a branch never
-        // leaks out, and a branch that assigns is rejected, matching
-        // the checker's `isAssign` gate.
+        // `if`, the loops and `try` lower to the checker's
+        // over-approximation: both branches of an `if`, one iteration of
+        // a loop, and every part of a `try` (body, handlers, `else`,
+        // `finally`) are decided. The condition and iterable must lower
+        // to an effect-free value, or a read nested in them would be
+        // dropped; a loop `else` is folded into the one decided
+        // iteration, so its effects are decided too. Branches are lowered
+        // against a copy of the bindings, so a binding made inside a
+        // branch never leaks out, and a branch that assigns is rejected,
+        // matching the checker's `isAssign` gate. A handler's `as name`
+        // binding is likewise dropped, as for a loop target: a body that
+        // reads through it stays unbound and the checker refuses it.
+        Stmt::Try(s) => Ok(Statement::Try {
+            body: branch(bindings, &s.body)?,
+            handlers: s
+                .handlers
+                .iter()
+                .map(|h| match h {
+                    ast::ExceptHandler::ExceptHandler(h) => branch(bindings, &h.body),
+                })
+                .collect::<Result<Vec<_>>>()?,
+            else_body: branch(bindings, &s.orelse)?,
+            final_body: branch(bindings, &s.finalbody)?,
+        }),
         Stmt::If(s) => {
             ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
             Ok(Statement::If {

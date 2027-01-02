@@ -112,6 +112,20 @@ private def rejects (src : String) : Bool := (translate src).isNone
 -- branches, so the run is rejected: the assignment must not leak.
 #guard (runSource ["w"] "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)") == none
 #guard (runSource ["w"] "for x in 'ab':\n    p = 'secret'") == none
+-- A `try` decides every part: body, handlers, `else` and `finally` all
+-- contribute their reads and flows, so a guarded read stays decided.
+#guard accepts "try:\n    print(open('a').read())\nexcept Exception:\n    print(open('b').read())\nelse:\n    print(open('c').read())\nfinally:\n    print(open('d').read())"
+  ["read w/a", "flow w/a __stdout__", "read w/b", "flow w/b __stdout__",
+   "read w/c", "flow w/c __stdout__", "read w/d", "flow w/d __stdout__"]
+#guard accepts "try:\n    print(open('a').read())\nexcept Exception:\n    pass" ["read w/a", "flow w/a __stdout__"]
+-- An assignment in any part, or a bound exception name, stays rejected.
+#guard (runSource ["w"] "try:\n    p = 'secret'\nexcept Exception:\n    pass") == none
+#guard (runSource ["w"] "try:\n    print(open('a').read())\nexcept Exception:\n    p = 'secret'") == none
+-- The bound exception name is dropped, so a body that reads through it
+-- stays rejected while an effect-free body still decides.
+#guard accepts "try:\n    print(open('a').read())\nexcept Exception as e:\n    pass" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "try:\n    print(open('a').read())\nexcept Exception as e:\n    print(open(e).read())"
+#guard rejects "try:\n    print('x')\nexcept* Exception:\n    pass"
 #guard rejects "def f():\n    pass"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
