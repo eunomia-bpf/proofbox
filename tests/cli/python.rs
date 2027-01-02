@@ -651,6 +651,7 @@ fn python_update_in_place_reaches_each_name_of_the_object() -> Result<()> {
             "m",
         ),
         ("l = [1]\nd = {'a': l}\nm = d\nm |= x\nprint(d)", "d", "m"),
+        ("l = 'a b'.split()\nm = l\nm += x\nprint(l)", "l", "m"),
         ("l = [[1]]\nm = l.copy()[0]\nm += x\nprint(l)", "l", "m"),
         (
             "s = {1}\nl = s.union({2})\nm = l\nm |= x\nprint(l)",

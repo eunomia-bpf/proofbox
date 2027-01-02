@@ -182,7 +182,7 @@ pub fn parse(source: &str) -> Python {
 
 /// Builtins that return a number, a string or another value that Python
 /// cannot change in place.
-const SCALAR_CALLS: &[&str] = &[
+const IMMUTABLE_RESULT_CALLS: &[&str] = &[
     "abs",
     "all",
     "any",
@@ -209,9 +209,7 @@ const SCALAR_CALLS: &[&str] = &[
 /// Methods that return a number, a string or a truth value. A method that
 /// returns a list, a set or a dict must not be here, also if the object is new:
 /// `l.copy()` shares the items of `l`, and `d = s.union(t); e = d` shares `d`.
-const SCALAR_METHODS: &[&str] = &[
-    "split",
-    "splitlines",
+const IMMUTABLE_RESULT_METHODS: &[&str] = &[
     "read",
     "readline",
     "read_text",
@@ -315,8 +313,8 @@ impl Sharing {
             Expr::IfExp(e) => self.scalar(&e.body) && self.scalar(&e.orelse),
             Expr::BoolOp(e) => e.values.iter().all(|value| self.scalar(value)),
             Expr::Call(e) => match e.func.as_ref() {
-                Expr::Name(f) => SCALAR_CALLS.contains(&f.id.as_str()),
-                Expr::Attribute(f) => SCALAR_METHODS.contains(&f.attr.as_str()),
+                Expr::Name(f) => IMMUTABLE_RESULT_CALLS.contains(&f.id.as_str()),
+                Expr::Attribute(f) => IMMUTABLE_RESULT_METHODS.contains(&f.attr.as_str()),
                 _ => false,
             },
             _ => false,

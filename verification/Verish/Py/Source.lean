@@ -1194,14 +1194,14 @@ in place. -/
 
 /-- Builtins that return a number, a string or another value that Python cannot
 change in place. -/
-def scalarCalls : List String :=
+def immutableResultCalls : List String :=
   ["abs", "all", "any", "ascii", "bin", "bool", "chr", "complex", "float", "format",
     "hash", "hex", "id", "int", "isinstance", "len", "oct", "ord", "repr", "round", "str"]
 
 /-- Methods that return a number, a string or a truth value. A method that returns
 a list, a set or a dict must not be here, also if the object is new: `l.copy()`
 shares the items of `l`, and `d = s.union(t); e = d` shares `d`. -/
-def scalarMethods : List String :=
+def immutableResultMethods : List String :=
   ["read", "readline", "read_text", "read_bytes", "strip", "lstrip", "rstrip",
     "removeprefix", "removesuffix", "lower", "upper", "title", "capitalize",
     "casefold", "swapcase", "expandtabs", "replace", "join", "format", "translate",
@@ -1220,9 +1220,9 @@ def isScalar (xs : List String) : Nat → Ast → Bool
     | .node .BinOp [l, _, r] _ => isScalar xs n l && isScalar xs n r
     | .node .IfExp [_, t, e] _ => isScalar xs n t && isScalar xs n e
     | .node .BoolOp [_, .seq vs] _ => vs.all (isScalar xs n)
-    | .node .Call (.node .Name (.ident f :: _) _ :: _) _ => scalarCalls.contains (text f)
+    | .node .Call (.node .Name (.ident f :: _) _ :: _) _ => immutableResultCalls.contains (text f)
     | .node .Call (.node .Attribute (_ :: .ident m :: _) _ :: _) _ =>
-      scalarMethods.contains (text m)
+      immutableResultMethods.contains (text m)
     | _ => false
   | 0, _ => false
 
