@@ -1303,6 +1303,73 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
 }
 
 #[test]
+fn parameter_defaults_desugar_for_loop_variables_only() -> Result<()> {
+    let f = Fixture::new()?;
+    // A `for` item is a literal the checker binds, so the `-`
+    // forms take the variable and the `+` forms take the
+    // replacement, whatever the item.
+    for (code, arg) in [
+        (
+            "for f in data; do cat ${f:-other}; done",
+            json!({"var": "f"}),
+        ),
+        (
+            "for f in data; do cat ${f-other}; done",
+            json!({"var": "f"}),
+        ),
+        (
+            "for f in data; do cat ${f:+other}; done",
+            json!({"lit": "other"}),
+        ),
+        (
+            "for f in data; do cat ${f+other}; done",
+            json!({"lit": "other"}),
+        ),
+        (
+            "for f in data; do cat pre${f:+/x}; done",
+            json!({"concat": [{"lit": "pre"}, {"lit": "/x"}]}),
+        ),
+        (
+            "for f in data; do cat ${f:-pre${f:+/x}}; done",
+            json!({"var": "f"}),
+        ),
+        (
+            "for f in data; do for g in sub; do cat ${f:+${g}}; done; done",
+            json!({"var": "g"}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "for_in", "{code}");
+        let mut node = &tree["body"];
+        if node["op"] == "for_in" {
+            node = &node["body"];
+        }
+        assert_eq!(node["args"][0], arg, "{code}");
+    }
+    // Outside a loop, or for a name the loop does not bind, the
+    // expansion may see a caller value, so it stays opaque. Other
+    // parameter operators, glob and command-substitution
+    // replacements, and unterminated expansions stay opaque too.
+    for code in [
+        "cat ${f:-data}",
+        "for f in data; do cat ${g:-data}; done",
+        "for f in data; do cat ${f#*.}; done",
+        "for f in data; do cat ${f%.*}; done",
+        "for f in data; do cat ${#f}; done",
+        "for f in data; do cat ${f:=data}; done",
+        "for f in data; do cat ${f:?missing}; done",
+        "for f in data; do cat ${f:-$(echo x)}; done",
+        "for f in data; do cat ${f:-data; done",
+        "for f in data; do cat ${f:?}; done",
+        "cat ${HOME:-/tmp}",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()> {
     let f = Fixture::new()?;
     // `{ …; }` lowers to the inner commands. `( … )` keeps a node.
