@@ -304,10 +304,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (("test", ["-f", "a", "-a", "-d", "b"]), [OsEvent.read ["w", "a"], OsEvent.read ["w", "b"]]),
     (("test", ["!", "-f", "a", "-o", "1", "-eq", "1"]), [OsEvent.read ["w", "a"]]),
     (("test", ["(", "-e", "a", ")", "-a", "-t", "1"]), [OsEvent.read ["w", "a"]]),
-    (("test", ["-n", "x", "-a", "a", "=", "b"]), [])].all
+    (("test", ["-n", "x", "-a", "a", "=", "b"]), []),
+    (("test", ["(", "-f", "data", "-a", "-d", "dir", ")", "-o", "!", "-e", "missing"]),
+      [OsEvent.read ["w", "data"], OsEvent.read ["w", "dir"], OsEvent.read ["w", "missing"]]),
+    (("test", ["a", "<", "z", "-a", "b", ">", "a"]), [])].all
   fun ((cmd, args), evs) => reprStr (cmdEventsList ["w"] cmd args) == reprStr evs
 #guard testExprOk "test" ["-f", "data"] && testExprOk "[" ["-s", "f", "]"] &&
-  testExprOk "test" ["!"] = false
+  testExprOk "test" ["a", ">", "b"] && testExprOk "test" ["!"] = false
 #guard [("test", []), ("test", ["-f"]), ("test", ["-Q", "a"]), ("test", ["1", "-eq", "x"]),
     ("test", ["-t", "fd"]), ("test", ["-f", "a", "-f", "b"]), ("test", ["-f", "a", "-a"]),
     ("[", ["-f", "a"]), ("[", ["-f", "a", "x"]), ("[", ["-f", "a", "]", "extra"])].all

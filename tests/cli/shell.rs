@@ -380,6 +380,15 @@ fn double_bracket_conditions_desugar_to_test() -> Result<()> {
             "[[ -n x && 1 -eq 1 ]]",
             json!([{"lit": "-n"}, {"lit": "x"}, {"lit": "-a"}, {"lit": "1"}, {"lit": "-eq"}, {"lit": "1"}]),
         ),
+        (
+            // Grouping parentheses pass through for the checker.
+            "[[ ( -f data && -d dir ) || ! -e missing ]]",
+            json!([
+                {"lit": "("}, {"lit": "-f"}, {"lit": "data"}, {"lit": "-a"},
+                {"lit": "-d"}, {"lit": "dir"}, {"lit": ")"}, {"lit": "-o"},
+                {"lit": "!"}, {"lit": "-e"}, {"lit": "missing"}
+            ]),
+        ),
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
@@ -387,6 +396,17 @@ fn double_bracket_conditions_desugar_to_test() -> Result<()> {
         assert_eq!(tree["args"], args, "{code}");
         assert_eq!(tree["redirects"], json!([]), "{code}");
     }
+    // A relational primary on a loop variable passes through too;
+    // the checker resolves the binding like `=`.
+    let tree = f.ast(
+        "sh",
+        "for x in a; do if [[ $x < z ]]; then echo ok; fi; done",
+    )?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(
+        tree["body"]["cond"]["args"],
+        json!([{"var": "x"}, {"lit": "<"}, {"lit": "z"}])
+    );
     // The desugar composes with `&&`, `if` and pipelines as a plain
     // `test` command does.
     let tree = f.ast("sh", "[[ -f data ]] && cat data")?;
@@ -413,8 +433,11 @@ fn double_bracket_conditions_desugar_to_test() -> Result<()> {
         "[[ -Q data ]]",
         "[[ 1 -eq x ]]",
         "[[ -f [s]ecret ]]",
-        "[[ ( -f data ) ]]",
-        "[[ -f data > out ]]",
+        "[[ ( -f data ]]",
+        "[[ -f data ) ]]",
+        "[[ < z ]]",
+        "[[ -f data > ]]",
+        "[[ -f data >> out ]]",
         "[[ -f data | cat ]]",
         "[[ -f data",
         "[[ -f data]]",
