@@ -414,6 +414,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "mapfile" | "readarray"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"   | "fg" | "bg" | "suspend" | "umask" | "ulimit"
+  | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
@@ -955,6 +956,20 @@ def typeArgsOk : List String → Bool
         && typeArgsOk rest
     else rest.isEmpty || typeArgsOk rest
 
+/-- `dirs` with no argument lists the directory stack, and `-v`
+(numbered) and `-l` (long form), in any cluster such as `-vl`,
+only change how the stack is printed: neither opens a file nor
+changes the current directory. `dirs -c` clears the stack,
+`dirs -p` prints with a separator, `dirs -n` takes a stack
+index, and a bare index or `+index` selects one entry, so all
+stay refused, as does any other flag or dynamic word. -/
+def dirsOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    match a.toList with
+    | '-' :: cs => !cs.isEmpty && cs.all (fun c => c == 'v' || c == 'l') && dirsOk rest
+    | _ => false
+
 /-- `hash` with no arguments only prints the command table, and
 `hash -r` only forgets it: neither opens a file. `hash -d` deletes
 one table entry, which changes later resolution, and `hash -p`
@@ -993,6 +1008,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
+  | "dirs" => dirsOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -1107,7 +1123,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit"
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" => true
   | "python3" | "python" =>
     match args with
@@ -1828,6 +1844,38 @@ theorem cmdEvents_ulimit_resource :
 theorem cmdEvents_ulimit_unknown_resource :
     cmdEvents ["w"] "ulimit" ["-z", "1"] = none := by
   simp [cmdEvents, toolOptionsOk, ulimitOk, ulimitResourceOk, ulimitValueOk]
+
+theorem cmdEvents_dirs_no_args :
+    cmdEvents ["w"] "dirs" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_numbered :
+    cmdEvents ["w"] "dirs" ["-v"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_long_cluster :
+    cmdEvents ["w"] "dirs" ["-vl"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_clear :
+    cmdEvents ["w"] "dirs" ["-c"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_dirs_separator :
+    cmdEvents ["w"] "dirs" ["-p"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_dirs_index :
+    cmdEvents ["w"] "dirs" ["0"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_dirs_plus_index :
+    cmdEvents ["w"] "dirs" ["+1"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_dirs_unknown_flag :
+    cmdEvents ["w"] "dirs" ["-x"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
 
 theorem cmdEvents_unset_function_flag :
     cmdEvents ["w"] "unset" ["-f", "f"] = none := by
