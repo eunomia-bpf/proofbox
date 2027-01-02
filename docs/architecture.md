@@ -676,13 +676,27 @@ with a nonempty literal pattern that is not absolute and has no `..`
 segment. `Path(...).resolve()` and `.stat()` stay opaque: symlink
 resolution and metadata detail are not modeled.
 
-`splitlines()` takes no arguments. `split()` also accepts one nonempty
-literal string separator. Indexing requires a string or nonnegative
-integer literal. A text report can select the first few lines with
+`splitlines()` takes no arguments. `split()` also accepts one
+argument, lowered like every other argument below. Indexing requires
+a string or nonnegative integer literal. A text report can select the
+first few lines with
 `splitlines()[:N]`, where `N` is a positive integer literal. This slice
 requires an omitted start and no stride. The read still covers the whole
 input. Computed keys remain opaque. `json.load` requires a direct `open`
 with default mode, `"r"` or `"rb"`.
+
+String value methods lower the receiver and every argument through
+the generic `call_pure` rule, so a read in the receiver or in an
+argument reaches the checker. The family is an arity fact only: no
+method's value semantics are modeled, keyword arguments and other
+arities stay opaque, and a read in a guard through one of them still
+refuses. The family covers `replace` with two arguments;
+`removeprefix`, `removesuffix`, `startswith`, `endswith`, `partition`,
+`rpartition`, `center`, `ljust`, `rjust`, `zfill` and `split` with
+one; `strip`, `lstrip`, `rstrip` with zero or one; and `lower`,
+`upper`, `casefold`, `title`, `capitalize`, `swapcase`, `splitlines`
+and the `is*` predicates with zero. The Rust and Lean frontends lower
+the same forms through the same rule.
 
 For JSON Lines input, a report can inspect the first record or summarize
 a field across the file.

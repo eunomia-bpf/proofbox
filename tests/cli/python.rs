@@ -94,12 +94,16 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
             ]}
         ]})
     );
-    // A pure string method on the parameter decides the same way
-    // in the Lean source frontend; the Rust frontend keeps it
-    // opaque, so only the field and conversion forms above are
-    // asserted here.
+    // A pure string method on the parameter decides the same way,
+    // through the generic `call_pure` rule over the parameter.
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: r.upper()))")?;
-    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[{"e":"var","name":"r"}]}
+        ]})
+    );
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: open('x').read()))")?;
     assert_eq!(
         tree["stmts"][0]["expr"]["val"],
@@ -2980,5 +2984,80 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
+    Ok(())
+}
+
+#[test]
+fn python_string_value_methods_decide_receiver_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    // A direct `open(...).read()` receiver lowers to the open node.
+    let read = file.clone();
+    let pure = |args: Vec<Value>| json!({"e":"call_pure","args":args});
+    for (code, printed) in [
+        (
+            r#"print(open("data").read().replace("a", "b"))"#,
+            pure(vec![
+                read.clone(),
+                json!({"e":"lit_str","v":"a"}),
+                json!({"e":"lit_str","v":"b"}),
+            ]),
+        ),
+        (
+            r#"print(open("data").read().removeprefix("x"))"#,
+            pure(vec![read.clone(), json!({"e":"lit_str","v":"x"})]),
+        ),
+        (
+            r#"print(open("data").read().startswith(open("other").read()))"#,
+            pure(vec![
+                read.clone(),
+                json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"other"}}),
+            ]),
+        ),
+        (
+            r#"print(open("data").read().strip("xy"))"#,
+            pure(vec![read.clone(), json!({"e":"lit_str","v":"xy"})]),
+        ),
+        (
+            r#"print(open("data").read().isalpha())"#,
+            pure(vec![read.clone()]),
+        ),
+        (
+            r#"print(open("data").read().partition("="))"#,
+            pure(vec![read.clone(), json!({"e":"lit_str","v":"="})]),
+        ),
+        (
+            r#"print(open("data").read().zfill(8))"#,
+            pure(vec![read.clone(), json!({"e":"lit_other"})]),
+        ),
+        (
+            r#"print(open("data").read().split(":"))"#,
+            pure(vec![read.clone(), json!({"e":"lit_str","v":":"})]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+        assert_eq!(tree["stmts"][0]["expr"]["val"], printed, "{code}");
+    }
+    // Wrong arity, keywords and non-family methods stay opaque.
+    for code in [
+        r#"print(open("data").read().replace("a"))"#,
+        r#"print(open("data").read().replace("a", "b", 1))"#,
+        r#"print(open("data").read().strip(chars="xy"))"#,
+        r#"print(open("data").read().startswith())"#,
+        r#"print(open("data").read().splitlines(True))"#,
+        r#"print(open("data").read().expandtabs(2))"#,
+        r#"print(open("data").read().isalpha("x"))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // A read in a guard through a value method still refuses.
+    let tree = f.ast("py", "if open('a').read().startswith('x'):\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "opaque");
     Ok(())
 }

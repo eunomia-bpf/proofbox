@@ -756,9 +756,10 @@ fn python_json_reports_match_embedded_queries() -> Result<()> {
 #[test]
 fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
+    // `split` with one argument of any value decides through the
+    // generic `call_pure` rule; wrong arity, keywords and a
+    // non-family method stay opaque.
     for expr in [
-        "body.split(sep)",
-        "body.split('')",
         "body.split(',', 1)",
         "body.splitlines(True)",
         "body.splitlines(keepends=True)",

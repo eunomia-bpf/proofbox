@@ -335,9 +335,33 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
-        (expr Γ n recv).map fun v => .callPure [v]
-      | _, _ => none
+      | m, args =>
+        -- A string value method transforms only the receiver's value
+        -- and its arguments: lowering the receiver and every argument
+        -- through the one generic `callPure` rule keeps every effect
+        -- either could carry, as the Rust frontend lowers the same
+        -- forms. The table is an arity fact only; no method's value
+        -- semantics are modeled. Keyword arguments and other arities
+        -- stay refused below.
+        if ["replace", "removeprefix", "removesuffix", "startswith", "endswith",
+            "partition", "rpartition", "center", "ljust", "rjust", "zfill",
+            "strip", "lstrip", "rstrip", "lower", "upper", "casefold", "title",
+            "capitalize", "swapcase", "split", "splitlines", "isalpha", "isdigit",
+            "isalnum", "isspace", "isupper", "islower", "istitle", "isdecimal",
+            "isnumeric", "isidentifier", "isprintable"].contains m
+            && ((args.length == 2 && m == "replace")
+                || (args.length == 1 && ["removeprefix", "removesuffix", "startswith",
+                    "endswith", "partition", "rpartition", "center", "ljust", "rjust",
+                    "zfill", "strip", "lstrip", "rstrip", "split"].contains m)
+                || (args.isEmpty && ["strip", "lstrip", "rstrip", "lower", "upper",
+                    "casefold", "title", "capitalize", "swapcase", "split", "splitlines",
+                    "isalpha", "isdigit", "isalnum", "isspace", "isupper", "islower",
+                    "istitle", "isdecimal", "isnumeric", "isidentifier",
+                    "isprintable"].contains m)) then
+          match (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => v :: as with
+          | some inputs => some (.callPure inputs)
+          | none => none
+        else none
     | _ => none
 
 /-- Lower an expression evaluated for its effect. -/
@@ -437,7 +461,12 @@ def pureTest : Nat → Ast → Bool
       "bin", "type"].contains (text f) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+    ["replace", "removeprefix", "removesuffix", "startswith", "endswith",
+      "partition", "rpartition", "center", "ljust", "rjust", "zfill",
+      "strip", "lstrip", "rstrip", "lower", "upper", "casefold", "title",
+      "capitalize", "swapcase", "split", "splitlines", "isalpha", "isdigit",
+      "isalnum", "isspace", "isupper", "islower", "istitle", "isdecimal",
+      "isnumeric", "isidentifier", "isprintable"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)

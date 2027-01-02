@@ -27,6 +27,26 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/d/f", "write w/o", "flow w/d/f w/o"]
 #guard accepts "with open('in') as f:\n    d = f.read()\nwith open('out', 'w') as g:\n    g.write(d.strip())"
   ["read w/in", "read w/in", "write w/out", "write w/out", "flow w/in w/out"]
+-- String value methods lower the receiver and every argument
+-- through `callPure`, so a read in either reaches the checker.
+#guard accepts "print(open('a').read().replace('x', open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(open('a').read().isalpha())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().strip('xy'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().split(':'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(open('a').read().replace('x'))"
+#guard rejects "print(open('a').read().replace('x', 'y', 1))"
+#guard rejects "print(open('a').read().strip(chars='xy'))"
+#guard rejects "print(open('a').read().startswith())"
+#guard rejects "print(open('a').read().splitlines(True))"
+#guard rejects "print(open('a').read().expandtabs(2))"
+#guard rejects "print(open('a').read().isalpha('x'))"
+#guard rejects "if open('a').read().startswith('x'):\n    print(1)"
+#guard accepts "if 'a'.startswith('x'):\n    print(open('a').read())"
+  ["read w/a", "flow w/a __stdout__"]
 #guard accepts "import os\nos.remove(os.path.join('a', 'b'))" ["delete w/a/b"]
 #guard accepts "import os, sys\nsys.stdout.write(os.environ['TOKEN'])"
   ["flow __env__/TOKEN __stdout__"]

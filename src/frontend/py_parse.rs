@@ -2117,9 +2117,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
@@ -2375,6 +2372,51 @@ fn bound_method(
 
 // File size and identity can disclose information about a path. Use the
 // same read and taint as for file contents, without consulting the host.
+/// Whether a call to `method` with `args` is a string value method:
+/// every argument is a value the result depends on, so lowering the
+/// receiver and each argument through the one generic `call_pure`
+/// rule keeps every read and taint the checker must decide. The
+/// table is an arity fact only; no method's value semantics are
+/// modeled. Keyword arguments and other arities stay opaque.
+fn is_string_value_method(method: &str, args: &[Expr]) -> bool {
+    matches!(
+        (method, args.len()),
+        ("replace", 2)
+            | ("removeprefix", 1)
+            | ("removesuffix", 1)
+            | ("startswith", 1)
+            | ("endswith", 1)
+            | ("partition", 1)
+            | ("rpartition", 1)
+            | ("center", 1)
+            | ("ljust", 1)
+            | ("rjust", 1)
+            | ("zfill", 1)
+            | ("strip", 0 | 1)
+            | ("lstrip", 0 | 1)
+            | ("rstrip", 0 | 1)
+            | ("lower", 0)
+            | ("upper", 0)
+            | ("casefold", 0)
+            | ("title", 0)
+            | ("capitalize", 0)
+            | ("swapcase", 0)
+            | ("isalpha", 0)
+            | ("isdigit", 0)
+            | ("isalnum", 0)
+            | ("isspace", 0)
+            | ("isupper", 0)
+            | ("islower", 0)
+            | ("istitle", 0)
+            | ("isdecimal", 0)
+            | ("isnumeric", 0)
+            | ("isidentifier", 0)
+            | ("isprintable", 0)
+            | ("split", 0 | 1)
+            | ("splitlines", 0)
+    )
+}
+
 fn metadata_read(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     let path = boxed(bindings, expr)?;
     ensure!(
@@ -2471,6 +2513,22 @@ fn method(
     }
     // Only the transformation is pure. Keep the receiver's reads and
     // dependencies in the argument list, even for a zero-argument method.
+    // String value methods transform only the receiver's value: the
+    // receiver and every argument reach the checker through the one
+    // generic `call_pure` rule, exactly as the Lean source frontend
+    // lowers them through `callPure`. Keyword arguments name a second
+    // value the transformation depends on, so those forms stay opaque
+    // below. The `pure` gate at the `if`/`while`/`for` sites still
+    // refuses a read inside the receiver or an argument in a guard.
+    if keywords.is_empty() && is_string_value_method(method, args) {
+        let mut inputs = vec![value(bindings, &attr.value)?];
+        inputs.extend(
+            args.iter()
+                .map(|a| value(bindings, a))
+                .collect::<Result<Vec<_>>>()?,
+        );
+        return Ok(Value::CallPure { args: inputs });
+    }
     if method == "count" {
         let [needle] = args else {
             bail!("expected one substring")
@@ -2484,22 +2542,6 @@ fn method(
         return Ok(Value::CallPure {
             args: vec![text, needle],
         });
-    }
-    if matches!(method, "split" | "splitlines") {
-        let mut inputs = vec![value(bindings, &attr.value)?];
-        match (method, args) {
-            (_, []) => (),
-            ("split", [separator]) => {
-                let sep = value(bindings, separator)?;
-                ensure!(
-                    matches!(&sep, Value::LitStr { v } if !v.is_empty()),
-                    "expected nonempty literal separator"
-                );
-                inputs.push(sep);
-            }
-            _ => bail!("unsupported split arguments"),
-        }
-        return Ok(Value::CallPure { args: inputs });
     }
     // `os.path.join(...)` joins path components. The checker folds the
     // parts only when every one is determined, and rejects a part that
