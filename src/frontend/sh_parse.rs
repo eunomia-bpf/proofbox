@@ -508,6 +508,71 @@ impl Parser {
     }
 
     fn command(&mut self) -> Result<Sh> {
+        let tree = self.command_inner()?;
+        // A trailing redirection list on a compound command is the
+        // same construct as on a simple command, set up once in the
+        // caller's directory: the compound runs with its stdin and
+        // stdout retargeted, and the redirect's read or write is
+        // recorded once. Desugar to the compound followed by an
+        // inert `true` carrying the redirect list, so the checker's
+        // existing redirect rules decide it and the sequence join
+        // flows every read inside the compound to the redirect's
+        // write. A simple command already consumed its own list, so
+        // nothing follows here for it. `cdOk` still refuses a
+        // redirect on a `cd`-only compound, and the native planner
+        // takes no `Seq`, so these stay checker-only.
+        let redirects = self.trailing_redirects()?;
+        if redirects.is_empty() {
+            Ok(tree)
+        } else {
+            Ok(Sh::Seq {
+                left: Box::new(tree),
+                right: Box::new(Sh::Simple {
+                    cmd: Word::Lit("true".to_owned()),
+                    args: Vec::new(),
+                    redirects,
+                    env_assigns: Vec::new(),
+                    embedded_py: None,
+                }),
+            })
+        }
+    }
+
+    /// Parse a trailing redirection list after a compound command.
+    /// Returns an empty list when the next token is not a
+    /// redirection, so simple commands and non-compound tails are
+    /// untouched. Duplicate stderr redirections stay opaque, as
+    /// for simple commands.
+    fn trailing_redirects(&mut self) -> Result<Vec<Redir>> {
+        let mut redirects = Vec::new();
+        while let Some(token) = self.tokens.front() {
+            let kind = match token {
+                Token::Op("<") => "in",
+                Token::Op("herestring") => "herestring",
+                Token::Op(">") => "out",
+                Token::Op(">>") => "append",
+                Token::Op("2>") => "err_out",
+                Token::Op("2>>") => "err_append",
+                Token::Op("2>&1") => "err_merge",
+                _ => break,
+            };
+            self.tokens.pop_front();
+            ensure!(
+                !kind.starts_with("err_")
+                    || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                "duplicate stderr redirection"
+            );
+            let target = if kind == "err_merge" {
+                Word::Lit("1".to_owned())
+            } else {
+                self.word()?
+            };
+            redirects.push(Redir { kind, target });
+        }
+        Ok(redirects)
+    }
+
+    fn command_inner(&mut self) -> Result<Sh> {
         // A function definition must be tried before the subshell
         // group: `f() { …; }` starts with the folded `f()` word, and
         // `f () { …; }` with a bare name, so either way the header

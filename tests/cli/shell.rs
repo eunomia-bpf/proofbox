@@ -369,7 +369,6 @@ fn double_bracket_conditions_desugar_to_test() -> Result<()> {
         "[[ ( -f data ) ]]",
         "[[ -f data > out ]]",
         "[[ -f data | cat ]]",
-        "[[ -f data ]] > out",
         "[[ -f data",
         "[[ -f data]]",
     ] {
@@ -1919,7 +1918,16 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
     // The checker sees where a `cd` in a subshell ends.
     let tree = f.ast("sh", "(cd sub) && cat data")?;
     assert_eq!(tree["left"]["op"], "subshell");
-    // Unbalanced, empty, or redirected groups stay opaque.
+    // Redirected groups desugar to the group followed by an inert
+    // `true` carrying the redirect.
+    let tree = f.ast("sh", "(cat data) > out")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["left"]["op"], "subshell");
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "out");
+    let tree = f.ast("sh", "{ cat data; } > out")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "out");
+    // Unbalanced or empty groups stay opaque.
     for code in [
         "()",
         "(cat data",
@@ -1927,9 +1935,53 @@ fn subshells_keep_a_node_and_brace_groups_are_the_inner_sequence() -> Result<()>
         "{ cat data",
         "{ cat data; ",
         "{}",
-        "(cat data) > out",
-        "{ cat data; } > out",
         "cat data; )",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn trailing_redirects_on_compound_commands() -> Result<()> {
+    let f = Fixture::new()?;
+    // A trailing redirection list on a compound command desugars to
+    // the compound followed by an inert `true` carrying the list,
+    // so the checker's existing redirect rules decide it.
+    for (code, kind) in [
+        ("while cat data; do echo x; done < file.txt", "in"),
+        ("for x in a b; do echo $x; done > out/list", "out"),
+        ("if grep -q needle data; then cat data; fi > out/log", "out"),
+        ("until cat data; do echo x; done >> out/log", "append"),
+        ("{ echo hi; } > out/log", "out"),
+        ("(cat data) > out/log", "out"),
+        ("case $x in a) echo yes;; esac > out/log", "out"),
+        ("while cat data; do echo x; done 2> err", "err_out"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "seq", "{code}");
+        assert_eq!(tree["right"]["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["right"]["redirects"][0]["kind"], kind, "{code}");
+    }
+    // The compound stays in the left branch, unchanged.
+    let tree = f.ast("sh", "for x in a b; do echo $x; done > out/list")?;
+    assert_eq!(tree["left"]["op"], "for_in");
+    let tree = f.ast("sh", "(cat data) > out/log")?;
+    assert_eq!(tree["left"]["op"], "subshell");
+    // Multiple redirections keep their order.
+    let tree = f.ast("sh", "until cat data; do echo x; done >> out/log 2>&1")?;
+    assert_eq!(tree["right"]["redirects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(tree["right"]["redirects"][1]["kind"], "err_merge");
+    // A redirect after a function definition applies at each call.
+    let tree = f.ast("sh", "f() { cat data; } > out/log; f")?;
+    assert_eq!(tree["right"]["op"], "seq");
+    assert_eq!(tree["right"]["right"]["redirects"][0]["kind"], "out");
+    // A missing target, a duplicate stderr redirection and a stray
+    // token after the list stay opaque.
+    for code in [
+        "for x in a; do echo $x; done >",
+        "while cat data; do echo x; done 2> err 2> err2",
+        "while cat data; do echo x; done > out/log extra",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

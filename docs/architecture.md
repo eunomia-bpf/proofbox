@@ -41,7 +41,17 @@ glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are
 modeled by the same nesting, and no arm is dropped), brace groups
 `{ …; }` (desugared to the inner sequence) and subshells `( … )`
 (a node that restores the directory after its commands). A
-redirection on a group stays opaque. Function definitions
+trailing redirection list on any compound command (`if`, `for`,
+`while`, `until`, `case`, `{ …; }`, `( … )`) desugars to the
+compound followed by an inert `true` carrying the list, so the
+checker's existing redirect rules record the input read or the
+output write once, and the sequence join flows every read inside
+the compound to the redirect's write. A redirect after a function
+definition rides in its body, so it applies at each call. These
+are checker-only: `cdOk` still refuses a `cd`-only compound
+and the native planner takes no `Seq`. A missing target, a
+duplicate stderr redirection or a stray token after the list stays
+opaque. Function definitions
 (`name() { …; }`, `name() ( … )` or another compound command as the
 body, and `function name { …; }`, with or without a space before `()`)
 are inert: the definition lowers to `true`, and each call expands to its
