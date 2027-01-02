@@ -763,48 +763,78 @@ impl Parser {
         }
         // `[[ expr ]]` desugars to the `test` node for the same
         // expression, reusing the existing file-primary gate and
-        // checker read model: `&&`/`||` become `-a`/`-o`, and a
-        // leading `!` passes through as the `test` negation.
-        // Parenthesised sub-expressions, redirects, globs, dynamic
-        // words and a missing `]]` stay opaque, exactly as they do
-        // for `test`. A redirect before `[[` is not a word, so it
-        // never reaches here as a condition.
+        // checker read model: `&&`/`||` become `-a`/`-o`, `!`
+        // passes through as the `test` negation, grouping
+        // parentheses pass through, and `<`/`>` pass through as
+        // the string primaries the checker already parses.
+        // Unbalanced groups, redirects, globs, dynamic words and a
+        // missing `]]` stay opaque, exactly as they do for `test`.
+        // A redirect before `[[` is not a word, so it never reaches
+        // here as a condition.
         if self.take("[[") {
             let mut args = Vec::new();
-            let mut negated = false;
+            let mut depth = 0usize;
+            // True where a primary may start: at the head, after
+            // `-a`/`-o`/`(`/`!`. Guards `!` and `(` positions.
+            let mut at_primary_start = true;
             loop {
                 match self.tokens.front() {
                     Some(Token::Op("]]")) => {
                         self.tokens.pop_front();
+                        ensure!(depth == 0, "unbalanced [[ grouping");
                         break;
                     }
                     Some(Token::Op("&&")) => {
                         self.tokens.pop_front();
-                        ensure!(!args.is_empty(), "expected expression before &&");
+                        ensure!(!at_primary_start, "expected expression before &&");
                         args.push(Word::Lit("-a".to_owned()));
+                        at_primary_start = true;
                     }
                     Some(Token::Op("||")) => {
                         self.tokens.pop_front();
-                        ensure!(!args.is_empty(), "expected expression before ||");
+                        ensure!(!at_primary_start, "expected expression before ||");
                         args.push(Word::Lit("-o".to_owned()));
+                        at_primary_start = true;
                     }
-                    Some(Token::Op("(")) | Some(Token::Op(")")) => {
-                        bail!("unsupported [[ grouping")
-                    }
-                    Some(Token::Word(Word::Lit(s))) if s == "!" && args.is_empty() && !negated => {
+                    Some(Token::Op("(")) => {
+                        ensure!(at_primary_start, "unexpected [[ grouping");
                         self.tokens.pop_front();
-                        negated = true;
+                        depth += 1;
+                        args.push(Word::Lit("(".to_owned()));
+                    }
+                    Some(Token::Op(")")) => {
+                        ensure!(depth > 0 && !at_primary_start, "unexpected ]]");
+                        self.tokens.pop_front();
+                        depth -= 1;
+                        args.push(Word::Lit(")".to_owned()));
+                        at_primary_start = false;
+                    }
+                    // A lone `<`/`>` is a redirect operator outside
+                    // `[[ ]]`; inside, it is a string comparison.
+                    Some(Token::Op(op)) if *op == "<" || *op == ">" => {
+                        ensure!(!at_primary_start, "expected operand before comparison");
+                        let op = (*op).to_owned();
+                        self.tokens.pop_front();
+                        args.push(Word::Lit(op));
+                        at_primary_start = true;
+                    }
+                    Some(Token::Word(Word::Lit(s))) if s == "!" && at_primary_start => {
+                        self.tokens.pop_front();
                         args.push(Word::Lit("!".to_owned()));
                     }
                     Some(Token::Word(_)) => {
                         args.push(self.word()?);
+                        at_primary_start = false;
                     }
                     _ => bail!("expected ]]"),
                 }
             }
             ensure!(!args.is_empty(), "empty [[ ]]");
             ensure!(
-                !matches!(args.last(), Some(Word::Lit(s)) if s == "-a" || s == "-o"),
+                !matches!(
+                    args.last(),
+                    Some(Word::Lit(s)) if s == "-a" || s == "-o" || s == "<" || s == ">"
+                ),
                 "dangling [[ operator"
             );
             return Ok(Sh::Simple {
