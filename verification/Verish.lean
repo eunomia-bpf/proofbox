@@ -20,6 +20,7 @@ import Verish.Sh.Neg
 import Verish.Sh.RedirectAssign
 import Verish.Sh.CompoundRedirect
 import Verish.Sh.BashLeanSyntax
+import Verish.Sh.BashLeanEnv
 import Verish.Py.Analyzer
 import Verish.Py.CallPure
 import Verish.Py.SourceTests
@@ -173,7 +174,43 @@ def auditedTheorems : List Name :=
   , `Verish.Sh.BashLean.simpleRedirections_append
   , `Verish.Sh.BashLean.hereDocsIn_append
   , `Verish.Sh.BashLean.span_read?_size
-  , `Verish.Sh.BashLean.script_fragments_lossless ]
+  , `Verish.Sh.BashLean.script_fragments_lossless
+  , `Verish.Sh.BashLeanEnv.envLookup_set_same
+  , `Verish.Sh.BashLeanEnv.hookDirty_false_paths
+  , `Verish.Sh.BashLeanEnv.mem_dirtyVars
+  , `Verish.Sh.BashLeanEnv.dirtyVars_nil_iff
+  , `Verish.Sh.BashLeanEnv.underRoot_sound
+  , `Verish.Sh.BashLeanEnv.pathLookup_of_slash
+  , `Verish.Sh.BashLeanEnv.pathLookup_eq_some_iff
+  , `Verish.Sh.BashLeanEnv.pathLookup_eq_none_iff
+  , `Verish.Sh.BashLeanEnv.executable_of_pathLookup
+  , `Verish.Sh.BashLeanEnv.pathDirs_startupSearchEnv
+  , `Verish.Sh.BashLeanEnv.snapshot_sound
+  , `Verish.Sh.BashLeanEnv.startup_lookup_trusted
+  , `Verish.Sh.BashLeanEnv.hookEvents_nil
+  , `Verish.Sh.BashLeanEnv.pathEvents_nil
+  , `Verish.Sh.BashLeanEnv.evalOS_no_hijack
+  , `Verish.Sh.BashLeanEnv.evalWorldOS_no_hijack
+  , `Verish.Sh.BashLeanEnv.clean_accepted
+  , `Verish.Sh.BashLeanEnv.clean_evalOS
+  , `Verish.Sh.BashLeanEnv.ldPreload_rejected
+  , `Verish.Sh.BashLeanEnv.ldPreload_hijack
+  , `Verish.Sh.BashLeanEnv.bashEnv_rejected
+  , `Verish.Sh.BashLeanEnv.bashEnv_hijack
+  , `Verish.Sh.BashLeanEnv.prefix_spellings_untrusted
+  , `Verish.Sh.BashLeanEnv.trusted_spellings_accepted
+  , `Verish.Sh.BashLeanEnv.worldClean_ready
+  , `Verish.Sh.BashLeanEnv.worldClean_evalWorldOS
+  , `Verish.Sh.BashLeanEnv.worldWritablePath_rejects
+  , `Verish.Sh.BashLeanEnv.worldWritablePath_not_ready
+  , `Verish.Sh.BashLeanEnv.worldLD_hijack_rejected
+  , `Verish.Sh.BashLeanEnv.worldBashEnv_hijack_rejected
+  , `Verish.Sh.BashLeanEnv.absent_path_rejected
+  , `Verish.Sh.BashLeanEnv.default_path_searches_cwd
+  , `Verish.Sh.BashLeanEnv.hookDirty_of_untrusted
+  , `Verish.Sh.BashLeanEnv.checkEnvPrecondition_false_of_dirty
+  , `Verish.Sh.BashLeanEnv.worldClean_no_hijack
+  , `Verish.Sh.BashLeanEnv.worldLD_hook_event ]
 
 #eval show MetaM Unit from do
   let env ← getEnv
