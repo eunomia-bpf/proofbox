@@ -414,7 +414,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "mapfile" | "readarray"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "dirs" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -898,6 +898,20 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- `dirs` only prints the directory stack: no argument, a
+cluster of `-v`/`-l`/`-p`/`-c`, a signed stack index (`+N`/`-N`)
+or `--`. It opens no file and changes no directory, so it reports
+no events; the stack itself is not modelled, so `pushd`/`popd`
+stay handled (or refused) elsewhere. -/
+def dirsOk : List String → Bool
+  | [] => true
+  | "--" :: rest => dirsOk rest
+  | a :: rest => match a.toList with
+    | sign :: cs => (sign == '+' || sign == '-') && !cs.isEmpty &&
+        (cs.all Char.isDigit || (sign == '-' && cs.all fun c => "vlpc".toList.contains c)) &&
+        dirsOk rest
+    | [] => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -915,6 +929,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
+  | "dirs" => dirsOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -1029,7 +1044,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1217,8 +1232,11 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         redirs.mapM (fun r => match evalWord env r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
-        if c == "cd" then
-          -- A redirection would name a file the trace does not record.
+        if c == "cd" || c == "pushd" then
+          -- `pushd DIR` changes the directory exactly like `cd DIR`
+          -- (the stack itself is not modelled, so `popd` stays
+          -- opaque). A redirection would name a file the trace
+          -- does not record.
           match as, rs with
           | [d], [] =>
             if d.isEmpty then none
@@ -1290,7 +1308,7 @@ name that is not literal may be `cd`. -/
 def usesCd : ShAst → Bool
   | .opaque _ => false
   | .simple cmd _ _ _ _ => match cmd with
-    | .lit c => c == "cd"
+    | .lit c => c == "cd" || c == "pushd"
     | _ => true
   | .neg inner => usesCd inner
   | .subshell _ => false
@@ -1307,8 +1325,9 @@ assignments, which may set `CDPATH`. An inherited `CDPATH` is assumed unset. -/
 def cdOk : ShAst → Bool
   | .opaque _ => true
   | .simple cmd args _ envs _ => match cmd with
-    | .lit c => c != "cd" || (envs.isEmpty && args.all fun a => match a with
-      | .lit d => !d.startsWith "-"
+    | .lit c => (c != "cd" && c != "pushd") || (envs.isEmpty && args.all fun a => match a with
+      -- `pushd +N` selects a stack entry instead of a directory.
+      | .lit d => !d.startsWith "-" && (c != "pushd" || !d.startsWith "+")
       | _ => false)
     | _ => true
   -- `! cd d && c` runs `c` only when `cd` fails, so in the old directory.
@@ -1359,6 +1378,53 @@ theorem evalShCwd_cd_two_args (cwd : NormPath) (a b : String) :
   unfold evalShCwd
   simp [evalWord]
 
+-- `pushd` threads the directory exactly like `cd`: one nonempty
+-- directory and no redirections.
+theorem evalShCwd_pushd (cwd : NormPath) (d : String) (hd : d ≠ "") :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit d] [] [] none)
+      = some (joinPath cwd d, []) := by
+  unfold evalShCwd
+  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel]
+
+theorem evalShCwd_pushd_two_args (cwd : NormPath) (a b : String) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit a, .lit b] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_pushd_no_arg (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+-- `dirs` only prints the directory stack, so it reports no events.
+theorem cmdEvents_dirs_bare :
+    cmdEvents ["w"] "dirs" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_flags :
+    cmdEvents ["w"] "dirs" ["-v", "-l"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_index :
+    cmdEvents ["w"] "dirs" ["+1"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_index_negative :
+    cmdEvents ["w"] "dirs" ["-1"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, dirsOk]
+
+theorem cmdEvents_dirs_bare_index_refused :
+    cmdEvents ["w"] "dirs" ["0"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_dirs_unknown_flag_refused :
+    cmdEvents ["w"] "dirs" ["-x"] = none := by
+  simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_popd_refused :
+    cmdEvents ["w"] "popd" [] = none := by
+  simp [cmdEvents, cmdSpecOk]
+
 -- A single redirection evaluates to either `none` or a one-element list,
 -- so the accepting `cd` arm (`[d], []`) is never reached.
 theorem mapM_single_redir (env : List (String × String)) (r : Redir) :
@@ -1383,7 +1449,14 @@ private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
 
 #guard [cd "sub", .and (cd "sub") catData, .and (.and (cd "a") (cd "..")) catData,
     .seq catData (.and (cd "sub") catData), .or catData catData, .pipe catData catData,
-    .seq (.subshell (.and (cd "sub") catData)) catData].all cdOk
+    .seq (.subshell (.and (cd "sub") catData)) catData,
+    .simple (.lit "pushd") [.lit "sub"] [] [] none,
+    .and (.simple (.lit "pushd") [.lit "sub"] [] [] none) catData,
+    .seq catData (.and (.simple (.lit "pushd") [.lit "sub"] [] [] none) catData)].all cdOk
+#guard !cdOk (.pipe (.simple (.lit "pushd") [.lit "sub"] [] [] none) catData)
+#guard !cdOk (.neg (.simple (.lit "pushd") [.lit "sub"] [] [] none))
+#guard !cdOk (.simple (.lit "pushd") [.lit "-n"] [] [] none)
+#guard !cdOk (.simple (.lit "pushd") [.lit "+1"] [] [] none)
 -- The directory of a subshell ends with it, and its own `cd` rules still hold.
 #guard reprStr (evalSh [] ["w"] (.and (.subshell (cd "sub")) catData)) == reprStr (evalSh [] ["w"] catData)
 #guard reprStr (evalSh [] ["w"] (.subshell (.and (cd "sub") catData))) == reprStr (evalSh [] ["w", "sub"] catData)

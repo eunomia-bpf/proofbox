@@ -193,6 +193,33 @@ fn ulimit_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `dirs` forms only: no argument, `-v`/`-l`/`-p`/`-c`
+/// clusters, a signed stack index (`+N`/`-N`) or `--`. `dirs` only
+/// prints the directory stack, so it reports no events; the stack
+/// itself is not modelled. Bare indices, unknown flags and dynamic
+/// words stay opaque. Mirrors the checker's `dirsOk`.
+fn dirs_ok(args: &[Word]) -> Result<()> {
+    for word in args {
+        let flag = word.literal()?;
+        if flag == "--" {
+            continue;
+        }
+        if let Some(rest) = flag.strip_prefix('+').or_else(|| flag.strip_prefix('-')) {
+            if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            if flag.starts_with('-')
+                && !rest.is_empty()
+                && rest.bytes().all(|b| b"vlpc".contains(&b))
+            {
+                continue;
+            }
+        }
+        bail!("unsupported dirs arguments")
+    }
+    Ok(())
+}
+
 /// Literal `curl` fetch forms only: http(s) URLs and value-free short
 /// flag clusters, mirroring the checker's `fetchOptionsOk`. Options
 /// that name a file or a body (`-o`, `-d`, `-K`, …), long options and
@@ -336,12 +363,31 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         // The checker threads the directory into later commands
         // (evalShCwd), so one nonempty literal argument is all it needs.
-        // `cd` has no native lowering, so `run` still refuses it.
-        "cd" => {
+        // `pushd DIR` changes the directory exactly like `cd DIR`
+        // (the stack itself is not modelled), so it takes the same
+        // single-literal-argument form; stack selectors such as
+        // `+1`/`-n` are refused by the checker, and `popd` stays
+        // opaque. Neither has a native lowering, so `run` still
+        // refuses them.
+        "cd" | "pushd" => {
             ensure!(
                 matches!(args, [dir] if !dir.literal()?.is_empty()),
                 "unsupported cd arguments"
             );
+            // `pushd +N` selects a stack entry, not a directory.
+            ensure!(
+                cmd != "pushd"
+                    || !args[0]
+                        .literal()?
+                        .starts_with(['-', '+']),
+                "unsupported pushd arguments"
+            );
+            return Ok(None);
+        }
+        // `dirs` only prints the directory stack: no file effect.
+        // Analysis-only, with no native lowering.
+        "dirs" => {
+            dirs_ok(args)?;
             return Ok(None);
         }
         // The checker gates `curl` to http(s) URLs and value-free

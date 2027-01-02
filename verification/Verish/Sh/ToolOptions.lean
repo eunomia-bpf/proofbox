@@ -17,7 +17,7 @@ theorem cmdEvents_options (cwd : NormPath) {cmd : String} {args : List String}
 assignments and embedded program. -/
 theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
     {cmd : String} {args : List String} (rs : List Redir) (envs : List (String × Word))
-    (emb : Option Py.PyAst) (hcd : cmd ≠ "cd")
+    (emb : Option Py.PyAst) (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (h : toolOptionsOk cmd args = false) :
     evalSh env cwd (.simple (.lit cmd) (args.map .lit) rs envs emb) = none := by
   have hargs (e : List (String × String)) :
@@ -28,7 +28,7 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
     | cons a as ih => simp [evalWord, ih]
   have hs (r : List (RedirKind × String)) : simpleEvents cwd cmd args r = none := by
     simp [simpleEvents, cmdEvents_options cwd h]
-  rw [evalSh_of_cdOk (by simp [cdOk, hcd]), Option.map_eq_none_iff]
+  rw [evalSh_of_cdOk (by simp [cdOk, hcd.1, hcd.2]), Option.map_eq_none_iff]
   unfold evalShCwd
   by_cases hok : procSubstOk (.lit cmd) (args.map .lit) rs envs = true
   · rw [if_pos hok]
@@ -39,7 +39,7 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
       split
       · obtain rfl := Option.some.inj ‹some cmd = some _›
         obtain rfl := Option.some.inj ‹some args = some _›
-        rw [ite_eq_right hcd, hs]
+        rw [if_neg (by simp [hcd.1, hcd.2]), hs]
         split <;> rfl
       · rfl
   · rw [if_neg hok]
@@ -47,7 +47,7 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
 /-- No policy accepts it. -/
 theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPath)
     {cmd : String} {args : List String} (rs : List Redir) (envs : List (String × Word))
-    (emb : Option Py.PyAst) (P : Policy) (hcd : cmd ≠ "cd")
+    (emb : Option Py.PyAst) (P : Policy) (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (h : toolOptionsOk cmd args = false) :
     checkPolicy (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit) rs envs emb)) P = false :=
   analyzeSh_stuck_rejected _ _ _ _ (evalSh_options env cwd rs envs emb hcd h)
@@ -445,6 +445,16 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
 #guard [("umask", ["8"]), ("umask", ["0228"]), ("umask", ["u=rwx,go=rx"]),
     ("umask", ["022", "077"]), ("umask", [""])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
+-- `dirs` only prints the directory stack, so it reports no events;
+-- stack selectors and `--` are accepted, bare indices and other
+-- flags refuse, and `popd` stays opaque.
+#guard [("dirs", []), ("dirs", ["-v"]), ("dirs", ["-vl"]), ("dirs", ["-p"]),
+    ("dirs", ["-c"]), ("dirs", ["+1"]), ("dirs", ["-1"]), ("dirs", ["--"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("dirs", ["0"]), ("dirs", ["-x"]), ("dirs", ["-n"]), ("dirs", ["name"]),
+    ("dirs", ["-v", "extra"]), ("popd", []), ("popd", ["1"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
 -- `ulimit` prints or sets process limits only, so it reports no

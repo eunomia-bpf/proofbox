@@ -460,6 +460,38 @@ fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn pushd_threads_like_cd_and_dirs_queries_are_inert() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "pushd sub && cat data")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "pushd"}));
+    assert_eq!(tree["left"]["args"], json!([{"lit": "sub"}]));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    for code in [
+        "pushd",
+        "pushd ''",
+        "pushd a b",
+        "pushd $dir",
+        "pushd sub > out/log",
+        "pushd +1",
+        "pushd -n",
+        "popd",
+        "popd 1",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    for code in [
+        "dirs", "dirs -v", "dirs -vl", "dirs -p", "dirs -c", "dirs +1", "dirs -1", "dirs --",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    for code in ["dirs 0", "dirs -x", "dirs $n", "dirs -v extra"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

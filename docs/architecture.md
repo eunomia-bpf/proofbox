@@ -215,7 +215,10 @@ the inert actions `-print`, `-print0`, `-ls`, `-prune`, `-empty`,
 that run commands (`-exec`, `-ok`, …) or name files (`-fprintf`, `-fls`,
 …) stay opaque, matching the checker's predicate scan. Git and awk
 accept the queries described below.
-`cd` takes one literal directory. The checker accepts commands after it only
+`cd` takes one literal directory. `pushd DIR` threads the directory the same
+way (the directory stack itself is not modelled, so `popd` stays opaque), and
+`dirs` with no argument, `-v`/`-l`/`-p`/`-c` clusters, a signed stack index or
+`--` only prints the stack and reports no effects. The checker accepts commands after `cd` or `pushd` only
 when they are joined with `&&`, since a failed `cd` leaves the directory
 unchanged. `cd` in a pipeline, loop or `if` is opaque. An inherited `CDPATH`
 is assumed unset, and paths are resolved without following symlinks.
