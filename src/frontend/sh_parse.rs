@@ -26,6 +26,20 @@ pub enum Word {
         colon: bool,
         replacement: Box<Word>,
     },
+    /// A `${name#pat}`, `${name##pat}`, `${name%pat}` or
+    /// `${name%%pat}` trim. The pattern is a literal word only, so
+    /// a single match length exists and the shortest and longest
+    /// forms agree; a glob pattern stays opaque.
+    Trim {
+        name: String,
+        prefix: bool,
+        longest: bool,
+        pattern: String,
+    },
+    /// A `${#name}` length expansion.
+    Length {
+        name: String,
+    },
 }
 
 impl Word {

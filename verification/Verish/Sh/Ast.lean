@@ -14,6 +14,13 @@ inductive Word : Type where
   `${name+word}`. `useDefault` is true for `-`, false for `+`;
   `colon` is the `:` form, which also treats an empty value as unset. -/
   | default : String → Bool → Bool → Word → Word
+  /-- `${name#pat}`, `${name##pat}`, `${name%pat}` or
+  `${name%%pat}` with a literal pattern. `prefix` is true for `#`,
+  `longest` distinguishes the doubled form; a literal matches at
+  one length only, so both forms agree on the value. -/
+  | trim : String → Bool → Bool → String → Word
+  /-- `${#name}`: the length of the value. -/
+  | length : String → Word
   | opaqueWord : String → Word
   deriving Repr, Inhabited
 

@@ -1386,6 +1386,60 @@ fn default_word(name: &str, use_default: bool, colon: bool, replacement: Value) 
     json!({"default": {"name": name, "use_default": use_default, "colon": colon, "replacement": replacement}})
 }
 
+fn trim_word(name: &str, prefix: bool, longest: bool, pattern: &str) -> Value {
+    json!({"trim": {"name": name, "prefix": prefix, "longest": longest, "pattern": pattern}})
+}
+
+#[test]
+fn parameter_trims_and_lengths_stay_in_the_ir_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Literal patterns and lengths keep their shape in the IR for
+    // every name; the checker decides them from the environment it
+    // binds, as with the default forms above.
+    for (code, arg) in [
+        ("cat ${f#data}", trim_word("f", true, false, "data")),
+        ("cat ${f##data}", trim_word("f", true, true, "data")),
+        ("cat ${f%txt}", trim_word("f", false, false, "txt")),
+        ("cat ${f%%txt}", trim_word("f", false, true, "txt")),
+        ("cat ${#f}", json!({"length": {"name": "f"}})),
+        (
+            "cat pre${f#data}post",
+            json!({"concat": [
+                {"lit": "pre"},
+                trim_word("f", true, false, "data"),
+                {"lit": "post"},
+            ]}),
+        ),
+        (
+            "for f in data; do cat ${f%txt}; done",
+            trim_word("f", false, false, "txt"),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["args"][0], arg, "{code}");
+        } else {
+            assert_eq!(tree["args"][0], arg, "{code}");
+        }
+    }
+    // Glob patterns have many match lengths, so the shortest and
+    // longest forms differ; expansions and empty patterns stay
+    // opaque too.
+    for code in [
+        "cat ${f#*.}",
+        "cat ${f##*}",
+        "cat ${f%.*}",
+        "cat ${f#${g}}",
+        "cat ${f#}",
+        "cat ${f#data",
+        "cat ${#f",
+        "cat ${#}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
 #[test]
 fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
@@ -1454,12 +1508,12 @@ fn parameter_defaults_stay_in_the_ir_for_the_checker() -> Result<()> {
         assert_eq!(tree["op"], "for_in", "{code}");
         assert_eq!(tree["body"]["args"][0], arg, "{code}");
     }
-    // Other parameter operators, glob and command-substitution
-    // replacements, and unterminated expansions stay opaque.
+    // Glob patterns in trims, other parameter operators,
+    // command-substitution replacements, and unterminated
+    // expansions stay opaque.
     for code in [
         "for f in data; do cat ${f#*.}; done",
         "for f in data; do cat ${f%.*}; done",
-        "for f in data; do cat ${#f}; done",
         "for f in data; do cat ${f:=data}; done",
         "for f in data; do cat ${f:?missing}; done",
         "for f in data; do cat ${f:-$(echo x)}; done",
