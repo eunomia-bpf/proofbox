@@ -95,11 +95,15 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         ]})
     );
     // A pure string method on the parameter decides the same way
-    // in the Lean source frontend; the Rust frontend keeps it
-    // opaque, so only the field and conversion forms above are
-    // asserted here.
+    // in both frontends, through the generic `call_pure` rule.
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: r.upper()))")?;
-    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[{"e":"var","name":"r"}]}
+        ]})
+    );
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: open('x').read()))")?;
     assert_eq!(
         tree["stmts"][0]["expr"]["val"],
@@ -944,6 +948,98 @@ fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn string_methods_decide_through_the_generic_rule() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","path":{"e":"lit_str","v":"data"},"mode":"r"});
+    let pure = |inputs: Vec<Value>| json!({"e":"call_pure","args":inputs});
+    let lit = |v: &str| json!({"e":"lit_str","v":v});
+    // Zero-argument transforms and predicates, one-argument forms
+    // and two-argument `replace` all lower to `call_pure` over the
+    // receiver and every argument, so a read on either side reaches
+    // the checker. Double quotes keep the shell form identical.
+    for (expr, args) in [
+        (r#"title()"#, vec![file.clone()]),
+        (r#"capitalize()"#, vec![file.clone()]),
+        (r#"swapcase()"#, vec![file.clone()]),
+        (r#"casefold()"#, vec![file.clone()]),
+        (r#"lstrip()"#, vec![file.clone()]),
+        (r#"rstrip()"#, vec![file.clone()]),
+        (r#"isdigit()"#, vec![file.clone()]),
+        (r#"isalpha()"#, vec![file.clone()]),
+        (r#"isupper()"#, vec![file.clone()]),
+        (r#"isascii()"#, vec![file.clone()]),
+        (
+            r#"replace("a", "b")"#,
+            vec![file.clone(), lit("a"), lit("b")],
+        ),
+        (r#"partition(":")"#, vec![file.clone(), lit(":")]),
+        (r#"rpartition(":")"#, vec![file.clone(), lit(":")]),
+        (r#"removeprefix("x")"#, vec![file.clone(), lit("x")]),
+        (r#"removesuffix("x")"#, vec![file.clone(), lit("x")]),
+        (r#"startswith("a")"#, vec![file.clone(), lit("a")]),
+        (r#"endswith("a")"#, vec![file.clone(), lit("a")]),
+        (r#"strip(" ")"#, vec![file.clone(), lit(" ")]),
+        (r#"lstrip(" ")"#, vec![file.clone(), lit(" ")]),
+        (r#"rstrip(" ")"#, vec![file.clone(), lit(" ")]),
+        ("center(4)", vec![file.clone(), json!({"e":"lit_other"})]),
+        ("ljust(4)", vec![file.clone(), json!({"e":"lit_other"})]),
+        ("rjust(4)", vec![file.clone(), json!({"e":"lit_other"})]),
+        ("zfill(4)", vec![file.clone(), json!({"e":"lit_other"})]),
+    ] {
+        let code = format!(r#"print(open("data").read().{expr})"#);
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":pure(args.clone())}),
+            "{expr}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{expr}"
+        );
+    }
+    // A read carried by the argument, not the receiver, is kept too.
+    let code = r#"print('a'.replace(open('data').read(), 'b'))"#;
+    let tree = f.ast("py", code)?;
+    assert_eq!(
+        tree["stmts"][0]["expr"],
+        json!({"e":"stdout","val":pure(vec![lit("a"), file.clone(), lit("b")])})
+    );
+    // A pure guard with a string method stays decidable; a read in
+    // either side still refuses through the `pure` gate.
+    let tree = f.ast("py", "x = 'a'\nif x.startswith('b'):\n    pass")?;
+    assert_eq!(tree["stmts"][1]["op"], "if");
+    for code in [
+        "if open('data').read().startswith('a'):\n    pass",
+        "if 'a'.startswith(open('data').read()):\n    pass",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    // Wrong arity, keywords and unmodelled methods stay opaque.
+    for expr in [
+        r#"print(open("data").read().replace("a"))"#,
+        r#"print(open("data").read().replace("a", "b", 1))"#,
+        r#"print(open("data").read().strip(chars=" "))"#,
+        r#"print(open("data").read().center(4, fillchar="*"))"#,
+        r#"print(open("data").read().startswith())"#,
+        r#"print(open("data").read().isdigit('a'))"#,
+        r#"print(open("data").read().title('a'))"#,
+        r#"print(open("data").read().format('a'))"#,
+        r#"print(open("data").read().join(['a']))"#,
+    ] {
+        let tree = f.ast("py", expr)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{expr}'"))?["op"],
+            "opaque",
+            "{expr}"
+        );
+    }
+    Ok(())
+}
 #[test]
 fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
     let f = Fixture::new()?;

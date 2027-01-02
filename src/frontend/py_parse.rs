@@ -2117,9 +2117,6 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         ) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?],
         }),
-        ("int" | "float" | "bool" | "repr", [v], []) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and
@@ -2459,6 +2456,27 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
+    // Zero-argument case transforms are pure, like the `split`
+    // forms below: only the receiver carries reads or taint.
+    if keywords.is_empty()
+        && args.is_empty()
+        && matches!(
+            method,
+            "strip"
+                | "lstrip"
+                | "rstrip"
+                | "lower"
+                | "upper"
+                | "title"
+                | "capitalize"
+                | "swapcase"
+                | "casefold"
+        )
+    {
+        return Ok(Value::CallPure {
+            args: vec![value(bindings, &attr.value)?],
+        });
+    }
     if method == "keys" && args.is_empty() {
         let mapping = value(bindings, &attr.value)?;
         ensure!(
@@ -2484,6 +2502,62 @@ fn method(
         return Ok(Value::CallPure {
             args: vec![text, needle],
         });
+    }
+    // String methods are pure: only the receiver and the arguments
+    // carry reads or taint. Lowering both through the one generic
+    // `call_pure` rule decides every effect either side carries,
+    // exactly as the zero-argument forms below do. Wrong arity and
+    // keywords stay opaque. `join` is kept out here: its receiver
+    // is a separator, and the `os.path.join` gate handles that
+    // separately. `split` keeps its own gate below, which also
+    // requires a nonempty literal separator.
+    if keywords.is_empty()
+        && matches!(
+            method,
+            "replace"
+                | "removeprefix"
+                | "removesuffix"
+                | "startswith"
+                | "endswith"
+                | "partition"
+                | "rpartition"
+                | "center"
+                | "ljust"
+                | "rjust"
+                | "zfill"
+                | "strip"
+                | "lstrip"
+                | "rstrip"
+                | "title"
+                | "capitalize"
+                | "swapcase"
+                | "casefold"
+                | "isdigit"
+                | "isalpha"
+                | "isalnum"
+                | "isspace"
+                | "isupper"
+                | "islower"
+                | "istitle"
+                | "isnumeric"
+                | "isdecimal"
+                | "isascii"
+        )
+        && match method {
+            "replace" => args.len() == 2,
+            "partition" | "rpartition" => args.len() == 1,
+            "removeprefix" | "removesuffix" | "startswith" | "endswith" | "center" | "ljust"
+            | "rjust" | "zfill" | "strip" | "lstrip" | "rstrip" => args.len() == 1,
+            _ => args.is_empty(),
+        }
+    {
+        let mut pure_args = vec![value(bindings, &attr.value)?];
+        pure_args.extend(
+            args.iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
+        );
+        return Ok(Value::CallPure { args: pure_args });
     }
     if matches!(method, "split" | "splitlines") {
         let mut inputs = vec![value(bindings, &attr.value)?];

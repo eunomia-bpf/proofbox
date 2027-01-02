@@ -335,8 +335,27 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
+      | "strip", [] | "lstrip", [] | "rstrip", [] | "split", [] | "splitlines", [] |
+          "lower", [] | "upper", [] | "title", [] | "capitalize", [] | "swapcase", [] |
+          "casefold", [] | "isdigit", [] | "isalpha", [] | "isalnum", [] | "isspace", [] |
+          "isupper", [] | "islower", [] | "istitle", [] | "isnumeric", [] | "isdecimal", [] |
+          "isascii", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
+      -- Value-argument string methods are pure: only the receiver
+      -- and the arguments carry effects, so deciding both through
+      -- the one generic `callPure` rule keeps every read. Keywords
+      -- are refused by the shape of this arm, as is wrong arity.
+      -- `join` stays out: its receiver is a separator.
+      | "replace", [a, b] =>
+        match expr Γ n recv, expr Γ n a, expr Γ n b with
+        | some v, some x, some y => some (.callPure [v, x, y])
+        | _, _, _ => none
+      | "removeprefix", [a] | "removesuffix", [a] | "startswith", [a] | "endswith", [a]
+      | "partition", [a] | "rpartition", [a] | "center", [a] | "ljust", [a] | "rjust", [a]
+      | "zfill", [a] | "strip", [a] | "lstrip", [a] | "rstrip", [a] =>
+        match expr Γ n recv, expr Γ n a with
+        | some v, some x => some (.callPure [v, x])
+        | _, _ => none
       | _, _ => none
     | _ => none
 
@@ -437,7 +456,11 @@ def pureTest : Nat → Ast → Bool
       "bin", "type"].contains (text f) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+    ["strip", "lstrip", "rstrip", "split", "splitlines", "lower", "upper", "title",
+     "capitalize", "swapcase", "casefold", "replace", "removeprefix", "removesuffix",
+     "startswith", "endswith", "partition", "rpartition", "center", "ljust", "rjust",
+     "zfill", "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower",
+     "istitle", "isnumeric", "isdecimal", "isascii"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
