@@ -1417,6 +1417,82 @@ fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
 }
 
 #[test]
+fn python_comprehensions_decide_every_part_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let var = |name: &str| json!({"e": "var", "name": name});
+    // Every generator iterable, filter and output part decides
+    // through the one generic `call_pure` rule, so a read in any
+    // part reaches the checker, in both frontends. The specialised
+    // projection, prefix and line-reduction gates keep their own
+    // narrower shapes where they apply.
+    for (code, expected) in [
+        (
+            r#"print([x for x in open("a") if open("b")])"#,
+            pure(vec![file("a"), file("b"), var("x")]),
+        ),
+        (
+            r#"print([b for a in open("a") for b in a])"#,
+            pure(vec![file("a"), var("a"), var("b")]),
+        ),
+        (
+            r#"print({k: v for k, v in open("a")})"#,
+            pure(vec![file("a"), var("k"), var("v")]),
+        ),
+        (
+            r#"print({x for x in open("a")})"#,
+            pure(vec![file("a"), var("x")]),
+        ),
+        (
+            r#"print(x for x in open("a"))"#,
+            pure(vec![file("a"), var("x")]),
+        ),
+        (
+            r#"print(sum(x for x in open("a")))"#,
+            pure(vec![file("a"), var("x")]),
+        ),
+        (
+            r#"print([x for x in open("a", "r")])"#,
+            pure(vec![file("a"), var("x")]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A comprehension over a plain name in a guard stays decidable,
+    // but a read in a guard or iterable stays opaque, as does a
+    // free name or a non-read open anywhere in the comprehension.
+    let tree = f.ast("py", "print([x for x in open('a', 'r')])")?;
+    assert_ne!(tree["stmts"][0]["op"], "opaque");
+    for code in [
+        "if [x for x in open('a', 'r')]:\n    print(1)",
+        "for y in [x for x in open('a', 'r')]:\n    print(y)",
+        "if [x for x in open('a').read()]:\n    print(1)",
+        "for y in [x for x in open('a').read()]:\n    print(y)",
+        "print([x async for x in rows])",
+        "print([x for x in rows])",
+        "print([x for x in open('a', 'w')])",
+        "print([x for x in open('a', mode='r')])",
+        "print([x for x in open('a', 'rb')])",
+        "print([other for x in open('a')])",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_line_counts_preserve_the_iterable_and_its_binding() -> Result<()> {
     let f = Fixture::new()?;
     let code =
@@ -1816,7 +1892,9 @@ fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> 
             "{source}"
         );
     }
-    // A missing operand, a keyword and an attribute receiver stay opaque.
+    // A missing operand, a keyword and an attribute receiver stay
+    // opaque. Class constructors on a bare type name decide through
+    // the generic rule instead.
     for source in [
         "print(set().union())",
         "print(set().union({1}, other={2}))",

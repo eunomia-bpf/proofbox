@@ -8,6 +8,21 @@ pub(super) fn reduction(op: &str, generator: &ast::ExprGeneratorExp) -> Result<V
     let [clause] = generator.generators.as_slice() else {
         bail!("expected one generator clause")
     };
+    if clause.ifs.is_empty()
+        && matches!(
+            &clause.iter,
+            Expr::Call(call)
+                if matches!(
+                    call.func.as_ref(),
+                    Expr::Attribute(attr) if attr.attr.as_str() == "read"
+                )
+        )
+    {
+        // A `.read()` iterable keeps a reduction opaque: the
+        // specialised `predicate` shape decides only a plain
+        // name or a bare `open` iterable.
+        bail!("read iterable in reduction")
+    }
     ensure!(!clause.is_async, "async generator");
     let item = name(&clause.target)?;
     let elt = generator.elt.as_ref();

@@ -369,8 +369,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import os\nprint(os.path.count('x'))"
 -- Set algebra and `copy` decide the receiver and every operand
 -- through the one generic `callPure` rule, as `count` already did.
--- A class constructor on a type name, a missing operand, a keyword
--- or an attribute receiver stays refused.
+-- A missing operand, a keyword or an attribute receiver stays
+-- refused. Class constructors on a bare type name decide through
+-- the generic rule instead.
 #guard accepts "print(set(open('a').read().splitlines()).union({1}))"
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(set().intersection(open('a').read().splitlines()))"
@@ -907,6 +908,20 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "if [open('a').read()]:\n    print(1)"
 #guard rejects "if (*open('a').read(),):\n    print(1)"
 #guard rejects "for x in [*open('a').read()]:\n    print(x)"
+-- Comprehensions decide every generator iterable, filter and output
+-- part through the generic `callPure` rule in the Lean frontend, as
+-- the Rust frontend does: a read in any part reaches the checker,
+-- a nested generator sees the earlier targets, and a read in a
+-- guard or iterable still stays rejected.
+#guard accepts "print([x for x in open('a') if open('b')])" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print([b for a in open('a') for b in a])" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({k: v for k, v in open('a')})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({x for x in open('a')})" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(x for x in open('a'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(sum(x for x in open('a')))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "if [x for x in open('a').read()]:\n    print(1)"
+#guard rejects "for y in [x for x in open('a').read()]:\n    print(y)"
+#guard rejects "print([x async for x in rows])"
 -- Search, reverse-split, codec and translation methods decide every
 -- input through the generic `callPure` rule in the Lean frontend, as
 -- the Rust frontend does: a read in the receiver or an argument
