@@ -5,7 +5,7 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 use serde::Serialize;
-use std::{iter::Peekable, vec::IntoIter};
+use std::collections::VecDeque;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,13 +51,13 @@ impl Word {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Redir {
     pub kind: &'static str,
     pub target: Word,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Sh {
     Simple {
@@ -104,6 +104,14 @@ pub enum Sh {
         cond: Box<Sh>,
         body: Box<Sh>,
     },
+    /// A function definition, present only while parsing. `expand`
+    /// turns it into the inert `true` command and records the body
+    /// for call sites that follow it, so a definition never reaches
+    /// the serialized IR.
+    FuncDef {
+        name: String,
+        body: Box<Sh>,
+    },
     Opaque {
         reason: String,
     },
@@ -112,13 +120,22 @@ pub enum Sh {
 pub fn parse(source: &str) -> Sh {
     fn program(source: &str) -> Result<Sh> {
         let mut parser = Parser {
-            tokens: lex(source)?.into_iter().peekable(),
+            tokens: VecDeque::from(lex(source)?),
             depth: 0,
             loops: Vec::new(),
         };
         let tree = parser.sequence(&[])?;
-        ensure!(parser.tokens.next().is_none(), "unexpected trailing syntax");
-        Ok(tree)
+        ensure!(
+            parser.tokens.pop_front().is_none(),
+            "unexpected trailing syntax"
+        );
+        let mut seen: Vec<(String, Sh)> = Vec::new();
+        let tree = parser.expand(tree, 0, &mut seen)?;
+        // Parsing defers `specs::inspect` until every call has been
+        // expanded and its arguments substituted, so a body that
+        // used a modeled tool still needs literal, supported
+        // arguments on the final words.
+        parser.validate(tree)
     }
     program(source).unwrap_or_else(|e| Sh::Opaque {
         reason: e.to_string(),
@@ -126,7 +143,7 @@ pub fn parse(source: &str) -> Sh {
 }
 
 struct Parser {
-    tokens: Peekable<IntoIter<Token>>,
+    tokens: VecDeque<Token>,
     depth: usize,
     /// Names bound by enclosing `for` loops, innermost last. The
     /// checker binds a loop variable for each item, so a
@@ -137,15 +154,21 @@ struct Parser {
 
 impl Parser {
     fn take(&mut self, op: &str) -> bool {
-        self.tokens
-            .next_if(|t| matches!(t, Token::Op(s) if *s == op))
-            .is_some()
+        if matches!(self.tokens.front(), Some(Token::Op(s)) if *s == op) {
+            self.tokens.pop_front();
+            true
+        } else {
+            false
+        }
     }
 
     fn keyword(&mut self, name: &str) -> bool {
-        self.tokens
-            .next_if(|t| matches!(t, Token::Word(Word::Lit(s)) if s == name))
-            .is_some()
+        if matches!(self.tokens.front(), Some(Token::Word(Word::Lit(s))) if s == name) {
+            self.tokens.pop_front();
+            true
+        } else {
+            false
+        }
     }
 
     /// A word outside a `case` pattern. Bash expands an unquoted `*` or `?`
@@ -172,7 +195,7 @@ impl Parser {
     }
 
     fn pattern_or_word(&mut self) -> Result<Word> {
-        match self.tokens.next() {
+        match self.tokens.pop_front() {
             Some(Token::Word(word)) => Ok(word),
             _ => bail!("expected shell word"),
         }
@@ -183,9 +206,9 @@ impl Parser {
         self.depth += 1;
         let mut tree = self.logical()?;
         while self.take(";") {
-            if self.tokens.peek().is_none()
-                || matches!(self.tokens.peek(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
-                || matches!(self.tokens.peek(), Some(Token::Op(s)) if stops.contains(s))
+            if self.tokens.front().is_none()
+                || matches!(self.tokens.front(), Some(Token::Word(Word::Lit(s))) if stops.contains(&s.as_str()))
+                || matches!(self.tokens.front(), Some(Token::Op(s)) if stops.contains(s))
             {
                 break;
             }
@@ -222,11 +245,8 @@ impl Parser {
         // (POSIX). It changes only the exit status, never the effects,
         // so the checker evaluates the operand unchanged. A lone `!`
         // falls through to `command`, which finds no word and fails.
-        if self
-            .tokens
-            .next_if(|t| matches!(t, Token::Word(Word::Lit(s)) if s == "!"))
-            .is_some()
-        {
+        if matches!(self.tokens.front(), Some(Token::Word(Word::Lit(s))) if s == "!") {
+            self.tokens.pop_front();
             return Ok(Sh::Neg {
                 child: Box::new(self.pipeline()?),
             });
@@ -259,6 +279,17 @@ impl Parser {
     }
 
     fn command(&mut self) -> Result<Sh> {
+        // A function definition must be tried before the subshell
+        // group: `f() { …; }` starts with the folded `f()` word, and
+        // `f () { …; }` with a bare name, so either way the header
+        // check comes first.
+        if let Some(name) = self.function_name()? {
+            let body = self.function_body()?;
+            return Ok(Sh::FuncDef {
+                name,
+                body: Box::new(body),
+            });
+        }
         // `{ …; }` runs in the current shell, so it is the inner
         // sequence. `( … )` needs a node, because a `cd` in a subshell
         // must not move the commands that follow it.
@@ -343,7 +374,7 @@ impl Parser {
                 // that runs straight into `esac` has no terminator.
                 if !(self.take(";;&") || self.take(";&") || self.take(";;")) {
                     ensure!(
-                        matches!(self.tokens.peek(), Some(Token::Word(Word::Lit(s))) if s == "esac"),
+                        matches!(self.tokens.front(), Some(Token::Word(Word::Lit(s))) if s == "esac"),
                         "expected case terminator"
                     );
                 }
@@ -466,7 +497,7 @@ impl Parser {
         }
         let mut args = Vec::new();
         let mut redirects = Vec::new();
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.tokens.front() {
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op(">") => "out",
@@ -480,7 +511,7 @@ impl Parser {
                     continue;
                 }
             };
-            self.tokens.next();
+            self.tokens.pop_front();
             ensure!(
                 !kind.starts_with("err_")
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
@@ -499,13 +530,391 @@ impl Parser {
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
         );
-        let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+        // `specs::inspect` runs in `validate`, after function calls
+        // have been expanded and their arguments substituted.
         Ok(Sh::Simple {
             cmd,
             args,
             redirects,
             env_assigns,
-            embedded_py,
+            embedded_py: None,
         })
+    }
+
+    /// Look at (without consuming) a function-definition header:
+    /// `name ()` or `function name` / `function name ()`. Returns the
+    /// name when the next tokens form one. A bare `name` with no `()`
+    /// is an ordinary command word, and `function` without a following
+    /// name stays an ordinary word, so neither is consumed here.
+    fn function_name(&mut self) -> Result<Option<String>> {
+        let mut rest = self.tokens.clone();
+        let mut function_kw = false;
+        if matches!(rest.front(), Some(Token::Word(Word::Lit(s))) if s == "function") {
+            rest.pop_front();
+            function_kw = true;
+        }
+        let Some(Token::Word(Word::Lit(name))) = rest.pop_front() else {
+            return Ok(None);
+        };
+        // The lexer folds `name()` into one word when the name is a
+        // bare identifier, so the header is usually a single word
+        // ending in `()`. A spaced `name ()` leaves the two operators
+        // as separate tokens, which is the same header.
+        if name.ends_with("()") {
+            let bare = &name[..name.len() - 2];
+            if !identifier(bare) || bare == "function" {
+                return Ok(None);
+            }
+            self.tokens = rest;
+            return Ok(Some(bare.to_owned()));
+        }
+        if !identifier(&name) || name == "function" {
+            return Ok(None);
+        }
+        let has_parens = matches!(rest.front(), Some(Token::Op("(")))
+            && matches!(rest.get(1), Some(Token::Op(")")));
+        if has_parens {
+            rest.pop_front();
+            rest.pop_front();
+        }
+        if function_kw || has_parens {
+            self.tokens = rest;
+            return Ok(Some(name));
+        }
+        Ok(None)
+    }
+
+    /// Parse a function body after its header: a brace group
+    /// `{ …; }`, a subshell `( … )`, or a single pipeline. Returns
+    /// the body tree; `expand` substitutes positional parameters.
+    fn function_body(&mut self) -> Result<Sh> {
+        if self.take("{") {
+            let tree = self.sequence(&["}"])?;
+            ensure!(self.take("}"), "expected }}");
+            return Ok(tree);
+        }
+        if self.take("(") {
+            let tree = self.sequence(&[")"])?;
+            ensure!(self.take(")"), "expected )");
+            return Ok(tree);
+        }
+        self.pipeline()
+    }
+
+    /// Run the `specs::inspect` gate on every simple command of an
+    /// expanded tree. Parsing defers it because a call's arguments
+    /// can turn a body word into a literal (or not), and a call's
+    /// name is only known to be a function once its definition has
+    /// been seen; the decision is made on the final words, so a
+    /// command that is not a modeled tool stays opaque here exactly
+    /// as it would outside a function.
+    fn validate(&self, sh: Sh) -> Result<Sh> {
+        match sh {
+            Sh::Simple {
+                cmd,
+                args,
+                redirects,
+                env_assigns,
+                embedded_py: _,
+            } => {
+                let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+                // A positional parameter that survives expansion was
+                // never bound: either it was a call argument (the
+                // call itself was not expanded, or the parameter was
+                // `$1` passed on as an argument) or it sits outside
+                // any function body. It stays opaque, since the shell
+                // would expand it to a distinct string.
+                ensure!(
+                    !has_positional(&cmd, &args, &redirects, &env_assigns),
+                    "unbound positional parameter"
+                );
+                Ok(Sh::Simple {
+                    cmd,
+                    args,
+                    redirects,
+                    env_assigns,
+                    embedded_py,
+                })
+            }
+            Sh::Pipe { left, right } => Ok(Sh::Pipe {
+                left: Box::new(self.validate(*left)?),
+                right: Box::new(self.validate(*right)?),
+            }),
+            Sh::Neg { child } => Ok(Sh::Neg {
+                child: Box::new(self.validate(*child)?),
+            }),
+            Sh::Subshell { child } => Ok(Sh::Subshell {
+                child: Box::new(self.validate(*child)?),
+            }),
+            Sh::Seq { left, right } => Ok(Sh::Seq {
+                left: Box::new(self.validate(*left)?),
+                right: Box::new(self.validate(*right)?),
+            }),
+            Sh::And { left, right } => Ok(Sh::And {
+                left: Box::new(self.validate(*left)?),
+                right: Box::new(self.validate(*right)?),
+            }),
+            Sh::Or { left, right } => Ok(Sh::Or {
+                left: Box::new(self.validate(*left)?),
+                right: Box::new(self.validate(*right)?),
+            }),
+            Sh::ForIn { var, items, body } => Ok(Sh::ForIn {
+                var,
+                items,
+                body: Box::new(self.validate(*body)?),
+            }),
+            Sh::IfElse {
+                cond,
+                then_branch,
+                else_branch,
+            } => Ok(Sh::IfElse {
+                cond: Box::new(self.validate(*cond)?),
+                then_branch: Box::new(self.validate(*then_branch)?),
+                else_branch: Box::new(self.validate(*else_branch)?),
+            }),
+            Sh::WhileDo { cond, body } => Ok(Sh::WhileDo {
+                cond: Box::new(self.validate(*cond)?),
+                body: Box::new(self.validate(*body)?),
+            }),
+            Sh::FuncDef { .. } => bail!("unexpanded function definition"),
+            Sh::Opaque { reason } => Ok(Sh::Opaque { reason }),
+        }
+    }
+
+    /// Expand function calls in a parsed tree. `FuncDef` nodes become
+    /// the inert `true` command and register their body; a `Simple`
+    /// command whose literal name matches a registered definition is
+    /// replaced by the substituted body, recursively, so calls inside
+    /// bodies see the definitions registered before the call site.
+    /// A call with no registered definition (including a call before
+    /// its definition, or a recursive call) stays a plain command,
+    /// which `specs::inspect` refuses when it is not a modeled tool.
+    fn expand(&mut self, sh: Sh, depth: usize, seen: &mut Vec<(String, Sh)>) -> Result<Sh> {
+        ensure!(depth <= 8, "function expansion too deep");
+        match sh {
+            Sh::FuncDef { name, body } => {
+                ensure!(
+                    !seen.iter().any(|(n, _)| *n == name),
+                    "duplicate function definition"
+                );
+                seen.push((name, *body));
+                Ok(Sh::Simple {
+                    cmd: Word::Lit("true".to_owned()),
+                    args: Vec::new(),
+                    redirects: Vec::new(),
+                    env_assigns: Vec::new(),
+                    embedded_py: None,
+                })
+            }
+            Sh::Simple {
+                cmd,
+                args,
+                redirects,
+                env_assigns,
+                embedded_py,
+            } => {
+                let body = if let Word::Lit(name) = &cmd {
+                    if env_assigns.is_empty() && redirects.is_empty() && embedded_py.is_none() {
+                        seen.iter().find(|(n, _)| n == name).map(|(_, b)| b.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(body) = body {
+                    let substituted = substitute_tree(body, &args)?;
+                    return self.expand(substituted, depth + 1, seen);
+                }
+                Ok(Sh::Simple {
+                    cmd,
+                    args,
+                    redirects,
+                    env_assigns,
+                    embedded_py,
+                })
+            }
+            Sh::Pipe { left, right } => Ok(Sh::Pipe {
+                left: Box::new(self.expand(*left, depth, seen)?),
+                right: Box::new(self.expand(*right, depth, seen)?),
+            }),
+            Sh::Neg { child } => Ok(Sh::Neg {
+                child: Box::new(self.expand(*child, depth, seen)?),
+            }),
+            Sh::Subshell { child } => Ok(Sh::Subshell {
+                child: Box::new(self.expand(*child, depth, seen)?),
+            }),
+            Sh::Seq { left, right } => Ok(Sh::Seq {
+                left: Box::new(self.expand(*left, depth, seen)?),
+                right: Box::new(self.expand(*right, depth, seen)?),
+            }),
+            Sh::And { left, right } => Ok(Sh::And {
+                left: Box::new(self.expand(*left, depth, seen)?),
+                right: Box::new(self.expand(*right, depth, seen)?),
+            }),
+            Sh::Or { left, right } => Ok(Sh::Or {
+                left: Box::new(self.expand(*left, depth, seen)?),
+                right: Box::new(self.expand(*right, depth, seen)?),
+            }),
+            Sh::ForIn { var, items, body } => Ok(Sh::ForIn {
+                var,
+                items,
+                body: Box::new(self.expand(*body, depth, seen)?),
+            }),
+            Sh::IfElse {
+                cond,
+                then_branch,
+                else_branch,
+            } => Ok(Sh::IfElse {
+                cond: Box::new(self.expand(*cond, depth, seen)?),
+                then_branch: Box::new(self.expand(*then_branch, depth, seen)?),
+                else_branch: Box::new(self.expand(*else_branch, depth, seen)?),
+            }),
+            Sh::WhileDo { cond, body } => Ok(Sh::WhileDo {
+                cond: Box::new(self.expand(*cond, depth, seen)?),
+                body: Box::new(self.expand(*body, depth, seen)?),
+            }),
+            Sh::Opaque { reason } => Ok(Sh::Opaque { reason }),
+        }
+    }
+}
+
+/// Whether any word of a simple command is a positional parameter
+/// (`$1`..`$9` or `$0`).
+fn has_positional(cmd: &Word, args: &[Word], redirects: &[Redir], envs: &[(String, Word)]) -> bool {
+    contains_positional(cmd)
+        || args.iter().any(contains_positional)
+        || redirects.iter().any(|r| contains_positional(&r.target))
+        || envs.iter().any(|(_, v)| contains_positional(v))
+}
+
+/// Whether any word in `w` is a positional parameter (`$1`..`$9` or `$0`).
+fn contains_positional(w: &Word) -> bool {
+    match w {
+        Word::Var(name) => name.len() == 1 && name.as_bytes()[0].is_ascii_digit(),
+        Word::Concat(parts) => parts.iter().any(contains_positional),
+        Word::Default { replacement, .. } => contains_positional(replacement),
+        _ => false,
+    }
+}
+
+/// Substitute the positional parameters of a function body. Each
+/// parameter word is replaced by the corresponding call argument;
+/// other variable names pass through unchanged. A missing argument or
+/// a `$0` stays opaque, since the shell would expand it to a distinct
+/// string. A positional parameter inside a concatenation is replaced
+/// in place, so `prefix$1suffix` becomes a concatenation of the
+/// literal pieces and the argument word.
+fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
+    match word {
+        Word::Var(name) if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() => {
+            let n = (name.as_bytes()[0] - b'0') as usize;
+            ensure!(n >= 1, "unsupported positional parameter");
+            args.get(n - 1)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("missing function argument"))
+        }
+        Word::Var(_) => Ok(word.clone()),
+        Word::Lit(_) | Word::Glob(_) => Ok(word.clone()),
+        Word::Default {
+            name,
+            use_default,
+            colon,
+            replacement,
+        } => Ok(Word::Default {
+            name: name.clone(),
+            use_default: *use_default,
+            colon: *colon,
+            replacement: Box::new(substitute(replacement, args)?),
+        }),
+        Word::Concat(parts) => {
+            let mut out: Vec<Word> = Vec::with_capacity(parts.len());
+            for part in parts {
+                match substitute(part, args)? {
+                    Word::Concat(inner) => out.extend(inner),
+                    other => out.push(other),
+                }
+            }
+            Ok(Word::Concat(out))
+        }
+    }
+}
+
+fn substitute_tree(sh: Sh, args: &[Word]) -> Result<Sh> {
+    let map_word = |w: &Word| substitute(w, args);
+    match sh {
+        Sh::Simple {
+            cmd,
+            args: a,
+            redirects,
+            env_assigns,
+            embedded_py,
+        } => {
+            // `embedded_py` is always `None` here: parsing defers
+            // `specs::inspect` to `validate`, after expansion.
+            let mut new_redirects = Vec::with_capacity(redirects.len());
+            for r in &redirects {
+                new_redirects.push(Redir {
+                    kind: r.kind,
+                    target: map_word(&r.target)?,
+                });
+            }
+            let mut new_envs = Vec::with_capacity(env_assigns.len());
+            for (name, val) in &env_assigns {
+                new_envs.push((name.clone(), map_word(val)?));
+            }
+            Ok(Sh::Simple {
+                cmd: map_word(&cmd)?,
+                args: a.iter().map(map_word).collect::<Result<Vec<_>>>()?,
+                redirects: new_redirects,
+                env_assigns: new_envs,
+                embedded_py,
+            })
+        }
+        Sh::Pipe { left, right } => Ok(Sh::Pipe {
+            left: Box::new(substitute_tree(*left, args)?),
+            right: Box::new(substitute_tree(*right, args)?),
+        }),
+        Sh::Neg { child } => Ok(Sh::Neg {
+            child: Box::new(substitute_tree(*child, args)?),
+        }),
+        Sh::Subshell { child } => Ok(Sh::Subshell {
+            child: Box::new(substitute_tree(*child, args)?),
+        }),
+        Sh::Seq { left, right } => Ok(Sh::Seq {
+            left: Box::new(substitute_tree(*left, args)?),
+            right: Box::new(substitute_tree(*right, args)?),
+        }),
+        Sh::And { left, right } => Ok(Sh::And {
+            left: Box::new(substitute_tree(*left, args)?),
+            right: Box::new(substitute_tree(*right, args)?),
+        }),
+        Sh::Or { left, right } => Ok(Sh::Or {
+            left: Box::new(substitute_tree(*left, args)?),
+            right: Box::new(substitute_tree(*right, args)?),
+        }),
+        Sh::ForIn { var, items, body } => {
+            ensure!(var != "0", "unsupported loop variable");
+            Ok(Sh::ForIn {
+                var,
+                items: items.iter().map(map_word).collect::<Result<Vec<_>>>()?,
+                body: Box::new(substitute_tree(*body, args)?),
+            })
+        }
+        Sh::IfElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => Ok(Sh::IfElse {
+            cond: Box::new(substitute_tree(*cond, args)?),
+            then_branch: Box::new(substitute_tree(*then_branch, args)?),
+            else_branch: Box::new(substitute_tree(*else_branch, args)?),
+        }),
+        Sh::WhileDo { cond, body } => Ok(Sh::WhileDo {
+            cond: Box::new(substitute_tree(*cond, args)?),
+            body: Box::new(substitute_tree(*body, args)?),
+        }),
+        Sh::FuncDef { .. } => bail!("nested function definition"),
+        Sh::Opaque { reason } => Ok(Sh::Opaque { reason }),
     }
 }

@@ -11,12 +11,12 @@ mod generators;
 mod reductions;
 mod reports;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Python {
     pub stmts: Vec<Statement>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Statement {
     Assign {
