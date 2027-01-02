@@ -299,7 +299,7 @@ def testFiles (cmd : String) (args : List String) : List String :=
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" => []
+  | "read" | "echo" | "printf" | "true" | "false" | "pwd" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -588,11 +588,38 @@ def sedScriptsOf (args : List String) : List String :=
   if args.contains "-e" then sedScripts args else (args.filter (!·.startsWith "-")).take 1
 
 
+/-- Is this string a shell variable name? -/
+def isShellName (s : String) : Bool :=
+  match s.toList with
+  | c :: rest => (c.isAlpha || c == '_') && rest.all (fun c => c.isAlphanum || c == '_')
+  | [] => false
+
+/-- Is `read` in a form the model describes?  `read` consumes stdin and
+binds each name operand to a field; it opens no file itself, so a file
+it reads arrives through a redirection or a pipe, which the caller
+already records.  Valueless flags only (the `a`/`d`/`n`/`N`/`p`/`t`/`u`
+forms take a value and stay refused), `--` ends the flags, and every
+operand after it must be a shell name.  At least one name is required:
+a bare `read` binds `REPLY`, an ambient name the model does not track. -/
+def readNamesOk : List String → Bool
+  | [] => true
+  | n :: ns => isShellName n && readNamesOk ns
+
+def readOk : List String → Bool
+  | [] => false
+  | "--" :: names => !names.isEmpty && readNamesOk names
+  | a :: rest =>
+    if a.startsWith "--" then false
+    else match a.toList with
+      | '-' :: cs => cs.all (fun c => "eirsRSn".contains c) && readOk rest
+      | _ => isShellName a && readNamesOk rest
+
 /-- Options of the tools whose arguments the shell frontend passes on unchecked.
 `grep` and `uniq` give operands a meaning by position, so `-` is refused there.
 Recursive `grep`, and `rg`, search the working directory without an operand. -/
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
+  | "read" => readOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -695,7 +722,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
 unsupported `python3` argument shapes are rejected (fail-closed). -/
 def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   match cmd with
-  | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
+  | "read" | "echo" | "printf" | "true" | "false" | "pwd" | "cat" | "wc" | "cut" | "sort"
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
@@ -1201,6 +1228,26 @@ theorem cmdEvents_python_script_option :
 theorem cmdEvents_python_script_two_operands :
     cmdEvents ["w"] "python" ["tools/report.py", "data"] = none := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk]
+
+-- `read` binds names from stdin only: it records no event of its own,
+-- so the file a redirected `read` reads is the redirection's read.
+theorem cmdEvents_read_no_event :
+    cmdEvents ["w"] "read" ["-r", "line", "rest"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk,
+    readNamesOk, isShellName]
+
+theorem cmdEvents_read_value_flag :
+    cmdEvents ["w"] "read" ["-p", "prompt", "line"] = none := by
+  simp [cmdEvents, toolOptionsOk, cmdSpecOk, readOk]
+
+theorem cmdEvents_read_bare :
+    cmdEvents ["w"] "read" [] = none := by
+  simp [cmdEvents, toolOptionsOk, cmdSpecOk, readOk]
+
+theorem cmdEvents_read_non_name :
+    cmdEvents ["w"] "read" ["file.txt"] = none := by
+  simp [cmdEvents, toolOptionsOk, cmdSpecOk, readOk, readNamesOk,
+    isShellName]
 
 theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by

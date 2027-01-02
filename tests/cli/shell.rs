@@ -95,6 +95,52 @@ fn if_without_else_and_elif_desugar_to_nested_if_else() -> Result<()> {
     Ok(())
 }
 #[test]
+fn read_binds_names_from_stdin_and_refuses_value_flags_and_files() -> Result<()> {
+    let f = Fixture::new()?;
+    // `read` consumes stdin and binds names only; a file arrives through
+    // a redirection or a pipe, which keeps its own read.
+    let tree = f.ast("sh", "read -r line < data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "read"}));
+    assert_eq!(tree["args"], json!([{"lit": "-r"}, {"lit": "line"}]));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "in", "target": {"lit": "data"}}])
+    );
+    let tree = f.ast(
+        "sh",
+        "cat data | while read -r line; do echo \"$line\"; done",
+    )?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["right"]["op"], "while_do");
+    assert_eq!(tree["right"]["cond"]["cmd"], json!({"lit": "read"}));
+    assert_eq!(
+        tree["right"]["cond"]["args"],
+        json!([{"lit": "-r"}, {"lit": "line"}])
+    );
+    // `read data` binds the shell name `data`; it opens no file.
+    assert_eq!(f.ast("sh", "read data")?["cmd"], json!({"lit": "read"}));
+    // Literal flags reach the checker gate (`readOk`), which refuses
+    // value-taking flags, a bare `read`, a flag with no name, a
+    // non-name operand and unknown flags.
+    for code in [
+        "read",
+        "read -p prompt line",
+        "read -n 1 line",
+        "read -a words",
+        "read -x line",
+        "read -r",
+        "read -r 1bad",
+        "read -r file.txt",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    // A dynamic name is a dynamic word, opaque in the frontend.
+    assert_eq!(f.ast("sh", "read $name")?["op"], "opaque");
+    Ok(())
+}
+
+#[test]
 fn negation_preserves_the_pipeline_and_refuses_bare_and_argument_forms() -> Result<()> {
     let f = Fixture::new()?;
     let tree = f.ast("sh", "! grep -q needle data")?;

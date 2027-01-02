@@ -95,6 +95,14 @@ checker. Each reads exactly its file operands; value-taking options
 is stdin, which names no file. Long options and unknown short options
 stay opaque. None has a native execution plan.
 
+`read` consumes stdin and binds shell names only: the frontend takes
+literal arguments and the checker gates them with `readOk` (valueless
+flags, `--`, then one or more shell names). It reports no event of its
+own; a file it reads arrives through a redirection or a pipe, which
+keeps its own read. Value-taking flags (`-p`, `-t`, `-u`, `-d`,
+`-n`, `-N`, `-a`), a bare `read`, and a non-name operand stay opaque.
+It has no native execution plan.
+
 Path and name inspection tools take only literal arguments in the
 frontend and are gated by `toolOptionsOk` in the checker. `basename`
 and `dirname` are pure string operations and report no reads;
