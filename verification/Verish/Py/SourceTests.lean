@@ -424,11 +424,49 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "callable = 1"
 #guard rejects "id = 1"
 #guard rejects "print(int(open('a').read(), base=2))"
-#guard rejects "print(int(open('a').read(), 2))"
-#guard rejects "print(float(open('a').read(), 2))"
 #guard rejects "print(bool(open('a').read(), True))"
-#guard rejects "print(round(open('a').read(), 2))"
 #guard rejects "print(type(open('a').read(), int))"
+-- Multi-argument, value-only builtins decide every argument
+-- through the one generic `callPure` rule, exactly as the
+-- single-argument forms do: a read in any argument reaches the
+-- checker. A count outside the arity, a keyword, a read in a
+-- guard or iterable, and a rebinding stay refused.
+#guard accepts "print(pow(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2, open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(divmod(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(round(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(int(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(float(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(str(open('a').read(), 'utf-8'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(min(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(max(open('a').read(), open('b').read(), open('c').read()))" ["read w/a", "read w/b", "read w/c", "flow w/a __stdout__", "flow w/b __stdout__", "flow w/c __stdout__"]
+#guard accepts "print(zip(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(enumerate(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(enumerate(open('a').read(), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print(reversed(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(tuple(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(tuple())" []
+#guard rejects "print(pow(open('a').read()))"
+#guard rejects "print(pow(open('a').read(), 2, 3, 4))"
+#guard rejects "print(divmod(open('a').read()))"
+#guard rejects "print(round(open('a').read(), 2, 3))"
+#guard rejects "print(pow(open('a').read(), 2, mod=3))"
+#guard rejects "print(zip())"
+#guard rejects "print(enumerate())"
+#guard rejects "print(enumerate(open('a').read(), 1, 2))"
+#guard rejects "print(reversed(open('a').read(), 1))"
+#guard rejects "print(tuple(open('a').read(), 1))"
+#guard rejects "print(min(open('a').read(), key=other))"
+#guard rejects "if pow(open('a').read(), 2):\n    print(1)"
+#guard rejects "if zip(open('a').read(), open('b').read()):\n    print(1)"
+#guard rejects "for x in enumerate(open('a').read()):\n    print(x)"
+#guard rejects "for x in reversed(open('a').read()):\n    print(x)"
+#guard rejects "pow = 1"
+#guard rejects "divmod = 1"
+#guard rejects "zip = 1"
+#guard rejects "enumerate = 1"
+#guard rejects "reversed = 1"
+#guard rejects "tuple = 1"
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"

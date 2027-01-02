@@ -1227,6 +1227,27 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
     bail!("expected simple Python name")
 }
 
+/// The accepted argument-count range of a value-only builtin, or
+/// `None` for any other name. Every form lowers through the one
+/// generic `call_pure` rule over every argument, exactly as the
+/// single-argument forms do; the range is the only per-name fact,
+/// so a count outside it and keyword forms stay opaque.
+fn value_only_arity(name: &str) -> Option<(usize, usize)> {
+    Some(match name {
+        "pow" | "divmod" => (2, 3),
+        "round" | "int" | "float" | "str" => (1, 2),
+        "min" | "max" | "zip" => (1, usize::MAX),
+        "enumerate" => (1, 2),
+        "reversed" => (1, 1),
+        "tuple" => (0, 1),
+        _ => return None,
+    })
+}
+
+fn value_only_arity_ok(name: &str, argc: usize) -> bool {
+    value_only_arity(name).is_some_and(|(lo, hi)| lo <= argc && argc <= hi)
+}
+
 pub(super) fn is_fixed_call_name(id: &str) -> bool {
     matches!(
         id,
@@ -1308,6 +1329,11 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "sum",
         "tuple",
         "type",
+        "pow",
+        "divmod",
+        "zip",
+        "enumerate",
+        "reversed",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2288,6 +2314,19 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // argument stays opaque below.
         ("format", [v, spec], []) => Ok(Value::CallPure {
             args: vec![value(bindings, v)?, value(bindings, spec)?],
+        }),
+        // Multi-argument, value-only builtins carry no effect of
+        // their own: every argument decides through the one generic
+        // `call_pure` rule, exactly as the single-argument forms
+        // above do, so a read in any argument reaches the checker.
+        // The arity table is the only per-name fact; an argument
+        // count outside it, a keyword, or a name the earlier arms
+        // claim with a narrower shape stays opaque below.
+        (name, args, []) if value_only_arity_ok(name, args.len()) => Ok(Value::CallPure {
+            args: args
+                .iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
         }),
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the

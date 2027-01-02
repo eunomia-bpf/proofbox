@@ -119,7 +119,6 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         "print(sorted(rows, key=lambda r, *, x=other: len(r)))",
         "print(sorted(rows, key=lambda r: (lambda q: q)(r)))",
         "print(sorted(rows, key=lambda r: (x := r)))",
-        "print(sorted(rows, key=lambda r: int(r['n'], 16)))",
         "print(sorted(rows, key=len, reverse=True))",
     ] {
         let tree = f.ast("py", code)?;
@@ -3159,11 +3158,10 @@ fn python_abs_float_bool_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
-    // A second argument names a base or default that is not modeled,
-    // and rebinding a conversion name stays opaque.
+    // A second argument beyond a builtin's arity and a rebinding of
+    // a conversion name stay opaque. A second argument inside the
+    // arity is decided by the multi-argument rule.
     for code in [
-        r#"print(int(open("data"), 2))"#,
-        r#"print(float(open("data"), 2))"#,
         r#"print(bool(open("data"), True))"#,
         r#"abs = 1"#,
         r#"float = 1"#,
@@ -3239,11 +3237,10 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
             "{code}"
         );
     }
-    // A second argument names a base, digit count or default that is
-    // not modeled, keywords stay opaque, and rebinding a gated name
-    // stays opaque.
+    // A second argument beyond a builtin's arity, a keyword, and a
+    // rebinding of a gated name stay opaque. A second argument
+    // inside the arity is decided by the multi-argument rule below.
     for code in [
-        r#"print(int(open("data"), 2))"#,
         r#"print(int(open("data"), base=2))"#,
         r#"print(bytes('data', 'utf-8'))"#,
         r#"print(dict(**rows))"#,
@@ -3252,7 +3249,6 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         r#"print(list(rows, extra))"#,
         r#"print(set(rows, key=other))"#,
         r#"print(set(rows, extra))"#,
-        r#"print(round(open("data"), 2))"#,
         r#"print(type(open("data"), int))"#,
         r#"print(hash(open("data"), 2))"#,
         r#"print(hash(open("data"), value=1))"#,
@@ -3293,6 +3289,122 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
         "for x in chr(open('a').read()):\n    print(x)",
         "for x in hex(open('a').read()):\n    print(x)",
         "for x in hash(open('a').read()):\n    print(x)",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // Multi-argument, value-only builtins carry no effect of their
+    // own: every argument decides through the one generic
+    // `call_pure` rule, exactly as the single-argument forms do, so
+    // a read in any argument reaches the checker. The shell-embedded
+    // form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(pow(open("a").read(), 2))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(pow(open("a").read(), 2, open("b").read()))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"}), file("b")]),
+        ),
+        (
+            r#"print(divmod(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(round(open("a").read(), 2))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(int(open("a").read(), 2))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(float(open("a").read(), 2))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(str(open("a").read(), "utf-8"))"#,
+            pure(vec![file("a"), lit("utf-8")]),
+        ),
+        (
+            r#"print(min(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(max(open("a").read(), open("b").read(), open("c").read()))"#,
+            pure(vec![file("a"), file("b"), file("c")]),
+        ),
+        (
+            r#"print(zip(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(enumerate(open("a").read()))"#,
+            pure(vec![file("a")]),
+        ),
+        (
+            r#"print(enumerate(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+        (
+            r#"print(reversed(open("a").read()))"#,
+            pure(vec![file("a")]),
+        ),
+        (r#"print(tuple(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(tuple())"#, pure(vec![])),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure multi-argument call in a guard stays decidable, but a
+    // read through one in a guard or iterable, a count outside the
+    // arity, a keyword, and a rebinding of a gated name stay opaque.
+    let tree = f.ast("py", "if pow(2, 3):\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if pow(open('a').read(), 2):\n    print(1)",
+        "if divmod(open('a').read(), 2):\n    print(1)",
+        "if zip(open('a').read(), open('b').read()):\n    print(1)",
+        "for x in enumerate(open('a').read()):\n    print(x)",
+        "for x in reversed(open('a').read()):\n    print(x)",
+        r#"print(pow(open("a").read()))"#,
+        r#"print(pow(open("a").read(), 2, 3, 4))"#,
+        r#"print(divmod(open("a").read()))"#,
+        r#"print(round(open("a").read(), 2, 3))"#,
+        r#"print(int(open("a").read(), base=2))"#,
+        r#"print(pow(open("a").read(), 2, mod=3))"#,
+        r#"print(zip())"#,
+        r#"print(enumerate())"#,
+        r#"print(enumerate(open("a").read(), 1, 2))"#,
+        r#"print(reversed(open("a").read(), 1))"#,
+        r#"print(tuple(open("a").read(), 1))"#,
+        r#"print(min(open("a").read(), key=other))"#,
+        r#"print(max(open("a").read(), default=1))"#,
+        r#"pow = 1"#,
+        r#"divmod = 1"#,
+        r#"zip = 1"#,
+        r#"enumerate = 1"#,
+        r#"reversed = 1"#,
+        r#"tuple = 1"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");

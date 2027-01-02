@@ -80,11 +80,35 @@ def stringValueAritySeq : String → Ast → Bool
     | none => false
   | _, _ => false
 
+/-- The accepted argument-count range of a value-only builtin, or
+`none` for any other name. Every form lowers through the one
+generic `callPure` rule over every argument, exactly as the
+single-argument forms do; the range is the only per-name fact,
+so a count outside it and keyword forms stay refused. -/
+def valueOnlyArity : String → Option (Nat × Nat)
+  | "pow" | "divmod" => some (2, 3)
+  | "round" | "int" | "float" | "str" => some (1, 2)
+  | "min" | "max" | "zip" => some (1, 1000000)
+  | "enumerate" => some (1, 2)
+  | "reversed" => some (1, 1)
+  | "tuple" => some (0, 1)
+  | _ => none
+
+/-- Whether a call matches `valueOnlyArity`, for the `.seq`
+argument field of a call node. -/
+def valueOnlyAritySeq : String → Ast → Bool
+  | f, .seq args =>
+    match valueOnlyArity f with
+    | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
+    | none => false
+  | _, _ => false
+
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
-    "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex"].contains x
+    "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
+    "pow", "divmod", "zip", "enumerate", "reversed"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
@@ -383,6 +407,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- both inputs decide through the one generic `callPure` rule,
         -- as for an f-string's parts. A third argument stays refused.
         (args.mapM (expr Γ n)).map fun as => .callPure as
+      else if valueOnlyAritySeq (text f) (.seq args) then
+        -- Multi-argument, value-only builtins carry no effect of
+        -- their own: every argument decides through the one generic
+        -- `callPure` rule, exactly as the single-argument forms
+        -- above do, so a read in any argument reaches the checker.
+        -- The arity table is the only per-name fact; a count
+        -- outside it, a keyword, or a name an earlier arm claims
+        -- with a narrower shape stays refused.
+        (args.mapM (expr Γ n)).map fun as => .callPure as
       else none
     -- A `min`/`max`/`sorted` with a `key=` lambda: the key is
     -- applied to each item, so lowering the input and the body
@@ -583,7 +616,8 @@ def pureTest : Nat → Ast → Bool
     (["len", "str", "int", "repr", "abs", "float", "bool", "round", "chr", "ord", "hex", "oct",
       "bin", "type", "hash", "callable", "id", "list", "tuple", "set", "frozenset",
       "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
-      text f == "format" && assemblySeqLen args == 2) &&
+      text f == "format" && assemblySeqLen args == 2 ||
+      valueOnlyAritySeq (text f) args) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
