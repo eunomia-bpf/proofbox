@@ -4804,3 +4804,76 @@ fn python_subscripts_decide_slices_through_the_generic_rule() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_bare_in_place_mutators_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let rows = json!({"e":"var","name":"rows"});
+    let lit_other = json!({"e":"lit_other"});
+    // A bare mutator on a plain name lowers as an assignment of the
+    // one generic `call_pure` rule over the old value and every
+    // argument, exactly as an augmented assignment does, so a read
+    // in either reaches the checker.
+    for (code, expected) in [
+        (
+            r#"rows = []; rows.append(open("data").read())"#,
+            json!({"e":"call_pure","args":[rows.clone(), file.clone()]}),
+        ),
+        (
+            r#"rows = []; rows.extend(open("data").read())"#,
+            json!({"e":"call_pure","args":[rows.clone(), file.clone()]}),
+        ),
+        (
+            r#"rows = []; rows.insert(0, open("data").read())"#,
+            json!({"e":"call_pure","args":[rows.clone(), lit_other.clone(), file.clone()]}),
+        ),
+        (
+            r#"tags = set(); tags.add(open("data").read())"#,
+            json!({"e":"call_pure","args":[{"e":"var","name":"tags"}, file.clone()]}),
+        ),
+        (
+            r#"d = {}; d.update(open("data").read())"#,
+            json!({"e":"call_pure","args":[{"e":"var","name":"d"}, file.clone()]}),
+        ),
+        (
+            r#"d = {}; d.setdefault("k", open("data").read())"#,
+            json!({"e":"call_pure","args":[{"e":"var","name":"d"}, json!({"e":"lit_str","v":"k"}), file.clone()]}),
+        ),
+        (
+            r#"rows = []; rows.pop(0)"#,
+            json!({"e":"call_pure","args":[rows.clone(), lit_other.clone()]}),
+        ),
+        (
+            r#"rows = []; rows.clear()"#,
+            json!({"e":"call_pure","args":[rows.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][1]["op"], "assign", "{code}");
+        assert_eq!(tree["stmts"][1]["expr"], expected, "{code}");
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A mutator in value position, a keyword form, a wrong arity, a
+    // method on an attribute chain, and a mutator inside a branch
+    // stay opaque.
+    for code in [
+        r#"rows = []; print(rows.append(1))"#,
+        r#"rows = []; rows.append(1, 2)"#,
+        r#"rows = []; rows.clear(1)"#,
+        r#"d = {}; d.update(k=1)"#,
+        r#"import os; os.path.append("x")"#,
+        r#"rows = []; rows.append(x=open("data").read())"#,
+        r#"if True:
+    rows.append(1)"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert!(tree["stmts"].get(1).is_none(), "{code}");
+    }
+    Ok(())
+}

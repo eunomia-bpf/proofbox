@@ -1993,9 +1993,31 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                 expr: Value::LitOther,
             })
         }
-        Stmt::Expr(s) => Ok(Statement::Expr {
-            expr: value(bindings, &s.value)?,
-        }),
+        Stmt::Expr(s) => {
+            // A bare in-place mutator (`rows.append(v)`) changes the
+            // object its receiver names but returns nothing: lower
+            // it as an assignment of the one generic `call_pure`
+            // rule over the old value and every argument, exactly
+            // as an augmented assignment does, so a read in any of
+            // them reaches the checker and the checker's `update_shared`
+            // pass propagates the update to every name sharing the
+            // object. The binding is invalidated like an augmented
+            // assignment's. A mutator inside a branch or loop stays
+            // opaque, as an assignment there does. A mutator in value
+            // position stays opaque below.
+            if let Expr::Call(call) = &*s.value
+                && let Expr::Attribute(attr) = call.func.as_ref()
+                && let Some(mutator) = in_place_mutator(bindings, attr, &call.args, &call.keywords)
+            {
+                let (var, expr) = mutator?;
+                bindings.retain(|(name, _)| *name != var);
+                bindings.insert(0, (var.clone(), Binding::Data));
+                return Ok(Statement::Assign { var, expr });
+            }
+            Ok(Statement::Expr {
+                expr: value(bindings, &s.value)?,
+            })
+        }
         Stmt::Import(s) => {
             let [alias] = s.names.as_slice() else {
                 bail!("multiple imports")
@@ -2149,7 +2171,7 @@ fn branch(bindings: &Bindings, stmts: &[Stmt], in_loop: bool) -> Result<Vec<Stat
             !matches!(
                 stmt,
                 Stmt::Assign(_) | Stmt::AnnAssign(_) | Stmt::AugAssign(_) | Stmt::Delete(_)
-            ),
+            ) && !is_bare_mutator(stmt),
             "assignment inside control flow"
         );
         out.push(statement(&mut local, stmt, in_loop)?);
@@ -2949,6 +2971,80 @@ fn read_open(bindings: &Bindings, expr: &Expr, modes: &[&str]) -> Result<Value> 
         "unsupported file input mode"
     );
     Ok(input)
+}
+
+/// Whether a statement is a bare expression statement that lowers as
+/// an assignment: a mutator call on a plain name, decided by the
+/// same shape and arity table as `in_place_mutator`. The `branch`
+/// gate refuses it before dispatch, since the lowered assignment
+/// would be dropped across branches and iterations.
+fn is_bare_mutator(stmt: &Stmt) -> bool {
+    let Stmt::Expr(s) = stmt else {
+        return false;
+    };
+    let Expr::Call(call) = &*s.value else {
+        return false;
+    };
+    let Expr::Attribute(attr) = call.func.as_ref() else {
+        return false;
+    };
+    matches!(attr.value.as_ref(), Expr::Name(_))
+        && call.keywords.is_empty()
+        && matches!(
+            (attr.attr.as_str(), call.args.len()),
+            ("append" | "add" | "discard" | "remove" | "extend", 1)
+                | ("insert", 2)
+                | ("update", _)
+                | ("pop", 0..=2)
+                | ("setdefault", 1 | 2)
+                | ("clear" | "sort" | "reverse", 0)
+        )
+}
+
+/// A bare in-place mutator call on a plain name: `append`, `extend`,
+/// `insert`, `add`, `discard`, `remove`, `pop`, `clear`, `sort`,
+/// `reverse`, `update` and `setdefault` change the object the receiver
+/// names and return nothing the program can use. The receiver and
+/// every argument decide through the one generic `call_pure` rule,
+/// exactly as an augmented assignment decides the old value and the
+/// right-hand side. A method on an attribute chain (`os.path.append`
+/// is not a container method), a keyword form, or a count outside
+/// the method's range is not a mutator here and falls through to the
+/// ordinary lowering, which stays opaque. The arity table is the only
+/// per-name fact, as for `value_only_arity`.
+fn in_place_mutator(
+    bindings: &Bindings,
+    attr: &ast::ExprAttribute,
+    args: &[Expr],
+    keywords: &[ast::Keyword],
+) -> Option<Result<(String, Value)>> {
+    if !keywords.is_empty() {
+        return None;
+    }
+    let Expr::Name(recv) = attr.value.as_ref() else {
+        return None;
+    };
+    let (lo, hi) = match attr.attr.as_str() {
+        "append" | "add" | "discard" | "remove" | "extend" => (1, 1),
+        "insert" => (2, 2),
+        "update" => (0, usize::MAX),
+        "pop" => (0, 2),
+        "setdefault" => (1, 2),
+        "clear" | "sort" | "reverse" => (0, 0),
+        _ => return None,
+    };
+    if !(lo..=hi).contains(&args.len()) {
+        return None;
+    }
+    Some((|| {
+        let mut inputs = vec![Value::Var {
+            name: recv.id.to_string(),
+        }];
+        for arg in args {
+            inputs.push(value(bindings, arg)?);
+        }
+        Ok((recv.id.to_string(), Value::CallPure { args: inputs }))
+    })())
 }
 
 // Lower a path join. A leading `Path(...)` receiver or an `os.path.join`
