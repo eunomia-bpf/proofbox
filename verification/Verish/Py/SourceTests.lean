@@ -460,7 +460,6 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(divmod(open('a').read()))"
 #guard rejects "print(round(open('a').read(), 2, 3))"
 #guard rejects "print(pow(open('a').read(), 2, mod=3))"
-#guard rejects "print(zip())"
 #guard rejects "print(enumerate())"
 #guard rejects "print(enumerate(open('a').read(), 1, 2))"
 #guard rejects "print(reversed(open('a').read(), 1))"
@@ -555,6 +554,29 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(dict())" []
 #guard accepts "if bool():\n    print(1)" []
 #guard accepts "if dict():\n    print(1)" []
+-- The zero-argument forms of `int`, `float`, `str`, `zip`, `list`,
+-- `set` and `frozenset` decide through the one generic `callPure`
+-- rule with no arguments: a read in a guard or iterable, a keyword,
+-- a zero-argument form that raises in Python (`sum`, `next`, `round`)
+-- and a rebinding stay refused.
+#guard accepts "print(int())" []
+#guard accepts "print(float())" []
+#guard accepts "print(str())" []
+#guard accepts "print(zip())" []
+#guard accepts "print(list())" []
+#guard accepts "print(set())" []
+#guard accepts "print(frozenset())" []
+#guard accepts "if int():\n    print(1)" []
+#guard accepts "if zip():\n    print(1)" []
+#guard rejects "print(int(x=1))"
+#guard rejects "print(zip(strict=True))"
+#guard rejects "print(sum())"
+#guard rejects "print(next())"
+#guard rejects "print(round())"
+#guard rejects "if int(open('a').read()):\n    print(1)"
+#guard rejects "for x in list(open('a').read()):\n    print(x)"
+#guard rejects "int = 1"
+#guard rejects "zip = 1"
 #guard rejects "print(bool(open('a').read(), True, 1))"
 #guard rejects "print(complex(1, 2, 3))"
 #guard rejects "print(bytes(open('a').read(), encoding='utf-8'))"

@@ -1245,8 +1245,9 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
 fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" => (2, 3),
-        "round" | "int" | "float" | "str" | "sum" | "next" => (1, 2),
-        "min" | "max" | "zip" => (1, usize::MAX),
+        "round" | "sum" | "next" => (1, 2),
+        "int" | "float" | "str" => (0, 2),
+        "min" | "max" | "zip" => (0, usize::MAX),
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
         "slice" => (1, 3),
@@ -1254,7 +1255,7 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         // but the call names none of them. `dir()` returns only names.
         "dir" => (0, 1),
         "vars" => (1, 1),
-        "tuple" => (0, 1),
+        "tuple" | "list" | "set" | "frozenset" => (0, 1),
         "bool" => (0, 1),
         "complex" | "bytes" | "bytearray" | "dict" => (0, 2),
         _ => return None,

@@ -92,8 +92,9 @@ single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
   | "pow" | "divmod" | "isinstance" => some (2, 3)
-  | "round" | "int" | "float" | "str" | "sum" | "next" => some (1, 2)
-  | "min" | "max" | "zip" => some (1, 1000000)
+  | "round" | "sum" | "next" => some (1, 2)
+  | "int" | "float" | "str" => some (0, 2)
+  | "min" | "max" | "zip" => some (0, 1000000)
   | "enumerate" => some (1, 2)
   | "reversed" | "any" | "all" | "iter" | "memoryview" => some (1, 1)
   | "slice" => some (1, 3)
@@ -101,7 +102,7 @@ def valueOnlyArity : String → Option (Nat × Nat)
   -- the call names none of them. `dir()` returns only names.
   | "dir" => some (0, 1)
   | "vars" => some (1, 1)
-  | "tuple" => some (0, 1)
+  | "tuple" | "list" | "set" | "frozenset" => some (0, 1)
   | "bool" => some (0, 1)
   | "complex" | "bytes" | "bytearray" | "dict" => some (0, 2)
   | _ => none
