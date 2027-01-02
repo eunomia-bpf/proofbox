@@ -93,7 +93,13 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 let escaped = chars
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("unfinished escape"))?;
-                ensure!(escaped != '\n', "line continuation");
+                // A backslash-newline is removed before tokenization,
+                // inside words and double quotes alike. Single quotes
+                // never reach this arm: the arm above keeps their
+                // backslashes literal.
+                if escaped == '\n' {
+                    continue;
+                }
                 if quote.is_some() && !"\\\"$`".contains(escaped) {
                     lit.push('\\');
                 }
@@ -207,6 +213,15 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         if c == ' ' || c == '\t' {
             chars.next();
             continue;
+        }
+        // A backslash-newline between tokens is removed before
+        // tokenization, so it joins nothing and separates nothing.
+        if c == '\\' {
+            let mut rest = chars.clone();
+            if rest.next() == Some('\\') && rest.next() == Some('\n') {
+                chars = rest;
+                continue;
+            }
         }
         if let Some(op) = stderr_operator(&mut chars)? {
             tokens.push(Token::Op(op));

@@ -1537,3 +1537,36 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn backslash_newline_continuations_join_words() -> Result<()> {
+    let f = Fixture::new()?;
+    // A continuation inside a word joins its halves into one word.
+    let tree = f.ast("sh", "echo foo\\\nbar")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["args"], json!([{"lit": "foobar"}]));
+    // Between tokens it separates nothing: the wrapped pipeline is
+    // the same tree as the joined source.
+    let tree = f.ast("sh", "cat data \\\n| grep needle")?;
+    assert_eq!(tree["op"], "pipe");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "cat"}));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "grep"}));
+    // Inside double quotes the pair is removed as well.
+    let tree = f.ast("sh", "echo \"a\\\nb\"")?;
+    assert_eq!(tree["args"], json!([{"lit": "ab"}]));
+    // A continuation can split a command name, a keyword boundary,
+    // and an assignment value alike.
+    let tree = f.ast("sh", "ec\\\nho done")?;
+    assert_eq!(tree["cmd"], json!({"lit": "echo"}));
+    let tree = f.ast("sh", "if cat data; then echo \\\nyes; fi")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(tree["then_branch"]["args"], json!([{"lit": "yes"}]));
+    let tree = f.ast("sh", "x=fo\\\no echo $x")?;
+    assert_eq!(tree["env_assigns"], json!([["x", {"lit": "foo"}]]));
+    // Single quotes keep the backslash-newline literal, as in Bash.
+    let tree = f.ast("sh", "echo 'a\\\nb'")?;
+    assert_eq!(tree["args"], json!([{"lit": "a\\\nb"}]));
+    // A trailing backslash with no newline is still a refusal.
+    assert_eq!(f.ast("sh", "echo foo\\")?["op"], "opaque");
+    Ok(())
+}
