@@ -511,6 +511,92 @@ fn stdin_filters_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn inspection_tools_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "basename path/to/file",
+            "basename",
+            json!([{"lit": "path/to/file"}]),
+        ),
+        (
+            "basename -s .txt file.txt",
+            "basename",
+            json!([{"lit": "-s"}, {"lit": ".txt"}, {"lit": "file.txt"}]),
+        ),
+        (
+            "dirname path/to/file",
+            "dirname",
+            json!([{"lit": "path/to/file"}]),
+        ),
+        (
+            "realpath -m missing/path",
+            "realpath",
+            json!([{"lit": "-m"}, {"lit": "missing/path"}]),
+        ),
+        (
+            "readlink -f link",
+            "readlink",
+            json!([{"lit": "-f"}, {"lit": "link"}]),
+        ),
+        (
+            "stat -c '%s %n' path",
+            "stat",
+            json!([{"lit": "-c"}, {"lit": "%s %n"}, {"lit": "path"}]),
+        ),
+        (
+            "file -b path",
+            "file",
+            json!([{"lit": "-b"}, {"lit": "path"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic words stay opaque in the frontend; option-level
+    // refusals (e.g. `realpath --relative-to`, `file -m`) reach
+    // the checker gate.
+    for code in [
+        "basename $path",
+        "dirname $path",
+        "stat $path",
+        "file $path",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    assert_eq!(
+        f.ast("sh", "realpath --relative-to=other a")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    Ok(())
+}
+
+#[test]
+fn inspection_tools_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in [
+        "basename path/to/file",
+        "dirname path/to/file",
+        "realpath path",
+        "readlink link",
+        "stat path",
+        "file path",
+    ] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn stdin_filters_have_no_native_lowering() -> Result<()> {
     let f = Fixture::new()?;
     f.peer(&report("PROVED").to_string(), 0)?;
