@@ -3370,6 +3370,55 @@ fn read_and_exec_bindings_and_replacement_are_analysis_only() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // `mapfile`/`readarray` consume stdin and bind one array, which
+    // the checker does not track; the `<` redirect records the
+    // input read. Only the valueless `-r` and `-t` flags and one
+    // literal name are accepted.
+    let tree = f.ast("sh", "mapfile -t lines < data")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "mapfile"}));
+    assert_eq!(tree["args"], json!([{"lit": "-t"}, {"lit": "lines"}]));
+    assert_eq!(
+        tree["redirects"],
+        json!([{"kind": "in", "target": {"lit": "data"}}])
+    );
+    for code in [
+        "mapfile lines",
+        "mapfile -r -t lines",
+        "readarray arr < data",
+        "readarray -t arr <<< line",
+        "mapfile -t lines < data; echo done",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Value-taking flags, callbacks, bad names, extra names and
+    // dynamic words stay opaque.
+    for code in [
+        "mapfile",
+        "mapfile -d ',' lines",
+        "mapfile -n 2 lines",
+        "mapfile -O 1 lines",
+        "mapfile -s 1 lines",
+        "mapfile -u 3 lines",
+        "mapfile -C callback lines",
+        "mapfile -c 1 lines",
+        "mapfile a b",
+        "mapfile 1x",
+        "mapfile $name",
+        "mapfile *.txt",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `mapfile` has no native lowering.
+    let out = f
+        .cli()
+        .args(["run", "-c", "mapfile -t lines < data"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out.stderr)?.contains("unsupported native"),
+        "mapfile -t lines < data"
+    );
     // `exec` replaces the shell with the wrapped command, so the IR
     // is the wrapped pipeline itself.
     for (code, cmd) in [

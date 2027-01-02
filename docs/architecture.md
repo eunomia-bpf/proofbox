@@ -239,6 +239,15 @@ flags (`-a`, `-d`, `-e`, `-n`, `-N`, `-p`, `-t`, `-u`), unknown flags,
 bad names, dynamic words, `IFS` and the names of `for` variables in
 the program stay opaque, and `read` has no native execution plan.
 
+The `mapfile`/`readarray` builtins accept the valueless flags `-r`
+and `-t` and one literal array name, and report no effects of their
+own: they consume stdin and bind an array, which the checker does
+not track. A `<` redirect records the input read through the
+redirect rules, and a herestring names no file. Value-taking flags
+(`-d`, `-n`, `-O`, `-s`, `-u`), callbacks (`-C`, `-c`), bad names,
+extra names and dynamic words stay opaque, and `mapfile` has no
+native execution plan.
+
 `coproc` desugars to a subshell around the wrapped pipeline, like a
 `&` backgrounding: the command runs in a subshell connected by a pair
 of pipes, so its effects are the pipeline's. A name before a compound
