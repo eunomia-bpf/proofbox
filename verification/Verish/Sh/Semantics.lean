@@ -378,8 +378,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" => []
-  | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read" | "shift" => []
+  | "wait" | "jobs" | "disown" | "shift" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -881,8 +880,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" => true
-  | ":" | "set" | "unset" | "read" | "shift" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
