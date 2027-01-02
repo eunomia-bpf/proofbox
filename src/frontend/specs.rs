@@ -197,6 +197,25 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             }
             return Ok(None);
         }
+        // `type` only reports how a name would resolve, and `hash`
+        // only records the resolution of a name in the shell's own
+        // cache: neither runs a command nor opens a file. `-a` on
+        // `type` lists every resolution, `-p` suppresses the
+        // function and alias reports, and `-r` on `hash` forgets an
+        // entry; none opens a file, so the builtins are inert like
+        // `wait`. A bare `hash` prints its table, which is the same
+        // reporting. A dynamic word stays opaque, as for the other
+        // analysis-only builtins.
+        "type" | "hash" => {
+            for a in args {
+                let word = a.literal()?;
+                ensure!(
+                    !word.starts_with('-') || matches!(word, "-a" | "-p" | "-r"),
+                    "unsupported type/hash arguments"
+                );
+            }
+            return Ok(None);
+        }
         // The checker threads the directory into later commands
         // (evalShCwd), so one nonempty literal argument is all it needs.
         // `cd` has no native lowering, so `run` still refuses it.

@@ -30,7 +30,11 @@ mid-word, quoted or escaped `#` stays literal. A newline right after
 `subshell` node: the child runs in its own process, so its trace
 is kept in full and a `cd` in it ends with it. `wait`, `jobs`
 and `disown` are inert job-table builtins, like `unset`, but `jobs -x`
-and `wait -p` are refused. A leading whole-word
+and `wait -p` are refused. `command -v` / `command -V` / `builtin -v`
+only report how a name resolves, so they desugar to the inert `true`
+command (a leading `-p` changes only the search path); `type` and
+`hash` only report or cache a resolution, with their literal flag
+forms, and stay inert in the checker. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single

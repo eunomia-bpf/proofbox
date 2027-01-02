@@ -378,7 +378,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   let files := filesOf args
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
-  | "wait" | "jobs" | "disown" => []
+  | "wait" | "jobs" | "disown" | "type" | "hash" => []
   | "cat" | "wc" =>
     files.map (fun a => OsEvent.read (joinPath cwd a))
   | "cut" =>
@@ -756,6 +756,8 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "type" => args.all fun a => !a.startsWith "-" || ["-a", "-p"].contains a
+  | "hash" => args.all fun a => !a.startsWith "-" || a == "-r"
   | "wait" => jobArgsOk ["-n", "-f"] args
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
@@ -872,7 +874,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
-  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" => true
+  | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "type" | "hash" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true

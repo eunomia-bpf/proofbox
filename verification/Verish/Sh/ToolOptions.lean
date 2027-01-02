@@ -424,4 +424,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("jobs", ["cat"]), ("disown", ["%cat"])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `type` and `hash` only report or cache a name's resolution: no
+-- file effect. Unknown flags stay refused, so a flag that could
+-- name a file never reaches the checker.
+#guard [("type", ["cat"]), ("type", ["-a", "-p", "cat", "grep"]),
+    ("hash", []), ("hash", ["cat"]), ("hash", ["-r", "cat"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("type", ["-x", "cat"]), ("hash", ["-l", "cat"]), ("hash", ["-d", "cat"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 end Verish.Sh

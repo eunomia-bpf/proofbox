@@ -2943,10 +2943,71 @@ fn launch_wrappers_desugar_to_the_wrapped_pipeline() -> Result<()> {
         "time",
         "command",
         "builtin",
-        "command -p cat data",
-        "builtin -p echo hi",
         "time -x cat data",
         "cat a | time cat b",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn command_and_builtin_reports_and_type_hash_are_inert() -> Result<()> {
+    let f = Fixture::new()?;
+    // `command -v` / `command -V` / `builtin -v` only report how a
+    // name resolves: they run nothing and open no file, so the IR
+    // is the inert `true` command, exactly as for a plain `true`.
+    for code in [
+        "command -v cat",
+        "command -V cat",
+        "command -v cat grep",
+        "command -p -v cat",
+        "command -v -p cat",
+        "builtin -v echo",
+        "builtin -v -p cat",
+    ] {
+        assert_eq!(f.ast("sh", code)?, f.ast("sh", "true")?, "{code}");
+    }
+    // A report composes with `!` and keeps its redirect on the
+    // inert command, so a redirect still records its file event.
+    let tree = f.ast("sh", "! command -v cat")?;
+    assert_eq!(tree["op"], "neg");
+    assert_eq!(tree["child"]["cmd"], json!({"lit": "true"}));
+    let tree = f.ast("sh", "command -v cat > out/log")?;
+    assert_eq!(tree["op"], "seq");
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "out");
+    // `command -p` without a report stays opaque, as before, and
+    // a report of a dynamic name stays opaque.
+    for code in [
+        "command -v",
+        "command -v $name",
+        "command -x cat",
+        "command -p cat data",
+        "builtin -p echo hi",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `type` and `hash` only report or cache a resolution, with
+    // their literal flag forms; the command word and arguments
+    // reach the checker unchanged.
+    for (code, cmd) in [
+        ("type cat", "type"),
+        ("type -a cat grep", "type"),
+        ("type -p cat", "type"),
+        ("hash", "hash"),
+        ("hash cat", "hash"),
+        ("hash -r cat", "hash"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+    }
+    for code in [
+        "type -x cat",
+        "hash -l cat",
+        "type $name",
+        "hash $name",
+        "type *.txt",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
