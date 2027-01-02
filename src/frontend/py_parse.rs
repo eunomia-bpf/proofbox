@@ -145,8 +145,8 @@ pub fn parse(source: &str) -> Python {
     };
     let mut stmts = Vec::new();
     let mut bindings: Bindings = Vec::new();
-    for (i, stmt) in suite.iter().enumerate() {
-        match statement(&mut bindings, stmt, i + 1 == suite.len()) {
+    for stmt in suite {
+        match statement(&mut bindings, &stmt) {
             Ok(s) => stmts.push(s),
             Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
         }
@@ -306,7 +306,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     Ok(id)
 }
 
-fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Statement> {
+fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
     match stmt {
         // `if` and the loops lower to the checker's over-approximation:
         // both branches of an `if`, and one iteration of a loop, are
@@ -347,11 +347,19 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
                 body: branch(bindings, &body)?,
             })
         }
-        // A with target remains bound after the block. Elide that binding
-        // only when there are no later statements that could observe it.
-        Stmt::With(block) if last => Ok(Statement::Expr {
-            expr: reports::file_context(bindings, block)?,
-        }),
+        // The with target remains bound after the block, but the handle
+        // is closed then, so no later statement may resolve it as an
+        // open file. Lower the block as before, then shadow the name
+        // with opaque data: a later use stays an undetermined
+        // variable instead of a stale handle read. A with block
+        // inside a branch works the same way, since `branch` copies
+        // the bindings and the shadow dies with the copy.
+        Stmt::With(block) => {
+            let (expr, handle) = reports::file_context(bindings, block)?;
+            bindings.retain(|(name, _)| name != &handle);
+            bindings.insert(0, (handle, Binding::Data));
+            Ok(Statement::Expr { expr })
+        }
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
@@ -403,7 +411,7 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, last: bool) -> Result<Stateme
 fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
     let mut local = bindings.clone();
     let mut out = Vec::new();
-    for (i, stmt) in stmts.iter().enumerate() {
+    for stmt in stmts.iter() {
         // The checker drops bindings across branches and iterations, so
         // an assignment inside a branch would not be seen by a later
         // statement; reject it here rather than emit a branch the
@@ -412,7 +420,7 @@ fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
             !matches!(stmt, Stmt::Assign(_)),
             "assignment inside control flow"
         );
-        out.push(statement(&mut local, stmt, i + 1 == stmts.len())?);
+        out.push(statement(&mut local, stmt)?);
     }
     Ok(out)
 }

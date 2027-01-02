@@ -1323,8 +1323,6 @@ fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
         r#"open("data") as print: print(print.readline())"#,
         r#"open("data") as f, open("other") as g: print(f.read())"#,
         r#"open("data") as f: print(f.readline()); print("done")"#,
-        r#"open("data") as f: print(f.readline())
-print(f)"#,
         r#"open("data") as f: print(g.readline())"#,
         r#"open("data") as f: print(f.read())"#,
         r#"open("data") as f: print(f.readline(1))"#,
@@ -1352,6 +1350,66 @@ print(f)"#,
             "{context}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn file_context_need_not_be_last_and_its_handle_stays_closed() -> Result<()> {
+    let f = Fixture::new()?;
+    // A with block need not be last: the handle is closed when the
+    // block ends, so later statements see only an opaque variable,
+    // never the stale file read. A later statement still decides
+    // the block's own read or write, and a with block inside an if
+    // branch shadows only inside that branch copy.
+    for (source, last) in [
+        (
+            "with open(\"data\") as f:\n    print(f.readline())\nprint(f)",
+            json!({"op": "expr", "expr": {"e": "stdout", "val": {"e": "var", "name": "f"}}}),
+        ),
+        // A method call on the closed handle stays opaque: it is
+        // not the stale file read, and a closed handle raises on
+        // use. That case is pinned as a refusal below.
+        (
+            "with open(\"data\", \"w\") as out:\n    out.write(text)\nprint(\"done\")",
+            json!({"op": "expr", "expr": {"e": "stdout", "val": {"e": "lit_str", "v": "done"}}}),
+        ),
+        (
+            "if ready:\n    with open(\"data\") as f:\n        print(f.readline())\nprint(\"done\")",
+            json!({"op": "expr", "expr": {"e": "stdout", "val": {"e": "lit_str", "v": "done"}}}),
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(
+            tree["stmts"].as_array().and_then(|stmts| stmts.last()),
+            Some(&last),
+            "{source}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            tree,
+            "{source}"
+        );
+    }
+    // A method call on the closed handle stays opaque: not the
+    // stale file read, and a closed handle raises on use.
+    let tree = f.ast(
+        "py",
+        "with open(\"data\") as f:\n    print(f.readline())\nprint(f.readline())",
+    )?;
+    assert_eq!(
+        tree,
+        json!({"stmts": [{"op": "opaque", "line": 3, "reason": "unsupported Python method"}]})
+    );
+    // The with block's own effect is kept in place, before later
+    // statements, exactly as when it was last.
+    let tree = f.ast(
+        "py",
+        "with open(\"data\") as f:\n    print(f.readline())\nprint(f)",
+    )?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op": "expr", "expr": {"e": "stdout", "val": {"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}}}})
+    );
     Ok(())
 }
 

@@ -133,7 +133,7 @@ pub(super) fn text_fields(dict: &ast::ExprDict) -> Result<Value> {
 
 // The only use of the handle must be the operation on the opened file.
 // A literal path and a named or literal payload have no nested effects.
-pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result<Value> {
+pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result<(Value, String)> {
     let ([item], [ast::Stmt::Expr(body)]) = (block.items.as_slice(), block.body.as_slice()) else {
         bail!("expected one file and one operation")
     };
@@ -142,7 +142,7 @@ pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result
     else {
         bail!("expected a named file and a call")
     };
-    let handle = name(target)?;
+    let handle = name(target)?.to_owned();
     ensure!(name(&file.func)? == "open", "expected a direct file open");
     let Value::Open { path, mode } = super::function(bindings, file)? else {
         bail!("expected a direct file open")
@@ -162,15 +162,21 @@ pub(super) fn file_context(bindings: &Bindings, block: &ast::StmtWith) -> Result
             name(&call.func)? == "print" && call.keywords.is_empty() && name(source)? == handle,
             "expected a printed read from the opened file"
         );
-        return Ok(Value::Stdout {
-            val: Box::new(Value::Open { path, mode }),
-        });
+        return Ok((
+            Value::Stdout {
+                val: Box::new(Value::Open { path, mode }),
+            },
+            handle,
+        ));
     }
     ensure!(matches!(mode.as_str(), "w" | "a"), "expected a text output");
-    Ok(Value::PathWrite {
-        path,
-        val: Box::new(written_value(bindings, handle, call)?),
-    })
+    Ok((
+        Value::PathWrite {
+            path,
+            val: Box::new(written_value(bindings, &handle, call)?),
+        },
+        handle,
+    ))
 }
 
 fn written_value(bindings: &Bindings, handle: &str, call: &ast::ExprCall) -> Result<Value> {
