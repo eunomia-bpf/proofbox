@@ -676,6 +676,12 @@ with a nonempty literal pattern that is not absolute and has no `..`
 segment. `Path(...).resolve()` and `.stat()` stay opaque: symlink
 resolution and metadata detail are not modeled.
 
+Value-argument string methods (`replace`, `strip`/`lstrip`/`rstrip` with
+a character set, `startswith`, `endswith`, `partition`, `rpartition`,
+`center`, `ljust`, `rjust`, `zfill`, `removeprefix`, `removesuffix`) and
+the zero-argument `is*` predicates decide only the receiver and each
+argument through the generic `call_pure` rule, so a read in either
+reaches the checker. Keywords and wrong arity stay opaque.
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
 literal string separator. Indexing requires a string or nonnegative
 integer literal. A text report can select the first few lines with

@@ -95,11 +95,15 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         ]})
     );
     // A pure string method on the parameter decides the same way
-    // in the Lean source frontend; the Rust frontend keeps it
-    // opaque, so only the field and conversion forms above are
-    // asserted here.
+    // through the generic `call_pure` rule in both frontends.
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: r.upper()))")?;
-    assert_eq!(tree["stmts"][0]["op"], "opaque");
+    assert_eq!(
+        tree["stmts"][0]["expr"]["val"],
+        json!({"e":"call_pure","args":[
+            {"e":"var","name":"rows"},
+            {"e":"call_pure","args":[{"e":"var","name":"r"}]}
+        ]})
+    );
     let tree = f.ast("py", "print(sorted(rows, key=lambda r: open('x').read()))")?;
     assert_eq!(
         tree["stmts"][0]["expr"]["val"],
@@ -2008,6 +2012,109 @@ fn file_metadata_reports_require_fixed_receivers_and_literal_paths() -> Result<(
             "opaque",
             "{expr}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn value_argument_string_methods_decide_receiver_and_arguments() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |args: Vec<Value>| json!({"e":"call_pure","args":args});
+    let lit = |v: &str| json!({"e":"lit_str","v":v});
+    for (expr, expected) in [
+        (
+            r#"open("data").read().replace("a", "b")"#,
+            pure(vec![read.clone(), lit("a"), lit("b")]),
+        ),
+        (
+            r#"open("data").read().strip(" \t")"#,
+            pure(vec![read.clone(), lit(" \t")]),
+        ),
+        (
+            r#"open("data").read().lstrip("x")"#,
+            pure(vec![read.clone(), lit("x")]),
+        ),
+        (
+            r#"open("data").read().rstrip("x")"#,
+            pure(vec![read.clone(), lit("x")]),
+        ),
+        (
+            r#"open("data").read().startswith("pre")"#,
+            pure(vec![read.clone(), lit("pre")]),
+        ),
+        (
+            r#"open("data").read().endswith("post")"#,
+            pure(vec![read.clone(), lit("post")]),
+        ),
+        (
+            r#"open("data").read().partition("-")"#,
+            pure(vec![read.clone(), lit("-")]),
+        ),
+        (
+            r#"open("data").read().rpartition("-")"#,
+            pure(vec![read.clone(), lit("-")]),
+        ),
+        (
+            r#"open("data").read().center(10)"#,
+            pure(vec![read.clone(), json!({"e":"lit_other"})]),
+        ),
+        (
+            r#"open("data").read().ljust(10)"#,
+            pure(vec![read.clone(), json!({"e":"lit_other"})]),
+        ),
+        (
+            r#"open("data").read().rjust(10)"#,
+            pure(vec![read.clone(), json!({"e":"lit_other"})]),
+        ),
+        (
+            r#"open("data").read().zfill(10)"#,
+            pure(vec![read.clone(), json!({"e":"lit_other"})]),
+        ),
+        (
+            r#"open("data").read().removeprefix("pre")"#,
+            pure(vec![read.clone(), lit("pre")]),
+        ),
+        (
+            r#"open("data").read().removesuffix("post")"#,
+            pure(vec![read.clone(), lit("post")]),
+        ),
+        (r#"open("data").read().isalpha()"#, pure(vec![read.clone()])),
+        (r#"open("data").read().islower()"#, pure(vec![read.clone()])),
+        (r#"open("data").read().strip()"#, pure(vec![read.clone()])),
+        (r#"open("data").read().rstrip()"#, pure(vec![read.clone()])),
+        // An argument carrying a read reaches the checker too.
+        (
+            r#""x".replace(open("data").read(), "b")"#,
+            pure(vec![lit("x"), read.clone(), lit("b")]),
+        ),
+    ] {
+        let tree = f.ast("py", &format!("print({expr})"))?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{expr}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c 'print({expr})'"))?["embedded_py"],
+            "{expr}"
+        );
+    }
+    // Keywords and wrong arity stay opaque.
+    for expr in [
+        r#"open("data").read().replace(old="a", new="b")"#,
+        r#"open("data").read().replace("a")"#,
+        r#"open("data").read().replace("a", "b", 2)"#,
+        r#"open("data").read().startswith()"#,
+        r#"open("data").read().startswith("a", "b")"#,
+        r#"open("data").read().isalpha("x")"#,
+        r#"open("data").read().center()"#,
+        r#"open("data").read().center(10, fillchar="*")"#,
+    ] {
+        let tree = f.ast("py", &format!("print({expr})"))?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{expr}");
+        assert_eq!(tree["stmts"].get(1), None, "{expr}");
     }
     Ok(())
 }

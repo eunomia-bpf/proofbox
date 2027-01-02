@@ -2386,6 +2386,28 @@ fn metadata_read(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     Ok(Value::PathRead { path })
 }
 
+/// The exact argument count of a string method that only transforms
+/// the receiver's value and its arguments, so the generic `call_pure`
+/// rule decides every read and taint in them. The one-argument
+/// `strip`/`lstrip`/`rstrip` forms take a character set; their
+/// zero-argument forms fall through to the same rule below as a
+/// zero-argument `CallPure` over the receiver alone. Methods whose
+/// shape depends on a value that is not lowered here — `split` and
+/// `splitlines` with their literal-only forms, `count` with its
+/// nonempty literal needle — keep their dedicated rules, as do the
+/// remaining string methods this frontend does not lower.
+fn string_method_arity(method: &str) -> Option<usize> {
+    Some(match method {
+        "replace" => 2,
+        "startswith" | "endswith" | "partition" | "rpartition" | "center" | "ljust" | "rjust"
+        | "zfill" | "strip" | "lstrip" | "rstrip" | "removeprefix" | "removesuffix" => 1,
+        "isalpha" | "isdigit" | "isalnum" | "isspace" | "isupper" | "islower" | "istitle"
+        | "isdecimal" | "isnumeric" | "isidentifier" | "isprintable" | "lower" | "upper"
+        | "casefold" | "title" | "capitalize" | "swapcase" => 0,
+        _ => return None,
+    })
+}
+
 fn method(
     bindings: &Bindings,
     attr: &ast::ExprAttribute,
@@ -2448,6 +2470,24 @@ fn method(
         }
         (_, _, []) => (),
         _ => bail!("unsupported Python keyword"),
+    }
+    // A value-argument string method carries no effect of its own: only
+    // the receiver's and each argument's reads and taint reach the
+    // checker, through the one generic `call_pure` rule, exactly as the
+    // Lean source frontend lowers them through `callPure`. Arity is
+    // exact and keywords stay opaque, so a wrong-shaped call falls
+    // through to the bound-receiver and path rules below or bails.
+    if keywords.is_empty()
+        && (string_method_arity(method) == Some(args.len())
+            || (matches!(method, "strip" | "lstrip" | "rstrip") && args.is_empty()))
+    {
+        let mut inputs = vec![value(bindings, &attr.value)?];
+        inputs.extend(
+            args.iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
+        );
+        return Ok(Value::CallPure { args: inputs });
     }
     // A bound name can be a file handle (`f = open(...)`, then `f.read()`)
     // or a `Path` value (`p = Path('d') / 'f'`, then `p.read_text()`).

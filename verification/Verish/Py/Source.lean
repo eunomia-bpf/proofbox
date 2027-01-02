@@ -335,8 +335,24 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
-      | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
+      | "strip", [] | "lstrip", [] | "rstrip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
+      -- A value-argument string method carries no effect of its own:
+      -- the receiver and every argument reach the checker through the
+      -- one generic `callPure` rule, as the Rust frontend lowers them
+      -- through `call_pure`. Arity is exact and keywords stay opaque,
+      -- since the `Call` above matches only `.seq []` keywords. The
+      -- one-argument `strip`/`lstrip`/`rstrip` forms take a character
+      -- set; the zero-argument `is*` predicates take none.
+      | "replace", [_a, _b] | "strip", [a] | "lstrip", [a] | "rstrip", [a]
+      | "startswith", [a] | "endswith", [a] | "partition", [a] | "rpartition", [a]
+      | "center", [a] | "ljust", [a] | "rjust", [a] | "zfill", [a]
+      | "removeprefix", [a] | "removesuffix", [a]
+      | "isalpha", [] | "isdigit", [] | "isalnum", [] | "isspace", []
+      | "isupper", [] | "islower", [] | "istitle", [] | "isdecimal", []
+      | "isnumeric", [] | "isidentifier", [] | "isprintable", [] =>
+        (args.mapM (expr Γ n)).bind fun as =>
+          (expr Γ n recv).map fun v => .callPure (v :: as)
       | _, _ => none
     | _ => none
 
@@ -437,7 +453,11 @@ def pureTest : Nat → Ast → Bool
       "bin", "type"].contains (text f) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
-    ["strip", "split", "splitlines", "lower", "upper"].contains (text meth) &&
+    ["strip", "lstrip", "rstrip", "split", "splitlines", "lower", "upper",
+      "replace", "startswith", "endswith", "partition", "rpartition",
+      "center", "ljust", "rjust", "zfill", "removeprefix", "removesuffix",
+      "isalpha", "isdigit", "isalnum", "isspace", "isupper", "islower",
+      "istitle", "isdecimal", "isnumeric", "isidentifier", "isprintable"].contains (text meth) &&
       pureTest n recv && pureTest n args && pureTest n kws
   | _, .node .Call _ _ | _, .node .Subscript _ _ | _, .node .NamedExpr _ _ => false
   | n + 1, .node _ fields _ => fields.all (pureTest n)
