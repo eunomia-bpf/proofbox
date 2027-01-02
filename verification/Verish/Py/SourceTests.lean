@@ -139,6 +139,14 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
 #guard rejects "with open('a') as f:\n    d = f.read()\nprint(f)"
+-- Several openings decide in order, and a non-`open` context with a
+-- target binds only `data`, so a file use of the name stays rejected.
+#guard accepts "with open('a') as f, open('b', 'w') as g:\n    g.write(f.read())"
+  ["read w/a", "write w/b", "read w/a", "write w/b", "flow w/a w/b"]
+#guard accepts "with open('a'):\n    print(open('b').read())"
+  ["read w/a", "read w/b", "flow w/b __stdout__"]
+#guard rejects "with open('a').read() as f:\n    print(f.read())"
+#guard rejects "with open('a') as f:\n    print(f.read(1))"
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

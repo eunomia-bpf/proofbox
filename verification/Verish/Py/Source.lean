@@ -311,6 +311,7 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
 
+mutual
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -353,16 +354,55 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
         let (_, bodyOut) ← stmts n Γ body (depth + 1)
         let (_, orelseOut) ← stmts n Γ orelse depth
         pure (Γ, [.loop (bodyOut ++ orelseOut)])
-      | .node .With [.seq [.node .withitem_ [ctx, .node .Name (.ident f :: _) _] _],
-          .seq body, _] _ => do
-        let (p, m) ← openCall Γ n ctx
-        let inner ← bind Γ (text f) (.file p m)
-        let (after, out) ← stmts n inner body depth
-        let after ← bind after (text f) .closed
-        pure (after, .expr (.open (.litStr p) m) :: out)
+      -- A `with` decides each context expression through the same
+      -- rules as a bare statement, in order: an `open(...)` binds its
+      -- target as a file handle, any other decided expression binds
+      -- only `data`, and without a target binds nothing. The body is
+      -- lowered against the extended scope, then every target is
+      -- shadowed as `closed`, so a later use stays rejected. The
+      -- openings and the body are emitted as one `seq`, so the
+      -- checker decides every effect in order.
+      | .node .With [.seq items, .seq body, _] _ =>
+        withBlock Γ n items body depth
       | _ => none
     let (Γ, tail) ← stmts n Γ rest depth
     return (Γ, out ++ tail)
+
+/-- Decide a `with` block's items in order, then its body. Returns the
+scope after the block, with every target closed, and one `seq` holding
+the openings before the body statements. -/
+def withBlock : Scope → Nat → List Ast → List Ast → Nat → Option (Scope × List PyStmt)
+  | Γ, 0, _, _, _ => none
+  | Γ, n + 1, [], body, depth => do
+    -- The body scope threads out, as at top level: a name bound in
+    -- the body is visible to later statements, and only the targets
+    -- are closed by the callers above.
+    let (after, bodyOut) ← stmts n Γ body depth
+    pure (after, [PyStmt.seq bodyOut])
+  | Γ, n + 1, .node .withitem_ [ctx, .node .Name (.ident f :: _) _] _ :: rest, body, depth =>
+    match openCall Γ n ctx with
+    | some (p, m) => do
+      let inner ← bind Γ (text f) (.file p m)
+      let (after, out) ← withBlock inner n rest body depth
+      let after ← bind after (text f) .closed
+      pure (after, [PyStmt.seq (.expr (.open (.litStr p) m) :: out)])
+    | none => do
+      -- A non-`open` context still decides its expression as a bare
+      -- statement would; its target binds only `data`, so no file
+      -- use of the name is admitted.
+      let e ← effect Γ n ctx
+      let inner ← bind Γ (text f) .data
+      let (after, out) ← withBlock inner n rest body depth
+      let after ← bind after (text f) .closed
+      pure (after, [PyStmt.seq (.expr e :: out)])
+  | Γ, n + 1, .node .withitem_ [ctx, .null] _ :: rest, body, depth => do
+    -- No target: the context expression must still be decided, as a
+    -- bare statement would, so its effects are not dropped.
+    let e ← effect Γ n ctx
+    let (after, out) ← withBlock Γ n rest body depth
+    pure (after, [PyStmt.seq (.expr e :: out)])
+  | _, _, _, _, _ => none
+end
 
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/

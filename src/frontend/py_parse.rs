@@ -39,6 +39,9 @@ pub enum Statement {
     Loop {
         body: Vec<Statement>,
     },
+    Seq {
+        body: Vec<Statement>,
+    },
     Opaque {
         line: usize,
         reason: String,
@@ -1153,20 +1156,17 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             body.extend(branch(bindings, &s.orelse, false)?);
             Ok(Statement::Loop { body })
         }
-        // The block's own effect is lowered against the bindings before
-        // the handle exists. Shadow the target as closed afterwards, so
-        // a later statement cannot resolve it as a still-open file; a
-        // method call or bare use on the closed handle stays opaque.
-        Stmt::With(block) => {
-            let (expr, handle) = reports::file_context(bindings, block)?;
-            for (_, binding) in bindings.iter_mut() {
-                if binding.depends_on(&handle) {
-                    *binding = Binding::Data;
-                }
-            }
-            bindings.insert(0, (handle, Binding::Closed));
-            Ok(Statement::Expr { expr })
-        }
+        // Each context expression is decided through the same rules as
+        // a bare statement, in order: an `open(...)` binds its target as
+        // a file handle, any other expression binds `Data` (or nothing,
+        // without a target). The body is lowered through the same
+        // branch rule as an `if` body, so no binding made inside the
+        // block leaks out, and the openings and the body are emitted
+        // as one `seq` so the checker decides every effect in order.
+        // Targets are shadowed as closed afterwards, so a later
+        // statement cannot resolve one as a still-open file; a method
+        // call or bare use on a closed handle stays opaque.
+        Stmt::With(block) => with_block(bindings, block, in_loop),
         Stmt::Assign(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
@@ -1352,6 +1352,60 @@ fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Lower a `with` block: decide each opening in order, bind each
+/// target for the body, then lower the body through the branch rule.
+/// The returned `seq` keeps the openings before the body effects, so a
+/// read of a handle the block opened is decided after its `open`.
+fn with_block(bindings: &mut Bindings, block: &ast::StmtWith, in_loop: bool) -> Result<Statement> {
+    ensure!(!block.items.is_empty(), "empty with block");
+    let mut local = bindings.clone();
+    let mut openings: Vec<Statement> = Vec::new();
+    let mut targets: Vec<String> = Vec::new();
+    for item in &block.items {
+        let expr = value(&local, &item.context_expr)?;
+        // An `open(...)` opening binds its target as a file handle;
+        // any other decided expression binds only `Data`, and without
+        // a target binds nothing. The target itself is bound through
+        // the same record rule as an assignment.
+        if let Some(target) = &item.optional_vars {
+            let var = name(target)?.to_owned();
+            ensure!(!targets.contains(&var), "duplicate with target");
+            if let Value::Open { .. } = &expr {
+                record(&mut local, &var, &item.context_expr, &expr);
+            } else {
+                local.retain(|(name, _)| *name != var);
+                local.insert(0, (var.clone(), Binding::Data));
+            }
+            targets.push(var);
+        }
+        openings.push(Statement::Expr { expr });
+    }
+    // Lower the body against the extended bindings in order, like a
+    // top-level list: a name bound by an earlier body statement is
+    // visible to a later one. The caller's bindings stay untouched,
+    // so body bindings never leak out; only the targets are closed
+    // for later statements, and bindings whose path was built from
+    // a target are degraded.
+    let mut body_local = local.clone();
+    let mut body = Vec::new();
+    for stmt in &block.body {
+        body.push(statement(&mut body_local, stmt, in_loop)?);
+    }
+    // Close every target for later statements, and degrade any
+    // binding whose path was built from a target.
+    for target in &targets {
+        for (_, binding) in bindings.iter_mut() {
+            if binding.depends_on(target) {
+                *binding = Binding::Data;
+            }
+        }
+        bindings.retain(|(name, _)| name != target);
+        bindings.insert(0, (target.clone(), Binding::Closed));
+    }
+    openings.append(&mut body);
+    Ok(Statement::Seq { body: openings })
 }
 
 /// Lower a control-flow branch against a copy of the bindings. The copy
@@ -1803,6 +1857,29 @@ fn metadata_read(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     Ok(Value::PathRead { path })
 }
 
+/// Lower `json.dump(data, dest)`: the destination must be a bound
+/// write-mode handle, and the payload lowers through the same
+/// `json_format` rule as `json.dumps`. A payload that is the handle
+/// itself, or a destination that is not a bound write handle, stays
+/// opaque.
+fn json_dump(
+    bindings: &Bindings,
+    data: &Expr,
+    dest: &Expr,
+    keywords: &[ast::Keyword],
+) -> Result<Value> {
+    let handle = name(dest)?.to_owned();
+    let Some(Binding::File { path, mode }) = lookup(bindings, &handle) else {
+        bail!("expected a bound write handle")
+    };
+    ensure!(mode == "w" || mode == "a", "expected a write handle");
+    let payload = reports::json_format(bindings, data, keywords)?;
+    Ok(Value::PathWrite {
+        path: Box::new(path.clone()),
+        val: Box::new(payload),
+    })
+}
+
 fn method(
     bindings: &Bindings,
     attr: &ast::ExprAttribute,
@@ -1830,7 +1907,14 @@ fn method(
             });
         }
         ("dumps", [input], _) if name(&attr.value)? == "json" => {
-            return reports::json_format(input, keywords);
+            return reports::json_format(&empty_bindings(), input, keywords);
+        }
+        // `json.dump(data, handle)` writes the formatted payload to a
+        // bound write-mode handle, through the same `path_write` the
+        // handle's own `write` uses. The payload is lowered against
+        // the current bindings, so a read inside it stays decided.
+        ("dump", [data, dest], _) if name(&attr.value)? == "json" => {
+            return json_dump(bindings, data, dest, keywords);
         }
         ("getsize" | "exists" | "isfile" | "isdir" | "lexists" | "islink", [path], [])
             if let Expr::Attribute(module) = attr.value.as_ref()

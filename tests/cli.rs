@@ -834,7 +834,14 @@ with open("out/data","w") as f: json.dump(rows,f,indent=2)"#,
     ] {
         let shell = format!("python3 -c '{source}' > out/log");
         let py = f.ast("py", source)?;
-        let expected = if py["stmts"][0]["expr"]["e"] == "stdout" {
+        // A `with` block lowers to a `seq`, which is analysis-only; a
+        // bare print of a literal keeps the literal-print refusal.
+        let expected = if py["stmts"][0]
+            .get("expr")
+            .and_then(|e| e.get("e"))
+            .and_then(|e| e.as_str())
+            == Some("stdout")
+        {
             "Error: expected a literal print argument"
         } else {
             "Error: unsupported native Python statement"

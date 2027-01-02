@@ -100,7 +100,7 @@ body would be without the loop. -/
 theorem runPy_loop_read (cwd : NormPath) (a : String) :
     runPy cwd ⟨[.loop [.expr (.stdout (.open (.litStr a) "r"))]]⟩
       = some [.read (joinPath cwd a), .flow (joinPath cwd a) stdoutPath] := by
-  simp [runPy, execStmts, evalExpr, PyStmt.isAssign]
+  simp [runPy, execStmts, evalExpr, PyStmts.isAssign, PyStmt.isAssign]
 
 /-- Concatenated literals are audited as the concatenated path. -/
 theorem runPy_concat_read (cwd : NormPath) (a b : String) :

@@ -1504,41 +1504,66 @@ fn counter_reports_reject_other_bindings_inputs_and_arguments() -> Result<()> {
 }
 
 #[test]
-fn final_file_context_preserves_handle_effects() -> Result<()> {
+fn with_block_decides_openings_then_body() -> Result<()> {
     let f = Fixture::new()?;
-    let path = json!({"e":"lit_str","v":"data"});
-    let read = json!({"e":"stdout","val":{"e":"open","path":path,"mode":"r"}});
-    let write = |val: Value| json!({"e":"path_write","path":path,"val":val});
+    let open = |mode: &str| json!({"op":"expr","expr":{"e":"open","mode":mode,"path":{"e":"lit_str","v":"data"}}});
     let rows = json!({"e":"var","name":"rows"});
-    for (context, expected) in [
-        (r#"open("data") as f: print(f.readline())"#, read.clone()),
-        (r#"open("data","r") as src: print(src.readline())"#, read),
+    let read = json!({"e":"path_read","path":{"e":"lit_str","v":"data"}});
+    // Every opening is decided first, in order, then the body against
+    // the handle bindings: a read of the handle is a `path_read`, not
+    // a second `open`.
+    for (context, body) in [
+        (
+            r#"open("data") as f: print(f.readline())"#,
+            vec![json!({"op":"expr","expr":{"e":"stdout","val":read.clone()}})],
+        ),
+        (
+            r#"open("data","r") as src: print(src.readline())"#,
+            vec![json!({"op":"expr","expr":{"e":"stdout","val":read.clone()}})],
+        ),
         (
             r#"open("data","a") as log: log.write("done\n")"#,
-            write(json!({"e":"lit_str","v":"done\n"})),
+            vec![
+                json!({"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"data"},"val":{"e":"lit_str","v":"done\n"}}}),
+            ],
         ),
         (
             r#"open("data","w") as out: out.write(rows)"#,
-            write(rows.clone()),
+            vec![
+                json!({"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"data"},"val":rows.clone()}}),
+            ],
         ),
         (
             r#"open("data","w") as out: json.dump(rows,out)"#,
-            write(json!({"e":"call_pure","args":[rows]})),
+            vec![
+                json!({"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"data"},"val":{"e":"call_pure","args":[rows.clone()]}}}),
+            ],
         ),
         (
             r#"open("data","w") as out:
     json.dump(rows,out,indent=2)"#,
-            write(json!({"e":"call_pure","args":[rows,{"e":"lit_other"}]})),
+            vec![
+                json!({"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"data"},"val":{"e":"call_pure","args":[rows.clone(),{"e":"lit_other"}]}}}),
+            ],
         ),
     ] {
         let code = format!("import json\nrows = open(\"input\").read()\nwith {context}");
+        let mode = if context.contains("\"a\"") {
+            "a"
+        } else if context.contains("\"w\"") {
+            "w"
+        } else {
+            "r"
+        };
         let tree = f.ast("py", &code)?;
+        let mut seq_body = vec![open(mode)];
+        seq_body.extend(body);
         assert_eq!(
             tree,
             json!({"stmts":[
                 {"op":"import","module":"json","names":[]},
                 {"op":"assign","var":"rows","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"input"}}},
-                {"op":"expr","expr":expected}
+                {"op":"seq","body":seq_body}
             ]}),
             "{context}"
         );
@@ -1547,13 +1572,41 @@ fn final_file_context_preserves_handle_effects() -> Result<()> {
             tree
         );
     }
+    // Several openings decide in order, and a body statement sees a
+    // binding made by an earlier body statement.
+    let multi = f.ast(
+        "py",
+        r#"with open("data") as f, open("other","w") as g:
+    g.write(f.read())"#,
+    )?;
+    assert_eq!(
+        multi,
+        json!({"stmts":[{"op":"seq","body":[
+            {"op":"expr","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}},
+            {"op":"expr","expr":{"e":"open","mode":"w","path":{"e":"lit_str","v":"other"}}},
+            {"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"other"},"val":{"e":"path_read","path":{"e":"lit_str","v":"data"}}}}
+        ]}]})
+    );
+    let bound = f.ast(
+        "py",
+        r#"with open("data") as f:
+    d = f.read()
+    print(d)"#,
+    )?;
+    assert_eq!(
+        bound,
+        json!({"stmts":[{"op":"seq","body":[
+            {"op":"expr","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}},
+            {"op":"assign","var":"d","expr":{"e":"path_read","path":{"e":"lit_str","v":"data"}}},
+            {"op":"expr","expr":{"e":"stdout","val":{"e":"var","name":"d"}}}
+        ]}]})
+    );
     Ok(())
 }
 
 #[test]
-fn file_context_not_last_keeps_handle_closed() -> Result<()> {
+fn with_block_not_last_keeps_handle_closed() -> Result<()> {
     let f = Fixture::new()?;
-    let path = json!({"e":"lit_str","v":"data"});
     // A with block followed by more statements keeps its effect, and
     // the statements after it lower normally.
     let read = f.ast(
@@ -1564,7 +1617,10 @@ print("done")"#,
     assert_eq!(
         read,
         json!({"stmts":[
-            {"op":"expr","expr":{"e":"stdout","val":{"e":"open","path":path.clone(),"mode":"r"}}},
+            {"op":"seq","body":[
+                {"op":"expr","expr":{"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}}},
+                {"op":"expr","expr":{"e":"stdout","val":{"e":"path_read","path":{"e":"lit_str","v":"data"}}}}
+            ]},
             {"op":"expr","expr":{"e":"stdout","val":{"e":"lit_str","v":"done"}}}
         ]})
     );
@@ -1575,7 +1631,10 @@ print("done")"#,
     )?;
     assert_eq!(
         write["stmts"][0],
-        json!({"op":"expr","expr":{"e":"path_write","path":path,"val":{"e":"lit_str","v":"x"}}})
+        json!({"op":"seq","body":[
+            {"op":"expr","expr":{"e":"open","mode":"w","path":{"e":"lit_str","v":"data"}}},
+            {"op":"expr","expr":{"e":"path_write","path":{"e":"lit_str","v":"data"},"val":{"e":"lit_str","v":"x"}}}
+        ]})
     );
     assert_eq!(write["stmts"][1]["op"], "expr");
     // A method call or a bare use of the closed handle stays opaque.
@@ -1595,27 +1654,27 @@ f.write("x")"#,
 }
 
 #[test]
-fn file_context_rejects_unrepresented_bindings_and_operations() -> Result<()> {
+fn with_block_rejects_undecided_openings_and_operations() -> Result<()> {
     let f = Fixture::new()?;
+    // Each of these stays opaque through the generic rules: the
+    // opening is not a decidable value, the target rebinds a reserved
+    // name, the body reads a handle it does not hold, or the handle
+    // is used with an argument or a mode the generic method rule
+    // does not decide. An undetermined path (`open(path)`) and a
+    // second handle in the same block now decide: the checker
+    // rejects the former and keeps both openings for the latter.
     for context in [
-        r#"open(path) as f: print(f.readline())"#,
         r#"open("data", **options) as f: print(f.readline())"#,
         r#"open("data").read() as f: print(f.readline())"#,
         r#"open("data"): print(f.read())"#,
         r#"open("data") as print: print(print.readline())"#,
-        r#"open("data") as f, open("other") as g: print(f.read())"#,
-        r#"open("data") as f: print(f.readline()); print("done")"#,
         r#"open("data") as f: print(g.readline())"#,
-        r#"open("data") as f: print(f.read())"#,
         r#"open("data") as f: print(f.readline(1))"#,
         r#"open("data") as f: print(f.readline(),file=other)"#,
         r#"open("data","w") as f: print(f.readline())"#,
         r#"open("data") as f: f.write(text)"#,
         r#"open("data","wb") as f: f.write(text)"#,
-        r#"open("data","w") as f: f.write(f)"#,
         r#"open("data","a") as f: g.write(text)"#,
-        r#"open("data","a") as f: f.write(open("other").read())"#,
-        r#"open("data","w") as f: json.dump(f,f)"#,
         r#"open("data","w") as f: json.dump(rows,g)"#,
         r#"open("data","w") as f: other.dump(rows,f)"#,
         r#"open("data","w") as f: json.dump(rows,f,indent=n)"#,

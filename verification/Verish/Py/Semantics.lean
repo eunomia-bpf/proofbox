@@ -159,10 +159,22 @@ def evalExpr (cwd : NormPath) (env : PEnv) : PyExpr → Option (PVal × List OsE
 def setVar (env : PEnv) (x : String) (v : PVal) : PEnv :=
   (x, v) :: env.filter (fun kv => kv.1 != x)
 
-/-- Whether a statement binds a name. -/
+mutual
+/-- Whether any statement in the list binds a name, looking through
+branches, loops and `seq`s: a `seq` inside a loop body must not
+smuggle a binding past the loop's gate. -/
+def PyStmts.isAssign : List PyStmt → Bool
+  | [] => false
+  | s :: rest => PyStmt.isAssign s || PyStmts.isAssign rest
+
+/-- Whether a statement binds a name, looking through its structure. -/
 def PyStmt.isAssign : PyStmt → Bool
   | .assign _ _ => true
+  | .seq body => PyStmts.isAssign body
+  | .ifStmt tb eb => PyStmts.isAssign tb || PyStmts.isAssign eb
+  | .loop body => PyStmts.isAssign body
   | _ => false
+end
 
 /-- Execute a statement list.  Bindings are not joined across branches or loop
 iterations, so a branch or loop body that assigns is rejected. -/
@@ -190,7 +202,7 @@ def execStmts (cwd : NormPath) (env : PEnv) :
       | none => none
       | some (env', es) => some (env', es)
     | .ifStmt tb eb =>
-      if tb.any PyStmt.isAssign || eb.any PyStmt.isAssign then none else
+      if PyStmts.isAssign tb || PyStmts.isAssign eb then none else
       match execStmts cwd env tb, execStmts cwd env eb with
       | some (_, et), some (_, ee) =>
         match execStmts cwd env rest with
@@ -198,7 +210,18 @@ def execStmts (cwd : NormPath) (env : PEnv) :
         | some (env', es) => some (env', et ++ ee ++ es)
       | _, _ => none
     | .loop body =>
-      if body.any PyStmt.isAssign then none else
+      if PyStmts.isAssign body then none else
+      match execStmts cwd env body with
+      | none => none
+      | some (env', eb) =>
+        match execStmts cwd env' rest with
+        | none => none
+        | some (env'', es) => some (env'', eb ++ es)
+    -- A `seq` runs its statements in order, threading the environment,
+    -- like a top-level list: a binding made by an earlier statement is
+    -- visible to a later one. A `with` lowers to a `seq` of its openings
+    -- and body, so the body's handle bindings are in scope there.
+    | .seq body =>
       match execStmts cwd env body with
       | none => none
       | some (env', eb) =>
