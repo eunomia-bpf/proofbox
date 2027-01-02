@@ -464,6 +464,23 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("shift", ["1", "2"]), ("shift", ["--"]), ("shift", [""])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `shopt`, `enable` and `trap` only report shell state in the query
+-- forms, so they have no file effect; the forms that change that state
+-- (setting an option, enabling or disabling a builtin, installing a
+-- handler) stay refused.
+#guard [("shopt", ["-q", "extglob"]), ("shopt", ["-p"]), ("shopt", ["-o"]),
+    ("enable", ["-p"]), ("enable", ["-a"]),
+    ("trap", ["-p"]), ("trap", ["-l"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("shopt", ["-s", "extglob"]), ("shopt", ["-u", "extglob"]),
+    ("shopt", ["extglob"]), ("shopt", []), ("shopt", ["-q"]),
+    ("shopt", ["-q", "extglob", "nullglob"]), ("shopt", ["-q", "1bad"]),
+    ("enable", ["-n", "cat"]), ("enable", ["cat"]), ("enable", []),
+    ("enable", ["-p", "cat"]),
+    ("trap", ["echo hi", "EXIT"]), ("trap", ["", "EXIT"]), ("trap", []),
+    ("trap", ["-p", "EXIT"]), ("trap", ["-l", "1"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- `type` and `hash` only report or forget command-table state, so
 -- they have no file effect, except for the forms that would list
 -- aliases or change later resolution.

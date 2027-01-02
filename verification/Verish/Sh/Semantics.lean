@@ -413,7 +413,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend"
-  | "umask" | "ulimit" => []
+  | "umask" | "ulimit" | "shopt" | "enable" | "trap" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -883,6 +883,33 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- `shopt` only in its reporting forms: `-q name` queries one option,
+and bare `-p` or `-o` prints options. `-s`/`-u` and a bare option name
+change option state, which later expansions read, so they stay refused,
+as do extra operands and a missing name. -/
+def shoptOk : List String → Bool
+  | ["-q", name] => isName name
+  | ["-p"] => true
+  | ["-o"] => true
+  | _ => false
+
+/-- `enable` only in its reporting forms: bare `-p` or `-a` lists
+builtin state. Enabling or disabling a builtin, or naming a loadable
+builtin, changes later resolution, so every other form stays refused. -/
+def enableOk : List String → Bool
+  | ["-p"] => true
+  | ["-a"] => true
+  | _ => false
+
+/-- `trap` only in its reporting forms: bare `-p` prints the current
+traps and bare `-l` lists the signal names. Installing a handler, or
+deleting one with an empty action, would run a command on a later
+signal, so every other form stays refused. -/
+def trapOk : List String → Bool
+  | ["-p"] => true
+  | ["-l"] => true
+  | _ => false
+
 def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   match cmd with
   | ":" => true
@@ -899,6 +926,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
   | "hash" => hashArgsOk args
+  | "shopt" => shoptOk args
+  | "enable" => enableOk args
+  | "trap" => trapOk args
   | "cat" => optionsOk "AbeEnstTuv" "" "" true args
   | "wc" => optionsOk "clmwL" "" "" true args
   | "head" | "tail" => optionsOk "qvz0123456789" "nc" "nc" true args
@@ -1013,7 +1043,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
-  | "fg" | "bg" | "suspend" | "umask" | "ulimit" => true
+  | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "shopt" | "enable" | "trap" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -1672,6 +1702,30 @@ theorem cmdEvents_read_bad_name :
 theorem cmdEvents_read_no_args :
     cmdEvents ["w"] "read" [] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
+
+theorem cmdEvents_shopt_query :
+    cmdEvents ["w"] "shopt" ["-q", "extglob"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk, isName]
+
+theorem cmdEvents_shopt_set :
+    cmdEvents ["w"] "shopt" ["-s", "extglob"] = none := by
+  simp [cmdEvents, toolOptionsOk, shoptOk]
+
+theorem cmdEvents_enable_list :
+    cmdEvents ["w"] "enable" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, enableOk]
+
+theorem cmdEvents_enable_disable :
+    cmdEvents ["w"] "enable" ["-n", "cat"] = none := by
+  simp [cmdEvents, toolOptionsOk, enableOk]
+
+theorem cmdEvents_trap_print :
+    cmdEvents ["w"] "trap" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, trapOk]
+
+theorem cmdEvents_trap_install :
+    cmdEvents ["w"] "trap" ["echo hi", "EXIT"] = none := by
+  simp [cmdEvents, toolOptionsOk, trapOk]
 
 theorem cmdEvents_umask_octal :
     cmdEvents ["w"] "umask" ["022"] = some [] := by

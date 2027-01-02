@@ -123,6 +123,53 @@ fn umask_ok(args: &[Word]) -> Result<()> {
 /// `ulimit` prints every limit. Unknown letters, clustered forms,
 /// other flags, a negative or non-numeric value and extra operands
 /// stay opaque.
+/// `shopt` only in its reporting forms: `-q name` queries one option,
+/// and bare `-p` or `-o` prints options. `-s`/`-u` and a bare option
+/// name change option state, so they stay opaque, as do extra operands
+/// and a missing name.
+fn shopt_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [flag, name] => {
+            ensure!(flag.literal()? == "-q", "unsupported shopt arguments");
+            ensure!(
+                super::sh_lex::identifier(name.literal()?),
+                "unsupported shopt arguments"
+            );
+        }
+        [flag] => {
+            ensure!(
+                matches!(flag.literal()?, "-p" | "-o"),
+                "unsupported shopt arguments"
+            );
+        }
+        _ => bail!("unsupported shopt arguments"),
+    }
+    Ok(())
+}
+
+/// `enable` only in its reporting forms: bare `-p` or `-a` lists
+/// builtin state. Enabling or disabling a builtin, or naming a
+/// loadable builtin, changes later resolution, so it stays opaque.
+fn enable_ok(args: &[Word]) -> Result<()> {
+    ensure!(
+        matches!(args, [flag] if matches!(flag.literal()?, "-p" | "-a")),
+        "unsupported enable arguments"
+    );
+    Ok(())
+}
+
+/// `trap` only in its reporting forms: bare `-p` prints the current
+/// traps and bare `-l` lists the signal names. Installing a handler,
+/// or deleting one with an empty action, would run a command on a
+/// later signal, so it stays opaque.
+fn trap_ok(args: &[Word]) -> Result<()> {
+    ensure!(
+        matches!(args, [flag] if matches!(flag.literal()?, "-p" | "-l")),
+        "unsupported trap arguments"
+    );
+    Ok(())
+}
+
 fn ulimit_ok(args: &[Word]) -> Result<()> {
     let mut rest = args;
     while let Some(word) = rest.first() {
@@ -275,6 +322,23 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "ulimit" => {
             ulimit_ok(args)?;
+            return Ok(None);
+        }
+        // `shopt -q`/`-p`/`-o`, `enable -p`/`-a` and `trap -p`/`-l`
+        // only report shell option, builtin and trap state: they run
+        // nothing and open no file. The forms that change that state
+        // stay opaque. All three are analysis-only and have no native
+        // lowering.
+        "shopt" => {
+            shopt_ok(args)?;
+            return Ok(None);
+        }
+        "enable" => {
+            enable_ok(args)?;
+            return Ok(None);
+        }
+        "trap" => {
+            trap_ok(args)?;
             return Ok(None);
         }
         // `type` only reports where a name would be found, and

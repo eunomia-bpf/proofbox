@@ -35,9 +35,8 @@ and `wait -p` are refused. `fg` and `bg` take a job id only and
 `command -v` / `command -V` / `builtin -v` only report how a name
 resolves, so they desugar to the inert `true` command (a leading
 `-p` changes only the search path). `umask` takes no argument or one octal word, and `ulimit` takes
-`-H`/`-S`/`-h` flags, at most one known resource letter and a
-numeric, `unlimited`, `hard` or `soft` value: both touch
-only shell state and report no effects. A leading whole-word
+`-H`/`-S`/`-h` flags, at most one known resource letter and a numeric, `unlimited`, `hard` or `soft` value: both touch
+only shell state and report no effects. `shopt -q`/`-p`/`-o`, `enable -p`/`-a` and `trap -p`/`-l` only report shell option, builtin and trap state, so they report no effects; the forms that change that state stay opaque. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single

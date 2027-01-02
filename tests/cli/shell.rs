@@ -3027,6 +3027,45 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     }
     assert_eq!(f.ast("sh", "fg -n")?["op"], "simple");
     assert_eq!(f.ast("sh", "bg %cat")?["op"], "simple");
+    // `shopt -q`/`-p`/`-o`, `enable -p`/`-a` and `trap -p`/`-l` only
+    // report shell state: they run nothing and open no file, so they
+    // reach the checker as simple commands.
+    for code in [
+        "shopt -q extglob",
+        "shopt -p",
+        "shopt -o",
+        "enable -p",
+        "enable -a",
+        "trap -p",
+        "trap -l",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // The forms that change shell state stay opaque: setting an
+    // option, enabling or disabling a builtin, installing or
+    // deleting a trap, extra operands and dynamic words.
+    for code in [
+        "shopt -s extglob",
+        "shopt -u extglob",
+        "shopt extglob",
+        "shopt",
+        "shopt -q",
+        "shopt -q extglob nullglob",
+        "shopt -q $x",
+        "enable -n cat",
+        "enable cat",
+        "enable",
+        "enable -p extra",
+        "trap 'echo hi' EXIT",
+        "trap '' EXIT",
+        "trap",
+        "trap -p EXIT",
+        "trap -l 1",
+        "trap $x",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
 
     // A dynamic job id, a leading `&` and a missing redirect
     // target stay opaque, as does a dynamic `shift` count.
