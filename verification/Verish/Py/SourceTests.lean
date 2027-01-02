@@ -23,6 +23,9 @@ private def rejects (src : String) : Bool := (translate src).isNone
 
 #guard accepts "print(open('a.txt').read())"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
+-- Bare `print()` writes only a newline: no value flows to stdout.
+#guard accepts "print()" []
+#guard rejects "print(end='')"
 #guard accepts "from pathlib import Path\np = Path('d') / 'f'\ns = p.read_text()\nPath('o').write_text(s)"
   ["read w/d/f", "write w/o", "flow w/d/f w/o"]
 #guard accepts "with open('in') as f:\n    d = f.read()\nwith open('out', 'w') as g:\n    g.write(d.strip())"
