@@ -44,8 +44,11 @@ level), `help` (no argument or one name), `shopt` (no argument,
 `-p` or `-a`), `trap` (`-p` with no argument or one signal, or
 `-l`), `bind`
 (no argument, `-l`/`-p`/`-q`/`-V` or `-v name`), `fc` (`-l`
-with zero, one or two decimal line numbers) and `logout` (no
-argument or one decimal status) likewise only report shell state and open no file; the mutating forms stay opaque.
+with zero, one or two decimal line numbers), `logout` (no
+argument or one decimal status), `alias` (no argument, `-p` or
+one name without `=`) and `history` (no argument, one decimal
+count or `-p` with words) likewise only report shell state and
+open no file; the mutating forms stay opaque.
 `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how it is printed: it opens no file and changes
