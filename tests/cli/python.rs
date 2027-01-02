@@ -1642,7 +1642,32 @@ with open("data", "rt") as h: print(h.read())"#,
             {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
         ]})
     );
-    for mode in ["r+", "w+", "a+", "r+b", "rw", ""] {
+    // Every `+` spelling normalises to the one read-write class
+    // `rw`, in either spelling order and with either text or
+    // binary suffix, and a `rw` handle both reads and writes.
+    for mode in [
+        "r+", "rb+", "r+b", "w+", "wb+", "w+b", "a+", "ab+", "a+b", "x+", "xb+", "x+b",
+    ] {
+        let code = format!(r#"with open("data", "{mode}") as f: print(f.read())"#);
+        assert_eq!(
+            f.ast("py", &code)?["stmts"][0],
+            json!({"op":"seq","stmts":[
+                {"op":"expr","expr":open("rw")},
+                {"op":"expr","expr":{"e":"stdout","val":read.clone()}}
+            ]}),
+            "{mode}"
+        );
+        let code = format!(r#"with open("data", "{mode}") as f: f.write("x")"#);
+        assert_eq!(
+            f.ast("py", &code)?["stmts"][0],
+            json!({"op":"seq","stmts":[
+                {"op":"expr","expr":open("rw")},
+                {"op":"expr","expr":write(json!({"e":"lit_str","v":"x"}))}
+            ]}),
+            "{mode}"
+        );
+    }
+    for mode in ["rw", "r++", "rr", "r+b+", ""] {
         let code = format!(r#"with open("data", "{mode}") as f: print(f.read())"#);
         assert_eq!(f.ast("py", &code)?["stmts"][0]["op"], "opaque", "{mode}");
     }
