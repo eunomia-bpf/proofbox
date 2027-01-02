@@ -704,6 +704,8 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
+    -- A heredoc body is the program for `python3 -`.
+    | ["-"] => true
     -- A second file operand of `json.tool` is its output.
     | ["-m", "json.tool", _] => true
     | _ => false
@@ -744,7 +746,9 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
         | .errAppend =>
           if r.2 == "/dev/null" then [] else [.write (joinPath cwd r.2)]
-        | .errMerge => []) ++ cevs
+        | .errMerge => []
+        -- A heredoc body is inline data, not a file event.
+        | .heredoc => []) ++ cevs
     let reads := (base.filterMap fun ev => match ev with
       | .read p => some p
       | _ => none)
@@ -755,6 +759,7 @@ def simpleEvents (cwd : NormPath) (cmd : String) (args : List String)
         | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
         | .inRedir => none
+        | .heredoc => none
         | .errMerge => some stdoutPath
       let stdout :=
         if redirs.any (fun r => r.1 == .outRedir || r.1 == .append)
@@ -772,6 +777,7 @@ def retargetFlows (redirs : List (RedirKind × String)) (cwd : NormPath)
     | .errOut => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .errAppend => if r.2 == "/dev/null" then none else some (joinPath cwd r.2)
     | .inRedir => none
+    | .heredoc => none
     | .errMerge => some stdoutPath
   let flows := evs.filterMap fun ev => match ev with
     | .flow src dst =>
@@ -1190,6 +1196,20 @@ theorem cmdEvents_sed_multi_e_option_after_file :
     cmdEvents ["w"] "sed" ["-n", "-e", "1,2p", "data", "-e", "y/a/b/"] = none := by
   simp [cmdEvents, toolOptionsOk, sedScriptsOf, sedScripts, sedScriptOk,
     sedAddress, sedSegment, optionsOk, clusterOk]
+
+-- A heredoc body supplies stdin, not a file: it adds no read or
+-- write event. A `python3 -` program contributes only its
+-- embedded trace.
+theorem cmdEvents_python_stdin :
+    cmdEvents ["w"] "python3" ["-"] = some [] := by
+  simp [cmdEvents, cmdSpecOk, toolOptionsOk, cmdEventsList]
+
+theorem simpleEvents_heredoc_no_file_event :
+    simpleEvents ["w"] "cat" ["data"] [(.heredoc, "body")] =
+      some [.read (joinPath ["w"] "data"),
+        .flow (joinPath ["w"] "data") stdoutPath] := by
+  simp [simpleEvents, cmdEvents, cmdSpecOk, toolOptionsOk, cmdEventsList,
+    filesOf, joinPath, optionsOk, clusterOk]
 
 #guard [.seq (cd "sub") catData, .seq (.and (cd "sub") (cd "..")) catData, .or (cd "sub") catData,
     .and (.or catData (cd "sub")) catData, .pipe (cd "sub") catData, .pipe catData (cd "sub"),

@@ -10,7 +10,11 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 
-pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
+pub fn inspect(
+    cmd: &str,
+    args: &[Word],
+    heredoc: Option<&(String, bool)>,
+) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
         "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
@@ -57,13 +61,32 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         "python3" => match args.as_slice() {
             ["-c", source] => {
+                ensure!(heredoc.is_none(), "unsupported python3 arguments");
                 let py = py_parse::parse(source);
                 if let Some(reason) = py.rejection() {
                     bail!("embedded Python: {reason}")
                 }
                 return Ok(Some(py));
             }
-            ["-m", "json.tool", file] => return Python::json_tool(file).map(Some),
+            // `python3 - <<'PY'`: the heredoc body is the program.
+            // A quoted delimiter keeps the body literal, so it is
+            // parsed as written. An unquoted body is expanded by
+            // the shell first, which the frontend does not model.
+            ["-"] => {
+                let Some((body, quoted)) = heredoc else {
+                    bail!("unsupported python3 arguments")
+                };
+                ensure!(quoted, "unquoted heredoc body");
+                let py = py_parse::parse(body);
+                if let Some(reason) = py.rejection() {
+                    bail!("embedded Python: {reason}")
+                }
+                return Ok(Some(py));
+            }
+            ["-m", "json.tool", file] => {
+                ensure!(heredoc.is_none(), "unsupported python3 arguments");
+                return Python::json_tool(file).map(Some);
+            }
             _ => bail!("unsupported python3 arguments"),
         },
         "sed" => {

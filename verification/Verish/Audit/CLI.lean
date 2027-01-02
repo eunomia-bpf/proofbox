@@ -80,7 +80,12 @@ partial def parseWord : Json → Option Sh.Word
         | some (.arr ws) =>
           let ps := ws.toList.mapM parseWord
           ps.map fun ls => Sh.Word.concat ls
-        | _ => none
+        | _ =>
+          -- A heredoc body is inline stdin data, not a file.
+          -- The redirect kind alone carries the meaning, so
+          -- the target evaluates to the empty string and
+          -- `simpleEvents` drops the redirect.
+          if (J.field? j "heredoc").isSome then some (.lit "") else none
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind
@@ -89,6 +94,7 @@ def parseRedirKind : String → Sh.RedirKind
   | "err_out" => .errOut
   | "err_append" => .errAppend
   | "err_merge" => .errMerge
+  | "heredoc" => .heredoc
   | _ => .outRedir
 
 /-- Parse embedded Python statements. -/

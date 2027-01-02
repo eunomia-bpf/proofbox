@@ -116,6 +116,13 @@ empty components, `.` or `..`. Stdin, a second positional output file,
 options and other module names are opaque. The executor never invokes
 Python with `-m`.
 
+A heredoc supplies stdin as data, not a file. `python3 - <<'PY'` parses
+the body as an embedded Python program, exactly like `python3 -c`;
+`<<-` strips leading tabs. An unquoted delimiter, which lets the shell
+expand the body first, stays opaque. On any other command the body is
+kept as data and the checker adds no file event. Neither form has a
+native execution plan.
+
 ### Git and awk reports
 
 Both parsers require literal arguments and preserve their order in the

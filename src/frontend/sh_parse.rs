@@ -26,6 +26,13 @@ pub enum Word {
         colon: bool,
         replacement: Box<Word>,
     },
+    /// A heredoc body, carried as the target of a `heredoc`
+    /// redirect. `quoted` records a quoted delimiter, which
+    /// disables shell expansion of the body.
+    Heredoc {
+        body: String,
+        quoted: bool,
+    },
 }
 
 impl Word {
@@ -486,6 +493,22 @@ impl Parser {
                     args.push(self.word()?);
                     continue;
                 }
+                // A heredoc supplies stdin, not a file. Its
+                // redirect carries the body itself.
+                Token::Heredoc { body, quoted } => {
+                    ensure!(
+                        !redirects.iter().any(|r: &Redir| r.kind == "heredoc"),
+                        "duplicate heredoc"
+                    );
+                    let body = body.clone();
+                    let quoted = *quoted;
+                    self.tokens.next();
+                    redirects.push(Redir {
+                        kind: "heredoc",
+                        target: Word::Heredoc { body, quoted },
+                    });
+                    continue;
+                }
             };
             self.tokens.next();
             ensure!(
@@ -506,7 +529,18 @@ impl Parser {
             cmd.literal()? != "cd" || redirects.is_empty(),
             "redirected cd"
         );
-        let embedded_py = specs::inspect(cmd.literal()?, &args)?;
+        // A heredoc supplies stdin, not a file. Only a `python`/`python3`
+        // program whose sole argument is `-` reads the body as a script;
+        // other commands keep the body as data the checker treats as
+        // no file event.
+        let heredoc = redirects
+            .iter()
+            .find(|r| r.kind == "heredoc")
+            .and_then(|r| match &r.target {
+                Word::Heredoc { body, quoted } => Some((body.clone(), *quoted)),
+                _ => None,
+            });
+        let embedded_py = specs::inspect(cmd.literal()?, &args, heredoc.as_ref())?;
         Ok(Sh::Simple {
             cmd,
             args,

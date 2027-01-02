@@ -690,6 +690,76 @@ fn cd_has_no_native_lowering() -> Result<()> {
 }
 
 #[test]
+fn python_heredoc_parses_the_body_as_embedded_python() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast(
+        "sh",
+        "python3 - <<'PY'\nimport json\nrows = json.load(open('data'))\nprint(rows)\nPY",
+    )?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "python3"}));
+    assert_eq!(tree["args"], json!([{"lit": "-"}]));
+    assert_eq!(
+        tree["redirects"],
+        json!([{
+            "kind": "heredoc",
+            "target": {"heredoc": {
+                "body": "import json\nrows = json.load(open('data'))\nprint(rows)\n",
+                "quoted": true
+            }}
+        }])
+    );
+    // The body is parsed exactly like a `-c` program.
+    let inline = f.ast(
+        "sh",
+        "python3 -c \"import json\nrows = json.load(open('data'))\nprint(rows)\"",
+    )?;
+    assert_eq!(tree["embedded_py"], inline["embedded_py"]);
+    Ok(())
+}
+
+#[test]
+fn python_heredoc_requires_a_quoted_delimiter_and_terminator() -> Result<()> {
+    let f = Fixture::new()?;
+    // An unquoted delimiter means the shell expands the body first.
+    assert_eq!(
+        f.ast("sh", "python3 - <<PY\nprint('ok')\nPY")?["op"],
+        "opaque"
+    );
+    assert_eq!(
+        f.ast("sh", "python3 - <<'PY'\nprint('ok')")?["op"],
+        "opaque"
+    );
+    assert_eq!(f.ast("sh", "python3 -")?["op"], "opaque");
+    // `<<-` strips leading tabs from the body and the terminator.
+    let tree = f.ast("sh", "python3 - <<-'PY'\n\tprint('ok')\n\tPY")?;
+    assert_eq!(
+        tree["redirects"][0]["target"]["heredoc"]["body"],
+        json!("print('ok')\n")
+    );
+    Ok(())
+}
+
+#[test]
+fn heredoc_body_is_data_for_other_commands() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "grep -n 'x' data <<'EOF'\nhello\nEOF")?;
+    assert_eq!(tree["op"], "simple");
+    assert_eq!(tree["cmd"], json!({"lit": "grep"}));
+    assert_eq!(
+        tree["redirects"][0]["target"]["heredoc"]["body"],
+        json!("hello\n")
+    );
+    assert!(tree.get("embedded_py").is_none());
+    // The operator stays with its command across `&&` and `|`.
+    let tree = f.ast("sh", "cat <<'EOF' && echo ok\nhello\nEOF")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["left"]["redirects"][0]["kind"], "heredoc");
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "echo"}));
+    Ok(())
+}
+
+#[test]
 fn json_tool_preserves_the_file_read_and_shell_output() -> Result<()> {
     let f = Fixture::new()?;
     let file = "data/team's report.json";

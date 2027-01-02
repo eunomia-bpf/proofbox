@@ -66,9 +66,13 @@ the snapshot. Their reports cannot authorize a subsequent launch. Each
 
 A word has one key, `lit` for literal text, `var` for a name, `concat` for
 a list of words or `opaque_word` for a reason. A redirect has a `kind`
-of `in`, `out`, `append`, `err_out`, `err_append` or `err_merge` and a
-`target` word. `2>` and `2>>` name a stderr file; `2>&1` is `err_merge`
-with target `1`. A command takes at most one stderr redirection.
+of `in`, `out`, `append`, `err_out`, `err_append`, `err_merge` or
+`heredoc` and a `target` word. `2>` and `2>>` name a stderr file; `2>&1`
+is `err_merge` with target `1`. A command takes at most one stderr
+redirection. A `heredoc` redirect's target is `{"heredoc": {"body": …,
+"quoted": …}}`: the body text the shell reads from the following lines,
+with `quoted` recording a quoted delimiter. The checker drops the
+redirect instead of naming a file.
 
 | Node tag in `op` | Other fields |
 | --- | --- |
@@ -79,6 +83,12 @@ with target `1`. A command takes at most one stderr redirection.
 | `for_in` | `var` name, `items` words, `body` shell tree |
 | `if_else` | `cond`, `then_branch`, `else_branch` shell trees |
 | `opaque` | `reason` text |
+
+For `python3 - <<'PY'`, the shell node retains the `-` argument and a
+`heredoc` redirect, and its `embedded_py` tree is the body parsed as a
+Python program, exactly like `python3 -c`. An unquoted delimiter,
+which lets the shell expand the body first, stays opaque. A heredoc
+on any other command keeps the body as data and adds no file event.
 
 For `python3 -m json.tool FILE`, the shell node retains the three literal
 arguments and any redirects. Its `embedded_py` tree contains an import of

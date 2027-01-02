@@ -1,12 +1,19 @@
 use super::sh_parse::Word;
 use anyhow::{Result, bail, ensure};
-use std::iter::Peekable;
 use std::str::Chars;
+use std::{collections::VecDeque, iter::Peekable};
 
 #[derive(Debug, PartialEq)]
 pub enum Token {
     Word(Word),
     Op(&'static str),
+    /// A completed heredoc body, in order after the command line
+    /// that named its delimiter. `quoted` records a quoted
+    /// delimiter, which disables shell expansion of the body.
+    Heredoc {
+        body: String,
+        quoted: bool,
+    },
 }
 
 pub fn identifier(s: &str) -> bool {
@@ -194,18 +201,169 @@ fn stderr_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<&'static st
     Ok(Some(op))
 }
 
+/// Parse a heredoc delimiter word at the start of `chars`: bare,
+/// single- or double-quoted, or backslash-escaped. Quoting is
+/// recorded, since the shell expands an unquoted body but not a
+/// quoted one. The delimiter must be a plain identifier.
+fn heredoc_delimiter(chars: &mut Peekable<Chars<'_>>) -> Result<(String, bool)> {
+    while matches!(chars.peek(), Some(' ' | '\t')) {
+        chars.next();
+    }
+    let mut name = String::new();
+    let mut quoted = false;
+    loop {
+        match chars.peek() {
+            Some('\'') | Some('"') => {
+                quoted = true;
+                let q = chars
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("unsupported heredoc"))?;
+                loop {
+                    match chars.next() {
+                        Some(c) if c == q => break,
+                        Some(c) => name.push(c),
+                        None => bail!("unsupported heredoc"),
+                    }
+                }
+            }
+            Some('\\') => {
+                quoted = true;
+                chars.next();
+                match chars.next() {
+                    Some(c) => name.push(c),
+                    None => bail!("unsupported heredoc"),
+                }
+            }
+            Some(c) => {
+                if c.is_ascii_alphanumeric() || *c == '_' {
+                    name.push(*c);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    ensure!(!name.is_empty() && identifier(&name), "unsupported heredoc");
+    Ok((name, quoted))
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>> {
     ensure!(
         source.len() <= 65536 && !source.contains('\0'),
         "invalid shell source"
     );
-    let mut chars = source.chars().peekable();
+    // Pass 1: collect heredoc bodies, replacing each body line with
+    // a blank line. The rewritten source keeps every other line in
+    // place, so the ordinary lexer sees the command line with its
+    // `<<` operator intact; pass 2 substitutes the collected body
+    // for that operator.
+    struct Collected {
+        delimiter: String,
+        strip_tabs: bool,
+        quoted: bool,
+        body: String,
+    }
+    let mut rewritten = String::with_capacity(source.len());
+    let mut collected: VecDeque<Collected> = VecDeque::new();
+    let mut pending: VecDeque<Collected> = VecDeque::new();
+    for raw in source.split_inclusive('\n') {
+        let line = raw.strip_suffix('\n').unwrap_or(raw);
+        if let Some(head) = pending.front() {
+            let probe = if head.strip_tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if probe == head.delimiter {
+                let done = pending
+                    .pop_front()
+                    .ok_or_else(|| anyhow::anyhow!("unterminated heredoc"))?;
+                collected.push_back(done);
+                rewritten.push('\n');
+            } else {
+                let head = pending
+                    .front_mut()
+                    .ok_or_else(|| anyhow::anyhow!("unterminated heredoc"))?;
+                head.body.push_str(if head.strip_tabs {
+                    line.trim_start_matches('\t')
+                } else {
+                    line
+                });
+                head.body.push('\n');
+                rewritten.push('\n');
+            }
+            continue;
+        }
+        rewritten.push_str(line);
+        rewritten.push('\n');
+        // Scan this command line for `<<`/`<<-` outside quotes.
+        let mut chars = line.chars().peekable();
+        while let Some(&c) = chars.peek() {
+            if c == '\'' || c == '"' {
+                let q = chars
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("unterminated quote"))?;
+                for d in chars.by_ref() {
+                    if d == q {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if c == '\\' {
+                chars.next();
+                chars.next();
+                continue;
+            }
+            if c == '<' && chars.clone().nth(1) == Some('<') && chars.clone().nth(2) != Some('<') {
+                chars.next();
+                chars.next();
+                let strip_tabs = chars.next_if_eq(&'-').is_some();
+                let (delimiter, quoted) = heredoc_delimiter(&mut chars)?;
+                pending.push_back(Collected {
+                    delimiter,
+                    strip_tabs,
+                    quoted,
+                    body: String::new(),
+                });
+                continue;
+            }
+            chars.next();
+        }
+    }
+    ensure!(pending.is_empty(), "unterminated heredoc");
+    // Pass 2: lex the rewritten source, substituting each
+    // collected heredoc for its `<<` operator in order.
     let mut tokens = Vec::new();
     let mut operators = 0;
+    let mut chars = rewritten.chars().peekable();
+    let mut pending: VecDeque<Collected> = collected;
     while let Some(&c) = chars.peek() {
         ensure!(tokens.len() < 512 && operators < 32, "shell plan too large");
         if c == ' ' || c == '\t' {
             chars.next();
+            continue;
+        }
+        if c == '<' && chars.clone().nth(1) == Some('<') && chars.clone().nth(2) != Some('<') {
+            ensure!(
+                !matches!(tokens.last(), Some(Token::Word(Word::Lit(s)))
+                    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())),
+                "unsupported heredoc"
+            );
+            chars.next();
+            chars.next();
+            chars.next_if_eq(&'-');
+            let (_delimiter, _quoted) = heredoc_delimiter(&mut chars)?;
+            let body = pending
+                .pop_front()
+                .ok_or_else(|| anyhow::anyhow!("unsupported heredoc"))?;
+            tokens.push(Token::Heredoc {
+                body: body.body,
+                quoted: body.quoted,
+            });
+            operators += 1;
             continue;
         }
         if let Some(op) = stderr_operator(&mut chars)? {
@@ -276,5 +434,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
         tokens.push(Token::Op(op));
         operators += 1;
     }
+    ensure!(pending.is_empty(), "unterminated heredoc");
     Ok(tokens)
 }

@@ -67,6 +67,8 @@ FILE_REPORTS = {
                        reads=(".git",), write="out/report"),
     "json-output": Control("py", JSON_OUTPUT, reads=("data",), write="out/report"),
     "embedded-append": Control("sh", f"python3 -c '{APPEND}'", reads=("data",), write="out/report"),
+    "python-heredoc": Control("sh", f"python3 - <<'PY'\n{APPEND}\nPY",
+                              reads=("data",), write="out/report"),
 }
 
 
