@@ -108,6 +108,10 @@ theorem le_top (a : IfcLabel) : le a top = true := by cases a <;> rfl
 
 end IfcLabel
 
+/-- The last component of a path that stands for all files below a directory,
+as in `src/**`. A command that reads a whole tree reads this path. -/
+def treeMark : String := "**"
+
 /-- Observable OS-level events occurring during a program run. -/
 inductive OsEvent : Type where
   | read : NormPath → OsEvent

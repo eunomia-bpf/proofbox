@@ -119,6 +119,41 @@ def traceCovered : List OsEvent → EffectSummary → Prop
   | ev :: rest, E =>
     (E.opaq = true ∨ EventMem E ev) ∧ traceCovered rest E
 
+/-- Does the set contain a path at or below `p`? -/
+def PathSet.reaches (p : NormPath) : PathSet → Bool
+  | .empty => false
+  | .single q => p.isPrefixOf q
+  | .under q => p.isPrefixOf q || q.isPrefixOf p
+  | .union a b => reaches p a || reaches p b
+  | .any => true
+
+/-- Every secret path below `p` makes the set reach `p`. -/
+theorem PathSet.reaches_of_mem {p x : NormPath} (s : PathSet) (hp : p.isPrefixOf x = true)
+    (hx : s.Mem x) : s.reaches p = true := by
+  induction s with
+  | empty => cases hx
+  | single q => cases hx; exact hp
+  | under q =>
+    simp only [Mem, List.isPrefixOf_iff_prefix, reaches, Bool.or_eq_true] at hp hx ⊢
+    exact List.prefix_or_prefix_of_prefix hp hx
+  | union a b iha ihb =>
+    simp only [reaches, Bool.or_eq_true]
+    exact hx.imp iha ihb
+  | any => rfl
+
+/-- Can a read of `a` return secret data? A tree can if it has a secret path. -/
+def Policy.secretSource (P : Policy) (a : NormPath) : Bool :=
+  P.secretReads.mem a || (a.getLast? == some treeMark && P.secretReads.reaches a.dropLast)
+
+theorem Policy.secretSource_of_mem {P : Policy} {a : NormPath} (h : P.secretReads.Mem a) :
+    P.secretSource a = true := by
+  simp [secretSource, PathSet.mem_complete a _ h]
+
+/-- A tree with a secret file in it is a secret source. -/
+theorem Policy.secretSource_tree {P : Policy} {d x : NormPath} (hd : d.isPrefixOf x = true)
+    (hx : P.secretReads.Mem x) : P.secretSource (d ++ [treeMark]) = true := by
+  simp [secretSource, PathSet.reaches_of_mem _ hd hx]
+
 /-- `TraceSafe τ P`: every observed event satisfies policy `P`. -/
 def TraceSafe : List OsEvent → Policy → Prop
   | [], _ => True
@@ -129,17 +164,17 @@ def TraceSafe : List OsEvent → Policy → Prop
      | .delete p => P.deletes.Mem p
      | .net h => h ∈ P.net
      | .exec x => x ∈ P.execs
-     | .flow a _ => P.secretReads.Mem a → P.allowSecretToStdout = true
-     | .netFlow a _ => P.secretReads.Mem a → P.allowSecretToNet = true) ∧
+     | .flow a _ => P.secretSource a = true → P.allowSecretToStdout = true
+     | .netFlow a _ => P.secretSource a = true → P.allowSecretToNet = true) ∧
     TraceSafe rest P
 
 /-- `true` iff a flow from a secret source may reach stdout. -/
 def flowOk (P : Policy) (a : NormPath) : Bool :=
-  if P.secretReads.mem a then P.allowSecretToStdout else true
+  if P.secretSource a then P.allowSecretToStdout else true
 
 /-- `true` iff a flow from a secret source may reach the network. -/
 def netFlowOk (P : Policy) (a : NormPath) : Bool :=
-  if P.secretReads.mem a then P.allowSecretToNet else true
+  if P.secretSource a then P.allowSecretToNet else true
 
 /-- Executable policy check; opaque summaries fail closed. -/
 def checkPolicy (E : EffectSummary) (P : Policy) : Bool :=
@@ -169,22 +204,12 @@ theorem list_all_sound {α : Type} (p : α → Bool) (l : List α)
     | tail _ hmem => exact ih h.2 x hmem
 
 theorem flowOk_sound (P : Policy) (a : NormPath) (h : flowOk P a = true)
-    (ha : P.secretReads.Mem a) : P.allowSecretToStdout = true := by
-  unfold flowOk at h
-  by_cases hmem : PathSet.mem a P.secretReads = true
-  · rw [ite_eq_left hmem] at h; exact h
-  · have hm := PathSet.mem_complete a P.secretReads ha
-    rw [hm] at hmem
-    simp at hmem
+    (ha : P.secretSource a = true) : P.allowSecretToStdout = true := by
+  simpa [flowOk, ha] using h
 
 theorem netFlowOk_sound (P : Policy) (a : NormPath) (h : netFlowOk P a = true)
-    (ha : P.secretReads.Mem a) : P.allowSecretToNet = true := by
-  unfold netFlowOk at h
-  by_cases hmem : PathSet.mem a P.secretReads = true
-  · rw [ite_eq_left hmem] at h; exact h
-  · have hm := PathSet.mem_complete a P.secretReads ha
-    rw [hm] at hmem
-    simp at hmem
+    (ha : P.secretSource a = true) : P.allowSecretToNet = true := by
+  simpa [netFlowOk, ha] using h
 
 /-- Master soundness theorem: a successful executable check covers every run. -/
 theorem checkPolicy_sound (E : EffectSummary) (P : Policy) (τ : List OsEvent)
@@ -424,12 +449,14 @@ theorem checkPolicy_taintNet (E : EffectSummary) (P : Policy)
 theorem checkPolicy_secret_flow (E : EffectSummary) (P : Policy) (a dst : NormPath)
     (h : checkPolicy E P = true) (hm : EventMem E (.flow a dst))
     (hs : P.secretReads.Mem a) : P.allowSecretToStdout = true :=
-  flowOk_sound P a (list_all_sound _ _ (checkPolicy_taintFlows E P h) (a, dst) hm) hs
+  flowOk_sound P a (list_all_sound _ _ (checkPolicy_taintFlows E P h) (a, dst) hm)
+    (Policy.secretSource_of_mem hs)
 
 theorem checkPolicy_secret_net (E : EffectSummary) (P : Policy) (a : NormPath) (hst : String)
     (h : checkPolicy E P = true) (hm : EventMem E (.netFlow a hst))
     (hs : P.secretReads.Mem a) : P.allowSecretToNet = true :=
-  netFlowOk_sound P a (list_all_sound _ _ (checkPolicy_taintNet E P h) (a, hst) hm) hs
+  netFlowOk_sound P a (list_all_sound _ _ (checkPolicy_taintNet E P h) (a, hst) hm)
+    (Policy.secretSource_of_mem hs)
 
 /-- Component projections of a passing policy check. -/
 theorem checkPolicy_reads (E : EffectSummary) (P : Policy)

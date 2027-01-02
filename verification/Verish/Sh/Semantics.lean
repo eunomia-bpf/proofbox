@@ -199,6 +199,19 @@ def gitGrepPaths (args : List String) : List String :=
     if paths.isEmpty || paths.any (fun p => p.toList.any (":*?[\\".toList.contains ·)) then ["."]
     else paths
 
+/-- Files whose committed or staged content `git show` or `git diff` prints:
+the paths after `--`, the path of `REV:path`, or every file. Options that
+report only names or counts print no content. -/
+def gitPatchPaths (args : List String) : List String :=
+  if args.any ["-s", "--stat", "--shortstat", "--numstat", "--name-only", "--name-status",
+      "--dirstat=files,0"].contains then []
+  else
+    match (args.dropWhile (· != "--")).drop 1 with
+    | [] => match args.filter (·.contains ':') with
+      | [] => ["."]
+      | blobs => blobs.map fun a => ":".intercalate ((a.splitOn ":").drop 1)
+    | paths => paths
+
 /-- File primaries of `test` / `[`: each names one operand to stat. -/
 def testFilePrimaries : List String :=
   ["-e", "-f", "-d", "-s", "-r", "-w", "-x", "-L", "-h", "-O", "-G", "-N",
@@ -350,6 +363,16 @@ def sedNCluster (a : String) : Bool :=
 /-- Whether a `sed` call has the bare in-place flag `-i`. -/
 def sedInPlace (args : List String) : Bool := args.contains "-i"
 
+/-- Is one of these letters in a cluster of short options? -/
+def hasShort (letters : String) (args : List String) : Bool :=
+  (args.takeWhile (· != "--")).any fun a => a.startsWith "-" && !a.startsWith "--" &&
+    a.toList.any letters.toList.contains
+
+/-- A command that prints or copies the files below `paths` reads each tree.
+Commands such as `ls` and `find` show only names, so they do not. -/
+def treeReads (cwd : NormPath) (paths : List String) : List OsEvent :=
+  paths.map fun a => .read (joinPath cwd a ++ [treeMark])
+
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
@@ -378,14 +401,15 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "head" | "tail" =>
     (headTailFiles args).map (fun a => .read (joinPath cwd a))
   | "grep" =>
-    (grepFiles args).map (fun a => .read (joinPath cwd a))
+    (grepFiles args).map (fun a => .read (joinPath cwd a)) ++
+      (if hasShort "rR" args then treeReads cwd (grepFiles args) else [])
   | "rg" =>
     -- `--files` takes no pattern, so every non-flag operand is a
     -- directory or file to list.
     if args.contains "--files" then
       (args.filter (fun a => !a.startsWith "-")).map (fun a => .read (joinPath cwd a))
     else
-      (grepFiles args).map (fun a => .read (joinPath cwd a))
+      (grepFiles args).map (fun a => .read (joinPath cwd a)) ++ treeReads cwd (grepFiles args)
   | "tr" =>
     let ops := operandsSkipping [] args
     let rest := if args.contains "-d" || args.contains "--delete" then ops.drop 1 else ops.drop 2
@@ -410,7 +434,9 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     match operands with
     | [s, d] =>
       [.read (joinPath cwd s), .write (joinPath cwd d), .flow (joinPath cwd s) (joinPath cwd d)] ++
-        (if cmd == "mv" then [.delete (joinPath cwd s)] else [])
+        (if cmd == "mv" then [.delete (joinPath cwd s)] else []) ++
+        (if cmd == "mv" || hasShort "rRa" args then
+          treeReads cwd [s] ++ [.flow (joinPath cwd s ++ [treeMark]) (joinPath cwd d)] else [])
     | _ => []
   | "rm" => files.map (fun a => .delete (joinPath cwd a))
   | "mkdir" =>
@@ -463,7 +489,12 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
       else if sub == "push" then
         [OsEvent.read gitDir, OsEvent.net "git"]
       else if sub == "grep" then
-        OsEvent.read gitDir :: (gitGrepPaths rest).map (fun a => OsEvent.read (joinPath cwd a))
+        OsEvent.read gitDir :: (gitGrepPaths rest).map (fun a => OsEvent.read (joinPath cwd a)) ++
+          treeReads cwd (gitGrepPaths rest)
+      else if sub == "show" || sub == "diff" then
+        -- The content comes from `.git`, so the files themselves are not read.
+        OsEvent.read gitDir :: (gitPatchPaths rest).map fun a =>
+          .flow (joinPath cwd a ++ [treeMark]) ["__stdout__"]
       else if sub == "describe" && rest.any (·.startsWith "--dirty") then
         -- `--dirty` compares tracked files and refreshes the index.
         [OsEvent.read gitDir, OsEvent.write gitDir, OsEvent.read cwd]
@@ -496,7 +527,10 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
     match diffOperands args with
     | [] => []
     | [a] => [.read (joinPath cwd a)]
-    | a :: b :: _ => [.read (joinPath cwd a), .read (joinPath cwd b)]
+    | a :: b :: _ =>
+      -- `diff` also compares the files in two directories.
+      [.read (joinPath cwd a), .read (joinPath cwd b)] ++
+        treeReads cwd ([a, b].filter (· != "-"))
   | "sha256sum" | "md5sum" | "sha1sum" =>
     let fs := args.filter (fun a => !a.startsWith "-")
     fs.map (fun a => .read (joinPath cwd a))
