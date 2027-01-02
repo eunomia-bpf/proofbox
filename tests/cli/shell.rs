@@ -1727,6 +1727,49 @@ fn constant_integer_arithmetic_folds_to_a_literal() -> Result<()> {
             json!({"concat": [{"lit": "pre"}, {"lit": "2"}, {"lit": "post"}]}),
         ),
         ("echo \"$((1 + 2))\"", json!({"lit": "3"})),
+        // Shifts, bitwise operators, comparisons, logical
+        // operators and the conditional, in bash precedence.
+        ("echo $((1 << 3))", json!({"lit": "8"})),
+        ("echo $((8 >> 2))", json!({"lit": "2"})),
+        ("echo $((1 << 2 + 1))", json!({"lit": "8"})),
+        ("echo $((5 & 3))", json!({"lit": "1"})),
+        ("echo $((5 ^ 3))", json!({"lit": "6"})),
+        ("echo $((1 | 2 ^ 3 & 1))", json!({"lit": "3"})),
+        ("echo $((~5))", json!({"lit": "-6"})),
+        ("echo $((!0))", json!({"lit": "1"})),
+        ("echo $((!5))", json!({"lit": "0"})),
+        ("echo $((2 ** 3))", json!({"lit": "8"})),
+        ("echo $((2 ** 3 ** 2))", json!({"lit": "512"})),
+        ("echo $((-2 ** 2))", json!({"lit": "4"})),
+        ("echo $((2 * 3 ** 2))", json!({"lit": "18"})),
+        ("echo $((1 < 2))", json!({"lit": "1"})),
+        ("echo $((5 > 3))", json!({"lit": "1"})),
+        ("echo $((3 >= 4))", json!({"lit": "0"})),
+        ("echo $((1 <= 2))", json!({"lit": "1"})),
+        ("echo $((2 == 2))", json!({"lit": "1"})),
+        ("echo $((2 != 2))", json!({"lit": "0"})),
+        ("echo $((1 < 2 < 3))", json!({"lit": "1"})),
+        ("echo $((1 && 2))", json!({"lit": "1"})),
+        ("echo $((1 && 0 || 2))", json!({"lit": "1"})),
+        ("echo $((0 || 0))", json!({"lit": "0"})),
+        ("echo $((1 ? 10 : 20))", json!({"lit": "10"})),
+        ("echo $((0 ? 1 : 0 ? 2 : 3))", json!({"lit": "3"})),
+        ("echo $((1 ? 2 ? 3 : 4 : 5))", json!({"lit": "3"})),
+        ("echo $((1 < 2 ? 10 : 20))", json!({"lit": "10"})),
+        // Octal, hexadecimal and base#digits literals.
+        ("echo $((010))", json!({"lit": "8"})),
+        ("echo $((0777))", json!({"lit": "511"})),
+        ("echo $((0x10))", json!({"lit": "16"})),
+        ("echo $((0XAB))", json!({"lit": "171"})),
+        ("echo $((0x))", json!({"lit": "0"})),
+        ("echo $((2#101))", json!({"lit": "5"})),
+        ("echo $((16#ff))", json!({"lit": "255"})),
+        ("echo $((16#FF + 1))", json!({"lit": "256"})),
+        ("echo $((36#z))", json!({"lit": "35"})),
+        ("echo $((64#@))", json!({"lit": "62"})),
+        ("echo $((64#_))", json!({"lit": "63"})),
+        ("echo $((10#10))", json!({"lit": "10"})),
+        ("echo $((010 + 8))", json!({"lit": "16"})),
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
@@ -1736,25 +1779,40 @@ fn constant_integer_arithmetic_folds_to_a_literal() -> Result<()> {
             assert_eq!(tree["args"][0], arg, "{code}");
         }
     }
-    // Variables, bases, assignments, `++`/`--`, shifts, comparisons,
-    // zero divisors, overflow, and unterminated expansions stay
-    // opaque: the fold must be exactly the value bash computes.
+    // Variables, assignments, `++`/`--`, the comma operator, a
+    // missing ternary colon, zero divisors, negative exponents,
+    // invalid digits for the base, out-of-range shifts, and
+    // overflow stay opaque: bash wraps or errors there, and the
+    // fold must be exactly the value bash computes.
     for code in [
         "echo $((x + 1))",
-        "echo $((2#101))",
         "echo $((x = 1))",
         "echo $((x++))",
-        "echo $((1 << 2))",
-        "echo $((1 < 2))",
+        "echo $((1, 2))",
+        "echo $((1 ? 2))",
+        "echo $((1 ? 2 : 3 : 4))",
         "echo $((1 / 0))",
         "echo $((1 % 0))",
         "echo $((9223372036854775807 + 1))",
         "echo $((9223372036854775808))",
+        "echo $((1 << 64))",
+        "echo $((1 << -1))",
+        "echo $((2 ** -1))",
+        "echo $((2 ** 63))",
+        "echo $((08))",
+        "echo $((019))",
+        "echo $((8#8))",
+        "echo $((16#gg))",
+        "echo $((65#10))",
+        "echo $((1#0))",
+        "echo $((16#))",
+        "echo $((2#2))",
         "echo $((1 + 2)",
         "echo $((1 +))",
         "echo $(1 + 2)",
         "echo $((1 + 2)))",
         "echo $((1 + 2) )",
+        "echo $((1 = 1))",
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "opaque", "{code}");

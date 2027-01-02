@@ -26,39 +26,248 @@ fn flush(lit: &mut String, parts: &mut Vec<Word>) {
 }
 
 /// Fold a constant integer arithmetic expansion `$(( … ))` to a
-/// decimal literal. Only decimal integer literals, parentheses,
-/// unary `+`/`-`, and `+ - * / %` fold, with the usual precedence.
-/// Division and modulo truncate toward zero, as in bash. A variable,
-/// base, assignment, `++`/`--`, shift, comparison, a zero divisor
-/// or an overflow is opaque: the fold must be exactly the value
-/// bash computes, never a guess.
+/// decimal literal. Every pure integer operator bash 5.3 accepts
+/// folds, in bash precedence order: the conditional `?:`, `||`,
+/// `&&`, the comparisons, `|`, `^`, `&`, shifts, `+ -`, `* / %`,
+/// `**` (right-associative, with unary `+ - ! ~` binding tighter
+/// than `**`), unary `+ - ! ~`, and parentheses. Division and
+/// modulo truncate toward zero, as in bash. A literal may be
+/// decimal, leading-zero octal, `0x` hexadecimal, or `base#digits`
+/// (base 2..=64, with `@` and `_` for digits 62 and 63). A variable,
+/// assignment, `++`/`--`, the comma operator, a zero divisor, a
+/// negative exponent, an invalid digit for the base, or any result
+/// outside the signed 64-bit range is opaque: the fold must be
+/// exactly the value bash computes, never a guess, and bash wraps
+/// instead of overflowing, so overflow stays opaque rather than
+/// wrapping.
 ///
-/// Skip whitespace between arithmetic tokens. Bash allows spaces,
-/// tabs and newlines anywhere inside `$(( … ))`.
-fn skip_ws(chars: &mut Peekable<Chars<'_>>) {
-    while chars
-        .next_if(|c| *c == ' ' || *c == '\t' || *c == '\n')
-        .is_some()
-    {}
+/// Bash allows spaces, tabs and newlines anywhere inside
+/// `$(( … ))`, skipped between tokens.
+struct P<'a, 's> {
+    inner: &'a mut Peekable<Chars<'s>>,
+    back: std::collections::VecDeque<char>,
+}
+
+impl P<'_, '_> {
+    fn peek(&mut self) -> Option<char> {
+        if let Some(&c) = self.back.front() {
+            return Some(c);
+        }
+        self.inner.peek().copied()
+    }
+
+    fn peek2(&mut self) -> Option<char> {
+        if self.back.len() >= 2 {
+            return self.back.get(1).copied();
+        }
+        if self.back.len() == 1 {
+            return self.inner.peek().copied();
+        }
+        // Buffer the first character, then the stream peek is the second.
+        let first = self.inner.next();
+        if let Some(c) = first {
+            self.back.push_front(c);
+            return self.inner.peek().copied();
+        }
+        None
+    }
+
+    fn next(&mut self) -> Option<char> {
+        if let Some(c) = self.back.pop_front() {
+            return Some(c);
+        }
+        self.inner.next()
+    }
+
+    fn next_if_eq(&mut self, c: &char) -> Option<char> {
+        if self.peek() == Some(*c) {
+            self.next()
+        } else {
+            None
+        }
+    }
+
+    fn next_if(&mut self, pred: impl Fn(&char) -> bool) -> Option<char> {
+        match self.peek() {
+            Some(c) if pred(&c) => self.next(),
+            _ => None,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while matches!(self.peek(), Some(' ' | '\t' | '\n')) {
+            self.next();
+        }
+    }
 }
 
 fn arithmetic(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
-    let value = parse_add(chars)?;
+    let mut p = P {
+        inner: chars,
+        back: std::collections::VecDeque::new(),
+    };
+    let value = parse_cond(&mut p)?;
     // The closing `))` is the terminator; a lone `)` stays a
     // closing parenthesis error for the caller, which reports
     // `unsupported expansion` on the leftover character.
-    skip_ws(chars);
-    ensure!(chars.next_if_eq(&')').is_some(), "unsupported expansion");
+    p.skip_ws();
+    ensure!(p.next_if_eq(&')').is_some(), "unsupported expansion");
     // The two closing parentheses must touch, as in bash: a space
     // between them is not part of the expansion.
-    ensure!(chars.next_if_eq(&')').is_some(), "unsupported expansion");
+    ensure!(p.next_if_eq(&')').is_some(), "unsupported expansion");
     Ok(Word::Lit(value.to_string()))
 }
 
-fn parse_add(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
+fn parse_cond(chars: &mut P) -> Result<i64> {
+    let cond = parse_or(chars)?;
+    chars.skip_ws();
+    if chars.next_if_eq(&'?').is_none() {
+        return Ok(cond);
+    }
+    let then_value = parse_cond(chars)?;
+    chars.skip_ws();
+    ensure!(chars.next_if_eq(&':').is_some(), "unsupported expansion");
+    let else_value = parse_cond(chars)?;
+    Ok(if cond != 0 { then_value } else { else_value })
+}
+
+fn parse_or(chars: &mut P) -> Result<i64> {
+    let mut value = parse_and(chars)?;
+    loop {
+        chars.skip_ws();
+        if chars.peek() != Some('|') || chars.peek2() != Some('|') {
+            break;
+        }
+        chars.next();
+        chars.next();
+        let rhs = parse_and(chars)?;
+        value = if value != 0 || rhs != 0 { 1 } else { 0 };
+    }
+    Ok(value)
+}
+
+fn parse_and(chars: &mut P) -> Result<i64> {
+    let mut value = parse_cmp(chars)?;
+    loop {
+        chars.skip_ws();
+        if chars.peek() != Some('&') || chars.peek2() != Some('&') {
+            break;
+        }
+        chars.next();
+        chars.next();
+        let rhs = parse_cmp(chars)?;
+        value = if value != 0 && rhs != 0 { 1 } else { 0 };
+    }
+    Ok(value)
+}
+
+fn parse_cmp(chars: &mut P) -> Result<i64> {
+    let mut value = parse_bitor(chars)?;
+    loop {
+        chars.skip_ws();
+        let op = if chars.peek() == Some('<') {
+            chars.next();
+            if chars.next_if_eq(&'=').is_some() {
+                Some("le")
+            } else {
+                Some("lt")
+            }
+        } else if chars.peek() == Some('>') {
+            chars.next();
+            if chars.next_if_eq(&'=').is_some() {
+                Some("ge")
+            } else {
+                Some("gt")
+            }
+        } else if chars.peek() == Some('=') && chars.peek2() == Some('=') {
+            chars.next();
+            chars.next();
+            Some("eq")
+        } else if chars.peek() == Some('!') && chars.peek2() == Some('=') {
+            chars.next();
+            chars.next();
+            Some("ne")
+        } else {
+            break;
+        };
+        let rhs = parse_bitor(chars)?;
+        value = match op {
+            Some("lt") => (value < rhs) as i64,
+            Some("le") => (value <= rhs) as i64,
+            Some("gt") => (value > rhs) as i64,
+            Some("ge") => (value >= rhs) as i64,
+            Some("eq") => (value == rhs) as i64,
+            _ => (value != rhs) as i64,
+        };
+    }
+    Ok(value)
+}
+
+fn parse_bitor(chars: &mut P) -> Result<i64> {
+    let mut value = parse_bitxor(chars)?;
+    loop {
+        chars.skip_ws();
+        if chars.peek() != Some('|') || chars.peek2() == Some('|') {
+            break;
+        }
+        chars.next();
+        value |= parse_bitxor(chars)?;
+    }
+    Ok(value)
+}
+
+fn parse_bitxor(chars: &mut P) -> Result<i64> {
+    let mut value = parse_bitand(chars)?;
+    loop {
+        chars.skip_ws();
+        if chars.next_if_eq(&'^').is_none() {
+            break;
+        }
+        value ^= parse_bitand(chars)?;
+    }
+    Ok(value)
+}
+
+fn parse_bitand(chars: &mut P) -> Result<i64> {
+    let mut value = parse_shift(chars)?;
+    loop {
+        chars.skip_ws();
+        if chars.peek() != Some('&') || chars.peek2() == Some('&') {
+            break;
+        }
+        chars.next();
+        value &= parse_shift(chars)?;
+    }
+    Ok(value)
+}
+
+fn parse_shift(chars: &mut P) -> Result<i64> {
+    let mut value = parse_add(chars)?;
+    loop {
+        chars.skip_ws();
+        let left = chars.peek() == Some('<') && chars.peek2() == Some('<');
+        let right = chars.peek() == Some('>') && chars.peek2() == Some('>');
+        if !left && !right {
+            break;
+        }
+        chars.next();
+        chars.next();
+        let shift = parse_add(chars)?;
+        ensure!((0..64).contains(&shift), "unsupported expansion");
+        value = if left {
+            value.checked_shl(shift as u32)
+        } else {
+            value.checked_shr(shift as u32)
+        }
+        .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+    }
+    Ok(value)
+}
+
+fn parse_add(chars: &mut P) -> Result<i64> {
     let mut value = parse_mul(chars)?;
     loop {
-        skip_ws(chars);
+        chars.skip_ws();
         match chars.next_if(|c| *c == '+' || *c == '-') {
             Some('+') => {
                 value = value
@@ -76,25 +285,28 @@ fn parse_add(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
     Ok(value)
 }
 
-fn parse_mul(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
-    let mut value = parse_unary(chars)?;
+fn parse_mul(chars: &mut P) -> Result<i64> {
+    let mut value = parse_power(chars)?;
     loop {
-        skip_ws(chars);
-        match chars.next_if(|c| *c == '*' || *c == '/' || *c == '%') {
-            Some('*') => {
+        chars.skip_ws();
+        match chars.peek() {
+            Some('*') if chars.peek2() != Some('*') => {
+                chars.next();
                 value = value
-                    .checked_mul(parse_unary(chars)?)
-                    .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?
+                    .checked_mul(parse_power(chars)?)
+                    .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
             }
             Some('/') => {
-                let divisor = parse_unary(chars)?;
+                chars.next();
+                let divisor = parse_power(chars)?;
                 ensure!(divisor != 0, "unsupported expansion");
                 value = value
                     .checked_div(divisor)
                     .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
             }
             Some('%') => {
-                let divisor = parse_unary(chars)?;
+                chars.next();
+                let divisor = parse_power(chars)?;
                 ensure!(divisor != 0, "unsupported expansion");
                 value = value
                     .checked_rem(divisor)
@@ -106,8 +318,8 @@ fn parse_mul(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
     Ok(value)
 }
 
-fn parse_unary(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
-    skip_ws(chars);
+fn parse_unary(chars: &mut P) -> Result<i64> {
+    chars.skip_ws();
     match chars.next() {
         Some('+') => parse_unary(chars),
         Some('-') => parse_unary(chars).and_then(|value| {
@@ -115,23 +327,127 @@ fn parse_unary(chars: &mut Peekable<Chars<'_>>) -> Result<i64> {
                 .checked_neg()
                 .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))
         }),
+        Some('!') => Ok(if parse_unary(chars)? == 0 { 1 } else { 0 }),
+        Some('~') => parse_unary(chars).map(|value| !value),
         Some('(') => {
-            let value = parse_add(chars)?;
-            skip_ws(chars);
+            let value = parse_cond(chars)?;
+            chars.skip_ws();
             ensure!(chars.next_if_eq(&')').is_some(), "unsupported expansion");
             Ok(value)
         }
-        Some(c) if c.is_ascii_digit() => {
-            let mut digits = String::from(c);
-            while let Some(d) = chars.next_if(|c| c.is_ascii_digit()) {
-                digits.push(d);
-            }
-            digits
-                .parse::<i64>()
-                .map_err(|_| anyhow::anyhow!("unsupported expansion"))
-        }
+        Some(c) if c.is_ascii_digit() => parse_number(chars, c),
         _ => bail!("unsupported expansion"),
     }
+}
+
+fn parse_power(chars: &mut P) -> Result<i64> {
+    let base = parse_unary(chars)?;
+    chars.skip_ws();
+    if chars.peek() != Some('*') || chars.peek2() != Some('*') {
+        return Ok(base);
+    }
+    chars.next();
+    chars.next();
+    let exponent = parse_power(chars)?;
+    ensure!(exponent >= 0, "unsupported expansion");
+    // Bash computes the power in 64-bit arithmetic and wraps on
+    // overflow, so a checked power that fails stays opaque.
+    let mut value = 1i64;
+    let mut exp = exponent;
+    let mut factor = base;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            value = value
+                .checked_mul(factor)
+                .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+        }
+        exp >>= 1;
+        if exp > 0 {
+            factor = factor
+                .checked_mul(factor)
+                .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+        }
+    }
+    Ok(value)
+}
+
+fn parse_number(chars: &mut P, first: char) -> Result<i64> {
+    if first == '0' {
+        if matches!(chars.peek(), Some('x' | 'X')) {
+            chars.next();
+            return parse_based(chars, 16, true);
+        }
+        let mut digits = String::from('0');
+        while let Some(d) = chars.next_if(|c| c.is_ascii_digit()) {
+            digits.push(d);
+        }
+        if digits.len() == 1 {
+            return Ok(0);
+        }
+        return parse_octal(&digits);
+    }
+    let mut digits = String::from(first);
+    while let Some(d) = chars.next_if(|c| c.is_ascii_alphanumeric()) {
+        digits.push(d);
+    }
+    if chars.next_if_eq(&'#').is_some() {
+        let base: i64 = digits
+            .parse()
+            .ok()
+            .filter(|b| (2..=64).contains(b))
+            .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+        return parse_based(chars, base as u32, false);
+    }
+    digits
+        .parse::<i64>()
+        .map_err(|_| anyhow::anyhow!("unsupported expansion"))
+}
+
+fn parse_octal(digits: &str) -> Result<i64> {
+    let mut value: i64 = 0;
+    for d in digits.chars() {
+        let digit = d
+            .to_digit(8)
+            .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+        value = value
+            .checked_mul(8)
+            .and_then(|v| v.checked_add(digit as i64))
+            .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+    }
+    Ok(value)
+}
+
+fn parse_based(chars: &mut P, base: u32, hex: bool) -> Result<i64> {
+    let mut value: i64 = 0;
+    let mut any = false;
+    while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '@' || *c == '_') {
+        let digit = match c {
+            '0'..='9' => c as i64 - '0' as i64,
+            'a'..='z' => c as i64 - 'a' as i64 + 10,
+            'A'..='Z' => c as i64 - 'A' as i64 + 10,
+            '@' => 62,
+            _ => 63,
+        };
+        ensure!(digit >= 0 && digit < base as i64, "unsupported expansion");
+        any = true;
+        value = value
+            .checked_mul(base as i64)
+            .and_then(|v| v.checked_add(digit))
+            .ok_or_else(|| anyhow::anyhow!("unsupported expansion"))?;
+    }
+    if hex {
+        // A bare `0x` is the literal zero in bash 5.3.
+        if !any {
+            ensure!(
+                chars.peek().is_none_or(|c| !c.is_ascii_alphanumeric()),
+                "unsupported expansion"
+            );
+            return Ok(0);
+        }
+    } else {
+        ensure!(any, "unsupported expansion");
+    }
+    Ok(value)
 }
 
 fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
