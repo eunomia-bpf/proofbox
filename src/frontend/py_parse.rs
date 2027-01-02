@@ -1246,8 +1246,12 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "pow" | "divmod" | "isinstance" => (2, 3),
         "ascii" => (1, 1),
-        "round" | "int" | "float" | "str" | "sum" | "next" => (1, 2),
-        "min" | "max" | "zip" => (1, usize::MAX),
+        // `int()`, `float()` and `str()` are valid zero-argument
+        // calls; `round`, `sum` and `next` raise with none.
+        "int" | "float" | "str" => (0, 2),
+        "round" | "sum" | "next" => (1, 2),
+        "min" | "max" => (1, usize::MAX),
+        "zip" => (0, usize::MAX),
         "enumerate" => (1, 2),
         "reversed" | "any" | "all" | "iter" | "memoryview" => (1, 1),
         // `input` reads one line from stdin, which names no file, so
@@ -1260,6 +1264,9 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "dir" => (0, 1),
         "vars" => (1, 1),
         "tuple" => (0, 1),
+        // `list()`, `set()` and `frozenset()` are valid zero-argument
+        // calls, like `tuple()`.
+        "list" | "set" | "frozenset" => (0, 1),
         "bool" => (0, 1),
         "complex" | "bytes" | "bytearray" | "dict" => (0, 2),
         _ => return None,
