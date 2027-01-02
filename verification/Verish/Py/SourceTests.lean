@@ -175,6 +175,28 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "for k, v in pairs:\n    open(k)"
 #guard rejects "if len(open('a').read()):\n    pass"
 #guard rejects "if 'a'.strip(open('b').read()):\n    pass"
+-- Value-argument string methods decide receiver and arguments through
+-- the one generic `callPure` rule, as the zero-argument forms do.
+#guard accepts "print(open('a').read().replace('x', 'y'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().removeprefix('x'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().startswith('x'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().partition(':'))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().isdigit())"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print('a'.replace(open('b').read(), 'y'))"
+  ["read w/b", "flow w/b __stdout__"]
+#guard accepts "x = 'a'\nif x.startswith('b'):\n    pass" []
+#guard rejects "if open('a').read().startswith('x'):\n    pass"
+#guard rejects "if 'a'.startswith(open('b').read()):\n    pass"
+#guard rejects "print(open('a').read().replace('x'))"
+#guard rejects "print(open('a').read().replace('x', 'y', 1))"
+#guard rejects "print(open('a').read().strip(chars=' '))"
+#guard rejects "print(open('a').read().center(4, fillchar='*'))"
+#guard rejects "print(open('a').read().isdigit('x'))"
 #guard rejects "if (open if 1 else open)('a'):\n    pass"
 -- A condition or a loop must not change a name that is already bound.
 #guard rejects "p = 'a'\nif (p := 'b'):\n    print(open(p).read())"

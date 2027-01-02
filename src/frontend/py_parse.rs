@@ -2432,6 +2432,57 @@ fn method(
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
+    // Value-argument string methods are pure: only the receiver and
+    // the arguments carry reads or taint. Lowering both through the
+    // one generic `call_pure` rule decides every effect either side
+    // carries, exactly as the zero-argument forms above. Keywords
+    // and wrong arity stay opaque below. `join` is kept out here:
+    // its receiver is a separator and its argument the iterable,
+    // which the `os.path.join` gate above handles separately.
+    if keywords.is_empty()
+        && matches!(
+            method,
+            "replace"
+                | "removeprefix"
+                | "removesuffix"
+                | "startswith"
+                | "endswith"
+                | "partition"
+                | "rpartition"
+                | "center"
+                | "ljust"
+                | "rjust"
+                | "zfill"
+                | "strip"
+                | "lstrip"
+                | "rstrip"
+                | "isdigit"
+                | "isalpha"
+                | "isalnum"
+                | "isspace"
+                | "isupper"
+                | "islower"
+                | "istitle"
+                | "isnumeric"
+                | "isdecimal"
+                | "isascii"
+        )
+        && match method {
+            "replace" => args.len() == 2,
+            "partition" | "rpartition" => args.len() == 1,
+            "removeprefix" | "removesuffix" | "startswith" | "endswith" | "center" | "ljust"
+            | "rjust" | "zfill" | "strip" | "lstrip" | "rstrip" => args.len() == 1,
+            _ => args.is_empty(),
+        }
+    {
+        let mut pure_args = vec![value(bindings, &attr.value)?];
+        pure_args.extend(
+            args.iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
+        );
+        return Ok(Value::CallPure { args: pure_args });
+    }
     if method == "keys" && args.is_empty() {
         let mapping = value(bindings, &attr.value)?;
         ensure!(

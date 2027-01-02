@@ -677,7 +677,13 @@ segment. `Path(...).resolve()` and `.stat()` stay opaque: symlink
 resolution and metadata detail are not modeled.
 
 `splitlines()` takes no arguments. `split()` also accepts one nonempty
-literal string separator. Indexing requires a string or nonnegative
+literal string separator. Value-argument string methods
+(`replace`, `partition`, `rpartition`, `removeprefix`, `removesuffix`,
+`startswith`, `endswith`, `center`, `ljust`, `rjust`, `zfill`, the
+one-argument `strip`/`lstrip`/`rstrip` forms and the zero-argument
+`is*` predicates) lower to `call_pure` over the receiver and every
+argument, so reads and taint on either side reach the checker; a
+keyword or wrong arity stays opaque. Indexing requires a string or nonnegative
 integer literal. A text report can select the first few lines with
 `splitlines()[:N]`, where `N` is a positive integer literal. This slice
 requires an omitted start and no stride. The read still covers the whole
