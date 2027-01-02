@@ -2802,7 +2802,8 @@ fn method(
         | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii" => {
             Some((0, 0))
         }
-        "title" | "capitalize" | "swapcase" | "casefold" => Some((0, 0)),
+        "title" | "capitalize" | "swapcase" | "casefold" | "lower" | "upper" => Some((0, 0)),
+        "expandtabs" => Some((0, 1)),
         _ => None,
     };
     if let Some((lo, hi)) = value_args
