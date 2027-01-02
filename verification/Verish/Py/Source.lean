@@ -311,6 +311,19 @@ def pureTest : Nat → Ast → Bool
   | n + 1, .seq xs => xs.all (pureTest n)
   | _, _ => true
 
+/-- Is an annotation a type expression? A name, literal, attribute or
+subscript chain, a list or tuple of types, or a union joined by `|`.
+Calls and other expressions are rejected, so an annotation cannot
+carry an effect when it is evaluated. -/
+def pureType : Ast → Bool
+  | .node .Name _ _ | .node .Constant _ _ => true
+  | .node .Attribute [v, _] _ => pureType v
+  | .node .Subscript [v, s, _] _ => pureType v && pureType s
+  | .node .BinOp [l, .node .BitOr _ _, r] _ => pureType l && pureType r
+  | .seq [] => true
+  | .seq (a :: rest) => pureType a && pureType (.seq rest)
+  | _ => false
+
 /-- Lower a statement list; `none` rejects the whole program. The last
 argument is the enclosing loop depth: `break`/`continue` are syntax
 errors outside a loop in CPython, and the PEG parser does not check
@@ -324,6 +337,39 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
         if text m == "pathlib" then imports true Γ names else none
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
+      -- An annotated assignment with a value is an ordinary assignment
+      -- once the annotation is a type expression; a bare annotation
+      -- binds nothing. The operator is not recorded: the assignment
+      -- rule above already decides the value.
+      | .node .AnnAssign [.node .Name (.ident _x :: _) _, ann, .null, _] _ =>
+        if pureType ann then some (Γ, []) else none
+      | .node .AnnAssign [.node .Name (.ident x :: _) _, ann, v, _] _ =>
+        if pureType ann then assign Γ n (text x) v else none
+      -- An augmented assignment reads the old value and stores the
+      -- result. Every operator lowers through the one generic
+      -- `callPure` rule over the old value and the right-hand side, so
+      -- the checker decides both sides' effects and no per-operator
+      -- semantics is written. The name's binding is invalidated
+      -- afterwards: the new value is not the old one.
+      | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ =>
+        match expr Γ n v, ((text x, .data) :: Γ.filter fun p => p.1 != text x) with
+        | some rhs, Γ' => some (Γ', [.assign (text x) (.callPure [.var (text x), rhs])])
+        | _, _ => none
+      -- `del name` removes a name binding and touches no file. Drop the
+      -- binding so a later use does not resolve to a stale file handle
+      -- or path. Deleting through a container is not a name binding.
+      | .node .Delete [.seq [.node .Name (.ident x :: _) _]] _ =>
+        some (Γ.filter fun p => p.1 != text x, [.expr .litOther])
+      -- `assert test` always evaluates the test; a message is evaluated
+      -- only when the test fails. Decide both parts through the one
+      -- generic `callPure` rule, the same over-approximation as the
+      -- branches of an `if`.
+      | .node .Assert [t, .null] _ =>
+        (expr Γ n t).map fun e => (Γ, [.expr (.callPure [e])])
+      | .node .Assert [t, m] _ =>
+        match expr Γ n t, expr Γ n m with
+        | some e, some d => some (Γ, [.expr (.callPure [e, d])])
+        | _, _ => none
       | .node .Expr [e] _ => (effect Γ n e).map fun e => (Γ, [.expr e])
       | .node .Pass _ _ => some (Γ, [])
       -- `break`/`continue` only steer the enclosing loop, which the

@@ -134,6 +134,26 @@ private def rejects (src : String) : Bool := (translate src).isNone
 -- branches, so the run is rejected: the assignment must not leak.
 #guard (runSource ["w"] "p = 'a'\nif 1:\n    p = '/etc/shadow'\nopen(p)") == none
 #guard (runSource ["w"] "for x in 'ab':\n    p = 'secret'") == none
+-- Annotated, augmented and deleted name assignments, and `assert`,
+-- follow the Rust frontend: an annotation must be a type expression,
+-- an augmented assignment reads the old value through the generic
+-- `callPure` rule and invalidates the binding, `del` drops the binding,
+-- and an `assert` decides its test and message together.
+#guard accepts "x: int = 1\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x: int\nprint(open('a').read())" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "x: open('a') = 1"
+#guard accepts "p = 'a'\np += 'b'\nprint(open('c').read())" ["read w/c", "flow w/c __stdout__"]
+#guard rejects "p = 'a'\np += 'b'\nprint(open(p).read())"
+#guard accepts "p += open('a').read()" ["read w/a"]
+#guard accepts "p = 'a'\ndel p\nprint(open('c').read())" ["read w/c", "flow w/c __stdout__"]
+#guard rejects "p = 'a'\ndel p\nprint(open(p).read())"
+#guard accepts "del p\np = open('a')\nprint(p.read())"
+  ["read w/a", "read w/a", "flow w/a __stdout__"]
+#guard accepts "assert open('a').read()\nprint(open('b').read())"
+  ["read w/a", "read w/b", "flow w/b __stdout__"]
+#guard accepts "assert True, open('a').read()" ["read w/a"]
+#guard accepts "assert open('a')" ["read w/a"]
+#guard accepts "x: int = 1\ny: int = x" []
 #guard rejects "def f():\n    pass"
 -- A `with` block is not required to be last; its handle closes after it.
 #guard accepts "with open('a') as f:\n    d = f.read()\nprint(d)"
