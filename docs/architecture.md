@@ -573,7 +573,13 @@ or two, `min`, `max` and `zip` take at least one, `enumerate` takes
 one or two, `reversed`, `any`, `all`, `iter` and `ascii` take one, and
 `tuple` takes at most one. A count outside a name's range, a second
 argument for a name outside those ranges, and keyword forms stay
-opaque, and rebinding a gated name is refused. The `isinstance` and
+opaque, and rebinding a gated name is refused. One keyword-only
+value argument per builtin joins the same rule: `reverse` on
+`sorted`, `start` on `sum` and `enumerate`, `strict` on `zip`, and
+`ndigits` on `round` decide through the generic `call_pure` rule
+alongside the positional arguments, so a read in either reaches
+the checker; `reverse` on `min`/`max`, any other keyword, and a
+`set(...)` iterable under `sorted` stay opaque. The `isinstance` and
 `issubclass` class arguments must stay type shapes and lower as
 constants, so a read cannot hide behind a class argument; the
 `sum`/`all`/`any`/`set` generator forms keep their line-reduction gate.

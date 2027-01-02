@@ -367,6 +367,27 @@ def typeArg : Ast → Option PyExpr
   | _ => none
   termination_by a => sizeOf a
 
+/-- The one keyword-only value argument a pure builtin accepts, as a
+`(builtin, keyword, positional count)` triple: the value carries no
+effect of its own beyond the value expression it names. Every other
+pairing stays refused, so this table is the only per-name fact for
+keyword forms, exactly as the arity table is for positional ones.
+`zip` alone takes no positional, as in its arity range; the others
+name the keyword's own argument. -/
+def valueKeyword : String → String → Nat → Bool
+  | "sorted", "reverse", n => n ≥ 1
+  | "sum", "start", n => n ≥ 1
+  | "enumerate", "start", n => n ≥ 1
+  | "zip", "strict", _ => true
+  | "round", "ndigits", n => n ≥ 1
+  | _, _, _ => false
+
+/-- Whether a call's keyword list is exactly one keyword-only value
+argument of its builtin, as decided by `valueKeyword`. -/
+def kwValueCall : String → Ast → Ast → Bool
+  | f, args, .seq [.node .keyword_ [.ident k, _] _] => valueKeyword f (text k) (assemblySeqLen args)
+  | _, _, _ => false
+
 /-- Whether a `map` or `filter` callback is a fixed function with no
 inputs beyond the item: `int`, `len`, or `json.loads` on the `json`
 module. -/
@@ -578,18 +599,39 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- arm below, whose single-keyword shape it would otherwise
     -- fall through to. A `set(...)` iterable keeps the line-set
     -- gate in the Rust frontend, so it stays refused here too.
-    | .node .Call [.node .Name (.ident f :: _) _, .seq [input],
+    | .node .Call [.node .Name (.ident f :: _) _, .seq args,
         .seq [.node .keyword_ [.ident k, flag] _]] _ =>
       if text f == "sorted" && text k == "reverse" then
-        if isSetCall input then none
-        else match flag with
+        -- A bool-literal flag decides through the one generic
+        -- `callPure` rule, as the Rust frontend does; a non-literal
+        -- flag falls through to the keyword-value rule below.
+        match flag with
         | .node .Constant (.const .true_ :: _) _
         | .node .Constant (.const .false_ :: _) _ =>
-          match expr Γ n input, expr Γ n flag with
-          | some a, some b => some (.callPure [a, b])
-          | _, _ => none
-        | _ => none
-      else if text k == "key" && (["min", "max", "sorted"].contains (text f))
+          match args with
+          | [input] =>
+            if isSetCall input then none
+            else match expr Γ n input, expr Γ n flag with
+            | some a, some b => some (.callPure [a, b])
+            | _, _ => none
+          | _ => none
+        | _ => if valueKeyword (text f) (text k) args.length then
+            match args with
+            | [input] => if isSetCall input then none
+              else (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
+            | _ => (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
+          else none
+      else if valueKeyword (text f) (text k) args.length then
+        -- Keyword-only value arguments on pure builtins: `start`
+        -- on `sum` and `enumerate`, `strict` on `zip`, and
+        -- `ndigits` on `round` are ordinary value expressions, so
+        -- they decide through the one generic `callPure` rule
+        -- alongside the positional arguments, and a read in any of
+        -- them reaches the checker. Only the listed keyword of
+        -- each builtin is accepted, so `reverse` on `min`/`max`
+        -- and any other keyword stays refused.
+        (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
+      else if text k == "key" && (["min", "max", "sorted"].contains (text f)) && args.length == 1
         then match flag with
         | .node .Lambda [.node .arguments_ [.seq [], .seq [param], .null, .seq [], .seq [], .null, .seq []] _, b] _ =>
           match param with
@@ -597,7 +639,7 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
             if reserved (text x) || (text x).startsWith "__" then none
             else if hasNamedExpr n b then none
             else if bodyFreeName n b (text x) then none
-            else match expr Γ n input, expr [] n b with
+            else match expr Γ n args.head!, expr [] n b with
             | some a, some c => some (.callPure [a, c])
             | _, _ => none
           | _ => none
@@ -854,10 +896,11 @@ def pureTest : Nat → Ast → Bool
       "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
       text f == "format" && assemblySeqLen args == 2 ||
       text f == "range" && assemblySeqLen args ≠ 0 && assemblySeqLen args ≤ 3 ||
-      valueOnlyAritySeq (text f) args &&
+      (valueOnlyAritySeq (text f) args &&
         -- `input` prints a prompt, which is an effect if it is not a literal.
         (text f != "input" || (match args with | .seq as => as.all isConstantNode | _ => false)) &&
-        (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) &&
+        (text f != "isinstance" && text f != "issubclass" || seqTailAll pureType args)) ||
+      kwValueCall (text f) args kws) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||

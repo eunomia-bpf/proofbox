@@ -43,6 +43,71 @@ fn python_data_reductions_preserve_reads_through_assignments() -> Result<()> {
 }
 
 #[test]
+fn python_keyword_only_values_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let rows = json!({"e":"var","name":"rows"});
+    let lit_other = json!({"e":"lit_other"});
+    // Each keyword value is an ordinary value expression: it decides
+    // through the one generic `call_pure` rule alongside the
+    // positional arguments, so a read in either reaches the checker.
+    // `sorted` with a single positional lowers the input directly;
+    // a non-literal `reverse` reaches the checker too.
+    for (code, expected) in [
+        (
+            r#"print(sorted(open("data").read(), reverse=True))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+        (
+            r#"print(sorted(rows, reverse=open("data").read()))"#,
+            json!({"e":"call_pure","args":[rows.clone(), file.clone()]}),
+        ),
+        (
+            r#"print(sum(open("data").read(), start=0))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+        (
+            r#"print(enumerate(rows, start=open("data").read()))"#,
+            json!({"e":"call_pure","args":[rows.clone(), file.clone()]}),
+        ),
+        (
+            r#"print(zip(rows, strict=open("data").read()))"#,
+            json!({"e":"call_pure","args":[rows.clone(), file.clone()]}),
+        ),
+        (
+            r#"print(zip(strict=True))"#,
+            json!({"e":"call_pure","args":[lit_other.clone()]}),
+        ),
+        (
+            r#"print(round(open("data").read(), ndigits=2))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
+    }
+    // Refusals: a keyword of another builtin, a `key` combined with
+    // `reverse`, two keywords, a `set(...)` iterable under
+    // `sorted`, a keyword without a positional, and a `**` unpacking.
+    for code in [
+        "print(min(rows, reverse=True))",
+        "print(sorted(rows, key=len, reverse=True))",
+        "print(sorted(rows, reverse=True, reverse=False))",
+        "print(sorted(set(rows), reverse=True))",
+        "print(sorted(reverse=True))",
+        "print(sum(start=0))",
+        "print(round(ndigits=2))",
+        "print(zip(rows, **options))",
+        "print(sorted(rows, start=0))",
+        "print(round(rows, base=10))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
     let f = Fixture::new()?;
     for op in ["min", "max", "sorted"] {
@@ -124,7 +189,6 @@ fn keyed_reductions_decide_lambda_keys_through_call_pure() -> Result<()> {
         "print(sorted(rows, key=lambda r, *, x=other: len(r)))",
         "print(sorted(rows, key=lambda r: (lambda q: q)(r)))",
         "print(sorted(rows, key=lambda r: (x := r)))",
-        "print(sorted(rows, key=len, reverse=True))",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
@@ -178,9 +242,26 @@ fn sorted_reverse_and_named_dict_decide_through_call_pure() -> Result<()> {
             "{code}"
         );
     }
+    // A non-literal `reverse` value is an ordinary value expression,
+    // so it decides through the same rule as a bool literal.
+    for (code, expected) in [
+        (
+            r#"print(sorted(open("data").read(), reverse=flag))"#,
+            json!({"e":"call_pure","args":[file.clone(), {"e":"var","name":"flag"}]}),
+        ),
+        (
+            r#"print(sorted(open("data").read(), reverse=1))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e":"stdout","val":expected}),
+            "{code}"
+        );
+    }
     for code in [
-        r#"print(sorted(open("data").read(), reverse=flag))"#,
-        r#"print(sorted(open("data").read(), reverse=1))"#,
         r#"print(sorted(open("data").read(), reverse=True, key=len))"#,
         r#"print(min(open("data").read(), reverse=True))"#,
         r#"print(max(open("data").read(), reverse=True))"#,
@@ -409,7 +490,6 @@ fn python_data_reductions_reject_extra_dependencies() -> Result<()> {
         "max(rows, key=other)",
         "max(rows, key=len, default=other)",
         "sorted(rows, key=lambda x: len(x), reverse=True)",
-        "sorted(rows, key=int, reverse=True)",
         "sorted(rows, **options)",
         "sorted(rows, other=int)",
         "unknown(rows, key=int)",
