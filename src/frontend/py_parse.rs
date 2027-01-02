@@ -153,7 +153,7 @@ pub fn parse(source: &str) -> Python {
             Ok(Some(def)) => defs.push(def),
             Ok(None) => match keep_defs(stmt, &defs)
                 .and_then(|()| expand_stmt(stmt, &defs, 0))
-                .and_then(|expanded| statement(&mut bindings, &expanded))
+                .and_then(|expanded| statement(&mut bindings, &expanded, false))
             {
                 Ok(s) => stmts.push(s),
                 Err(err) => return Python::opaque(line(stmt.start().to_usize()), &err.to_string()),
@@ -235,7 +235,12 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
         Stmt::If(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::While(s) => nested.extend([&s.body[..], &s.orelse]),
         Stmt::Match(s) => nested.extend(s.cases.iter().map(|case| &case.body[..])),
-        Stmt::Expr(_) | Stmt::Import(_) | Stmt::ImportFrom(_) => {}
+        Stmt::Expr(_)
+        | Stmt::Import(_)
+        | Stmt::ImportFrom(_)
+        | Stmt::Pass(_)
+        | Stmt::Break(_)
+        | Stmt::Continue(_) => {}
         _ => ensure!(
             defs.is_empty(),
             "unsupported Python statement after a function definition"
@@ -1043,7 +1048,7 @@ fn identifier(id: &str, binding: bool) -> Result<&str> {
     Ok(id)
 }
 
-fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
+fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Statement> {
     match stmt {
         // `if` and the loops lower to the checker's over-approximation:
         // both branches of an `if`, and one iteration of a loop, are
@@ -1057,8 +1062,8 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
         Stmt::If(s) => {
             ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
             Ok(Statement::If {
-                then_body: branch(bindings, &s.body)?,
-                else_body: branch(bindings, &s.orelse)?,
+                then_body: branch(bindings, &s.body, in_loop)?,
+                else_body: branch(bindings, &s.orelse, in_loop)?,
             })
         }
         // A `match` lowers to the same over-approximation as an `if`:
@@ -1072,15 +1077,15 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
                 pure(&value(bindings, &s.subject)?),
                 "effectful match subject"
             );
-            match_cases(bindings, &s.cases)
+            match_cases(bindings, &s.cases, in_loop)
         }
         Stmt::While(s) => {
             ensure!(pure(&value(bindings, &s.test)?), "effectful condition");
-            let mut body = s.body.clone();
-            body.extend(s.orelse.iter().cloned());
-            Ok(Statement::Loop {
-                body: branch(bindings, &body)?,
-            })
+            // The `else` runs when the loop finishes normally, so a
+            // `break`/`continue` there is stray and stays opaque.
+            let mut body = branch(bindings, &s.body, true)?;
+            body.extend(branch(bindings, &s.orelse, false)?);
+            Ok(Statement::Loop { body })
         }
         Stmt::For(s) if s.type_comment.is_none() => {
             // The target gets no binding, so a use of it is unresolved.
@@ -1091,11 +1096,11 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
                 "loop target already assigned"
             );
             ensure!(pure(&value(bindings, &s.iter)?), "effectful iterable");
-            let mut body = s.body.clone();
-            body.extend(s.orelse.iter().cloned());
-            Ok(Statement::Loop {
-                body: branch(bindings, &body)?,
-            })
+            // The `else` runs when the loop is exhausted, so a
+            // `break`/`continue` there is stray and stays opaque.
+            let mut body = branch(bindings, &s.body, true)?;
+            body.extend(branch(bindings, &s.orelse, false)?);
+            Ok(Statement::Loop { body })
         }
         // The block's own effect is lowered against the bindings before
         // the handle exists. Shadow the target as closed afterwards, so
@@ -1151,6 +1156,17 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
                 names: vec![alias.name.to_string()],
             })
         }
+        // `pass` carries no effect. `break`/`continue` steer only the
+        // loop the checker already decides once, over-approximately,
+        // so they change no decided effect inside a loop body and
+        // lower the same way. Outside a loop body they are a CPython
+        // syntax error, so they stay opaque.
+        Stmt::Pass(_) => Ok(Statement::Expr {
+            expr: Value::LitOther,
+        }),
+        Stmt::Break(_) | Stmt::Continue(_) if in_loop => Ok(Statement::Expr {
+            expr: Value::LitOther,
+        }),
         _ => bail!("unsupported Python statement"),
     }
 }
@@ -1160,7 +1176,7 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt) -> Result<Statement> {
 /// binds a name, is refused: a guard can observe a capture, and a
 /// capture would change what a later statement refers to, which the
 /// checker's branch handling cannot represent.
-fn match_cases(bindings: &Bindings, cases: &[ast::MatchCase]) -> Result<Statement> {
+fn match_cases(bindings: &Bindings, cases: &[ast::MatchCase], in_loop: bool) -> Result<Statement> {
     let Some((first, rest)) = cases.split_first() else {
         return Ok(Statement::Expr {
             expr: Value::LitOther,
@@ -1170,10 +1186,10 @@ fn match_cases(bindings: &Bindings, cases: &[ast::MatchCase]) -> Result<Statemen
     pure_pattern(bindings, &first.pattern)?;
     let else_body = match rest {
         [] => Vec::new(),
-        _ => vec![match_cases(bindings, rest)?],
+        _ => vec![match_cases(bindings, rest, in_loop)?],
     };
     Ok(Statement::If {
-        then_body: branch(bindings, &first.body)?,
+        then_body: branch(bindings, &first.body, in_loop)?,
         else_body,
     })
 }
@@ -1236,7 +1252,7 @@ fn pure_pattern(bindings: &Bindings, pattern: &ast::Pattern) -> Result<()> {
 /// keeps a binding made inside a branch from leaking out, and the
 /// checker's `isAssign` gate rejects an assigning branch, so a branch
 /// can only add effects, never change what a later path refers to.
-fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
+fn branch(bindings: &Bindings, stmts: &[Stmt], in_loop: bool) -> Result<Vec<Statement>> {
     let mut local = bindings.clone();
     let mut out = Vec::new();
     for stmt in stmts.iter() {
@@ -1248,7 +1264,7 @@ fn branch(bindings: &Bindings, stmts: &[Stmt]) -> Result<Vec<Statement>> {
             !matches!(stmt, Stmt::Assign(_)),
             "assignment inside control flow"
         );
-        out.push(statement(&mut local, stmt)?);
+        out.push(statement(&mut local, stmt, in_loop)?);
     }
     Ok(out)
 }
