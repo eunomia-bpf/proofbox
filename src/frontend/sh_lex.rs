@@ -409,13 +409,19 @@ fn based(chars: &mut Peekable<Chars<'_>>, base: u32) -> Result<i64> {
     Ok(value)
 }
 
-fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
-    // A backslash-newline between `$` and the name is removed
-    // before tokenization, as in Bash.
-    while chars.peek() == Some(&'\\') && chars.clone().nth(1).is_some_and(|c| c == '\n') {
+/// Skip each backslash-newline here. Bash removes them before it
+/// reads tokens.
+fn skip_continuations(chars: &mut Peekable<Chars<'_>>) {
+    while chars.peek() == Some(&'\\') && chars.clone().nth(1) == Some('\n') {
         chars.next();
         chars.next();
     }
+}
+
+fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    // A backslash-newline can be before the name and also inside it:
+    // `$f\<newline>o` is `$fo`.
+    skip_continuations(chars);
     if chars.next_if_eq(&'(').is_some() {
         // `$((` opens an arithmetic expansion, not a command
         // substitution: `$(` followed by anything else is opaque.
@@ -432,6 +438,7 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         let mut name = String::new();
         while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
             name.push(c);
+            skip_continuations(chars);
         }
         // A single digit is a positional parameter (`$1`, `$0`). The
         // function expansion in `sh_parse` substitutes it; elsewhere
