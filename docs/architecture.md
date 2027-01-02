@@ -112,12 +112,14 @@ A literal assignment prefix such as `FOO=bar cmd` is recorded in
 `env_assigns`; the checker evaluates the prefix words and then runs
 the command with the same events.
 
-A leading unquoted `~`, or one after `=` or `:` in a word, expands
-to `$HOME`, so `~/data` lowers to the same concatenation as
+A leading unquoted `~` expands to `$HOME`. In a word that looks like an
+assignment, so does one directly after `name=` or after a `:` in the
+value. So `~/data` lowers to the same concatenation as
 `${HOME}/data` and a lone `~` to the variable itself. The checker
 decides `HOME` from the environment it binds, so it stays opaque
 until a `HOME` binding is supplied. A named user's home (`~user`),
-a `~` glued to another name or expansion, and a glob under `~`
+a `~` glued to another name or expansion, one after quotes or after
+`=` or `:` in another word, and a glob under `~`
 stay opaque, and `cd ~` stays opaque because `cd` takes a literal
 argument.
 

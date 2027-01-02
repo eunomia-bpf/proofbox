@@ -338,6 +338,14 @@ fn word(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     word_inner(chars, false)
 }
 
+/// Whether Bash expands a `~` after the unquoted text `lit`, because the
+/// word looks like an assignment: directly after `name=`, or after a `:`
+/// in the value.
+fn assigns_here(lit: &str) -> bool {
+    lit.split_once('=')
+        .is_some_and(|(name, value)| identifier(name) && (value.is_empty() || value.ends_with(':')))
+}
+
 /// Lex one word. When `in_default` is set, an unquoted `}` ends the
 /// word without being consumed, so a `${name:-word}` replacement
 /// stops at its closing brace.
@@ -345,6 +353,8 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
     let mut lit = String::new();
     let mut parts = Vec::new();
     let mut quote = None;
+    // Whether the word has no quote or escape so far.
+    let mut plain = true;
     let mut saw_glob = false;
     while let Some(&c) = chars.peek() {
         if quote.is_none() && " \t\n;|&<>".contains(c) {
@@ -368,7 +378,10 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
         chars.next();
         match (quote, c) {
             (Some(q), _) if q == c => quote = None,
-            (None, '\'' | '"') => quote = Some(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                plain = false;
+            }
             (Some('\''), _) => lit.push(c),
             (_, '$') => {
                 flush(&mut lit, &mut parts);
@@ -381,6 +394,7 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
             }
             (_, '`') => bail!("command substitution"),
             (_, '\\') => {
+                plain = false;
                 let escaped = chars
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("unfinished escape"))?;
@@ -400,19 +414,20 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 saw_glob = true;
                 lit.push(c);
             }
-            // A leading `~` (or one after `=` or `:` in a word, as in
-            // `a=~/f` or `PATH=~/bin:/usr/bin`) expands to `$HOME`:
-            // flush the text so far and push the variable, so the
-            // word becomes a concatenation headed by it, or the bare
-            // variable for a lone `~`. The checker decides `HOME`
-            // from the environment it binds, exactly as for `$HOME`;
-            // unbound, it stays opaque. `~user` is a named user's
-            // home, which no binding names, so it stays opaque. `^`
-            // is literal mid-word, as in `v1^`, and `~` after any
-            // other character is literal, as in `HEAD~1`.
+            // A leading `~` expands to `$HOME`, and so does one at the
+            // start of the value, or after a `:` in the value, of a
+            // word that looks like an assignment, such as `a=~/f` or
+            // `PATH=/bin:~/bin`. Nothing before it may be quoted. The
+            // word becomes a concatenation with the variable, or the
+            // bare variable for a lone `~`. The checker decides
+            // `HOME` from the environment it binds, exactly as for
+            // `$HOME`; unbound, it stays opaque. In `${x:-~}` the
+            // result depends on quotes outside the braces.
             (None, '~')
-                if parts.is_empty()
-                    && (lit.is_empty() || lit.ends_with(['=', ':']))
+                if plain
+                    && !in_default
+                    && parts.is_empty()
+                    && (lit.is_empty() || assigns_here(&lit))
                     && chars
                         .peek()
                         .is_none_or(|c| *c == '/' || " \t\n;|&<>".contains(*c)) =>
@@ -420,9 +435,14 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 flush(&mut lit, &mut parts);
                 parts.push(Word::Var("HOME".to_owned()));
             }
-            (None, '~' | '^')
-                if parts.is_empty() && (lit.is_empty() || lit.ends_with(['=', ':'])) =>
-            {
+            // In these places Bash may expand `~` in another way, as in
+            // `~user`, or keep it, as in `--a=~/f`, so refuse it. After
+            // other characters `~` and `^` are literal, as in `HEAD~1`
+            // and `v1^`.
+            (None, '~') if (parts.is_empty() && lit.is_empty()) || lit.ends_with(['=', ':']) => {
+                bail!("unsupported shell metacharacter")
+            }
+            (None, '^') if parts.is_empty() && (lit.is_empty() || lit.ends_with(['=', ':'])) => {
                 bail!("unsupported shell metacharacter")
             }
             // `()` after a bare identifier is a function-definition
