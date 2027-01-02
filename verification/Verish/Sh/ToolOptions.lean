@@ -89,6 +89,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("cp", ["-tdest", "a", "b"]), ("mv", ["-tdest", "a", "b"]), ("cp", ["-vt", "dest", "a"]),
     ("cp", ["-l", "a", "b"]), ("cp", ["-rs", "a", "b"]), ("cp", ["-S.bak", "a", "b"]),
     ("cp", ["-S", ".bak", "a"]), ("mv", ["-b", "a", "b"]),
+    ("chmod", ["-R", "755", "dir"]), ("chmod", ["--reference", "ref", "data"]),
+    ("chmod", ["--verbose", "755", "data"]), ("chmod", ["888", "data"]),
+    ("chmod", ["755"]),     ("chmod", ["755", "-"]), ("chmod", ["755", "-x", "data"]),
+    ("chown", ["--from=root", "alice", "data"]), ("chown", ["alice:dev:extra", "data"]),
+    ("chown", ["alice"]), ("chown", ["alice", "-"]), ("chown", [":", "data"]),
+    ("chown", ["-R", "alice", "dir"]), ("chown", ["-x", "alice", "data"]),
     ("sed", ["--in-place", "s/a/b/", "data"]), ("sed", ["-i.bak", "s/a/b/", "data"]),
     ("sed", ["-iSUFFIX", "s/a/b/", "data"]), ("sed", ["-i", "s/a/b/"]),
     ("sed", ["-i", "p", "-"]), ("sed", ["-i", "-n", "-e", "1,2p"]),
@@ -151,6 +157,11 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("uniq", ["-f", "1", "data", "out"]), ("head", ["-n", "-5", "data"]), ("head", ["-20"]),
     ("tail", ["-n", "+2", "--", "data", "-"]), ("sed", ["-n", "1,20p", "data"]),
     ("sed", ["-n", "-e", "34p", "data"]), ("sed", ["-e", "s/a/b/", "data"]), ("sed", ["-e", "p", "-n", "data"]),
+    ("chmod", ["755", "data"]), ("chmod", ["-c", "u+rwx,go-w", "data"]),
+    ("chmod", ["u+r", "data", "-v"]),
+    ("chmod", ["-v", "u=rw,g=r,o=r", "data"]), ("chmod", ["4755", "data"]),
+    ("chown", ["alice", "data"]), ("chown", ["-v", "alice:dev", "data"]),
+    ("chown", [":dev", "data"]), ("chown", ["alice:", "data"]),
     ("sed", ["-i", "s/a/b/", "data"]), ("sed", ["-in", "1,2p", "data"]),
     ("sed", ["-n", "-i", "1,2p", "data"]),
     ("sed", ["-i", "-e", "s/a/b/", "-e", "s/c/d/", "data"]),
@@ -280,6 +291,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 #guard [(["-m", "755", "d"], [OsEvent.write ["w", "d"]]),
     (["-p", "a/b"], [OsEvent.write ["w", "a", "b"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "mkdir" args) == reprStr evs
+
+-- `chmod`/`chown` write each file operand after the mode or owner spec,
+-- and no read; the spec itself is not an operand.
+#guard [(["755", "data", "other"], [OsEvent.write ["w", "data"], OsEvent.write ["w", "other"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "chmod" args) == reprStr evs
+#guard [(["-v", "alice:dev", "data"], [OsEvent.write ["w", "data"]])].all
+  fun (args, evs) => reprStr (cmdEventsList ["w"] "chown" args) == reprStr evs
 
 -- `sed` scripts that touch only the input and the output, and scripts that
 -- name a file, run a program or hide a second command.

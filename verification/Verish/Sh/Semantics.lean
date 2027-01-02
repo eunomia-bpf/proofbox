@@ -356,6 +356,67 @@ def sedInPlace (args : List String) : Bool :=
       | '-' :: 'i' :: cs => !cs.isEmpty && cs.all (fun c => c == 'n')
       | _ => false
 
+/-- One `chmod` symbolic clause over characters: who letters
+(`u`, `g`, `o`, `a`), one operator (`+`, `-`, `=`), then
+permission letters (`r`, `w`, `x`, `X`, `s`, `t`, `u`, `g`, `o`). -/
+def chmodClauseOk : List Char → Bool
+  | [] => false
+  | '-' :: _ => false
+  | '+' :: _ => false
+  | '=' :: _ => false
+  | who :: rest =>
+    let whoOk := who == 'u' || who == 'g' || who == 'o' || who == 'a'
+    let (_more, opRest) := rest.span (fun c => c == 'u' || c == 'g' || c == 'o' || c == 'a')
+    whoOk && match opRest with
+      | op :: perms =>
+        (op == '+' || op == '-' || op == '=') &&
+          perms.all (fun c => c == 'r' || c == 'w' || c == 'x' || c == 'X' ||
+            c == 's' || c == 't' || c == 'u' || c == 'g' || c == 'o')
+      | [] => false
+
+/-- Comma-separated `chmod` symbolic clauses over characters: the
+clause accumulated so far, then the rest. A trailing comma leaves an
+empty clause, which `chmodClauseOk` refuses. -/
+def chmodClausesRest : List Char → List Char → Bool
+  | clause, [] => chmodClauseOk clause
+  | clause, ',' :: rest => chmodClauseOk clause && chmodClausesRest [] rest
+  | clause, c :: rest => chmodClausesRest (clause ++ [c]) rest
+
+/-- A `chmod` mode: one to four octal digits, or comma-separated
+symbolic clauses of who letters, one operator, and permission
+letters. -/
+def chmodModeOk (mode : String) : Bool :=
+  let octal := !mode.isEmpty && mode.length ≤ 4 && mode.toList.all Char.isDigit &&
+    mode.toList.all (fun c => c == '0' || c == '1' || c == '2' || c == '3' ||
+      c == '4' || c == '5' || c == '6' || c == '7')
+  octal || chmodClausesRest [] mode.toList
+
+/-- A `chown` owner spec: a nonempty name, optionally with a group
+after one `:`, or a group alone after a leading `:`. Empty names on
+both sides, a second colon, and an empty group after a name are
+refused. -/
+def chownSpecOk (spec : String) : Bool :=
+  let cs := spec.toList
+  let (before, after) := cs.span (fun c => c != ':')
+  let nameOk (part : List Char) : Bool :=
+    !part.isEmpty && !part.contains '/' && part.head? != some '-'
+  match after with
+  | [] => nameOk before
+  | ':' :: rest =>
+    !rest.contains ':' && (nameOk before || before == []) &&
+      (nameOk rest || rest == []) && (before != [] || rest != [])
+  | _ => false
+
+/-- Flags of a `chmod`/`chown` call, in any position. A bare `-` is
+an operand, not a flag. -/
+def metaFlags (args : List String) : List String :=
+  args.filter (fun a => a.startsWith "-" && a.length > 1)
+
+/-- The first non-flag argument of a `chmod`/`chown` call: its mode
+or owner spec. -/
+def metaSpec (args : List String) : Option String :=
+  args.find? (fun a => !(a.startsWith "-" && a.length > 1))
+
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
@@ -429,6 +490,12 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "touch" =>
     -- Updates timestamps or creates each named file.
     (operandsSkipping ["-d", "-t"] args).map (fun a => .write (joinPath cwd a))
+  | "chmod" | "chown" =>
+    -- Changes only the named files' metadata: a write of each file
+    -- operand after the mode or owner spec, and no read.
+    match metaSpec args with
+    | some _ => (filesOf args).drop 1 |>.map (fun a => .write (joinPath cwd a))
+    | none => []
   | "base64" | "od" | "xxd" | "nl" =>
     -- Stdin filters: each reads only its file operands; value-taking
     -- options (`-w`, `-j`, `-s`, `-n`, …) name no file. A bare `-`
@@ -778,6 +845,23 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- `touch` writes each named file. `-r` names a reference file
   -- whose timestamp is read, and `-t`/`-d` take values; all stay refused.
   | "touch" => optionsOk "acfhLmn" "" "" false args && !(filesOf args).isEmpty
+  -- `chmod`/`chown` write each file operand after one mode or owner
+  -- spec. The valueless flags are the only ones the model describes;
+  -- `-R` recurses to unnamed files, `--reference`/`--from` name
+  -- files whose metadata is read, and long options stay refused.
+  -- A `-` operand is stdin and names no file.
+  | "chmod" =>
+    match metaSpec args with
+    | some mode =>
+      (metaFlags args).all (fun f => f == "-c" || f == "-v") && chmodModeOk mode &&
+        (filesOf args).length ≥ 2 && (filesOf args).all fun f => f != "-"
+    | none => false
+  | "chown" =>
+    match metaSpec args with
+    | some spec =>
+      (metaFlags args).all (fun f => f == "-c" || f == "-f" || f == "-v") && chownSpecOk spec &&
+        (filesOf args).length ≥ 2 && (filesOf args).all fun f => f != "-"
+    | none => false
   -- `diff` reads exactly one or two file operands. The `-I`, `-D` and
   -- `-x` values are patterns and labels, not files; `--output` names a
   -- destination and `--` operands stay operands.
@@ -836,6 +920,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "uniq" | "head" | "tail" | "grep" | "rg" | "tr" | "ls" | "sed" | "awk" | "find"
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
+  | "chmod" | "chown"
   | "base64" | "od" | "xxd" | "nl"
   | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
   | ":" | "set" | "unset" | "read" => true
@@ -1332,6 +1417,75 @@ theorem cmdEvents_touch_reference :
 theorem cmdEvents_touch_value_option :
     cmdEvents ["w"] "touch" ["-t", "202701010101", "data"] = none := by
   simp [cmdEvents, toolOptionsOk, optionsOk]
+
+-- `chmod` and `chown` write each file operand after the mode or owner
+-- spec, and no read: `-c`/`-v` (and `-f` for `chown`) flags may
+-- precede the spec, and a symbolic mode or a `user:group` spec is
+-- accepted as one spec.
+theorem cmdEvents_chmod_octal_writes_operands :
+    cmdEvents ["w"] "chmod" ["755", "data", "other"] =
+      some [.write (joinPath ["w"] "data"), .write (joinPath ["w"] "other")] := by
+  have h1 : metaSpec ["755", "data", "other"] = some "755" := by decide +kernel
+  have h2 : filesOf ["755", "data", "other"] = ["755", "data", "other"] := by
+    simp [filesOf]
+  have h3 : chmodModeOk "755" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3, metaFlags]
+
+theorem cmdEvents_chmod_symbolic_writes_operands :
+    cmdEvents ["w"] "chmod" ["-c", "u+rwx,go-w", "data"] =
+      some [.write (joinPath ["w"] "data")] := by
+  have h1 : metaSpec ["-c", "u+rwx,go-w", "data"] = some "u+rwx,go-w" := by decide +kernel
+  have h2 : filesOf ["-c", "u+rwx,go-w", "data"] = ["u+rwx,go-w", "data"] := by
+    simp [filesOf]
+  have h3 : chmodModeOk "u+rwx,go-w" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3, metaFlags]
+
+theorem cmdEvents_chown_user_group_writes_operands :
+    cmdEvents ["w"] "chown" ["-v", "alice:dev", "data"] =
+      some [.write (joinPath ["w"] "data")] := by
+  have h1 : metaSpec ["-v", "alice:dev", "data"] = some "alice:dev" := by decide +kernel
+  have h2 : filesOf ["-v", "alice:dev", "data"] = ["alice:dev", "data"] := by
+    simp [filesOf]
+  have h3 : chownSpecOk "alice:dev" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3, metaFlags]
+
+theorem cmdEvents_chown_group_only_writes_operands :
+    cmdEvents ["w"] "chown" [":dev", "data"] =
+      some [.write (joinPath ["w"] "data")] := by
+  have h1 : metaSpec [":dev", "data"] = some ":dev" := by decide +kernel
+  have h2 : filesOf [":dev", "data"] = [":dev", "data"] := by
+    simp [filesOf]
+  have h3 : chownSpecOk ":dev" = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h1, h2, h3, metaFlags]
+
+-- Recursion, a mode outside the octal or symbolic shapes, a spec
+-- with no file operand, and stdin fail closed.
+theorem cmdEvents_chmod_recursive_refused :
+    cmdEvents ["w"] "chmod" ["-R", "755", "dir"] = none := by
+  have h1 : metaSpec ["-R", "755", "dir"] = some "755" := by decide +kernel
+  have h2 : filesOf ["-R", "755", "dir"] = ["755", "dir"] := by simp [filesOf]
+  have h3 : metaFlags ["-R", "755", "dir"] = ["-R"] := by decide +kernel
+  simp [cmdEvents, toolOptionsOk, h1, h2, h3]
+
+theorem cmdEvents_chmod_bad_mode_refused :
+    cmdEvents ["w"] "chmod" ["888", "data"] = none := by
+  have h1 : metaSpec ["888", "data"] = some "888" := by decide +kernel
+  have h2 : filesOf ["888", "data"] = ["888", "data"] := by simp [filesOf]
+  have h3 : chmodModeOk "888" = false := by decide +kernel
+  simp [cmdEvents, toolOptionsOk, h1, h2, h3, metaFlags]
+
+theorem cmdEvents_chmod_no_operand_refused :
+    cmdEvents ["w"] "chmod" ["755"] = none := by
+  have h1 : metaSpec ["755"] = some "755" := by decide +kernel
+  have h2 : filesOf ["755"] = ["755"] := by simp [filesOf]
+  simp [cmdEvents, toolOptionsOk, h1, h2, metaFlags]
+
+theorem cmdEvents_chown_stdin_refused :
+    cmdEvents ["w"] "chown" ["alice", "-"] = none := by
+  have h1 : metaSpec ["alice", "-"] = some "alice" := by decide +kernel
+  have h2 : filesOf ["alice", "-"] = ["alice"] := by simp [filesOf]
+  have h3 : chownSpecOk "alice" = true := by decide +kernel
+  simp [cmdEvents, toolOptionsOk, h1, h2, h3]
 
 -- Stdin filters read only their file operands; value-taking options
 -- are consumed, and unknown or long options fail closed.

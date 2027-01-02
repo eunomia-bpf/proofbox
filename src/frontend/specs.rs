@@ -218,7 +218,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // the frontend only requires literal arguments. None has a
         // native lowering, so `run` still refuses.
         "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" | "tee"
-        | "touch" | "base64" | "od" | "xxd" | "nl"
+        | "touch" | "chmod" | "chown" | "base64" | "od" | "xxd" | "nl"
         // Path/name inspection: `basename`/`dirname` are pure string
         // operations, the rest read their operands. The checker gates
         // their options (`toolOptionsOk`). None has a native lowering,

@@ -230,6 +230,16 @@ options `-a`, `-c`, `-f`, `-h`, `-L`, `-m`, `-n`. Options that name a
 reference file (`-r`) or take a value (`-t`, `-d`), and long options,
 stay opaque. Neither tool has a native execution plan.
 
+`chmod` and `chown` also take only literal arguments in the frontend
+and are gated by `toolOptionsOk` in the checker. Each writes exactly
+its file operands after one mode or owner spec, with no read. `chmod`
+accepts one to four octal digits or comma-separated symbolic clauses,
+and `chown` accepts `user`, `user:group`, `:group` or `user:`.
+Valueless `-c` and `-v` (plus `-f` for `chown`) are the only flags;
+recursion (`-R`), reference files (`--reference`, `--from`), long
+options, malformed modes or owner specs, a missing spec or operand,
+and `-` stay opaque. Neither tool has a native execution plan.
+
 The stdin filters `base64`, `od`, `xxd` and `nl` take only literal
 arguments in the frontend and are gated by `toolOptionsOk` in the
 checker. Each reads exactly its file operands; value-taking options
