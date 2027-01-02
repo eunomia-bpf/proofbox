@@ -46,7 +46,12 @@ same redirect list as stdout ones, one per command. The checker models
 each as a write of the named file (or a flow to stdout for `2>&1`);
 the native pipeline opens a `2>`/`2>>` file per stage and keeps `2>&1`
 checker-only, since joining a pipe into the stage's stdout would
-change what the next stage reads. A literal assignment prefix such as
+change what the next stage reads. `&>FILE` and `&>>FILE` desugar to
+the `out`/`err_out` (or `append`/`err_append`) pair on one target,
+so they use the same checker and native paths; the native final
+stage opens the file once and clones the descriptor for both
+streams. A backslash-newline is a line continuation: it joins the
+lines and contributes nothing, inside or outside quotes. A literal assignment prefix such as
 `FOO=bar cmd` is recorded in `env_assigns`; the checker evaluates the
 prefix words and then runs the command with the same events.
 

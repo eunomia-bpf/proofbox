@@ -162,6 +162,27 @@ impl<'a> Pipeline<'a> {
             &self.snapshot(cwd, policy)? == env,
             "environment changed after approval"
         );
+        // An `&>`/`&>>` stage binds stdout and stderr to the same
+        // file. Open it once, before any command starts, and clone
+        // the descriptor for the two streams, so both share one
+        // description and one truncation instead of racing on two
+        // opens. Only the final stage can carry `self.output`, and
+        // a non-final `&>` stage keeps its own separate stderr open
+        // below (its stdout goes to the pipe).
+        let shared: Option<File> = match self.output {
+            Some((path, append))
+                if self
+                    .commands
+                    .last()
+                    .is_some_and(|stage| stage.stderr_file == Some((path, append))) =>
+            {
+                let path = policy.authorize(cwd, path, true)?;
+                let root = File::open(cwd)?;
+                env.check_output(&cwd.join(&path))?;
+                Some(open_file(&root, &path, true, append)?)
+            }
+            _ => None,
+        };
         let mut commands = Vec::new();
         let mut stderr_files: Vec<Option<Stdio>> = Vec::new();
         for stage in &self.commands {
@@ -172,7 +193,14 @@ impl<'a> Pipeline<'a> {
                 .current_dir(cwd)
                 .args(stage.args.clone());
             commands.push(command);
-            if let Some((path, append)) = stage.stderr_file {
+            if shared.is_some()
+                && self
+                    .commands
+                    .last()
+                    .is_some_and(|last| std::ptr::eq(last, stage))
+            {
+                stderr_files.push(None);
+            } else if let Some((path, append)) = stage.stderr_file {
                 let path = policy.authorize(cwd, path, true)?;
                 let root = File::open(cwd)?;
                 stderr_files.push(Some(Stdio::from(open_file(&root, &path, true, append)?)));
@@ -188,14 +216,23 @@ impl<'a> Pipeline<'a> {
             Stdio::null()
         };
         let output = if let Some((path, append)) = self.output {
-            let path = policy.authorize(cwd, path, true)?;
             ensure!(
                 self.input
-                    .is_none_or(|input| cwd.join(input) != cwd.join(&path)),
+                    .is_none_or(|input| cwd.join(input) != cwd.join(path)),
                 "shared input and output"
             );
-            env.check_output(&cwd.join(&path))?;
-            Stdio::from(open_file(&root, &path, true, append)?)
+            if let Some(file) = shared {
+                // Hand the stderr clone to the last stage through
+                // `stderr_files`; `spawn` sets it as the stage's
+                // stderr, while this one becomes its stdout.
+                let err = file.try_clone()?;
+                *stderr_files.last_mut().context("missing stage")? = Some(Stdio::from(err));
+                Stdio::from(file)
+            } else {
+                let path = policy.authorize(cwd, path, true)?;
+                env.check_output(&cwd.join(&path))?;
+                Stdio::from(open_file(&root, &path, true, append)?)
+            }
         } else {
             Stdio::inherit()
         };

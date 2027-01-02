@@ -20,7 +20,21 @@ fn flush(lit: &mut String, parts: &mut Vec<Word>) {
     }
 }
 
+/// Drop any `\<newline>` continuations at the cursor. A
+/// continuation is removed before tokenization, so it may sit
+/// between `$` and the name, or between `{` and the name.
+fn skip_continuations(chars: &mut Peekable<Chars<'_>>) {
+    loop {
+        let mut rest = chars.clone();
+        if rest.next() != Some('\\') || rest.next() != Some('\n') {
+            return;
+        }
+        *chars = rest;
+    }
+}
+
 fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
+    skip_continuations(chars);
     if chars.next_if_eq(&'{').is_none() {
         let mut name = String::new();
         while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
@@ -29,6 +43,7 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
         ensure!(identifier(&name), "unsupported expansion");
         return Ok(Word::Var(name));
     }
+    skip_continuations(chars);
     let mut name = String::new();
     while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
         name.push(c);
@@ -93,7 +108,14 @@ fn word_inner(chars: &mut Peekable<Chars<'_>>, in_default: bool) -> Result<Word>
                 let escaped = chars
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("unfinished escape"))?;
-                ensure!(escaped != '\n', "line continuation");
+                // A backslash-newline is a line continuation: it joins
+                // the lines and contributes nothing, inside or outside
+                // quotes. The next character is lexed normally, so a
+                // continued word keeps its parts and a continued
+                // operator boundary is not invented.
+                if escaped == '\n' {
+                    continue;
+                }
                 if quote.is_some() && !"\\\"$`".contains(escaped) {
                     lit.push('\\');
                 }
@@ -243,6 +265,22 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             tokens.push(Token::Op(if c == '{' { "{" } else { "}" }));
             operators += 1;
             continue;
+        }
+        // `&>` and `&>>` send both stdout and stderr to one file.
+        // They are lexed as a single operator and the parser expands
+        // them into the existing `out`/`err_out` (or `append`/
+        // `err_append`) pair, so the checker and native lowering
+        // need no new case. A lone `&` stays background execution.
+        if c == '&' {
+            let mut rest = chars.clone();
+            rest.next();
+            if rest.next_if_eq(&'>').is_some() {
+                let append = rest.next_if_eq(&'>').is_some();
+                chars = rest;
+                tokens.push(Token::Op(if append { "&>>" } else { "&>" }));
+                operators += 1;
+                continue;
+            }
         }
         if !"\n;|&<>".contains(c) {
             tokens.push(Token::Word(word(&mut chars)?));

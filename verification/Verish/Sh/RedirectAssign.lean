@@ -7,10 +7,12 @@ import Verish.Sh.Compose
 The checker already models `2>FILE`, `2>>FILE` and `2>&1`, records
 append and truncate redirections as the same write effect, threads
 assignment prefixes through a simple command without changing its
-effects, and joins every stage of a pipeline.  These theorems pin
-those behaviours so a later edit cannot drop an err-redirection
-write, a flow from an early stage, or the fail-closed treatment of
-an unbound assignment value.
+effects, and joins every stage of a pipeline.  The `&>` and `&>>`
+forms desugar in the frontend to the stdout and stderr pairs on
+one target, so their checked effects are exactly the pair's. These
+theorems pin those behaviours so a later edit cannot drop an
+err-redirection write, a flow from an early stage, or the
+fail-closed treatment of an unbound assignment value.
 -/
 namespace Verish.Sh
 
@@ -60,6 +62,28 @@ theorem simpleEvents_outRedir_eq_append {cwd : NormPath} {cmd : String}
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
     simpleEvents cwd cmd args [(.outRedir, path)] =
       simpleEvents cwd cmd args [(.append, path)] := by
+  simp [simpleEvents, hc, hn]
+
+/-- `&>FILE` desugars to the `outRedir`/`errOut` pair on one
+target: the file is written once per stream, every command read
+flows to it once per stream, and no other output target is added. -/
+theorem simpleEvents_bothRedirect {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.outRedir, path), (.errOut, path)] =
+      some ((.write (joinPath cwd path) :: .write (joinPath cwd path) :: cevs) ++
+        (readsOf cevs).flatMap fun src =>
+          [.flow src (joinPath cwd path), .flow src (joinPath cwd path)]) := by
+  simp [simpleEvents, hc, hn, readsOf]
+  rfl
+
+/-- `&>>FILE` has the same effect model as `&>FILE`: the checker
+records a write of the target, not whether it was appended. -/
+theorem simpleEvents_bothAppend_eq_both {cwd : NormPath} {cmd : String}
+    {args : List String} {cevs : List OsEvent} {path : String}
+    (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null") :
+    simpleEvents cwd cmd args [(.append, path), (.errAppend, path)] =
+      simpleEvents cwd cmd args [(.outRedir, path), (.errOut, path)] := by
   simp [simpleEvents, hc, hn]
 
 theorem mapM_evalWord_lit (e : List (String × String)) (xs : List String) :

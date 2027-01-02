@@ -39,7 +39,9 @@ pub struct Invocation<'a> {
     pub name: &'a str,
     pub args: Vec<&'a str>,
     pub input: Option<&'a str>,
-    /// `2>`/`2>>` target for this stage, with its append flag.
+    /// `2>`/`2>>` target for this stage, with its append flag. An
+    /// `&>`/`&>>` pair records the same target in both `output` and
+    /// here, so the executor opens it once and shares the handle.
     pub stderr_file: Option<(&'a str, bool)>,
 }
 

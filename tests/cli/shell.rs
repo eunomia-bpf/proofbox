@@ -1157,6 +1157,107 @@ fn stderr_file_runs_through_native_pipeline() -> Result<()> {
 }
 
 #[test]
+fn both_stream_redirections_desugar_to_pairs() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "grep pattern data &> out/both")?;
+    assert_eq!(
+        tree["redirects"],
+        json!([
+            {"kind": "out", "target": {"lit": "out/both"}},
+            {"kind": "err_out", "target": {"lit": "out/both"}}
+        ])
+    );
+    let appended = f.ast("sh", "grep pattern data &>> out/both")?;
+    assert_eq!(
+        appended["redirects"],
+        json!([
+            {"kind": "append", "target": {"lit": "out/both"}},
+            {"kind": "err_append", "target": {"lit": "out/both"}}
+        ])
+    );
+    // A pair on a variable target keeps the word.
+    let var = f.ast("sh", "echo hi &> $log")?;
+    assert_eq!(
+        var["redirects"],
+        json!([
+            {"kind": "out", "target": {"var": "log"}},
+            {"kind": "err_out", "target": {"var": "log"}}
+        ])
+    );
+    // A second stdout form after the pair is recorded alongside
+    // it, as for plain `>`, and the checker writes both targets.
+    let mixed = f.ast("sh", "echo hi &> out/a > out/b")?;
+    assert_eq!(
+        mixed["redirects"],
+        json!([
+            {"kind": "out", "target": {"lit": "out/a"}},
+            {"kind": "err_out", "target": {"lit": "out/a"}},
+            {"kind": "out", "target": {"lit": "out/b"}}
+        ])
+    );
+    // The pair's stderr half counts as a stderr redirection, so a
+    // second stderr form stays opaque, as does a lone `&` or a
+    // missing target.
+    for code in [
+        "echo hi &> out/a 2> out/b",
+        "echo hi &> out/a 2>&1",
+        "echo hi &>> out/a &> out/b",
+        "echo hi &>",
+        "echo hi &",
+        "echo hi &> out/a &",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn both_stream_redirect_runs_natively() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    fs::write(f.0.path().join("data"), "one\n")?;
+    let read = |name: &str| fs::read_to_string(f.0.path().join("out").join(name));
+    // An invalid pattern writes only to stderr; `&>` still captures
+    // it in the shared file, and `&>>` appends a second line.
+    for (redirect, lines) in [("&>", 1), ("&>>", 2), ("&>", 1)] {
+        let code = format!("grep '\\(' data {redirect} out/both");
+        let out = f.cli().args(["run", "-c", &code]).output()?;
+        assert!(!out.status.success(), "{code}: {out:?}");
+        assert_eq!(read("both")?.lines().count(), lines, "{code}");
+    }
+    // stdout and stderr share one file for `&>`.
+    let out = f
+        .cli()
+        .args(["run", "-c", "echo ok &> out/both2"])
+        .output()?;
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(read("both2")?, "ok\n");
+    Ok(())
+}
+
+#[test]
+fn line_continuations_join_words_and_commands() -> Result<()> {
+    let f = Fixture::new()?;
+    let tree = f.ast("sh", "echo hel\\\nlo data")?;
+    assert_eq!(tree["args"], json!([{"lit": "hello"}, {"lit": "data"}]));
+    let joined = f.ast("sh", "echo a \\\n| wc -l")?;
+    assert_eq!(joined["op"], "pipe");
+    let quoted = f.ast("sh", "echo \"a\\\nb\"")?;
+    assert_eq!(quoted["args"], json!([{"lit": "ab"}]));
+    // Inside single quotes a backslash-newline stays literal, as
+    // in bash.
+    let single = f.ast("sh", "echo 'a\\\nb'")?;
+    assert_eq!(single["args"], json!([{"lit": "a\\\nb"}]));
+    let expansion = f.ast("sh", "echo $\\\nname")?;
+    assert_eq!(expansion["args"], json!([{"var": "name"}]));
+    // A backslash-newline does not invent a word boundary or turn a
+    // continuation into a separate command.
+    let seq = f.ast("sh", "echo a\\\n; echo b")?;
+    assert_eq!(seq["op"], "seq");
+    Ok(())
+}
+
+#[test]
 fn plain_two_is_an_argument() -> Result<()> {
     let f = Fixture::new()?;
     let two = json!([{"lit": "2"}]);

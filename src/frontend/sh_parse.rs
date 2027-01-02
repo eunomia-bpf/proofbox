@@ -474,13 +474,19 @@ impl Parser {
         let mut args = Vec::new();
         let mut redirects = Vec::new();
         while let Some(token) = self.tokens.peek() {
-            let kind = match token {
-                Token::Op("<") => "in",
-                Token::Op(">") => "out",
-                Token::Op(">>") => "append",
-                Token::Op("2>") => "err_out",
-                Token::Op("2>>") => "err_append",
-                Token::Op("2>&1") => "err_merge",
+            // `&>`/`&>>` bind both streams to one file, so they expand
+            // to the stdout and stderr forms on the same target. The
+            // pair is pushed together and counts as one use of each
+            // stream for the duplicate checks below.
+            let (kind, both) = match token {
+                Token::Op("<") => ("in", false),
+                Token::Op(">") => ("out", false),
+                Token::Op(">>") => ("append", false),
+                Token::Op("2>") => ("err_out", false),
+                Token::Op("2>>") => ("err_append", false),
+                Token::Op("2>&1") => ("err_merge", false),
+                Token::Op("&>") => ("out", true),
+                Token::Op("&>>") => ("append", true),
                 Token::Op(_) => break,
                 Token::Word(_) => {
                     args.push(self.word()?);
@@ -488,6 +494,16 @@ impl Parser {
                 }
             };
             self.tokens.next();
+            // A second stdout form is recorded alongside the first,
+            // as before for plain `>`; the checker writes both
+            // targets and native lowering refuses the ambiguity.
+            // The pair's stderr half still counts for the duplicate
+            // stderr check below, so a second pair (whose stderr
+            // half would duplicate the first) stays opaque.
+            ensure!(
+                !both || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                "duplicate stderr redirection"
+            );
             ensure!(
                 !kind.starts_with("err_")
                     || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
@@ -498,7 +514,20 @@ impl Parser {
             } else {
                 self.word()?
             };
-            redirects.push(Redir { kind, target });
+            redirects.push(Redir {
+                kind,
+                target: target.clone(),
+            });
+            if both {
+                redirects.push(Redir {
+                    kind: if kind == "append" {
+                        "err_append"
+                    } else {
+                        "err_out"
+                    },
+                    target,
+                });
+            }
         }
         // The checker threads `cd`'s directory and drops its redirections,
         // so a redirected `cd` must never reach it.
