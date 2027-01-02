@@ -551,10 +551,15 @@ over every argument, under one argument-count range per name: `pow` and
 two, `min`, `max` and `zip` take at least one, `enumerate` takes one or
 two, `reversed` takes one, and `tuple` takes at most one. A count outside
 a name's range, a second argument for a name outside those ranges, and
-keyword forms stay opaque, and rebinding a gated name is refused. The
-narrower `list`/`set` reduction forms (CSV readers, distinct line sets,
-generator reductions) keep their own lowering where they model a different
-shape.
+keyword forms stay opaque, and rebinding a gated name is refused. Type
+tests join the same rule over two arguments: `isinstance` and
+`issubclass` decide the tested value and a type-only second argument
+(a bare name, an attribute chain, a tuple, list, subscript or `|`
+union of those), and `hasattr` decides the tested value and the name.
+A type argument that evaluates, a wrong count, or a keyword stays
+opaque. The narrower `list`/`set` reduction forms (CSV readers,
+distinct line sets, generator reductions) keep their own lowering
+where they model a different shape.
 
 Collection literals decide through the one generic `call_pure` rule in
 both frontends: a list, tuple or set lowers over every element, and a

@@ -467,6 +467,39 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "enumerate = 1"
 #guard rejects "reversed = 1"
 #guard rejects "tuple = 1"
+-- Type tests carry no effect of their own: the tested value
+-- decides through the one generic `callPure` rule, and the
+-- type argument names a type only — a bare name, an attribute
+-- chain, a tuple, list, subscript or `|` union of those. A
+-- read in the tested value or in a `hasattr` name, a type
+-- argument that evaluates, a wrong arity, a keyword, and a
+-- rebinding stay refused.
+#guard accepts "print(isinstance(open('a').read(), int))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), (int, str)))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), int | str))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(1, (int, str) | None))" []
+#guard accepts "print(isinstance(open('a').read(), ast.FunctionDef))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(isinstance(open('a').read(), dict[str, int]))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(issubclass(open('a').read(), int))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(issubclass(int, object))" []
+#guard accepts "print(hasattr(open('a'), 'read'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hasattr(open('a'), open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "print(isinstance(open('a').read(), open('b').read()))"
+#guard rejects "print(isinstance(open('a').read(), 1))"
+#guard rejects "print(isinstance(open('a').read(), (int, open('b').read())))"
+#guard rejects "print(isinstance(open('a').read(), int + str))"
+#guard rejects "print(isinstance(open('a').read()))"
+#guard rejects "print(isinstance(open('a').read(), int, str))"
+#guard rejects "print(hasattr(open('a')))"
+#guard rejects "print(issubclass(int, object, int))"
+#guard rejects "print(isinstance(open('a').read(), int, x=1))"
+#guard rejects "print(hasattr(open('a'), name='read'))"
+#guard rejects "if isinstance(open('a').read(), int):\n    print(1)"
+#guard rejects "if hasattr(open('a'), open('b').read()):\n    print(1)"
+#guard rejects "for x in hasattr(open('a'), 'read'):\n    print(x)"
+#guard rejects "isinstance = 1"
+#guard rejects "hasattr = 1"
+#guard rejects "issubclass = 1"
 #guard rejects "abs = 1"
 #guard rejects "float = 1"
 #guard rejects "bool = 1"

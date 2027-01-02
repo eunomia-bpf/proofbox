@@ -1240,8 +1240,91 @@ fn value_only_arity(name: &str) -> Option<(usize, usize)> {
         "enumerate" => (1, 2),
         "reversed" => (1, 1),
         "tuple" => (0, 1),
+        // Type tests carry no effect of their own: the tested value
+        // and the type argument decide through the one generic
+        // `call_pure` rule, as for every other value-only builtin.
+        "isinstance" | "issubclass" | "hasattr" => (2, 2),
         _ => return None,
     })
+}
+
+/// Whether a type-test argument names a type only: a bare name, an
+/// attribute chain rooted at a name, a subscript of such a chain, a
+/// tuple or list of type arguments, or a `|` union of them, as in
+/// `isinstance(x, int)`, `isinstance(x, ast.FunctionDef)` and
+/// `isinstance(x, (int, str) | None)`. Anything evaluated — a call,
+/// a read, a literal — is refused, so the second argument never
+/// drops an effect behind the `call_pure` it lowers through.
+fn is_type_argument(expr: &Expr) -> bool {
+    match expr {
+        // Only `None` is a type name in constant form; every other
+        // literal evaluates a value, not a type.
+        Expr::Name(_) => true,
+        Expr::Constant(c) => matches!(c.value, Constant::None),
+        Expr::Attribute(e) => is_type_argument(&e.value),
+        Expr::Subscript(e) => is_type_argument(&e.value) && is_type_argument(&e.slice),
+        Expr::Tuple(e) => e.elts.iter().all(is_type_argument),
+        Expr::List(e) => e.elts.iter().all(is_type_argument),
+        Expr::BinOp(e) => {
+            e.op == ast::Operator::BitOr && is_type_argument(&e.left) && is_type_argument(&e.right)
+        }
+        _ => false,
+    }
+}
+
+/// Lower a type-test argument through the generic `call_pure` rule.
+/// A name or attribute chain names a type only: its root is lowered
+/// as a plain name, and the checker decides no effect for a `Var`.
+/// A subscript, tuple, list or `|` union decides each part the same
+/// way, in order.
+fn type_argument(bindings: &Bindings, expr: &Expr) -> Result<Value> {
+    if !is_type_argument(expr) {
+        bail!("unsupported type argument");
+    }
+    match expr {
+        // A name names a type even when it is a reserved builtin
+        // (`int`) or a module root (`ast` in `ast.FunctionDef`):
+        // neither is read as data here. Only a closed file handle
+        // is refused, as for any other use of the name.
+        Expr::Name(n) => {
+            ensure!(
+                !matches!(lookup(bindings, &n.id), Some(Binding::Closed)),
+                "use of a closed file handle"
+            );
+            Ok(Value::Var {
+                name: n.id.to_string(),
+            })
+        }
+        Expr::Constant(_) => value(bindings, expr),
+        Expr::Attribute(e) => type_argument(bindings, &e.value),
+        Expr::Subscript(e) => Ok(Value::CallPure {
+            args: vec![
+                type_argument(bindings, &e.value)?,
+                type_argument(bindings, &e.slice)?,
+            ],
+        }),
+        Expr::Tuple(e) => Ok(Value::CallPure {
+            args: e
+                .elts
+                .iter()
+                .map(|el| type_argument(bindings, el))
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        Expr::List(e) => Ok(Value::CallPure {
+            args: e
+                .elts
+                .iter()
+                .map(|el| type_argument(bindings, el))
+                .collect::<Result<Vec<_>>>()?,
+        }),
+        Expr::BinOp(e) => Ok(Value::CallPure {
+            args: vec![
+                type_argument(bindings, &e.left)?,
+                type_argument(bindings, &e.right)?,
+            ],
+        }),
+        _ => bail!("unsupported type argument"),
+    }
 }
 
 fn value_only_arity_ok(name: &str, argc: usize) -> bool {
@@ -1334,6 +1417,8 @@ pub(super) fn identifier(id: &str, binding: bool) -> Result<&str> {
         "zip",
         "enumerate",
         "reversed",
+        "hasattr",
+        "issubclass",
     ];
     ensure!(
         !binding || (!MODULES.contains(&id) && !RESERVED.contains(&id)),
@@ -2321,13 +2406,26 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         // above do, so a read in any argument reaches the checker.
         // The arity table is the only per-name fact; an argument
         // count outside it, a keyword, or a name the earlier arms
-        // claim with a narrower shape stays opaque below.
-        (name, args, []) if value_only_arity_ok(name, args.len()) => Ok(Value::CallPure {
-            args: args
-                .iter()
-                .map(|arg| value(bindings, arg))
-                .collect::<Result<Vec<_>>>()?,
-        }),
+        // claim with a narrower shape stays opaque below. An
+        // `isinstance`/`issubclass` second argument must name a type
+        // only, so it is lowered through `type_argument` instead of
+        // `value`; `hasattr`'s second argument is a plain value.
+        (name, args, []) if value_only_arity_ok(name, args.len()) => {
+            if matches!(name, "isinstance" | "issubclass") {
+                let [first, second] = args else {
+                    bail!("unsupported Python call");
+                };
+                return Ok(Value::CallPure {
+                    args: vec![value(bindings, first)?, type_argument(bindings, second)?],
+                });
+            }
+            Ok(Value::CallPure {
+                args: args
+                    .iter()
+                    .map(|arg| value(bindings, arg))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        }
         // `range` bounds are values only: lowering each through the
         // generic `call_pure` rule decides any read they carry, and the
         // `pure` gate at the `for` site rejects one. Keywords and

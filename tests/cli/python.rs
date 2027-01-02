@@ -1549,7 +1549,9 @@ fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
         r#"ast.parse(open("data", "rb").read())"#,
         "ast.walk(tree)",
         "node.name",
-        "isinstance(node, ast.FunctionDef)",
+        // A bare `isinstance` decides through the generic
+        // `call_pure` rule; only the comprehension's closed
+        // projection keeps its own gate.
         "[n.name for n in ast.walk(t)]",
         "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) if flag]",
         "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) for x in other]",
@@ -3405,6 +3407,111 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"enumerate = 1"#,
         r#"reversed = 1"#,
         r#"tuple = 1"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_type_tests_decide_the_tested_value_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let var = |name: &str| json!({"e": "var", "name": name});
+    // Type tests carry no effect of their own: the tested value
+    // decides through the one generic `call_pure` rule, and the
+    // type argument names a type only — a bare name, an attribute
+    // chain, a tuple, list, subscript or `|` union of those. The
+    // shell-embedded form lowers identically.
+    for (code, expected) in [
+        (
+            r#"print(isinstance(open("a").read(), int))"#,
+            pure(vec![file("a"), var("int")]),
+        ),
+        (
+            r#"print(isinstance(open("a").read(), (int, str)))"#,
+            pure(vec![file("a"), pure(vec![var("int"), var("str")])]),
+        ),
+        (
+            r#"print(isinstance(open("a").read(), int | str))"#,
+            pure(vec![file("a"), pure(vec![var("int"), var("str")])]),
+        ),
+        (
+            r#"print(isinstance(1, (int, str) | None))"#,
+            pure(vec![
+                json!({"e": "lit_other"}),
+                pure(vec![
+                    pure(vec![var("int"), var("str")]),
+                    json!({"e": "lit_other"}),
+                ]),
+            ]),
+        ),
+        (
+            r#"print(isinstance(open("a").read(), ast.FunctionDef))"#,
+            pure(vec![file("a"), var("ast")]),
+        ),
+        (
+            r#"print(isinstance(open("a").read(), dict[str, int]))"#,
+            pure(vec![
+                file("a"),
+                pure(vec![var("dict"), pure(vec![var("str"), var("int")])]),
+            ]),
+        ),
+        (
+            r#"print(issubclass(open("a").read(), int))"#,
+            pure(vec![file("a"), var("int")]),
+        ),
+        (
+            r#"print(issubclass(int, object))"#,
+            pure(vec![var("int"), var("object")]),
+        ),
+        (
+            r#"print(hasattr(open("a"), "read"))"#,
+            pure(vec![file("a"), lit("read")]),
+        ),
+        (
+            r#"print(hasattr(open("a"), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A pure type test in a guard stays decidable, but a read in
+    // the tested value or in a `hasattr` name, a type argument
+    // that evaluates, a wrong arity, a keyword, and a rebinding
+    // of a gated name stay opaque.
+    let tree = f.ast("py", "if isinstance(1, int):\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if isinstance(open('a').read(), int):\n    print(1)",
+        "if hasattr(open('a'), open('b').read()):\n    print(1)",
+        "for x in hasattr(open('a'), 'read'):\n    print(x)",
+        r#"print(isinstance(open("a").read(), open("b").read()))"#,
+        r#"print(isinstance(open("a").read(), 1))"#,
+        r#"print(isinstance(open("a").read(), (int, open("b").read())))"#,
+        r#"print(isinstance(open("a").read(), int + str))"#,
+        r#"print(isinstance(open("a").read()))"#,
+        r#"print(isinstance(open("a").read(), int, str))"#,
+        r#"print(hasattr(open("a")))"#,
+        r#"print(issubclass(int, object, int))"#,
+        r#"print(isinstance(open("a").read(), int, x=1))"#,
+        r#"print(hasattr(open("a"), name="read"))"#,
+        "isinstance = 1",
+        "hasattr = 1",
+        "issubclass = 1",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");

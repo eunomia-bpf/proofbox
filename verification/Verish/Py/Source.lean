@@ -92,7 +92,44 @@ def valueOnlyArity : String → Option (Nat × Nat)
   | "enumerate" => some (1, 2)
   | "reversed" => some (1, 1)
   | "tuple" => some (0, 1)
+  -- Type tests carry no effect of their own: the tested value
+  -- and the type argument decide through the one generic
+  -- `callPure` rule, as for every other value-only builtin.
+  | "isinstance" | "issubclass" | "hasattr" => some (2, 2)
   | _ => none
+
+/-- Lower a type-test argument, which must name a type only: a
+bare name, an attribute chain rooted at a name, a subscript of
+such a chain, a tuple or list of type arguments, or a `|` union
+of them. A name lowers as a plain `Var`, as in `expr`, except
+that a reserved builtin name (`int`) is a type here, not a
+value use. Anything evaluated — a call, a read, a literal —
+stays refused, so the second argument never drops an effect
+behind the `callPure` it lowers through. -/
+def typeArg (Γ : Scope) : Nat → Ast → Option PyExpr
+  | _, .node .Name (.ident x :: _) _ =>
+    -- A name names a type even when it is a reserved builtin
+    -- (`int`) or a module root (`ast` in `ast.FunctionDef`):
+    -- neither is read as data here. Only a file handle is
+    -- refused, as for any other use of the name.
+    match Γ.lookup (text x) with
+    | some (.file _ _) | some .closed => none
+    | _ => some (.var (text x))
+  -- Only `None` is a type name in constant form; every other
+  -- literal evaluates a value, not a type.
+  | _, .node .Constant (.const .none :: _) _ => some .litOther
+  | n, .node .Attribute (v :: _) _ => typeArg Γ n v
+  | n, .node .Subscript [v, s, _] _ =>
+    match typeArg Γ n v, typeArg Γ n s with
+    | some a, some b => some (.callPure [a, b])
+    | _, _ => none
+  | n, .node .Tuple [.seq elts, _] _ => (elts.mapM (typeArg Γ n)).map .callPure
+  | n, .node .List [.seq elts, _] _ => (elts.mapM (typeArg Γ n)).map .callPure
+  | n, .node .BinOp [l, .node .BitOr _ _, r] _ =>
+    match typeArg Γ n l, typeArg Γ n r with
+    | some a, some b => some (.callPure [a, b])
+    | _, _ => none
+  | _, _ => none
 
 /-- Whether a call matches `valueOnlyArity`, for the `.seq`
 argument field of a call node. -/
@@ -103,12 +140,40 @@ def valueOnlyAritySeq : String → Ast → Bool
     | none => false
   | _, _ => false
 
+/-- Whether a type-test second argument names a type only, as in
+`typeArg`: a bare name, an attribute chain rooted at a name, a
+subscript of such a chain, a tuple or list of type arguments, or
+a `|` union of them. Anything evaluated stays refused. -/
+def typeArgOk : Nat → Ast → Bool
+  | 0, _ => false
+  | _ + 1, .node .Name _ _ => true
+  | _ + 1, .node .Constant (.const .none :: _) _ => true
+  | n + 1, .node .Attribute [v, _] _ => typeArgOk n v
+  | n + 1, .node .Subscript [v, s, _] _ => typeArgOk n v && typeArgOk n s
+  | n + 1, .node .Tuple [.seq elts, _] _ => elts.all (typeArgOk n)
+  | n + 1, .node .List [.seq elts, _] _ => elts.all (typeArgOk n)
+  | n + 1, .node .BinOp [l, .node .BitOr _ _, r] _ => typeArgOk n l && typeArgOk n r
+  | _, _ => false
+
+/-- `valueOnlyAritySeq`, plus the type-only shape of an
+`isinstance`/`issubclass` second argument. -/
+def valueOnlyOk (f : String) : Ast → Bool
+  | .seq args =>
+    valueOnlyAritySeq f (.seq args) &&
+      (f != "isinstance" && f != "issubclass" ||
+        match args with
+        | [first, second] => typeArgOk 100 second &&
+            (f != "issubclass" || typeArgOk 100 first)
+        | _ => false)
+  | _ => false
+
 /-- Builtins the lowering gives a meaning to; rebinding one is rejected. -/
 def reserved (x : String) : Bool :=
   ["open", "print", "len", "str", "int", "repr", "abs", "float", "bool", "round", "chr",
     "ord", "hex", "oct", "bin", "type", "format", "hash", "callable", "id", "list",
     "tuple", "set", "frozenset", "bytes", "bytearray", "dict", "complex",
-    "pow", "divmod", "zip", "enumerate", "reversed"].contains x
+    "pow", "divmod", "zip", "enumerate", "reversed", "isinstance",
+    "hasattr", "issubclass"].contains x
     || x.startsWith "__"
 
 /-- The plain names a `for` target unpacks into, or `none` for a
@@ -407,6 +472,30 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- both inputs decide through the one generic `callPure` rule,
         -- as for an f-string's parts. A third argument stays refused.
         (args.mapM (expr Γ n)).map fun as => .callPure as
+      else if (text f == "isinstance" || text f == "issubclass") && args.length == 2 then
+        -- A type test's second argument names a type only, so it
+        -- lowers through `typeArg` instead of `expr`: a reserved
+        -- builtin name (`int`) is a type here, and an attribute
+        -- chain (`ast.FunctionDef`) names a type without any
+        -- evaluation. The tested value decides through the one
+        -- generic `callPure` rule, as for every other value-only
+        -- builtin, so a read in it reaches the checker. The
+        -- first argument falls back to the type-only lowering
+        -- when `expr` refuses it as a value use, so
+        -- `issubclass(int, object)` decides like `isinstance`.
+        match args with
+        | [first, second] => match typeArg Γ n second with
+          | none => none
+          | some b => match expr Γ n first with
+            | some a => some (.callPure [a, b])
+            -- A reserved builtin name (`int`) or an attribute
+            -- chain names a type here, as in `issubclass(int,
+            -- object)`: `expr` refuses it as a value use, so
+            -- fall back to the type-only lowering.
+            | none => match typeArg Γ n first with
+              | some a => some (.callPure [a, b])
+              | none => none
+        | _ => none
       else if valueOnlyAritySeq (text f) (.seq args) then
         -- Multi-argument, value-only builtins carry no effect of
         -- their own: every argument decides through the one generic
@@ -617,7 +706,7 @@ def pureTest : Nat → Ast → Bool
       "bin", "type", "hash", "callable", "id", "list", "tuple", "set", "frozenset",
       "bytes", "bytearray", "dict", "complex"].contains (text f) && assemblySeqLen args == 1 ||
       text f == "format" && assemblySeqLen args == 2 ||
-      valueOnlyAritySeq (text f) args) &&
+      valueOnlyOk (text f) args) &&
       pureTest n args && pureTest n kws
   | n + 1, .node .Call [.node .Attribute (recv :: .ident meth :: _) _, args, kws] _ =>
     (["strip", "split", "splitlines", "lower", "upper"].contains (text meth) ||
