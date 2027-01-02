@@ -153,9 +153,8 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     -- An assignment expression decides its value through the one
     -- generic `callPure` rule, as `assert` and an augmented assignment
-    -- do. The target binds nothing: a later use of the name resolves
-    -- as before, never to the walrus value. `pureTest` rejects it in
-    -- conditions and iterables, where a rebinding would be dropped.
+    -- do. The target binds nothing, so `targetsUnused` refuses any other
+    -- use of its name.
     | .node .NamedExpr [_target, v] _ => (expr Γ n v).map fun e => .callPure [e]
     | .node .Subscript (.node .Attribute (.node .Name (.ident m :: _) _ :: .ident a :: _) _ ::
         key :: _) _ =>
@@ -484,6 +483,25 @@ def stmts : Nat → Scope → List Ast → Nat → Option (Scope × List PyStmt)
     return (Γ, out ++ tail)
 end
 
+/-- The names in a tree, and the targets of its assignment expressions. A
+target is in both lists. -/
+def names : Nat → Ast → List (List Nat) × List (List Nat)
+  | 0, _ => ([], [])
+  | n + 1, .node .NamedExpr [.node .Name (.ident x :: _) _, v] _ =>
+    let r := names n v
+    (x :: r.1, x :: r.2)
+  | n + 1, .node _ xs _ | n + 1, .seq xs =>
+    let rs := xs.map (names n)
+    (rs.flatMap (·.1), rs.flatMap (·.2))
+  | _, .ident x => ([x], [])
+  | _, _ => ([], [])
+
+/-- Does no assignment expression assign a name that the program has in another
+place? The lowering keeps the value but not the assignment. -/
+def targetsUnused (n : Nat) (e : Ast) : Bool :=
+  let (all, targets) := names n e
+  targets.all fun x => all.count x == 1
+
 /-- Parse and lower a program.  Non-ASCII source is rejected because identifier
 normalisation tables are not loaded. -/
 def translate (src : String) : Option PyAst :=
@@ -491,6 +509,7 @@ def translate (src : String) : Option PyAst :=
   if !cps.all (fun c => 0 < c && c < 128) then none else
   match Peg.parseStr {} cps .file with
   | .ok (.node .Module (.seq body :: _) _) =>
+    if !targetsUnused (cps.length + 16) (.seq body) then none else
     (stmts (cps.length + 16) [] body 0).map fun r => ⟨r.2⟩
   | _ => none
 

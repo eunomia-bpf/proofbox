@@ -200,13 +200,13 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "assert open('a')" ["read w/a"]
 -- An assignment expression decides its value through the generic
 -- `callPure` rule and binds nothing: a read nested in the value
--- reaches the checker, and a prior binding is untouched, so `p`
--- still reads the file it was opened on. `pureTest` rejects it in
--- conditions and iterables, where a rebinding would be dropped.
+-- reaches the checker, and any other use of the name is rejected.
+-- `pureTest` rejects it in conditions and iterables.
 #guard accepts "(x := open('a').read())\nprint(open('b').read())"
   ["read w/a", "read w/b", "flow w/b __stdout__"]
-#guard accepts "p = open('a')\n(p := 'b')\nprint(p.read())"
-  ["read w/a", "read w/a", "flow w/a __stdout__"]
+#guard ["p = open('a')\n(p := 'b')\nprint(p.read())", "p = 'a'\n(p := 'b')\nprint(open(p).read())",
+  "(x := open('a').read())\nprint(x)", "(x := open('a').read())\nprint(f'{x}')",
+  "for i in [1]:\n    print(x)\n    (x := open('a').read())", "(x := 1)\n(x := 2)"].all rejects
 #guard rejects "if (x := True):\n    print(open('a').read())"
 #guard rejects "while (x := True):\n    print(open('a').read())"
 #guard rejects "for i in (x := 'ab'):\n    print(open('a').read())"

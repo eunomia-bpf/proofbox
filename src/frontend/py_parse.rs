@@ -139,6 +139,9 @@ pub fn parse(source: &str) -> Python {
         }
         tokens.push(token);
     }
+    if let Some(offset) = reused_target(&tokens) {
+        return Python::opaque(line(offset), "use of an assignment expression's name");
+    }
     let suite = match ast::Suite::parse_tokens(tokens, "<input>") {
         Ok(suite) => suite,
         Err(err) => {
@@ -165,6 +168,30 @@ pub fn parse(source: &str) -> Python {
         }
     }
     Python { stmts }
+}
+
+/// Where `NAME := value` assigns a name that the program also has in
+/// another place. The lowering keeps the value but not the assignment,
+/// so each other use would get the old value. An f-string is one token,
+/// so a name in its text counts as a use.
+fn reused_target(tokens: &[lexer::LexResult]) -> Option<usize> {
+    let token = |i: usize| tokens.get(i).and_then(|token| token.as_ref().ok());
+    (0..tokens.len()).find_map(|i| {
+        let (Tok::Name { name }, span) = token(i)? else {
+            return None;
+        };
+        if !matches!(token(i + 1), Some((Tok::ColonEqual, _))) {
+            return None;
+        }
+        let used = tokens.iter().enumerate().any(|(j, other)| match other {
+            Ok((Tok::Name { name: other }, _)) => i != j && name == other,
+            Ok((Tok::String { value, kind, .. }, _)) => {
+                kind.is_any_fstring() && value.contains(name.as_str())
+            }
+            _ => false,
+        });
+        used.then(|| span.start().to_usize())
+    })
 }
 
 /// Register a top-level `def` for later inlining, mirroring the shell
@@ -1763,8 +1790,8 @@ fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
         },
         // An assignment expression decides its value through the one
         // generic `call_pure` rule, exactly as `assert` and an augmented
-        // assignment do. The target binds nothing: a later use of the
-        // name resolves as before, never to the walrus value. The
+        // assignment do. The target binds nothing, and
+        // `reused_target` refuses any other use of its name. The
         // `pure` gates below refuse it in conditions, iterables, match
         // subjects and patterns, where a rebinding would be dropped.
         Expr::NamedExpr(named) => Ok(Value::CallPure {
